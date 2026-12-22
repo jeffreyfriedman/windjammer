@@ -108,7 +108,7 @@ pub(crate) fn collect_global_copy_structs_for_library_with_programs(
             let mut parser =
                 Parser::new_with_source(tokens, file.to_string_lossy().to_string(), source.clone());
             let Ok(program) = parser.parse() else {
-                eprintln!(
+                crate::neprintln!(
                     "Warning: Skipping file for Copy registry (parse error): {}",
                     file.display()
                 );
@@ -235,7 +235,7 @@ pub(crate) fn collect_non_copy_enums_for_library_with_programs(
             let mut parser =
                 Parser::new_with_source(tokens, file.to_string_lossy().to_string(), source.clone());
             let Ok(program) = parser.parse() else {
-                eprintln!(
+                crate::neprintln!(
                     "Warning: Skipping file for non-Copy enum registry (parse error): {}",
                     file.display()
                 );

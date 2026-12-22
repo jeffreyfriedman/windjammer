@@ -3056,6 +3056,15 @@
     "tags": []
   },
   {
+    "kind": "error",
+    "module": "",
+    "name": "WJ0223",
+    "signature": "Method two imported packages both add to a type",
+    "source": "",
+    "summary": "A method call `x.m()` on a type that two packages the calling module imports both extend with an `m` (an inherent `impl` a package adds to another package's typ",
+    "tags": []
+  },
+  {
     "kind": "example",
     "module": "",
     "name": "algo_anagram",

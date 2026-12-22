@@ -249,7 +249,7 @@ impl<'ast> Analyzer<'ast> {
         self.collect_passthrough_calls(param_name, body, func, &mut passthrough_calls);
 
         if crate::debug_env::enabled("WJ_DEBUG_PASSTHROUGH") {
-            eprintln!(
+            crate::neprintln!(
                 "[PASSTHROUGH] fn={} param={} calls={:?}",
                 current_func_name, param_name, passthrough_calls
             );
@@ -325,7 +325,7 @@ impl<'ast> Analyzer<'ast> {
                 }
             };
             if crate::debug_env::enabled("WJ_DEBUG_PASSTHROUGH") {
-                eprintln!(
+                crate::neprintln!(
                     "[PASSTHROUGH] fn={} callee={} found sig ownership={:?} has_self={}",
                     current_func_name, func_name, sig.param_ownership, sig.has_self_receiver
                 );

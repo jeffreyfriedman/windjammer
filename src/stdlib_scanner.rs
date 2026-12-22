@@ -1946,7 +1946,7 @@ mod tests {
         let typed = reg
             .get_signature("ServerResponse::new")
             .expect("ServerResponse::new must register");
-        eprintln!("ServerResponse::new params={:?}", typed.param_types);
+        crate::neprintln!("ServerResponse::new params={:?}", typed.param_types);
         let status = typed
             .formal_param_type(0)
             .cloned()

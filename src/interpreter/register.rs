@@ -19,6 +19,90 @@ pub(crate) fn base_type_name(n: &str) -> String {
     }
 }
 
+/// Every package (its crate root module) that adds a method, with the method.
+type ExtensionProviders = Vec<(usize, Rc<FuncDef>)>;
+
+/// Extension methods: an inherent `impl T` that a package other than `T`'s own declares (the compiled build lowers it to
+/// an extension trait). The type's own inherent method always wins; among extension methods only those of the calling
+/// module's own package and of the packages it imports (`use pkg::..`) are candidates, and two of them is an ambiguity,
+/// never a pick (WJ0223, the rule `resolve::ExtensionCall` gives `wj check` and the loader).
+#[derive(Default)]
+pub(crate) struct Extensions {
+    /// The module that declares each struct and enum key.
+    pub(crate) type_modules: std::collections::HashMap<String, usize>,
+    /// `(type key, method)` -> every package (its crate root module) that adds the method, with the method.
+    pub(crate) methods: std::collections::HashMap<(String, String), ExtensionProviders>,
+    /// Keys of `Interpreter::methods` that hold an extension method (no own inherent method of that name).
+    pub(crate) keys: std::collections::HashSet<(String, String)>,
+    /// Module -> the crate names its `use` declarations import from.
+    pub(crate) imports: std::collections::HashMap<usize, std::collections::HashSet<String>>,
+}
+
+impl Interpreter {
+    /// Is `module` (a body-level `use` overlay is its base module) allowed to call the extension methods of the
+    /// package rooted at `package`: its own package, or one it imports?
+    fn extension_visible(&self, module: usize, package: usize) -> bool {
+        let mut m = module;
+        while let Some(f) = self.modules[m].fallback {
+            m = f;
+        }
+        self.crate_root_module(m) == package
+            || self
+                .extensions
+                .imports
+                .get(&m)
+                .is_some_and(|crates| crates.contains(&self.modules[package].name))
+    }
+
+    /// The extension method `recv.method()` calls from the running module: `Ok(None)` when no visible package adds it,
+    /// `Err` naming the packages when two or more do.
+    pub(crate) fn visible_extension(
+        &self,
+        key: &(String, String),
+    ) -> Result<Option<Rc<FuncDef>>, Vec<String>> {
+        let module = self.scope.module;
+        let mut found: Vec<&(usize, Rc<FuncDef>)> = Vec::new();
+        for c in self.extensions.methods.get(key).into_iter().flatten() {
+            if self.extension_visible(module, c.0) && !found.iter().any(|f| f.0 == c.0) {
+                found.push(c);
+            }
+        }
+        match found.as_slice() {
+            [] => Ok(None),
+            [one] => Ok(Some(one.1.clone())),
+            many => Err(many
+                .iter()
+                .map(|(p, _)| {
+                    self.crate_name_of(*p)
+                        .unwrap_or_else(|| self.modules[*p].name.clone())
+                })
+                .collect()),
+        }
+    }
+
+    /// Record, for every module, the crate names its `use` declarations import from (extension method visibility).
+    pub(crate) fn note_extension_imports(
+        &mut self,
+        resolved: &crate::resolve::ResolvedProgram<'_>,
+        module_ids: &std::collections::HashMap<crate::resolve::DefId, usize>,
+    ) {
+        if self.extensions.methods.is_empty() {
+            return;
+        }
+        for (def, scope) in &resolved.collected.modules {
+            let Some(&m) = module_ids.get(def) else {
+                continue;
+            };
+            let crates: std::collections::HashSet<String> = scope
+                .uses
+                .iter()
+                .filter_map(|u| u.segments.first().cloned())
+                .collect();
+            self.extensions.imports.insert(m, crates);
+        }
+    }
+}
+
 fn has_copy_derive(decl: &crate::parser::StructDecl<'static>) -> bool {
     decl.decorators.iter().any(|d| {
         d.name == "derive"
@@ -156,6 +240,7 @@ impl Interpreter {
                     };
                     let allow_unknown = crate::parser::json_allows_unknown(&decl.decorators);
                     let key = self.declared_type_key(module, &decl.name);
+                    self.extensions.type_modules.insert(key.clone(), module);
                     for tr in derived_traits(decl) {
                         self.declared_traits.insert((key.clone(), tr));
                     }
@@ -190,6 +275,7 @@ impl Interpreter {
                         .collect::<Vec<VariantDef>>();
                     let rc_variants = variants.iter().map(|v| Rc::from(v.name)).collect();
                     let key = self.declared_type_key(module, &decl.name);
+                    self.extensions.type_modules.insert(key.clone(), module);
                     self.enums.insert(
                         key.clone(),
                         EnumDef {
@@ -283,6 +369,14 @@ impl Interpreter {
         if block.trait_name.as_deref() == Some("Drop") {
             self.drop_types.insert(ty.clone());
         }
+        // an inherent impl a package adds to another package's type (`Extensions`)
+        let package = self.crate_root_module(module);
+        let extends = tr_key.is_none()
+            && self
+                .extensions
+                .type_modules
+                .get(&ty)
+                .is_some_and(|&m| self.crate_root_module(m) != package);
         for func in &block.functions {
             let f = self.func_from_decl(func, module, Some(&ty), &block.type_params);
             if let (Some("From"), Some([src]), "from") =
@@ -302,8 +396,22 @@ impl Interpreter {
                 // trait-qualified key disambiguates e.g. Display::fmt vs Debug::fmt
                 self.methods.insert((ty.clone(), format!("{}::{}", tr, func.name)), f.clone());
                 self.methods.entry((ty.clone(), func.name.clone())).or_insert(f);
+            } else if extends {
+                let key = (ty.clone(), func.name.clone());
+                self.extensions
+                    .methods
+                    .entry(key.clone())
+                    .or_default()
+                    .push((package, f.clone()));
+                if !self.methods.contains_key(&key) {
+                    self.methods.insert(key.clone(), f);
+                    self.extensions.keys.insert(key);
+                }
             } else {
-                self.methods.insert((ty.clone(), func.name.clone()), f);
+                // the type's own method: it wins over any extension registered before it
+                let key = (ty.clone(), func.name.clone());
+                self.extensions.keys.remove(&key);
+                self.methods.insert(key, f);
             }
         }
         if let Some(tr) = tr_key {

@@ -45,13 +45,17 @@ impl FloatInference {
                                         .and_then(|s| s.lines().nth(expr_id.line.saturating_sub(1)))
                                         .unwrap_or("")
                                         .trim();
-                                    eprintln!(
+                                    crate::neprintln!(
                                         "DEBUG: Type conflict at expr seq_id={} ({}:{})",
                                         expr_id.seq_id, expr_id.line, expr_id.col
                                     );
-                                    eprintln!("  Current type: F64");
-                                    eprintln!("  Required type: F32 ({})", reason);
-                                    eprintln!("  Source line {}: {}", expr_id.line, source_text);
+                                    crate::neprintln!("  Current type: F64");
+                                    crate::neprintln!("  Required type: F32 ({})", reason);
+                                    crate::neprintln!(
+                                        "  Source line {}: {}",
+                                        expr_id.line,
+                                        source_text
+                                    );
                                 }
                                 self.errors.push(format!(
                                     "Type conflict at seq_id={}, {}:{}: must be f32 ({}) but was inferred as f64",
@@ -85,13 +89,17 @@ impl FloatInference {
                                         .and_then(|s| s.lines().nth(expr_id.line.saturating_sub(1)))
                                         .unwrap_or("")
                                         .trim();
-                                    eprintln!(
+                                    crate::neprintln!(
                                         "DEBUG: Type conflict at expr seq_id={} ({}:{})",
                                         expr_id.seq_id, expr_id.line, expr_id.col
                                     );
-                                    eprintln!("  Current type: F32");
-                                    eprintln!("  Required type: F64 ({})", reason);
-                                    eprintln!("  Source line {}: {}", expr_id.line, source_text);
+                                    crate::neprintln!("  Current type: F32");
+                                    crate::neprintln!("  Required type: F64 ({})", reason);
+                                    crate::neprintln!(
+                                        "  Source line {}: {}",
+                                        expr_id.line,
+                                        source_text
+                                    );
                                 }
                                 self.errors.push(format!(
                                     "Type conflict at seq_id={}, {}:{}: must be f64 ({}) but was inferred as f32",

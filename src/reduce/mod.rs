@@ -85,7 +85,7 @@ pub fn run(opts: &ReduceOptions) -> Result<Outcome> {
     );
     let say = |m: String| {
         if opts.verbose {
-            eprintln!("reduce: {m}");
+            crate::neprintln!("reduce: {m}");
         }
     };
 
@@ -192,7 +192,7 @@ fn finish_project(
     eng.set_unlimited();
     let a = finish::anonymize(eng, reduced);
     if opts.verbose {
-        eprintln!(
+        crate::neprintln!(
             "reduce: anonymized {}/{} names, {} user names could not be renamed",
             a.renamed, a.total, a.stuck_declared
         );

@@ -35,7 +35,8 @@
 
 "src/codegen/rust/codegen_helpers.rs" = 1
 
-"src/codegen/rust/generator.rs" = 2
+# ratchet-raise 2: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/method_signature_lookup.rs" = 2
 
 "src/codegen/rust/statement_generation.rs" = 1
 
@@ -109,7 +110,11 @@
 
 "codegen->compiler src/codegen/rust/collection_detection.rs" = 1
 
-"codegen->compiler src/codegen/rust/function_generation_prepare.rs" = 3
+# ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"codegen->compiler src/codegen/rust/function_generation_prepare/borrow_promotion_passes.rs" = 1
+
+# ratchet-raise 2: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"codegen->compiler src/codegen/rust/function_generation_prepare/environment.rs" = 2
 
 "codegen->intrinsics src/codegen/portable/lower/call.rs" = 1
 
@@ -243,15 +248,87 @@
 
 "src/codegen/rust/expression_generation.rs" = 1
 
-"src/codegen/rust/function_generation_prepare.rs" = 22
+# ratchet-raise 12: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/call_site_signature_queries.rs" = 12
 
-"src/codegen/rust/generator.rs" = 23
+# ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/method_registry_registration.rs" = 1
+
+# ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/owned_mut_facade.rs" = 1
+
+# ratchet-raise 3: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/owned_sibling_and_delegation.rs" = 3
+
+# ratchet-raise 2: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/registry_refresh_from_formals.rs" = 2
+
+# ratchet-raise 3: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/runtime_forwarding.rs" = 3
+
+# ratchet-raise 4: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/caller_formals.rs" = 4
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/forwarder_coercion.rs" = 1
+
+# ratchet-raise 6: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/global_signature_lookup.rs" = 6
+
+# ratchet-raise 8: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/if_condition_coercion.rs" = 8
+
+# ratchet-raise 3: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/method_signature_lookup.rs" = 3
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/path_qualification.rs" = 1
 
 "src/codegen/rust/int_promotion_type_inference.rs" = 3
 
 "src/codegen/rust/intrinsic_lowering.rs" = 1
 
-"src/codegen/rust/ir_call_site.rs" = 124
+# ratchet-raise 8: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/auto_clone.rs" = 8
+
+# ratchet-raise 44: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/call_site_coercion.rs" = 44
+
+# ratchet-raise 3: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/collection_key_args.rs" = 3
+
+# ratchet-raise 5: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/cross_crate_and_text_peels.rs" = 5
+
+# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/forwarder_and_copy_aggregate.rs" = 1
+
+# ratchet-raise 15: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/ir_signature_expectations.rs" = 15
+
+# ratchet-raise 2: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/mod.rs" = 2
+
+# ratchet-raise 12: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/mut_borrow_reconcile.rs" = 12
+
+# ratchet-raise 6: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/numeric_formal_casts.rs" = 6
+
+# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/ownership_contract.rs" = 1
+
+# ratchet-raise 6: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/registry_and_runtime_std_args.rs" = 6
+
+# ratchet-raise 4: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/reuse_clone.rs" = 4
+
+# ratchet-raise 2: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/safety_type_inference.rs" = 2
+
+# ratchet-raise 15: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/stale_borrow_peels.rs" = 15
 
 "src/codegen/rust/method_call_expression_generation/arguments.rs" = 2
 
@@ -267,7 +344,20 @@
 
 "src/codegen/rust/self_analysis.rs" = 3
 
-"src/codegen/rust/signature_promotion.rs" = 26
+# ratchet-raise 14: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/call_site_resolution.rs" = 14
+
+# ratchet-raise 9: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/prefer_shared_runtime_tests.rs" = 9
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/refresh_merge.rs" = 1
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/stdlib_homonyms.rs" = 1
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/stub_convergence.rs" = 1
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
@@ -287,7 +377,20 @@
 
 "src/compiler/library_multipass.rs" = 6
 
-"src/compiler/multipass_bare_pass_demotion.rs" = 13
+# ratchet-raise 1: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/hard_owned_forwarding.rs" = 1
+
+# ratchet-raise 3: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/hint_collection.rs" = 3
+
+# ratchet-raise 3: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/owned_callee_forwarding.rs" = 3
+
+# ratchet-raise 2: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/owned_formal_restore.rs" = 2
+
+# ratchet-raise 4: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/tests.rs" = 4
 
 "src/ir/constraint_gen.rs" = 1
 
@@ -311,7 +414,7 @@
 
 "src/analyzer/passthrough_inference.rs" = 2242
 
-"src/analyzer/signature_registry.rs" = 2443
+"src/analyzer/signature_registry.rs" = 2442
 
 "src/analyzer/string_optimization.rs" = 2201
 
@@ -321,27 +424,20 @@
 
 "src/codegen/rust/function_formal_parameter_generation.rs" = 4006
 
-"src/codegen/rust/function_generation_prepare.rs" = 12663
-
-"src/codegen/rust/generator.rs" = 4411
-
 "src/codegen/rust/int_promotion_type_inference.rs" = 2135
 
-"src/codegen/rust/ir_call_site.rs" = 10377
+# ratchet-raise 3781: split out of ir_call_site.rs, whose 10377-line row is gone; no code added
+"src/codegen/rust/ir_call_site/call_site_coercion.rs" = 3781
 
 "src/codegen/rust/method_call_expression_generation/finalize.rs" = 2125
 
 "src/codegen/rust/self_analysis.rs" = 2025
-
-"src/codegen/rust/signature_promotion.rs" = 4327
 
 "src/codegen/rust/statement_generation.rs" = 2410
 
 "src/codegen/rust/stdlib_method_traits.rs" = 2423
 
 "src/codegen/rust/string_utilities.rs" = 2029
-
-"src/compiler/multipass_bare_pass_demotion.rs" = 4047
 
 "src/stdlib_scanner.rs" = 2081
 
@@ -391,27 +487,35 @@
 
 "src/codegen/rust/function_formal_parameter_generation.rs::collect_additional_formal_parameter_strings" = 3126
 
-"src/codegen/rust/function_generation_prepare.rs::prepare_codegen_environment_for_regular_function" = 657
+# ratchet-raise 657: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/environment.rs::prepare_codegen_environment_for_regular_function" = 657
 
-"src/codegen/rust/function_generation_prepare.rs::refresh_method_registry_from_emitted_formals" = 373
+# ratchet-raise 373: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/registry_refresh_from_formals.rs::refresh_method_registry_from_emitted_formals" = 373
 
 "src/codegen/rust/function_wrapping_generation.rs::generate_wrapped_function_body" = 381
 
 "src/codegen/rust/import_generation/use_statement_generation.rs::generate_use" = 380
 
-"src/codegen/rust/ir_call_site.rs::apply_ir_call_site_coercion" = 3763
+# ratchet-raise 307: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/auto_clone.rs::maybe_auto_clone_call_arg" = 307
 
-"src/codegen/rust/ir_call_site.rs::apply_post_ir_forwarder_owned_outer_and_reuse" = 353
+# ratchet-raise 3763: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/call_site_coercion.rs::apply_ir_call_site_coercion" = 3763
 
-"src/codegen/rust/ir_call_site.rs::enforce_call_site_ownership_contract" = 383
+# ratchet-raise 353: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/forwarder_and_copy_aggregate.rs::apply_post_ir_forwarder_owned_outer_and_reuse" = 353
 
-"src/codegen/rust/ir_call_site.rs::ensure_owned_move_clone_for_reuse" = 551
+# ratchet-raise 1232: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/mut_borrow_reconcile.rs::reconcile_post_ir_mut_borrow_and_owned_peel" = 1232
 
-"src/codegen/rust/ir_call_site.rs::maybe_auto_clone_call_arg" = 307
+# ratchet-raise 383: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/ownership_contract.rs::enforce_call_site_ownership_contract" = 383
 
-"src/codegen/rust/ir_call_site.rs::reconcile_post_ir_mut_borrow_and_owned_peel" = 1232
+# ratchet-raise 551: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/reuse_clone.rs::ensure_owned_move_clone_for_reuse" = 551
 
-"src/codegen/rust/item_generation.rs::generate_impl" = 391
+"src/codegen/rust/item_generation.rs::generate_impl" = 383
 
 "src/codegen/rust/let_statement_generation.rs::generate_let_statement" = 1050
 
@@ -545,17 +649,51 @@
 
 "src/codegen/rust/call_site_borrow.rs" = 2
 
-"src/codegen/rust/function_generation_prepare.rs" = 14
+# ratchet-raise 9: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/call_site_signature_queries.rs" = 9
 
-"src/codegen/rust/generator.rs" = 6
+# ratchet-raise 5: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/owned_sibling_and_delegation.rs" = 5
 
-"src/codegen/rust/ir_call_site.rs" = 29
+# ratchet-raise 4: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/caller_formals.rs" = 4
+
+# ratchet-raise 2: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/global_signature_lookup.rs" = 2
+
+# ratchet-raise 7: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/call_site_coercion.rs" = 7
+
+# ratchet-raise 3: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/cross_crate_and_text_peels.rs" = 3
+
+# ratchet-raise 4: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/ir_signature_expectations.rs" = 4
+
+# ratchet-raise 4: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/mut_borrow_reconcile.rs" = 4
+
+# ratchet-raise 2: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/ownership_contract.rs" = 2
+
+# ratchet-raise 2: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/registry_and_runtime_std_args.rs" = 2
+
+# ratchet-raise 4: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/safety_type_inference.rs" = 4
+
+# ratchet-raise 3: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/stale_borrow_peels.rs" = 3
 
 "src/codegen/rust/method_call_expression_generation/receiver.rs" = 1
 
 "src/codegen/rust/method_call_expression_generation/signature_resolution.rs" = 2
 
-"src/codegen/rust/signature_promotion.rs" = 7
+# ratchet-raise 6: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/call_site_resolution.rs" = 6
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/refresh_merge.rs" = 1
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
@@ -567,7 +705,8 @@
 
 "src/compiler/library_multipass.rs" = 1
 
-"src/compiler/multipass_bare_pass_demotion.rs" = 1
+# ratchet-raise 1: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/hint_collection.rs" = 1
 
 "src/compiler/std_stubs.rs" = 1
 
@@ -594,3 +733,6 @@
 [thread_local]
 
 "src/metadata/mod.rs" = 1
+
+# ratchet-raise 1: build narration is quiet per thread, so an in-process build never touches the process output
+"src/narration.rs" = 1
