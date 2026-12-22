@@ -27,12 +27,26 @@ pub fn run_specs_shared_with(
     width: Option<std::sync::Arc<WidthShare>>,
     parse: Option<std::sync::Arc<ParseShare>>,
 ) -> Vec<TestResult> {
-    run_specs_core(specs, sim, crates, width, parse, JitSwitches::default(), None).0
+    run_specs_core(
+        specs,
+        sim,
+        crates,
+        width,
+        parse,
+        JitSwitches::default(),
+        None,
+    )
+    .0
 }
 
 /// The literal widths of `source` parsed as `file` with `renames`, as the store's text (`-`: no answer), through `share`
 /// when given: the staleness gate compares a shared answer with a fresh one.
-pub fn widths_text_of_source(share: Option<&WidthShare>, source: &str, file: &str, renames: &HashMap<String, String>) -> Option<String> {
+pub fn widths_text_of_source(
+    share: Option<&WidthShare>,
+    source: &str,
+    file: &str,
+    renames: &HashMap<String, String>,
+) -> Option<String> {
     let program = super::loader::parse_source_renaming(source, file, renames).ok()?;
     let program: &'static crate::parser::Program<'static> = Box::leak(Box::new(program));
     let w = match share {
