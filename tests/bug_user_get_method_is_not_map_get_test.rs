@@ -82,10 +82,12 @@ pub fn process(m: Map) -> i32 {
     }
 }
 "#;
+    // The std `Map<K, V>` (not `HashMap`): the very name the first unit declares, so a leaked declared-name set
+    // would turn it into a user type and lose its map handling.
     let std_map = r#"
-use std::collections::HashMap
+use std::map::Map
 
-pub fn lookup(scores: HashMap<i32, i32>, key: i32) -> i32 {
+pub fn lookup(scores: Map<i32, i32>, key: i32) -> i32 {
     if let Some(v) = scores.get(key) {
         v
     } else {
@@ -102,5 +104,80 @@ pub fn lookup(scores: HashMap<i32, i32>, key: i32) -> i32 {
             second.contains(".get(&key)") && second.contains(".copied()"),
             "{second}"
         );
+    }
+}
+
+const USER_MAP_UNIT: &str = r#"
+pub struct Map;
+impl Map {
+    pub fn get(self, key: i32) -> Option<i32> {
+        None
+    }
+}
+pub fn process(m: Map) -> i32 {
+    if let Some(v) = m.get(0) {
+        v
+    } else {
+        0
+    }
+}
+"#;
+
+const STD_MAP_UNIT: &str = r#"
+use std::map::Map
+
+pub fn lookup(scores: Map<i32, i32>, key: i32) -> i32 {
+    if let Some(v) = scores.get(key) {
+        v
+    } else {
+        0
+    }
+}
+"#;
+
+fn assert_user_map_unit(rust: &str) {
+    assert!(
+        rust.contains("m.get(0_i32)") && !rust.contains(".copied()"),
+        "{rust}"
+    );
+}
+
+fn assert_std_map_unit(rust: &str) {
+    assert!(
+        rust.contains(".get(&key)") && rust.contains(".copied()"),
+        "{rust}"
+    );
+}
+
+#[test]
+fn declared_types_of_one_module_do_not_leak_into_the_other_modules_of_a_build() {
+    // One build, the declaring module before and after the std-map module: neither order may let the declared
+    // `Map` reach the module that uses the std one (or the std `Map` reach the declaring one).
+    for (user_file, std_file) in [("a_user", "b_std"), ("b_user", "a_std")] {
+        let mods = format!("mod {user_file}\nmod {std_file}\n");
+        let files = test_utils::compile_project(&[
+            ("mod.wj", mods.as_str()),
+            (&format!("{user_file}.wj"), USER_MAP_UNIT),
+            (&format!("{std_file}.wj"), STD_MAP_UNIT),
+        ]);
+        assert_user_map_unit(&files[&format!("{user_file}.rs")]);
+        assert_std_map_unit(&files[&format!("{std_file}.rs")]);
+    }
+}
+
+#[test]
+fn declared_types_of_one_build_do_not_leak_into_the_next_build() {
+    // Builds back to back in this process: state kept from one build must not reach the next.
+    for _ in 0..2 {
+        let user = test_utils::compile_project(&[
+            ("mod.wj", "mod only_user\n"),
+            ("only_user.wj", USER_MAP_UNIT),
+        ]);
+        assert_user_map_unit(&user["only_user.rs"]);
+        let std = test_utils::compile_project(&[
+            ("mod.wj", "mod only_std\n"),
+            ("only_std.wj", STD_MAP_UNIT),
+        ]);
+        assert_std_map_unit(&std["only_std.rs"]);
     }
 }
