@@ -250,8 +250,11 @@ impl<'ast> CodeGenerator<'ast> {
                     continue;
                 }
             }
-            // Dedupe PascalCase type symbols across single-path and braced imports (E0252).
-            if let Some(last) = rest.rsplit("::").next() {
+            // Dedupe PascalCase type symbols across single-path and braced imports (E0252). `use path::Trait as _;`
+            // binds no name, so it never clashes: two dependencies' extension traits can share a name
+            // (`GraphExt_optim` from each package's `optim` module) and every one of them is needed in scope.
+            let binds_no_name = rest.ends_with(" as _");
+            if let Some(last) = rest.rsplit("::").next().filter(|_| !binds_no_name) {
                 if last.chars().next().is_some_and(|c| c.is_ascii_uppercase())
                     && !seen_types.insert(last.to_string())
                 {
@@ -1200,7 +1203,7 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
 
         let body = self.with_enumerable_runtime(body, &mut implicit_imports);
         // Combine: implicit imports + explicit imports + tauri helper + body
-        let mut combined_imports = String::new();
+        let mut combined_imports = self.extension_trait_imports(program);
         if !implicit_imports.is_empty() {
             combined_imports.push_str(&implicit_imports);
         }
@@ -1246,7 +1249,7 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         if let Some(report_path) = self.config.cache_locality_json.as_ref() {
             let json = crate::analyzer::cache_locality_json_report(analyzed);
             if let Err(e) = std::fs::write(report_path, json) {
-                eprintln!(
+                crate::neprintln!(
                     "windjammer: cache locality report failed to write {}: {}",
                     report_path.display(),
                     e
@@ -1539,5 +1542,23 @@ pub fn missing_auth() {}
             map.get("json_cors_error").map(String::as_str),
             Some("http::json_cors_error")
         );
+    }
+}
+
+#[cfg(test)]
+mod import_dedupe_tests {
+    use super::CodeGenerator;
+
+    #[test]
+    fn anonymous_trait_imports_of_one_name_from_two_crates_are_both_kept() {
+        let block = "use a::optim::GraphExt_optim as _;\nuse b::optim::GraphExt_optim as _;\nuse a::optim::GraphExt_optim as _;\n";
+        let out = CodeGenerator::dedupe_rust_import_lines(block);
+        assert_eq!(out, "use a::optim::GraphExt_optim as _;\nuse b::optim::GraphExt_optim as _;");
+    }
+
+    #[test]
+    fn a_type_imported_twice_by_name_is_still_deduped() {
+        let out = CodeGenerator::dedupe_rust_import_lines("use a::Graph;\nuse b::Graph;\n");
+        assert_eq!(out, "use a::Graph;");
     }
 }

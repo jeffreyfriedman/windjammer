@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
     // ADR-0026: a call that does not match a Rust crate's signature surface
     gate(&super::rust_crate_calls(program)?, false, emit, |n, _| format!("{n} error(s) in calls into Rust crates"))?;
-    // WJ0013 / WJ0019 / WJ0194, from the resolver
+    // WJ0013 / WJ0019 / WJ0194, and the extension rule's WJ0223 / WJ0015, from the resolver
     gate(&super::resolver_errors(program), false, emit, |n, _| {
-        format!("{n} call(s) or item use(s) the resolver rejects (wrong argument count, private item)")
+        format!("{n} call(s) or item use(s) the resolver rejects (wrong argument count, private item, ambiguous or unimported extension method)")
     })?;
     // ADR-0002 and ADR-0049: what the program changes
     let found = super::mutability(program);
@@ -90,7 +90,7 @@ pub fn stop_tests<'f>(files: impl Iterator<Item = &'f Path>) -> Result<()> {
     files.sort();
     files.dedup();
     for program in test_programs(&files)? {
-        stop(&program, &mut |text| eprintln!("{text}"))?;
+        stop(&program, &mut |text| crate::neprintln!("{text}"))?;
     }
     Ok(())
 }

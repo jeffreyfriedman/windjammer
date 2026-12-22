@@ -263,7 +263,7 @@ pub fn strip_main_functions(output_dir: &Path) -> anyhow::Result<()> {
     }
 
     if stripped_count > 0 {
-        println!(
+        crate::nprintln!(
             "{} Stripped {} main() functions (library mode)",
             "✓".green(),
             stripped_count

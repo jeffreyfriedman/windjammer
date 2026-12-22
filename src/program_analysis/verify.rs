@@ -21,7 +21,7 @@ fn dump(a: &Analysis) -> Vec<String> {
 /// A mismatch ends the process: the consumers run stages under `catch_unwind` (a stage that panics is "no answer"), so a
 /// panic here would be swallowed and the run would carry on with a wrong product. Exit code 86.
 pub fn mismatch(what: &str) -> ! {
-    eprintln!("program_analysis: {what}");
+    crate::neprintln!("program_analysis: {what}");
     std::process::exit(86)
 }
 

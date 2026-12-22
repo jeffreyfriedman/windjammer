@@ -107,20 +107,32 @@ pub fn run(older_than_hours: u64, yes: bool) -> anyhow::Result<()> {
     let found = scan_default(older_than_hours);
     let total: u64 = found.iter().map(|s| s.bytes).sum();
     for s in &found {
-        println!("  {} {} ({})", if yes { "removing" } else { "would remove" }, s.path.display(), crate::cargo_cache::format_size(s.bytes));
+        crate::nprintln!(
+            "  {} {} ({})",
+            if yes { "removing" } else { "would remove" },
+            s.path.display(),
+            crate::cargo_cache::format_size(s.bytes)
+        );
     }
     if !yes {
-        println!("  {} stale wj-* dir(s), {}; dry run, pass --yes to remove", found.len(), crate::cargo_cache::format_size(total));
+        crate::nprintln!(
+            "  {} stale wj-* dir(s), {}; dry run, pass --yes to remove",
+            found.len(),
+            crate::cargo_cache::format_size(total)
+        );
         return Ok(());
     }
     let mut removed = 0usize;
     for s in &found {
         match std::fs::remove_dir_all(&s.path) {
             Ok(()) => removed += 1,
-            Err(e) => eprintln!("  warning: failed to remove {}: {e}", s.path.display()),
+            Err(e) => crate::neprintln!("  warning: failed to remove {}: {e}", s.path.display()),
         }
     }
-    println!("  removed {removed} dir(s), {}", crate::cargo_cache::format_size(total));
+    crate::nprintln!(
+        "  removed {removed} dir(s), {}",
+        crate::cargo_cache::format_size(total)
+    );
     Ok(())
 }
 

@@ -7,16 +7,26 @@ use super::paths::Ctx;
 use super::res::{CallKind, CallResolution, ExprKey, FnRef, Reason, Res};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
 use crate::parser::ast::operators::UnaryOp;
-use super::res::{AmbiguousMethod, OpenTraitCall};
+use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
 use crate::parser::Type;
 use std::collections::{HashMap, HashSet};
 
+/// What walking the bodies finds.
+pub struct Walked {
+    pub calls: Vec<CallResolution>,
+    pub fn_refs: Vec<FnRef>,
+    pub ambiguous_methods: Vec<AmbiguousMethod>,
+    pub open_trait_calls: Vec<OpenTraitCall>,
+    pub extension_calls: Vec<ExtensionCall>,
+}
+
 /// Resolve every call in every collected body.
-pub fn resolve_bodies(c: &Collected<'_>) -> (Vec<CallResolution>, Vec<FnRef>, Vec<AmbiguousMethod>, Vec<OpenTraitCall>) {
+pub fn resolve_bodies(c: &Collected<'_>) -> Walked {
     let mut out = Vec::new();
     let mut refs = Vec::new();
     let mut ambiguous = Vec::new();
     let mut open = Vec::new();
+    let mut extensions = Vec::new();
     for body in &c.bodies {
         let generics: Vec<String> = body.generics.clone();
         let ctx = Ctx {
@@ -35,10 +45,17 @@ pub fn resolve_bodies(c: &Collected<'_>) -> (Vec<CallResolution>, Vec<FnRef>, Ve
             refs: &mut refs,
             ambiguous: &mut ambiguous,
             open: &mut open,
+            extensions: &mut extensions,
         };
         w.run();
     }
-    (out, refs, ambiguous, open)
+    Walked {
+        calls: out,
+        fn_refs: refs,
+        ambiguous_methods: ambiguous,
+        open_trait_calls: open,
+        extension_calls: extensions,
+    }
 }
 
 /// A value's type, as far as finding the impls that answer a method call on it needs.
@@ -63,6 +80,7 @@ struct Walker<'w, 'c, 'a> {
     refs: &'w mut Vec<FnRef>,
     ambiguous: &'w mut Vec<AmbiguousMethod>,
     open: &'w mut Vec<OpenTraitCall>,
+    extensions: &'w mut Vec<ExtensionCall>,
 }
 
 impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
@@ -254,11 +272,27 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             None => return self.open_call(call, object, method),
         };
         let mut providers: Vec<DefId> = Vec::new();
+        // extension methods (an inherent impl another package adds to the type), by package: imported here or not
+        let own_package = self.c.crate_root_of(self.c.defs.get(ty).module);
+        let (mut imported, mut hidden): (Vec<DefId>, Vec<DefId>) = (Vec::new(), Vec::new());
         for &i in self.c.impls_of.get(&ty).into_iter().flatten() {
             let imp = &self.c.impls[i];
             let defines = imp.fns.iter().any(|f| self.c.defs.get(*f).name == method);
             match imp.trait_def {
-                None if defines => return, // an inherent method wins
+                None if defines => {
+                    let package = self.c.crate_root_of(imp.module);
+                    if package == own_package {
+                        return; // the type's own inherent method wins over every extension and trait
+                    }
+                    let list = if self.c.package_visible_in(self.ctx.module, package) {
+                        &mut imported
+                    } else {
+                        &mut hidden
+                    };
+                    if !list.contains(&package) {
+                        list.push(package);
+                    }
+                }
                 None => {}
                 Some(tr) => {
                     let default = self.c.members.get(&tr).into_iter().flatten().any(|m| {
@@ -272,6 +306,22 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             }
         }
         let visible: Vec<DefId> = providers.into_iter().filter(|t| self.trait_in_scope(*t)).collect();
+        let ext_kind = match (imported.len(), hidden.is_empty(), visible.is_empty()) {
+            (2.., _, _) => Some((ExtensionCallKind::Ambiguous, imported)),
+            (1, _, _) => return, // the one imported package's method answers
+            (0, false, true) => Some((ExtensionCallKind::NotImported, hidden)),
+            _ => None,
+        };
+        if let Some((kind, packages)) = ext_kind {
+            self.extensions.push(ExtensionCall {
+                method: method.to_string(),
+                ty: self.c.defs.get(ty).name.clone(),
+                packages: packages.iter().map(|p| self.c.package_name(*p)).collect(),
+                kind,
+                key: ExprKey(call as *const Expression<'_> as usize),
+            });
+            return;
+        }
         if visible.len() > 1 {
             self.ambiguous.push(AmbiguousMethod {
                 method: method.to_string(),

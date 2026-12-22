@@ -40,24 +40,27 @@ pub fn run(start: &Path, yes: bool) -> Result<()> {
         found += 1;
         let tracked = tracked_files(&root, &dir);
         if tracked > 0 {
-            println!("  kept {name}/ ({tracked} tracked file(s): not generated output)");
+            crate::nprintln!("  kept {name}/ ({tracked} tracked file(s): not generated output)");
             continue;
         }
         let bytes = size(&dir);
         if yes {
             std::fs::remove_dir_all(&dir)?;
-            println!("  removed {name}/ ({} KiB)", bytes / 1024);
+            crate::nprintln!("  removed {name}/ ({} KiB)", bytes / 1024);
             removed += 1;
         } else {
-            println!("  would remove {name}/ ({} KiB)", bytes / 1024);
+            crate::nprintln!("  would remove {name}/ ({} KiB)", bytes / 1024);
         }
     }
     if found == 0 {
-        println!("  no gen/ or build/ directory in {}", root.display());
+        crate::nprintln!("  no gen/ or build/ directory in {}", root.display());
     } else if !yes {
-        println!("  dry run: pass --yes to remove");
+        crate::nprintln!("  dry run: pass --yes to remove");
     } else {
-        println!("  removed {removed} generated director{}", if removed == 1 { "y" } else { "ies" });
+        crate::nprintln!(
+            "  removed {removed} generated director{}",
+            if removed == 1 { "y" } else { "ies" }
+        );
     }
     Ok(())
 }

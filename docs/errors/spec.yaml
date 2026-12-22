@@ -98,6 +98,9 @@ codes:
   - code: WJ0220
     title: "`&mut` written outside a call argument"
     rust_codes: []
+  - code: WJ0223
+    title: Method two imported packages both add to a type
+    rust_codes: []
   - code: WJ0195
     title: Undefined shader function
     rust_codes: []

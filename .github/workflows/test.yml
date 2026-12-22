@@ -33,7 +33,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.9
       
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -339,7 +339,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.9
       
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -502,7 +502,7 @@ jobs:
           node-version: '20'
       
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -633,7 +633,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.9
       
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry

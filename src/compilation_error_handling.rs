@@ -50,7 +50,7 @@ fn apply_mutability_check(
                 if !mut_errors.is_empty() {
                     *has_mut_errors = true;
                     for error in &mut_errors {
-                        eprintln!("{}", error.format_error());
+                        crate::neprintln!("{}", error.format_error());
                     }
                 }
             }
@@ -60,7 +60,7 @@ fn apply_mutability_check(
                     if !mut_errors.is_empty() {
                         *has_mut_errors = true;
                         for error in &mut_errors {
-                            eprintln!("{}", error.format_error());
+                            crate::neprintln!("{}", error.format_error());
                         }
                     }
                 }

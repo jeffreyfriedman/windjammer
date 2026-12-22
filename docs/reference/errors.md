@@ -45,6 +45,7 @@ Generated from `src/error_codes.rs`, `src/error_catalog.rs` and `src/linter/code
 | `WJ0218` | Parameter changed without `edit`, or a call's `edit` marker does not match | HighConfidence |  | A function changes its caller's variable only through a parameter declared `edit`, and every call says so at the argument: `fn bump(edit n: int)`, called `bump(edit a)` |
 | `WJ0219` | Two `edit` arguments of one call reach the same place | HighConfidence |  | Inside a call, each `edit` parameter is the only name for its place, so two `edit` arguments of one call may not overlap: `f(edit a, edit a)`, `f(edit p, edit p.x)` and `f(edit v[i], edit v[j])` are refused |
 | `WJ0220` | `&mut` written outside a call argument | HighConfidence |  | Windjammer source never takes a mutable reference: a place is changed by naming it, and a function changes it only through an `edit` argument |
+| `WJ0223` | Method two imported packages both add to a type | HighConfidence |  | A method call `x.m()` on a type that two packages the calling module imports both extend with an `m` (an inherent `impl` a package adds to another package's type; compiled builds lower it to an extension trait), while the type's own package declares no `m` |
 
 ## Error catalog (translated rustc and intrinsic codes)
 

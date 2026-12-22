@@ -29,7 +29,7 @@ pub fn run_file(file: &Path, target: CompilationTarget, args: &[String]) -> Resu
     // For now, skip auto-detection if user provided --target flag
     // TODO: Better way to detect if user explicitly provided --target
 
-    println!(
+    crate::nprintln!(
         "{} {:?} (target: {:?})",
         "Running".green().bold(),
         file,
@@ -55,22 +55,22 @@ pub fn run_file(file: &Path, target: CompilationTarget, args: &[String]) -> Resu
     match target {
         CompilationTarget::Wasm => {
             // WASM apps need to be built with wasm-pack and served
-            println!("\n{} WASM app...", "Building".cyan().bold());
-            println!("To run this WASM app:");
-            println!("  1. cd {:?}", temp_dir);
-            println!("  2. wasm-pack build --target web");
-            println!("  3. Serve the generated HTML file");
-            println!("\nOr use the pre-built counter example:");
-            println!("  cd crates/windjammer-ui");
-            println!("  wasm-pack build --target web");
-            println!("  # Then serve examples/counter_wasm.html");
+            crate::nprintln!("\n{} WASM app...", "Building".cyan().bold());
+            crate::nprintln!("To run this WASM app:");
+            crate::nprintln!("  1. cd {:?}", temp_dir);
+            crate::nprintln!("  2. wasm-pack build --target web");
+            crate::nprintln!("  3. Serve the generated HTML file");
+            crate::nprintln!("\nOr use the pre-built counter example:");
+            crate::nprintln!("  cd crates/windjammer-ui");
+            crate::nprintln!("  wasm-pack build --target web");
+            crate::nprintln!("  # Then serve examples/counter_wasm.html");
 
             // Don't clean up so user can inspect/run
-            println!("\n{} Build artifacts in: {:?}", "ℹ".cyan().bold(), temp_dir);
+            crate::nprintln!("\n{} Build artifacts in: {:?}", "ℹ".cyan().bold(), temp_dir);
         }
         _ => {
             // Native targets can be run directly
-            println!("\n{} the program...", "Executing".cyan().bold());
+            crate::nprintln!("\n{} the program...", "Executing".cyan().bold());
             let mut cmd = Command::new("cargo");
             cmd.arg("run").current_dir(&temp_dir);
 
@@ -137,12 +137,20 @@ pub fn report_build_lints(file: &Path, gate_reports_errors: bool) {
     if !compact {
         for d in &lints {
             let would_fail = d.level == crate::linter::LintLevel::Error;
-            eprintln!("{}{}", d, if would_fail { "  (error in `wj build`)" } else { "" });
+            crate::neprintln!(
+                "{}{}",
+                d,
+                if would_fail {
+                    "  (error in `wj build`)"
+                } else {
+                    ""
+                }
+            );
         }
         return;
     }
     for line in compact_lints(&lints) {
-        eprintln!("{line}");
+        crate::neprintln!("{line}");
     }
 }
 

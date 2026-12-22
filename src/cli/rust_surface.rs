@@ -32,11 +32,11 @@ pub fn execute(path: &Path, crate_name: &str, only: &[String], write: bool) -> R
             bail!("{} is hand-written; move it away first (wj rust-surface does not overwrite hand-written surfaces)", target.display());
         }
         cache::write_if_changed(&target, &render(&g, Mode::Pinned, filter)).map_err(anyhow::Error::msg)?;
-        eprintln!("wrote {} (source: edit and commit it; it takes precedence over the generated cache copy)", target.display());
+        crate::neprintln!("wrote {} (source: edit and commit it; it takes precedence over the generated cache copy)", target.display());
     } else {
-        print!("{}", render(&g, Mode::Cache, filter));
+        crate::nprint!("{}", render(&g, Mode::Cache, filter));
     }
-    eprintln!(
+    crate::neprintln!(
         "{key} {}: {} function(s) generated, {} skipped; cache copy {}",
         g.version,
         g.fns.len(),

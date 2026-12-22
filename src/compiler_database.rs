@@ -126,7 +126,7 @@ pub fn parse_tokens<'db>(
     let program = match parser.parse() {
         Ok(prog) => prog,
         Err(e) => {
-            eprintln!("Parse error: {}", e);
+            crate::neprintln!("Parse error: {}", e);
             // Return empty program on error for now
             parser::Program::new(vec![])
         }
@@ -206,7 +206,7 @@ pub fn generate_rust<'db>(
     let analysis = match perform_analysis(program) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("Analysis error during codegen: {}", e);
+            crate::neprintln!("Analysis error during codegen: {}", e);
             // Generate without analysis on error
             let signatures = crate::analyzer::SignatureRegistry::new();
             let mut generator = crate::codegen::CodeGenerator::new_for_module(
