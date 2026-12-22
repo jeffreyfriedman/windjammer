@@ -19,7 +19,8 @@
 3. Report the green, amber and red counts and the criteria that moved since last week.
 
 On demand: run the same command at any time. `-- --check` (the PR gate in `scripts/merge_gate.sh`) renders a fresh page and
-JSON into a scratch directory and fails only when the generator is broken; it never reads the committed copy, so a PR never
+JSON into a scratch directory and fails only when the generator is broken; it takes only the hand-written text from the
+committed page and replaces both generated regions, so the committed numbers and age cannot fail a PR and a PR never
 regenerates it. `-- --check-committed` fails when the committed page or JSON no longer matches the script's definition or is
 more than 14 days old: the weekly routine and the merge train run it after `--write`. `-- --selftest` proves every
 criterion can turn RED.
