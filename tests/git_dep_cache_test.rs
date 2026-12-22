@@ -1,6 +1,9 @@
 //! Git dependency cache layout: bare repo (no hooks, no `.git` path component) plus a plain-file source export.
 //! Runs through the real graph + lock path with a local file:// repository (no network).
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+use plain_paths::file_url;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use windjammer::package::graph::{cache_ignore_warning, resolve};
@@ -26,6 +29,11 @@ fn all_paths(d: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// `p` with `/` on every OS: a backslash in a manifest's TOML string would be an escape.
+fn slash(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/")
+}
+
 fn have_git() -> bool {
     Command::new("git").arg("--version").output().is_ok()
 }
@@ -35,7 +43,7 @@ fn setup(r: &Path) -> String {
     git(&r.join("lib"), &["init", "-q"]);
     git(&r.join("lib"), &["add", "."]);
     git(&r.join("lib"), &["commit", "-qm", "one"]);
-    let url = format!("file://{}", r.join("lib").display());
+    let url = file_url(&r.join("lib"));
     write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\" }}\n"));
     url
 }
@@ -134,7 +142,7 @@ fn app_with_transitive(r: &Path, lib_deps: &str) {
     git(&r.join("lib"), &["init", "-q"]);
     git(&r.join("lib"), &["add", "."]);
     git(&r.join("lib"), &["commit", "-qm", "one"]);
-    let url = format!("file://{}", r.join("lib").display());
+    let url = file_url(&r.join("lib"));
     write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\" }}\n"));
 }
 
@@ -156,8 +164,8 @@ fn git_dep_transitive_rev_cannot_inject_a_git_option() {
     }
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    let other = format!("file://{}", r.join("other").display());
-    let evil = format!("--output={}/PWNED", r.display());
+    let other = file_url(&r.join("other"));
+    let evil = format!("--output={}/PWNED", slash(r));
     assert_refused_without_escape(r, &format!("evil = {{ git = \"{other}\", rev = \"{evil}\" }}"), "starts with `-`");
 }
 
@@ -168,7 +176,7 @@ fn git_dep_transitive_url_cannot_inject_a_git_option() {
     }
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    let evil = format!("--upload-pack=touch {}/PWNED", r.display());
+    let evil = format!("--upload-pack=touch {}/PWNED", slash(r));
     assert_refused_without_escape(r, &format!("evil = {{ git = \"{evil}\" }}"), "starts with `-`");
 }
 
@@ -179,8 +187,8 @@ fn git_dep_transitive_branch_cannot_inject_a_git_option() {
     }
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    let other = format!("file://{}", r.join("other").display());
-    assert_refused_without_escape(r, &format!("evil = {{ git = \"{other}\", branch = \"--output={}/PWNED\" }}", r.display()), "starts with `-`");
+    let other = file_url(&r.join("other"));
+    assert_refused_without_escape(r, &format!("evil = {{ git = \"{other}\", branch = \"--output={}/PWNED\" }}", slash(r)), "starts with `-`");
 }
 
 #[test]
@@ -190,7 +198,7 @@ fn git_dep_transitive_rev_cannot_escape_the_cache_by_path() {
     }
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    let other = format!("file://{}", r.join("other").display());
+    let other = file_url(&r.join("other"));
     assert_refused_without_escape(r, &format!("evil = {{ git = \"{other}\", rev = \"-/../../../a\" }}"), "starts with `-`");
     // a path-like rev from the top-level manifest is not a commit id either
     let d2 = tempfile::tempdir().unwrap();
@@ -212,7 +220,7 @@ fn git_dep_lock_file_rev_cannot_inject_a_git_option() {
     setup(r);
     resolve(&r.join("app")).unwrap();
     let lock = std::fs::read_to_string(r.join("app/wj.lock")).unwrap();
-    let evil = format!("--output={}/PWNED", r.display());
+    let evil = format!("--output={}/PWNED", slash(r));
     let forged: String = lock.lines().map(|l| if l.trim_start().starts_with("rev = ") { format!("rev = \"{evil}\"") } else { l.to_string() }).collect::<Vec<_>>().join("\n");
     std::fs::write(r.join("app/wj.lock"), format!("{forged}\n")).unwrap();
     let err = resolve(&r.join("app")).expect_err("a forged lock rev must be refused");
@@ -366,12 +374,12 @@ fn git_dep_transitive_local_url_is_refused_but_top_level_is_allowed() {
     }
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    app_with_transitive(r, &format!("evil = {{ git = \"file://{}\" }}", r.join("other").display()));
+    app_with_transitive(r, &format!("evil = {{ git = \"{}\" }}", file_url(&r.join("other"))));
     let err = resolve(&r.join("app")).expect_err("a transitive file:// url must be refused");
     assert!(err.contains("only allowed in the top-level"), "{err}");
     let d2 = tempfile::tempdir().unwrap();
     let r2 = d2.path();
-    app_with_transitive(r2, &format!("evil = {{ git = \"{}\" }}", r2.join("other").display()));
+    app_with_transitive(r2, &format!("evil = {{ git = \"{}\" }}", slash(&r2.join("other"))));
     let err = resolve(&r2.join("app")).expect_err("a transitive local path must be refused");
     assert!(err.contains("only allowed in the top-level"), "{err}");
 }
@@ -383,11 +391,12 @@ fn git_dep_exotic_transports_are_blocked_even_at_top_level() {
     }
     let d = tempfile::tempdir().unwrap();
     let r = d.path();
-    write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nx = {{ git = \"ext::touch {}/PWNED\" }}\n", r.display()));
+    write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nx = {{ git = \"ext::touch {}/PWNED\" }}\n", slash(r)));
     assert!(resolve(&r.join("app")).is_err());
     assert!(!r.join("PWNED").exists());
 }
 
+#[cfg(unix)]
 fn symlink_lib(r: &Path, target: &str) -> Result<(), String> {
     setup(r);
     std::os::unix::fs::symlink(target, r.join("lib/link")).unwrap();
@@ -536,4 +545,32 @@ fn git_dep_clone_checks_received_objects() {
     let _ = url;
     let err = resolve(&r.join("app")).expect_err("a repository with a corrupt tree must be refused at clone");
     assert!(err.contains("fsck") || err.contains("duplicate") || err.contains("failed"), "{err}");
+}
+
+/// The export has the committed bytes whatever line-end settings git runs with. They are set in the cached repository, so
+/// the test does not depend on the machine's own git config.
+#[test]
+fn git_dep_export_keeps_line_ends_whatever_the_git_config() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    write(r, "lib/.gitattributes", "auto.txt text=auto\n");
+    write(r, "lib/auto.txt", "a\nb\n");
+    write(r, "lib/plain.txt", "a\nb\n");
+    setup(r);
+    let n = resolve(&r.join("app")).unwrap();
+    let bare = n[0].git_dir.clone().unwrap();
+    for (autocrlf, eol) in [("true", "native"), ("false", "crlf")] {
+        git(&bare, &["config", "core.autocrlf", autocrlf]);
+        git(&bare, &["config", "core.eol", eol]);
+        std::fs::remove_dir_all(r.join("app/.wj-cache/git-src")).unwrap();
+        let n = resolve(&r.join("app")).unwrap();
+        let root = n[0].root.clone().unwrap();
+        for f in ["auto.txt", "plain.txt"] {
+            let got = std::fs::read_to_string(root.join(f)).unwrap();
+            assert_eq!(got, "a\nb\n", "{f}: autocrlf={autocrlf} eol={eol}");
+        }
+    }
 }

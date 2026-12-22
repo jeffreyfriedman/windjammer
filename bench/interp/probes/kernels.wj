@@ -140,6 +140,29 @@ fn sh(line: string) -> string {
     }
 }
 
+// A path both the native file functions and the shell take: forward slashes ("C:\\x" becomes "C:/x", which Windows and
+// Git Bash both accept), and no trailing slash.
+fn portable_path(p: string) -> string {
+    let s = strings.replace(p, "\\", "/")
+    if s.len() > 1 && s.ends_with("/") { strings.substring(s, 0, s.len() - 1) } else { s }
+}
+
+// An absolute path on any OS: a leading "/" or "\\", or a drive letter and ":" ("C:/x", "C:\\x"). Not fs::is_absolute,
+// which answers for this host only.
+fn is_absolute_path(p: string) -> bool {
+    if p.starts_with("/") || p.starts_with("\\") {
+        return true
+    }
+    let cs: Vec<char> = p.chars().collect()
+    cs.len() >= 2 && cs[1] == ':' && cs[0].is_ascii_alphabetic()
+}
+
+// A new empty directory under `parent` (a native path), returned as a native path: mktemp fills the template in as
+// given, so the shell's own view of paths (/tmp or /c/... under Git Bash) never reaches the native file functions.
+fn scratch_dir(parent: string, prefix: string) -> string {
+    sh("mktemp -d " + quote(parent + "/" + prefix + ".XXXXXX"))
+}
+
 fn read(path: string) -> string {
     match fs::read_to_string(path) {
         Ok(text) => text,
@@ -181,7 +204,7 @@ fn run_once(
     switch: string,
     callgrind: bool,
 ) -> Run {
-    let dir = sh("mktemp -d " + quote(tmp) + "/run.XXXXXX")
+    let dir = scratch_dir(tmp, "run")
     sh("cp " + quote(program) + " " + quote(dir + "/" + name))
     let tool = if callgrind { "valgrind --tool=callgrind --callgrind-out-file=/dev/null " } else { "" }
     let status = sh("cd " + quote(dir) + " && XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP=" + switch + " " + tool + quote(wj) + " run --no-lint " + quote(name) + " >out 2>err; echo $?")
@@ -430,8 +453,17 @@ fn join_ints(v: Vec<int>) -> string {
 // the directory is this machine's layout, and recorded corpora must stay location-free (recorded_corpus_location_free_gate).
 fn binary_provenance(wj: string) -> string {
     let words = strings.split_whitespace(sh("sha256sum " + quote(wj)))
-    let parts = strings.split(wj, "/")
-    "${words[0]}  ${parts[parts.len() - 1]}"
+    // sha256sum marks a name that holds a backslash (any C:\\... path) by putting "\\" before the digest: drop it
+    let mut digest = if words.len() > 0 { words[0] } else { "" }
+    if digest.starts_with("\\") {
+        digest = strings.substring(digest, 1, digest.len())
+    }
+    if digest.len() != 64 {
+        die("sha256sum gave no digest for ${wj}")
+    }
+    // either separator, so a Windows path ("C:\\b\\wj.exe") is recorded by its file name too
+    let parts = strings.split(portable_path(wj), "/")
+    "${digest}  ${parts[parts.len() - 1]}"
 }
 
 // The sha256 of each binary in an A/A output ("# <sha>  <path>" lines): the two must be the same file.
@@ -719,10 +751,25 @@ fn main() {
             die("not a release build: ${version}")
         }
     }
-    let root = sh("pwd")
+    // the native current directory, not the shell's view of it (`pwd` under Git Bash prints /d/..., which the native
+    // file functions cannot open)
+    let root = match env::current_dir() {
+        Ok(d) => portable_path(d),
+        Err(e) => {
+            die("cannot read the current directory: ${e}")
+            ""
+        },
+    }
     let scaling = root + "/bench/interp/scaling"
     let toml = read(scaling + "/sizes.toml")
-    let tmp = sh("mktemp -d \"$(printenv TMPDIR || echo /tmp)/kernels.XXXXXX\"")
+    // checked before the scratch directory is made, so a missing base leaves nothing behind
+    let base_path = if is_absolute_path(base_file) { base_file } else { root + "/" + base_file }
+    let has_base = fs::is_file(base_path)
+    if bins.len() == 2 && !has_base {
+        die("the base file is missing: ${base_path} (record the base binary first)")
+    }
+    // under the system temp directory (TMPDIR on Unix, TEMP on Windows), as a native path
+    let tmp = scratch_dir(portable_path(env::temp_dir()), "kernels")
     // The first run in an empty cache does one-off work (about 90M Ir), so prime it before measuring anything.
     for wj in bins {
         sh("cd " + quote(tmp) + " && XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(wj) + " run --no-lint " + quote(root + "/bench/interp/startup/hello.wj") + " >/dev/null 2>&1")
@@ -732,11 +779,6 @@ fn main() {
         println("# Ir skipped (--time-only)")
     }
     let columns = if bins.len() == 2 { "base\tnew\tratio" } else { "base\tspread_ppm" }
-    let base_path = if base_file.starts_with("/") { base_file } else { root + "/" + base_file }
-    let has_base = sh("test -f " + quote(base_path) + " && echo yes || echo no") == "yes"
-    if bins.len() == 2 && !has_base {
-        die("${base_path} is missing: record the base binary first")
-    }
     let committed = if has_base { ir_rows(read(base_path), base_file) } else { Vec::new() }
     println("kernel\tswitch\tsize\tmetric\t" + columns)
 

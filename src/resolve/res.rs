@@ -86,6 +86,71 @@ pub struct AmbiguousMethod {
     pub key: ExprKey,
 }
 
+/// `x.m()` on a value whose type the declarations fix, answered by an extension method: an inherent `impl` that a
+/// package other than the type's own adds to it (compiled: a generated extension trait, `codegen::rust::extension_trait_lowering`).
+/// The type's own inherent `m` always wins, and among extension methods only those of packages the calling module
+/// imports (`use pkg::..`) or belongs to are candidates; both engines apply the same rule.
+#[derive(Debug, Clone)]
+pub struct ExtensionCall {
+    pub method: String,
+    /// The receiver's type, as declared (its last path segment).
+    pub ty: String,
+    /// The packages (crate names) whose extension methods the rule leaves: two or more for [`ExtensionCallKind::Ambiguous`],
+    /// the packages the module does not import for [`ExtensionCallKind::NotImported`].
+    pub packages: Vec<String>,
+    pub kind: ExtensionCallKind,
+    pub key: ExprKey,
+}
+
+impl ExtensionCall {
+    /// What both front ends say (WJ0223 for an ambiguity, WJ0015 for a method only packages the module does not import
+    /// add), without the code.
+    pub fn message(&self) -> String {
+        match self.kind {
+            ExtensionCallKind::Ambiguous => {
+                ambiguous_extension_message(&self.ty, &self.method, &self.packages)
+            }
+            ExtensionCallKind::NotImported => {
+                format!("no method `{}` found for `{}`", self.method, self.ty)
+            }
+        }
+    }
+
+    /// What to change.
+    pub fn help(&self) -> String {
+        let names: Vec<String> = self.packages.iter().map(|p| format!("`{p}`")).collect();
+        match self.kind {
+            // no qualified-call syntax names an extension method's package (`Pkg::method(recv)`): the import decides
+            ExtensionCallKind::Ambiguous => format!(
+                "import only the package whose `{}` you mean in this module; the packages are {}",
+                self.method,
+                names.join(" and ")
+            ),
+            ExtensionCallKind::NotImported => format!(
+                "`{}` is added to `{}` by {}, which this module does not import: add `use {}::..`",
+                self.method,
+                self.ty,
+                names.join(" and "),
+                self.packages.first().map(String::as_str).unwrap_or("pkg")
+            ),
+        }
+    }
+}
+
+/// `x.m()` that the extension methods of two or more imported packages answer (WJ0223): the type, the method, the packages.
+pub fn ambiguous_extension_message(ty: &str, method: &str, packages: &[String]) -> String {
+    let names: Vec<String> = packages.iter().map(|p| format!("`{p}`")).collect();
+    format!("ambiguous method `{ty}::{method}`: the packages {} each add `{method}` to `{ty}`, which declares no `{method}` itself", names.join(" and "))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtensionCallKind {
+    /// Two or more imported packages add `m` to the type, which declares none itself: never a pick (WJ0223).
+    Ambiguous,
+    /// Only packages the calling module does not import add `m`, and nothing else answers it: no method (WJ0015).
+    NotImported,
+}
+
 /// `x.m()` whose receiver's type the declarations do not fix (a generic function's result, a closure's, a tuple
 /// binding), while two or more traits in scope declare `m`. Whether it is E0034 depends on the receiver's type, so the
 /// interpreter decides it when the call runs, from these traits and the value's type.

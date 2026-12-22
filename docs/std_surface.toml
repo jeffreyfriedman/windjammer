@@ -429,6 +429,9 @@ removed = [
   { id = "R100", form = "thread { .. }", pattern = '(^|[^:\w])thread\s*\{', replacement = "spawn { .. } inside scope { .. } (or keep the Task and .wait() it)", action = "error", fix = "auto", note = "WJ0191; `wj fix` also wraps the rest of the block in scope { } (WJ0190)" },
   { id = "R101", form = "ch <- v", pattern = '[\w)\]]\s*<-\s*[^\s]', replacement = "ch.send(v)", action = "error", fix = "auto", note = "WJ0191; approximate pattern: also matches `x <-1` comparisons, which the parser also rejects" },
   { id = "R102", form = "<-ch", pattern = '(^|[=(,\s])<-[\w(]', replacement = "ch.recv()", action = "error", fix = "auto", note = "WJ0191" },
+  # ---- bytes to string: encoding::utf8_decode is the one decode ----
+  { id = "R103", form = "String::from_utf8(bytes) / String.from_utf8(bytes)", pattern = '\bString(::|\.)from_utf8\(', replacement = "encoding.utf8_decode(bytes)", action = "error", fix = "auto", note = "WJ0002; the Err is a string naming the first bad byte; wj fix adds `use std::encoding`" },
+  { id = "R104", form = "String::from_utf8_lossy(bytes)", pattern = '\bString(::|\.)from_utf8_lossy\(', replacement = "encoding.utf8_decode(bytes)", action = "error", fix = "manual", note = "WJ0002; no lossy form: a std decode never replaces a byte, invalid UTF-8 is an Err" },
 
   # ---- internal names the interpreter exposes (never user surface) ----
   { id = "R099", form = "__opt_chain (lowering of a?.b)", pattern = '__opt_chain', replacement = "a?.b", action = "delete", fix = "manual", note = "stays as an internal builtin flagged internal = true in the interpreter registry" },

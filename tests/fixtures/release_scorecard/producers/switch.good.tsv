@@ -1,0 +1,4 @@
+ecosystem	fib	0	1.00	0.80
+ecosystem	sieve	1	1.00	0.90
+game	phys	0	2.00	3.00
+tool	ui	0	0.50	0.50

@@ -1,0 +1,2 @@
+# fixture list
+auto_borrow_vec_new_arg_test::test_auto_borrow_vec_new_at_call_site

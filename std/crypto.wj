@@ -11,7 +11,7 @@ fn base64_encode(data: string) -> string {
 }
 
 fn base64_decode(data: string) -> Result<string, string> {
-    // Implementation wraps: base64::decode(data) + String::from_utf8
+    // Implementation wraps: base64::decode(data) + encoding.utf8_decode
     Err("Base64 decoding requires base64 crate (auto-added)")
 }
 

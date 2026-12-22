@@ -9,10 +9,10 @@ use std::process
 use std::strings
 
 /// wj-taint: sanitizer
-/// A manifest path: letters, digits, dot, dash, underscore and slash only; anything else ends the run.
+/// A manifest path: letters, digits, dot, dash, underscore, slash and colon (a drive letter) only; anything else ends the run.
 fn path_of(s: string) -> string {
     for ch in s.chars() {
-        let ok = ch.is_alphanumeric() || ch == '.' || ch == '-' || ch == '_' || ch == '/'
+        let ok = ch.is_alphanumeric() || ch == '.' || ch == '-' || ch == '_' || ch == '/' || ch == ':'
         if !ok {
             eprintln("manifest: bad path ${s}")
             process::exit(2)
@@ -68,7 +68,13 @@ fn header_command(path: string) -> string {
     let lines = strings.split_lines(text)
     for k in 0..lines.len() {
         if lines[k].starts_with("# Reproduce it") && k + 1 < lines.len() {
-            return checked_command(strings.replace(lines[k + 1], "# ", ""))
+            // only the leading "# ": the command itself may hold "# "
+            let line = lines[k + 1]
+            return checked_command(if line.starts_with("# ") { strings.substring(
+                line,
+                2,
+                line.len(),
+            ) } else { line })
         }
     }
     eprintln("${path}: no `# Reproduce it` line in the header")
@@ -76,7 +82,7 @@ fn header_command(path: string) -> string {
     ""
 }
 
-// The words of a NEW column: a word with a slash is a path under `dir`; `@path` is the text of that file (a reason), in single quotes.
+// The words of a NEW column: a word with a slash is a path under `dir` (a drive-letter path is kept as written); `@path` is the text of that file (a reason), in single quotes.
 fn words_of(column: string, dir: string) -> string {
     let mut words = ""
     for w in strings.split(column, " ") {
@@ -93,7 +99,9 @@ fn words_of(column: string, dir: string) -> string {
             words = "${words} '${quoted(reason)}'"
         } else {
             let w2 = path_of(w)
-            words = if w2.contains("/") { "${words} ${dir}/${w2}" } else { "${words} ${w2}" }
+            // a relative path is under `dir`; a drive-letter path ("C:/x") is absolute and goes through as written
+            let drive = w2.len() >= 2 && strings.substring(w2, 1, 2) == ":"
+            words = if w2.contains("/") && !drive { "${words} ${dir}/${w2}" } else { "${words} ${w2}" }
         }
     }
     words

@@ -29,32 +29,32 @@ pub fn lint_project(
     // For now, print a message about what would be checked
 
     if json {
-        println!("{{");
-        println!("  \"linter\": \"windjammer\",");
-        println!("  \"version\": \"0.26.0\",");
-        println!("  \"path\": {:?},", path);
-        println!("  \"config\": {{");
-        println!("    \"max_function_length\": {},", max_function_length);
-        println!("    \"max_file_length\": {},", max_file_length);
-        println!("    \"max_complexity\": {},", max_complexity);
-        println!("    \"check_unused\": {},", check_unused);
-        println!("    \"check_style\": {}", check_style);
-        println!("  }},");
-        println!("  \"diagnostics\": [");
-        println!("  ]");
-        println!("}}");
+        crate::nprintln!("{{");
+        crate::nprintln!("  \"linter\": \"windjammer\",");
+        crate::nprintln!("  \"version\": \"0.26.0\",");
+        crate::nprintln!("  \"path\": {:?},", path);
+        crate::nprintln!("  \"config\": {{");
+        crate::nprintln!("    \"max_function_length\": {},", max_function_length);
+        crate::nprintln!("    \"max_file_length\": {},", max_file_length);
+        crate::nprintln!("    \"max_complexity\": {},", max_complexity);
+        crate::nprintln!("    \"check_unused\": {},", check_unused);
+        crate::nprintln!("    \"check_style\": {}", check_style);
+        crate::nprintln!("  }},");
+        crate::nprintln!("  \"diagnostics\": [");
+        crate::nprintln!("  ]");
+        crate::nprintln!("}}");
     } else {
-        println!(
+        crate::nprintln!(
             "{} Windjammer files in: {:?}",
             "Linting".cyan().bold(),
             path
         );
-        println!();
-        println!("{}", "Configuration:".bold());
-        println!("  • Max function length: {}", max_function_length);
-        println!("  • Max file length: {}", max_file_length);
-        println!("  • Max complexity: {}", max_complexity);
-        println!(
+        crate::nprintln!();
+        crate::nprintln!("{}", "Configuration:".bold());
+        crate::nprintln!("  • Max function length: {}", max_function_length);
+        crate::nprintln!("  • Max file length: {}", max_file_length);
+        crate::nprintln!("  • Max complexity: {}", max_complexity);
+        crate::nprintln!(
             "  • Check unused code: {}",
             if check_unused {
                 "yes".green()
@@ -62,7 +62,7 @@ pub fn lint_project(
                 "no".red()
             }
         );
-        println!(
+        crate::nprintln!(
             "  • Check style: {}",
             if check_style {
                 "yes".green()
@@ -70,117 +70,119 @@ pub fn lint_project(
                 "no".red()
             }
         );
-        println!(
+        crate::nprintln!(
             "  • Errors only: {}",
             if errors_only { "yes" } else { "no" }
         );
         if fix {
-            println!("  • Auto-fix: {}", "enabled".green().bold());
+            crate::nprintln!("  • Auto-fix: {}", "enabled".green().bold());
         } else {
-            println!("  • Auto-fix: disabled");
+            crate::nprintln!("  • Auto-fix: disabled");
         }
-        println!();
+        crate::nprintln!();
 
-        println!(
+        crate::nprintln!(
             "{}",
             "Diagnostic Categories (inspired by golangci-lint):".bold()
         );
-        println!(
+        crate::nprintln!(
             "  {} Code Quality: complexity, style, code smell",
             "✓".green()
         );
-        println!(
+        crate::nprintln!(
             "  {} Error Detection: bug risk, error handling, nil check",
             "✓".green()
         );
-        println!("  {} Performance: performance, memory", "✓".green());
-        println!("  {} Security: security checks", "✓".green());
-        println!(
+        crate::nprintln!("  {} Performance: performance, memory", "✓".green());
+        crate::nprintln!("  {} Security: security checks", "✓".green());
+        crate::nprintln!(
             "  {} Maintainability: naming, documentation, unused",
             "✓".green()
         );
-        println!(
+        crate::nprintln!(
             "  {} Dependencies: import, dependency (circular)",
             "✓".green()
         );
-        println!();
+        crate::nprintln!();
 
-        println!("{}", "Rules Implemented:".bold());
-        println!();
-        println!("  {}:", "Code Quality & Style".underline());
+        crate::nprintln!("{}", "Rules Implemented:".bold());
+        crate::nprintln!();
+        crate::nprintln!("  {}:", "Code Quality & Style".underline());
         if fix {
-            println!(
+            crate::nprintln!(
                 "    • {} Detect unused code {}",
                 "unused-code:".cyan(),
                 "(auto-fixable)".green()
             );
         } else {
-            println!("    • {} Detect unused code", "unused-code:".cyan());
+            crate::nprintln!("    • {} Detect unused code", "unused-code:".cyan());
         }
-        println!("    • {} Flag long functions", "function-length:".cyan());
-        println!("    • {} Flag large files", "file-length:".cyan());
+        crate::nprintln!("    • {} Flag long functions", "function-length:".cyan());
+        crate::nprintln!("    • {} Flag large files", "file-length:".cyan());
         if fix {
-            println!(
+            crate::nprintln!(
                 "    • {} Check naming conventions {}",
                 "naming-convention:".cyan(),
                 "(auto-fixable)".green()
             );
         } else {
-            println!(
+            crate::nprintln!(
                 "    • {} Check naming conventions",
                 "naming-convention:".cyan()
             );
         }
-        println!("    • {} Require documentation", "missing-docs:".cyan());
-        println!();
-        println!("  {}:", "Error Handling".underline());
-        println!(
+        crate::nprintln!("    • {} Require documentation", "missing-docs:".cyan());
+        crate::nprintln!();
+        crate::nprintln!("  {}:", "Error Handling".underline());
+        crate::nprintln!(
             "    • {} Detect unchecked Result",
             "unchecked-result:".cyan()
         );
-        println!("    • {} Warn about panic!()", "avoid-panic:".cyan());
-        println!("    • {} Warn about .unwrap()", "avoid-unwrap:".cyan());
-        println!();
-        println!("  {}:", "Performance".underline());
+        crate::nprintln!("    • {} Warn about panic!()", "avoid-panic:".cyan());
+        crate::nprintln!("    • {} Warn about .unwrap()", "avoid-unwrap:".cyan());
+        crate::nprintln!();
+        crate::nprintln!("  {}:", "Performance".underline());
         if fix {
-            println!(
+            crate::nprintln!(
                 "    • {} Suggest Vec::with_capacity() {}",
                 "vec-prealloc:".cyan(),
                 "(auto-fixable)".green()
             );
         } else {
-            println!(
+            crate::nprintln!(
                 "    • {} Suggest Vec::with_capacity()",
                 "vec-prealloc:".cyan()
             );
         }
-        println!("    • {} Warn about string concat", "string-concat:".cyan());
-        println!("    • {} Detect clone in loops", "clone-in-loop:".cyan());
-        println!();
-        println!("  {}:", "Security".underline());
-        println!("    • {} Flag unsafe blocks", "unsafe-block:".cyan());
-        println!(
+        crate::nprintln!("    • {} Warn about string concat", "string-concat:".cyan());
+        crate::nprintln!("    • {} Detect clone in loops", "clone-in-loop:".cyan());
+        crate::nprintln!();
+        crate::nprintln!("  {}:", "Security".underline());
+        crate::nprintln!("    • {} Flag unsafe blocks", "unsafe-block:".cyan());
+        crate::nprintln!(
             "    • {} Detect hardcoded secrets",
             "hardcoded-secret:".cyan()
         );
-        println!("    • {} Warn about SQL injection", "sql-injection:".cyan());
-        println!();
-        println!("  {}:", "Dependencies".underline());
-        println!(
+        crate::nprintln!("    • {} Warn about SQL injection", "sql-injection:".cyan());
+        crate::nprintln!();
+        crate::nprintln!("  {}:", "Dependencies".underline());
+        crate::nprintln!(
             "    • {} Detect circular imports",
             "circular-dependency:".cyan()
         );
-        println!();
+        crate::nprintln!();
 
         // TODO: Integrate with windjammer-lsp to actually run diagnostics
-        println!("{}", "✨ World-class linting ready!".green().bold());
-        println!();
-        println!(
+        crate::nprintln!("{}", "✨ World-class linting ready!".green().bold());
+        crate::nprintln!();
+        crate::nprintln!(
             "{}",
             "Note: Full linting integration with windjammer-lsp coming soon.".yellow()
         );
-        println!("      The diagnostics engine is implemented and tested (83 tests passing).");
-        println!("      Use the LSP server for real-time linting in your editor.");
+        crate::nprintln!(
+            "      The diagnostics engine is implemented and tested (83 tests passing)."
+        );
+        crate::nprintln!("      Use the LSP server for real-time linting in your editor.");
     }
 
     Ok(())

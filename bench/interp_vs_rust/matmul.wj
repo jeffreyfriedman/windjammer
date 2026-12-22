@@ -1,0 +1,35 @@
+// Pure compute: 120x120 integer matrix multiply on flat vectors.
+fn main() {
+    let n = 120
+    let mut a: Vec<int> = Vec::new()
+    let mut b: Vec<int> = Vec::new()
+    let mut i = 0
+    while i < n * n {
+        a.push(i % 13 + 1)
+        b.push(i % 7 + 2)
+        i += 1
+    }
+    let mut c: Vec<int> = Vec::new()
+    let mut r = 0
+    while r < n {
+        let mut col = 0
+        while col < n {
+            let mut s = 0
+            let mut k = 0
+            while k < n {
+                s += a[r * n + k] * b[k * n + col]
+                k += 1
+            }
+            c.push(s)
+            col += 1
+        }
+        r += 1
+    }
+    let mut tr = 0
+    let mut d = 0
+    while d < n {
+        tr += c[d * n + d]
+        d += 1
+    }
+    println("${tr} ${c[n * n - 1]}")
+}

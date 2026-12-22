@@ -42,6 +42,7 @@ pub struct FakeBackend {
     info: AdapterInfo,
     limits: Limits,
     native_f64: bool,
+    caps: AdapterCaps,
     next: u64,
     /// Registered sources: exact source text and its typed entry points.
     registry: Vec<(String, Vec<(String, FakeEntry)>)>,
@@ -58,6 +59,7 @@ impl FakeBackend {
             info,
             limits: Limits::WEBGPU_DEFAULT,
             native_f64: false,
+            caps: AdapterCaps::BASELINE,
             next: 1,
             registry: Vec::new(),
             buffers: HashMap::new(),
@@ -91,6 +93,11 @@ impl FakeBackend {
 
     pub fn with_native_f64(mut self, native_f64: bool) -> FakeBackend {
         self.native_f64 = native_f64;
+        self
+    }
+
+    pub fn with_caps(mut self, caps: AdapterCaps) -> FakeBackend {
+        self.caps = caps;
         self
     }
 
@@ -156,6 +163,9 @@ impl Backend for FakeBackend {
     }
     fn limits(&self) -> Limits {
         self.limits
+    }
+    fn caps(&self) -> AdapterCaps {
+        self.caps
     }
 
     fn create_buffer(&mut self, _kind: BufferKind, size: u64) -> Result<u64, String> {

@@ -118,7 +118,8 @@ fn loopback_udp_compiled() {
 }
 
 /// A client of the Rust server below: greeting, a reply sent in three pieces, half close, then a silent connection.
-const CLIENT: &str = r#"use std::env
+const CLIENT: &str = r#"use std::encoding
+use std::env
 use std::net::TcpStream
 
 fn session(addr: string) -> Result<(), string> {
@@ -127,7 +128,7 @@ fn session(addr: string) -> Result<(), string> {
     let hi = c.read_line()?
     println("greeting ${hi.trim()}")
     let piece = c.read_exact(8)?
-    match String::from_utf8(piece) {
+    match encoding::utf8_decode(piece) {
         Ok(t) => println("assembled ${t}"),
         Err(_) => println("assembled bytes"),
     }

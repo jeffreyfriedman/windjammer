@@ -1,0 +1,2 @@
+- [ ] Stage 0a: the engine builds
+- [x] Stage 1: renders

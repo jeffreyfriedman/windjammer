@@ -279,8 +279,8 @@ impl Datagrams {
             Ok((b[..n.min(want)].to_vec(), from.to_string()))
         };
         match self.buf.try_lock() {
-            Ok(mut b) => take(&mut *b),
-            Err(std::sync::TryLockError::Poisoned(p)) => take(&mut *p.into_inner()),
+            Ok(mut b) => take(&mut b),
+            Err(std::sync::TryLockError::Poisoned(p)) => take(&mut p.into_inner()),
             Err(std::sync::TryLockError::WouldBlock) => take(&mut Vec::new()),
         }
     }

@@ -342,10 +342,12 @@ impl<'i> Collect<'i> {
         }
     }
 
-    /// The project enum a variant path `E::A` names (exactly two segments, the first a declared enum).
+    /// The project enum a variant path `E::A` names: exactly two segments, the first a declared enum and the second one
+    /// of its declared variants (`E::parse(..)` is a function, whose result the declaration does not say).
     fn enum_of_path(&self, path: &str) -> Option<String> {
-        let (e, _) = path.split_once("::")?;
-        (!path[e.len() + 2..].contains("::") && self.idx.enums.contains(e)).then(|| e.to_string())
+        let (e, v) = path.split_once("::")?;
+        let declared = self.idx.variants.get(e).is_some_and(|vs| vs.iter().any(|x| x == v));
+        (declared && self.idx.enums.contains(e)).then(|| e.to_string())
     }
 
     /// The element type of a list expression: a list-typed binding, or `&list` / `list.iter()` of one.
@@ -474,6 +476,12 @@ impl Visitor for Collect<'_> {
                 Expression::MethodCall { object, method, .. } if matches!(method.as_str(), "unwrap" | "expect" | "unwrap_or" | "unwrap_or_else" | "unwrap_or_default") => wrapped_struct(self.idx, object),
                 // `let x = vs[i]` of a list of a project type
                 Expression::Index { object, index, .. } if !matches!(index, Expression::Range { .. }) => self.list_element(object),
+                // `let a = Level::Low` / `Level::Num(1)`: a variant of a declared enum is that enum
+                Expression::Identifier { name, .. } if name.contains("::") => self.enum_of_path(name),
+                Expression::Call { function, .. } => match &**function {
+                    Expression::Identifier { name, .. } if name.contains("::") => self.enum_of_path(name),
+                    _ => None,
+                },
                 _ => None,
             });
             if let Some(t) = ty {
@@ -829,6 +837,9 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         let Expression::Identifier { name, .. } = object else { return };
         let ty = if name == "self" { self.self_ty.clone() } else { self.typed.get(name).cloned() };
         let Some(ty) = ty else { return };
+        if self.int_receiver_lacks(&ty, method, loc) {
+            return;
+        }
         let idx: &'a Index = self.cx.idx;
         if name != "self" && self.generics.contains_key(&ty) {
             self.generic_method_call(&ty, method, loc);
@@ -880,6 +891,27 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             }
         }
         self.cx.out.push(d);
+    }
+
+    /// `x.m()` where `x` is a primitive integer that rustc's std gives no `m` (`u32.checked_abs`): WJ0015, as in a compiled build.
+    fn int_receiver_lacks(&mut self, ty: &str, method: &str, loc: &SourceLocation) -> bool {
+        let Some(why) = crate::stdlib_surface::int_receivers::missing_on_int(ty, method) else {
+            return false;
+        };
+        let mut d = Diagnostic::error(
+            "WJ0015",
+            format!("no method `{method}` found for `{ty}`: {why}"),
+        );
+        if let Some(sp) = self
+            .cx
+            .loc
+            .word(loc, method)
+            .or_else(|| self.cx.loc.first_use(method))
+        {
+            d = d.at(sp.with_label("method not found"));
+        }
+        self.cx.out.push(d);
+        true
     }
 
     /// `x.m()` where `x: T` is a type parameter: `m` must come from `T`'s bounds (WJ0015), as a compiled generic
@@ -1178,6 +1210,33 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         }
         self.char_against_string(left, op, right, l.map(|k| k.0), r.map(|k| k.0));
         self.bitwise_around_comparison(left, op, right);
+        self.ordering_needs_partial_ord(left, op, right);
+    }
+
+    /// `a < b` on a project struct or enum orders it only when the type declares `PartialOrd` (`@derive(..)` or an
+    /// `impl` block): the Rust build refuses it otherwise (E0369), so `wj check` does too and every backend agrees.
+    fn ordering_needs_partial_ord(&mut self, left: &Expression<'_>, op: crate::parser::BinaryOp, right: &Expression<'_>) {
+        use crate::parser::BinaryOp as B;
+        if !matches!(op, B::Lt | B::Le | B::Gt | B::Ge) {
+            return;
+        }
+        let idx: &'a Index = self.cx.idx;
+        for operand in [left, right] {
+            let Expression::Identifier { name, .. } = operand else { continue };
+            let ty = if name == "self" { self.self_ty.clone() } else { self.typed.get(name).cloned() };
+            let Some(ty) = ty else { continue };
+            if self.generics.contains_key(&ty) || idx.satisfies(&ty, "PartialOrd") != Some(false) {
+                continue;
+            }
+            let mut d = Diagnostic::error("WJ0017", format!("trait bound not satisfied: `{ty}: PartialOrd`"));
+            if let Some(sp) = self.operand_span(operand) {
+                d = d.at(sp.with_label(format!("`{ty}` does not declare `PartialOrd`")));
+            }
+            self.cx.out.push(d.with_help(format!(
+                "ordering with `<`, `<=`, `>` or `>=` needs `PartialOrd` here: list it in `{ty}`'s `@derive(..)`, or write an `impl PartialOrd for {ty}` block"
+            )));
+            return;
+        }
     }
 
     /// Integer-typed operand, judged from declarations and literals only (`None` when unsure).

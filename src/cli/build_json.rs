@@ -22,7 +22,7 @@ pub struct JsonBuild<'a> {
 
 fn emit(mut report: Report, files: usize) -> ! {
     report.summary.files_checked = files;
-    println!("{}", report.to_json());
+    crate::nprintln!("{}", report.to_json());
     std::process::exit(if report.success { 0 } else { 1 });
 }
 
