@@ -7,8 +7,8 @@ corpus work trees.
 ## The rule
 
 * Rust tests create scratch directories with `tests/common/scratch.rs`:
-  `Scratch::new("tag")` makes `<tmp>/wj-<tag>-<pid>-<n>` (canonical path) and removes it on drop,
-  including while a panic unwinds. `WJ_KEEP_TMP=1` keeps it and prints `WJ_KEEP_TMP=1: keeping <path>`.
+  `Scratch::new("tag")` makes `<tmp>/wj-<tag>-<pid>-<n>` (canonical path, on Windows without the
+  `\\?\` prefix) and removes it on drop, including while a panic unwinds. `WJ_KEEP_TMP=1` keeps it and prints `WJ_KEEP_TMP=1: keeping <path>`.
   `tempfile::TempDir` is also fine (it cleans on drop).
 * Expensive shared inputs (compiled targets) go under `scratch::shared_cache_dir(name)`, inside the
   shared cargo cache root (`wj cache path`), never into a per-pid temp dir.
