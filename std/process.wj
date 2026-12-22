@@ -22,8 +22,9 @@ impl ProcessCommand {
         self
     }
 
-    /// Run the child to completion. Every finished child is `Ok(ProcessOutput)`, whatever its exit status;
-    /// `Err` means only that the program could not be started.
+    /// Run the child to completion. A finished child is `Ok(ProcessOutput)`, whatever its exit status.
+    /// `Err` means the program could not start, or its output was not valid UTF-8 (nothing is replaced). The text
+    /// says which: "cannot start `sh`: ..." or "stdout of `sh` is not valid UTF-8: ..." (or `stderr`).
     pub fn run(self) -> Result<ProcessOutput, string> {
         // Wraps: std::process::Command::output
         Err("import std::process")
@@ -41,9 +42,10 @@ pub fn command(program: string, args: Vec<string>) -> ProcessCommand {
 }
 
 /// Execute a program with arguments (no shell) in the program's working directory.
-/// Returns the exit status, stdout and stderr in every case where the program started;
-/// only a failure to start it is an `Err`. The child starts in the current directory (see `command`);
-/// for another directory use `command(..).cwd(dir).run()`.
+/// Returns the exit status, stdout and stderr, whatever the exit status. `Err` means the program could not
+/// start, or its stdout or stderr was not valid UTF-8; the text says which and names the stream.
+/// The child starts in the current directory (see `command`); for another directory use
+/// `command(..).cwd(dir).run()`.
 pub fn run_with_args(program: string, args: Vec<string>) -> Result<ProcessOutput, string> {
     command(program, args).run()
 }

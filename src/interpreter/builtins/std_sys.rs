@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::interpreter::native::{downcast, Native};
+use crate::interpreter::process_core;
 use rand::{Rng as _, SeedableRng};
 use std::any::Any;
 use std::path::Path;
@@ -676,7 +677,8 @@ fn string_items(it: &mut Interpreter, v: Value) -> R<Vec<String>> {
 
 /// Run a child to completion: (status, stdout, stderr). It starts in `cwd` when one is given, else in the program's
 /// working directory (the one `fs::set_current_dir` set: the interpreter keeps that per run, the process's own never
-/// moves). Only a program that cannot start is an `Err`.
+/// moves). `Err` when the program cannot start or its output is not valid UTF-8 (`process_core`, shared with the compiled
+/// runtime).
 fn exec(
     it: &mut Interpreter,
     program: &str,
@@ -693,15 +695,14 @@ fn exec(
             Err(_) => cmd.current_dir(dir),
         };
     }
-    let o = cmd.output().map_err(|e| e.to_string())?;
-    Ok((
-        o.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&o.stdout).to_string(),
-        String::from_utf8_lossy(&o.stderr).to_string(),
-    ))
+    let o = cmd
+        .output()
+        .map_err(|e| process_core::start_error(program, e))?;
+    let (stdout, stderr) = process_core::decode_output(program, o.stdout, o.stderr)?;
+    Ok((o.status.code().unwrap_or(-1), stdout, stderr))
 }
 
-/// `ProcessOutput` for every finished child, whatever its exit status; `Err` only when the program cannot start.
+/// `ProcessOutput` for a finished child, whatever its exit status; `Err` as `exec` says.
 fn run_command(it: &mut Interpreter, program: &str, args: &[String], cwd: Option<&str>) -> Value {
     match exec(it, program, args, cwd) {
         Ok((status, stdout, stderr)) => Value::ok(Value::Struct(Rc::new(StructVal {

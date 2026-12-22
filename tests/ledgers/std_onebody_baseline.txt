@@ -32,7 +32,6 @@ Request.header | 5
 Request.method | 4
 Request.path | 4
 Response.bytes | 6
-Response.is_success | 4
 Response.text | 9
 Router.delete | 19
 Router.get | 19
@@ -124,8 +123,6 @@ jwt::sign_hs256_scoped | 43
 jwt::verify_hs256 | 51
 log::init | 7
 log::init_with_level | 16
-mime::from_extension | 10
-mime::from_path | 13
 mime::is_audio | 4
 mime::is_image | 4
 mime::is_text | 10
@@ -174,9 +171,7 @@ time::format_duration_ms | 34
 time::parse | 15
 time::parse_duration_ms | 56
 time::parse_rfc3339 | 13
-url::format | 54
 url::join | 12
-url::parse | 19
 uuid::v7 | 8
 uuid::v7_from_timestamp | 32
 yaml::parse | 17

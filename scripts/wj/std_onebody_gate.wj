@@ -8,7 +8,10 @@
 // Each pair is classified:
 //   (a) an irreducible leaf (syscall, capability check, host I/O, numeric primitive): allowed only when listed in
 //       tests/ledgers/std_onebody_primitives.txt as `key | one-line reason`;
-//   (b) logic beyond a leaf: counted. tests/ledgers/std_onebody_baseline.txt records every counted pair as
+//   (b) one shared body: the runtime body and the native both call the same `<name>_core::<fn>` (a source file under
+//       crates/windjammer-runtime/src/<name>_core/ that both engines compile) and together are at most
+//       MAX_ADAPTER_LINES long, which leaves room to unpack arguments and wrap the result, not for logic. Not counted;
+//   (c) logic beyond a leaf: counted. tests/ledgers/std_onebody_baseline.txt records every counted pair as
 //       `key | lines` (interpreter body lines + runtime body lines). The ratchet only goes down, target 0:
 //       a counted pair that is not in the baseline, or whose size grew, fails; so does a baseline or primitives entry
 //       whose pair no longer exists (lower the ledger), and a primitives entry without a reason.
@@ -22,11 +25,16 @@ use std::env
 use std::fs
 use std::process
 
+/// Most lines the two adapters of one shared body may have together (runtime body + interpreter native).
+const MAX_ADAPTER_LINES: usize = 12
+
 struct Item {
     key: string,
     size: usize,
     file: string,
     line: usize,
+    /// The `<name>_core::<fn>` paths the body calls.
+    cores: Vec<string>,
 }
 
 fn ident_char(c: char) -> bool {
@@ -229,6 +237,52 @@ fn size_of(raw: Vec<string>, from: usize, to: usize) -> usize {
     n
 }
 
+// The `<name>_core::<fn>` paths that comment- and literal-stripped lines `from..=to` call: the path must be followed by `(`.
+fn core_calls(code: Vec<string>, from: usize, to: usize) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut l = from
+    while l <= to && l < code.len() {
+        let parts: Vec<string> = code[l].split("_core::").collect()
+        let mut i = 1
+        while i < parts.len() {
+            let name = trailing_ident(parts[i - 1])
+            let called = ident_after(parts[i], "")
+            if name != "" && called != "" && parts[i][called.len()..].starts_with("(") {
+                out.push("${name}_core::${called}")
+            }
+            i = i + 1
+        }
+        l = l + 1
+    }
+    out
+}
+
+// The identifier `s` ends with, "" when it ends with none.
+fn trailing_ident(s: string) -> string {
+    let cs: Vec<char> = s.chars().collect()
+    let mut from = cs.len()
+    while from > 0 && ident_char(cs[from - 1]) {
+        from = from - 1
+    }
+    let mut out = ""
+    while from < cs.len() {
+        out += cs[from].to_string()
+        from = from + 1
+    }
+    out
+}
+
+// True when both bodies call one function of a core that exists under `rt_root`.
+fn share_a_core(rt_root: string, a: Vec<string>, b: Vec<string>) -> bool {
+    for path in a {
+        let segs: Vec<string> = path.split("::").collect()
+        if b.contains(path) && fs.exists("${rt_root}/${segs[0]}/mod.rs") {
+            return true
+        }
+    }
+    false
+}
+
 // `Type` of an `impl ... Type {` / `impl Trait for Type {` header line (column 0), "" when it is not one.
 fn impl_type(line: string) -> string {
     if !line.starts_with("impl") {
@@ -325,7 +379,7 @@ fn scan_defs(root: string, ext: string) -> Vec<Item> {
             if key != "" {
                 let col = indent
                 let end = extent(code, l, col, '{', '}')
-                out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1 })
+                out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1, cores: core_calls(code, l, end) })
             }
             l = l + 1
         }
@@ -376,7 +430,7 @@ fn scan_interp(root: string) -> Vec<Item> {
                         }
                         if key != "" {
                             let end = extent(code, l, at, '(', ')')
-                            out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1 })
+                            out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1, cores: core_calls(code, l, end) })
                         }
                     },
                     None => {},
@@ -579,6 +633,7 @@ fn main() {
     // pairs, keyed and sorted
     let mut pairs: Vec<Item> = Vec::new()
     let mut seen: Vec<string> = Vec::new()
+    let mut shared = 0
     for it in interp {
         if seen.contains(it.key) || !declared.contains(it.key) {
             continue
@@ -592,7 +647,12 @@ fn main() {
                         size = size + other.size
                     }
                 }
-                pairs.push(Item { key: it.key, size: size + r.size, file: it.file, line: it.line })
+                size = size + r.size
+                if size <= MAX_ADAPTER_LINES && share_a_core(rt_root, r.cores, it.cores) {
+                    shared = shared + 1
+                } else {
+                    pairs.push(Item { key: it.key, size: size, file: it.file, line: it.line, cores: [] })
+                }
             },
             None => {},
         }
@@ -620,13 +680,13 @@ fn main() {
     // std declarations too; each is one counted entry (size = number of methods / distinct names).
     let cap_n = count_lines("${rt_root}/cap.rs", "    pub fn ", "")
     if cap_n > 0 {
-        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1 })
+        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1, cores: [] })
     }
     let sim_n = sim_answer_names("${root}/src/interpreter/effect_port/sim.rs")
     if sim_n > 0 {
-        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1 })
+        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1, cores: [] })
     }
-    println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted")
+    println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted; ${shared} more share one core body")
     // top offenders
     let mut ranked = counted
     ranked.sort_by(|a, b| b.size.cmp(a.size))

@@ -102,48 +102,16 @@ impl From<axum::http::Method> for HttpMethod {
 // CLIENT ERRORS
 // ============================================================================
 
-/// Why a client request did not produce a response. A response with any status, 4xx and 5xx included, is
-/// `Ok(Response)`: read `status_code()`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HttpError {
-    /// The request took longer than its timeout
-    Timeout,
-    /// The request was canceled before it finished
-    Canceled,
-    /// The connection could not be made (DNS, refused, unreachable); the text says why
-    Connect(String),
-    /// The server answered with a non-2xx status (from `Response::error_for_status`)
-    Status(u16),
-    /// Anything else (a malformed method, a body that broke off, a TLS failure); the text says why
-    Other(String),
-}
+pub use crate::http_core::HttpError;
 
 impl HttpError {
     /// True when asking again can succeed: a timeout, a failed connection, or a server that is busy or
     /// briefly away (status 429, 502, 503 or 504, the usual convention). A canceled request was stopped on
     /// purpose, and other statuses (404, 500, ...) answer the same way again, so they are not retried.
     pub fn is_retryable(&self) -> bool {
-        match self {
-            HttpError::Timeout | HttpError::Connect(_) => true,
-            HttpError::Status(code) => matches!(code, 429 | 502 | 503 | 504),
-            HttpError::Canceled | HttpError::Other(_) => false,
-        }
+        crate::http_core::is_retryable(self)
     }
 }
-
-impl std::fmt::Display for HttpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            HttpError::Timeout => write!(f, "timed out"),
-            HttpError::Canceled => write!(f, "request canceled"),
-            HttpError::Connect(why) => write!(f, "connection failed: {why}"),
-            HttpError::Status(code) => write!(f, "HTTP status {code}"),
-            HttpError::Other(why) => write!(f, "{why}"),
-        }
-    }
-}
-
-impl std::error::Error for HttpError {}
 
 /// True when a hyper error in the source chain says the request was canceled. reqwest has no predicate for
 /// this, but the chain holds the typed `hyper::Error`, so the answer comes from its type and never from the
@@ -213,11 +181,7 @@ impl Response {
 
     /// `Ok(self)` for a 2xx status, `Err(HttpError::Status(code))` otherwise
     pub fn error_for_status(self) -> Result<Response, HttpError> {
-        if self.is_success() {
-            Ok(self)
-        } else {
-            Err(HttpError::Status(self.status))
-        }
+        crate::http_core::error_for_status(self.status).map(|()| self)
     }
 
     /// Get status code
@@ -227,7 +191,7 @@ impl Response {
 
     /// Check if response is successful (2xx)
     pub fn is_success(&self) -> bool {
-        self.status >= 200 && self.status < 300
+        crate::http_core::is_success(self.status)
     }
 
     /// Get header value

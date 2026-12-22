@@ -2,10 +2,11 @@
 //!
 //! Windjammer's `std::process` module maps to these functions.
 
+use crate::process_core;
 use std::process::Command;
 
 /// What a finished child left behind. A child that exits non-zero is a finished child: its status, stdout and
-/// stderr are all here. Only a failure to start the program is an `Err`.
+/// stderr are all here. An `Err` means the program could not start or its output was not valid UTF-8, and says which.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessOutput {
     /// Exit status (`-1` when a signal ended the child)
@@ -38,7 +39,8 @@ impl ProcessCommand {
         self
     }
 
-    /// Run the child to completion and capture its status, stdout and stderr.
+    /// Run the child to completion and capture its status, stdout and stderr. `Err` when the program cannot start or
+    /// when its stdout or stderr is not valid UTF-8; the text says which one and names the stream.
     pub fn run(self) -> Result<ProcessOutput, String> {
         crate::caps::process(&self.program);
         let mut cmd = Command::new(&self.program);
@@ -46,11 +48,15 @@ impl ProcessCommand {
         if let Some(dir) = &self.cwd {
             cmd.current_dir(dir);
         }
-        let output = cmd.output().map_err(|e| e.to_string())?;
+        let output = cmd
+            .output()
+            .map_err(|e| process_core::start_error(&self.program, e))?;
+        let (stdout, stderr) =
+            process_core::decode_output(&self.program, output.stdout, output.stderr)?;
         Ok(ProcessOutput {
             status: output.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&output.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&output.stderr).to_string(),
+            stdout,
+            stderr,
         })
     }
 }
@@ -124,7 +130,24 @@ mod tests {
                     stderr: "err\n".into()
                 }
             );
-            assert!(run_with_args("definitely-not-a-program-xyz", &[]).is_err());
+            assert!(run_with_args("definitely-not-a-program-xyz", &[])
+                .unwrap_err()
+                .starts_with("cannot start `definitely-not-a-program-xyz`: "));
+        }
+    }
+
+    #[test]
+    fn test_output_that_is_not_utf8_is_an_error_naming_the_stream() {
+        #[cfg(unix)]
+        for (script, stream) in [
+            ("printf 'a\\377b'", "stdout"),
+            ("printf 'a\\377b' >&2", "stderr"),
+        ] {
+            let err = run_with_args("sh", &["-c".to_string(), script.to_string()]).unwrap_err();
+            assert_eq!(
+                err,
+                format!("{stream} of `sh` is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 1")
+            );
         }
     }
 

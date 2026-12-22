@@ -106,14 +106,17 @@ const COMPILED_ONLY: &[&str] = &["caps::open_write", "caps::entry_op", "caps::re
 
 /// Runtime top-level modules that are implementation cores or platform glue, not a surface programs import: their
 /// public face is the sibling module (`caps`, `durable`, `net`/`http`, `cap`, `fs`, ...), which re-exports or wraps them.
-/// `process_core` is `cap::Process::run`'s result mapping, compiled into the interpreter by `#[path]` like `net_core`.
+/// The `*_core` modules are compiled into the interpreter by `#[path]`: one body for both engines.
 const INTERNAL_RUNTIME_MODULES: &[&str] = &[
     "platform",
     "profiling",
     "caps_core",
     "durable_core",
+    "http_core",
+    "mime_core",
     "net_core",
     "process_core",
+    "url_core",
 ];
 
 /// Lowercase names a `pub use` of an external crate brings in that are modules, not functions (`std::sync::atomic`).

@@ -167,3 +167,84 @@ fn a_native_without_a_declared_std_function_is_not_a_pair() {
     assert!(ok, "{out}");
     assert!(out.contains("0 pairs"), "{out}");
 }
+
+/// `planted()` with the logic of `m::dup` moved to `m_core/mod.rs`; `runtime` and `native` are the two adapter bodies.
+fn shared(runtime: &str, native: &str) -> tempfile::TempDir {
+    let t = planted();
+    let rt = t.path().join("crates/windjammer-runtime/src");
+    fs::create_dir_all(rt.join("m_core")).unwrap();
+    fs::write(
+        rt.join("m_core/mod.rs"),
+        "pub fn dup(x: i64) -> i64 {\n    (x + 1) * 2 - 2\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        rt.join("m.rs"),
+        format!("pub fn dup(x: i64) -> i64 {{\n{runtime}}}\n"),
+    )
+    .unwrap();
+    fs::write(
+        t.path().join("src/interpreter/builtins/m.rs"),
+        format!("pub fn register(r: &mut Registry) {{\n    r.func(\"m::dup\", |_, a| {{\n{native}    }});\n}}\n"),
+    )
+    .unwrap();
+    t
+}
+
+const RUNTIME_CALLS_CORE: &str = "    crate::m_core::dup(x)\n";
+const NATIVE_CALLS_CORE: &str = "        Ok(Value::int(m_core::dup(int(&a, 0)?)))\n";
+
+fn gate_with_empty_ledgers(t: &tempfile::TempDir) -> Option<(bool, String)> {
+    let eco = ecosystem()?;
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "");
+    Some(gate(&eco, t.path(), &b, &p))
+}
+
+#[test]
+fn two_thin_adapters_over_one_core_function_are_one_body() {
+    let t = shared(RUNTIME_CALLS_CORE, NATIVE_CALLS_CORE);
+    let Some((ok, out)) = gate_with_empty_ledgers(&t) else {
+        return;
+    };
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("0 counted; 1 more share one core body"),
+        "{out}"
+    );
+}
+
+/// Everything short of both bodies calling the same existing core function is still a duplicate.
+#[test]
+fn a_body_that_does_not_call_the_shared_core_is_still_a_duplicate() {
+    let own_logic = "        let b = (int(&a, 0)? + 1) * 2;\n        Ok(Value::int(b - 2))\n";
+    let only_a_comment = "        // m_core::dup(x)\n        let b = (int(&a, 0)? + 1) * 2;\n        Ok(Value::int(b - 2))\n";
+    let another_function = "        Ok(Value::int(m_core::other(int(&a, 0)?)))\n";
+    let padding = "        let _ = 1;\n".repeat(12);
+    let grown = format!("{padding}{NATIVE_CALLS_CORE}");
+    for (what, native) in [
+        ("own logic", own_logic),
+        ("a comment", only_a_comment),
+        ("another core function", another_function),
+        ("an adapter with room for logic", grown.as_str()),
+    ] {
+        let t = shared(RUNTIME_CALLS_CORE, native);
+        let Some((ok, out)) = gate_with_empty_ledgers(&t) else {
+            return;
+        };
+        assert!(!ok, "{what}: {out}");
+        assert!(
+            out.contains("NEW duplicate with logic: m::dup"),
+            "{what}: {out}"
+        );
+    }
+    let t = shared(RUNTIME_CALLS_CORE, NATIVE_CALLS_CORE);
+    fs::remove_file(t.path().join("crates/windjammer-runtime/src/m_core/mod.rs")).unwrap();
+    let Some((ok, out)) = gate_with_empty_ledgers(&t) else {
+        return;
+    };
+    assert!(
+        !ok && out.contains("NEW duplicate with logic: m::dup"),
+        "no such core: {out}"
+    );
+}

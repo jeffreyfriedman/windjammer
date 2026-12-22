@@ -9691,7 +9691,7 @@
     "name": "run_with_args",
     "signature": "fn run_with_args(program: string, args: Vec<string>) -> Result<ProcessOutput, string>",
     "source": "std/process.wj",
-    "summary": "/ Execute a program with arguments (no shell) in the program's working directory. / Returns the exit status, stdout and stderr in every case where the program s",
+    "summary": "/ Execute a program with arguments (no shell) in the program's working directory. / Returns the exit status, stdout and stderr, whatever the exit status. `Err` ",
     "tags": [
       "fn"
     ]

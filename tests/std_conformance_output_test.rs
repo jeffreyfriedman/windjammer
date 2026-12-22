@@ -142,7 +142,7 @@ fn main() {
 }
 
 /// `cap::process().run` is `Result<string, string>` (std/cap.wj): a child that exits 0 is `Ok(stdout)`, any other
-/// exit is `Err(stderr)`, and a program that cannot start is an `Err`. Both engines agree because the mapping is one
+/// exit is `Err(stderr)`, and a program that cannot start, or whose output is not valid UTF-8, is an `Err`. Both engines agree because the mapping is one
 /// shared function (windjammer-runtime `process_core`); compiled once returned the string and the interpreter the
 /// raw `ProcessOutput`.
 #[test]
@@ -161,16 +161,25 @@ fn main() {
         Ok(out) => println("sh ok ${out}"),
         Err(e) => println("sh err ${e}"),
     }
+    match p.run("sh", ["-c", "printf 'a\\377b'"]) {
+        Ok(out) => println("bytes ok ${out}"),
+        Err(e) => println("bytes err ${e}"),
+    }
     match p.run("wj-no-such-program-xyz", []) {
         Ok(_) => println("missing started"),
-        Err(_) => println("missing err"),
+        Err(e) => println("missing err ${e.starts_with("cannot start `wj-no-such-program-xyz`: ")}"),
     }
 }
 "#;
     let work = Scratch::new("std-cap-process");
     let file = work.join("cap_process.wj");
     std::fs::write(&file, prog).unwrap();
-    let want = vec!["echo ok 3 hi", "sh err err", "missing err"];
+    let want = vec![
+        "echo ok 3 hi",
+        "sh err err",
+        "bytes err stdout of `sh` is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 1",
+        "missing err true",
+    ];
     for engine in ["--interpret", "--compiled"] {
         let (got, err) = run_file(engine, &file);
         assert_eq!(got, want, "{engine}\nstderr: {err}");
