@@ -1443,6 +1443,17 @@
   {
     "kind": "builtin",
     "module": "Vec",
+    "name": "to_f32s",
+    "signature": "v.to_f32s() -> Vec<f32>",
+    "source": "agent_index/builtins.txt",
+    "summary": "every float element rounded to f32 (nearest, ties to even); a NaN becomes a quiet NaN keeping its sign and top payload bits; a non-float element is an error",
+    "tags": [
+      "vec"
+    ]
+  },
+  {
+    "kind": "builtin",
+    "module": "Vec",
     "name": "to_vec",
     "signature": "v.to_vec() -> Vec<T>",
     "source": "agent_index/builtins.txt",
