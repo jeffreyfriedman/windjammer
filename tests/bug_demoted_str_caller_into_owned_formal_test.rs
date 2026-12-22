@@ -17,6 +17,10 @@
 //!
 //! Dogfood workaround: `parse_cron("${expr}")` at the call site.
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -71,8 +75,8 @@ pub fn parse_cron(expr: string) -> Result<CronExpr, string> {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"app_src\"\n\n[dependencies.cron_pkg]\npath = \"{}\"\npackage = \"cron_src\"\n",
-            pkg_gen.display()
+            "[package]\nname = \"app_src\"\n\n[dependencies.cron_pkg]\npath = {}\npackage = \"cron_src\"\n",
+            toml_path(&pkg_gen)
         ),
     )
     .unwrap();
@@ -114,8 +118,8 @@ pub fn check_schedule(expr: string) -> Result<string, string> {
     if cargo_toml_path.exists() {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let dep_line = format!(
-            "cron_pkg = {{ path = \"{}\", package = \"cron_src\" }}",
-            pkg_gen.display()
+            "cron_pkg = {{ path = {}, package = \"cron_src\" }}",
+            toml_path(&pkg_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

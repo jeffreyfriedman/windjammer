@@ -9,6 +9,10 @@
 
 //! Regression: module file format temp into demoted method str must borrow.
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -63,8 +67,8 @@ impl Batch {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"app_src\"\n\n[dependencies.types_pkg]\npath = \"{}\"\npackage = \"types_src\"\n",
-            types_gen.display()
+            "[package]\nname = \"app_src\"\n\n[dependencies.types_pkg]\npath = {}\npackage = \"types_src\"\n",
+            toml_path(&types_gen)
         ),
     )
     .unwrap();

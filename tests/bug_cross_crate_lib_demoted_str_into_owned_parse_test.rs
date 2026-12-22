@@ -14,6 +14,10 @@
 //! to `&str`, then calls cross-crate `parse(text: String)` without auto-own → E0308.
 //!
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -101,8 +105,8 @@ pub fn from_toml(text: string) -> HashMap<string, string> {
     if cargo_toml_path.exists() {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read Cargo.toml");
         let dep_line = format!(
-            "toml_pkg = {{ path = \"{}\", package = \"toml_src\" }}",
-            pkg_gen.display()
+            "toml_pkg = {{ path = {}, package = \"toml_src\" }}",
+            toml_path(&pkg_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

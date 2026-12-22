@@ -18,6 +18,10 @@
 //! Inverse of `bug_todo_cli_cross_crate_validate_field_must_auto_borrow_test`
 //! (mixed formals: borrow field, keep owned value).
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -111,9 +115,9 @@ pub fn slugify(text: string) -> string {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"notes_app\"\n\n[dependencies]\nlog_pkg = {{ path = \"{}\" }}\ninflect_pkg = {{ path = \"{}\" }}\n",
-            log_gen.display(),
-            inflect_gen.display()
+            "[package]\nname = \"notes_app\"\n\n[dependencies]\nlog_pkg = {{ path = {} }}\ninflect_pkg = {{ path = {} }}\n",
+            toml_path(&log_gen),
+            toml_path(&inflect_gen)
         ),
     )
     .unwrap();
@@ -235,12 +239,12 @@ pub fn title_slug(title: string) -> string {
             .collect();
         let deps = [
             format!(
-                "log_pkg = {{ path = \"{}\", package = \"log_src\" }}",
-                log_gen.display()
+                "log_pkg = {{ path = {}, package = \"log_src\" }}",
+                toml_path(&log_gen)
             ),
             format!(
-                "inflect_pkg = {{ path = \"{}\", package = \"inflect_src\" }}",
-                inflect_gen.display()
+                "inflect_pkg = {{ path = {}, package = \"inflect_src\" }}",
+                toml_path(&inflect_gen)
             ),
         ];
         if let Some(idx) = lines.iter().position(|l| l.trim() == "[dependencies]") {

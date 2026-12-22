@@ -12,6 +12,10 @@
 
 //! `wj.toml` path dep on windjammer-runtime → default `--no-runtime-copy`.
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -25,6 +29,7 @@ fn wj_test_infers_no_runtime_copy_from_wj_toml() {
 
     let runtime_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
     let runtime_str = runtime_path.to_string_lossy().replace('\\', "/");
+    let runtime_toml = toml_path(&runtime_path);
 
     fs::write(
         root.join("wj.toml"),
@@ -34,7 +39,7 @@ name = "infer-runtime"
 version = "0.1.0"
 
 [dependencies]
-windjammer-runtime = {{ path = "{runtime_str}" }}
+windjammer-runtime = {{ path = {runtime_toml} }}
 "#
         ),
     )

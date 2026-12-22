@@ -21,6 +21,10 @@
 //! Nested `cargo test` uses `target/svo_bfs_layout_verify_target/` so dependencies are not rebuilt
 //! for every temp project (first run on a clean tree can still take several minutes).
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
 
@@ -87,7 +91,7 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-windjammer-runtime = {{ path = "{}" }}
+windjammer-runtime = {{ path = {} }}
 smallvec = "1.13"
 serde = {{ version = "1.0", features = ["derive"] }}
 
@@ -99,7 +103,7 @@ name = "wj_svo_bfs_layout_verify"
 name = "svo_bfs_layout_generated"
 path = "tests/svo_bfs_layout_generated.rs"
 "#,
-        runtime_display
+        toml_path(Path::new(&runtime_display))
     );
     fs::write(build_dir.join("Cargo.toml"), cargo)
 }

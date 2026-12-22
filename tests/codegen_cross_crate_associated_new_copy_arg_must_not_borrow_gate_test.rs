@@ -23,6 +23,10 @@
 //!
 //! Language-only; no product/repo names in asserts beyond the pattern.
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -89,9 +93,9 @@ edition = "2021"
 [lib]
 path = "lib.rs"
 [dependencies]
-extmetric = {{ path = "{}" }}
+extmetric = {{ path = {} }}
 "#,
-            ext.display()
+            toml_path(&ext)
         ),
     )
     .unwrap();

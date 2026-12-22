@@ -5,6 +5,10 @@
 //! The passing three-level layout (app -> dep-a -> dep-b, non-sibling directories) is the parity fixture
 //! `tests/interpreter_projects/dep_transitive_path`, run interpreted and compiled.
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -23,7 +27,7 @@ fn manifest(name: &str, lib: bool, deps: &[(&str, &str)]) -> String {
     }
     s.push_str("[dependencies]\n");
     for (n, p) in deps {
-        s.push_str(&format!("{n} = {{ path = \"{p}\" }}\n"));
+        s.push_str(&format!("{n} = {{ path = {} }}\n", toml_path(Path::new(p))));
     }
     s
 }

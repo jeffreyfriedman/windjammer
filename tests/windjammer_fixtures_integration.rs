@@ -13,6 +13,10 @@
     feature = "skip_fixtures",
 )))]
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 #[path = "common/test_utils.rs"]
 mod test_utils;
 
@@ -115,13 +119,13 @@ version = "0.0.0"
 edition = "2021"
 
 [dependencies]
-windjammer-runtime = {{ path = "{}", default-features = false, features = ["full"] }}
+windjammer-runtime = {{ path = {}, default-features = false, features = ["full"] }}
 
 [[test]]
 name = "generated_fixture"
 path = "tests/generated_fixture.rs"
 "#,
-        test_utils::path_to_toml_string(&rt)
+        toml_path(&rt)
     );
     fs::write(root.join("Cargo.toml"), cargo_toml).unwrap();
 

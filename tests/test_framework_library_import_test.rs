@@ -20,6 +20,10 @@
 // 2. Library has lib.rs or mod.rs entry point
 // 3. Library exports public symbols that tests can import
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -34,10 +38,8 @@ fn test_library_compilation_creates_linkable_crate() {
 
     // TDD FIX: Use absolute path to windjammer-runtime from manifest dir
     // Relative paths don't work from temporary directories
-    // NOTE: Convert to forward slashes for TOML compatibility on Windows
-    // (backslashes are interpreted as escape sequences in TOML strings)
+    // `toml_path` quotes the native path as a TOML string (backslashes are escapes in a basic string)
     let runtime_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
-    let runtime_path_str = runtime_path.to_string_lossy().replace('\\', "/");
 
     // Create wj.toml
     let wj_toml = format!(
@@ -47,9 +49,9 @@ name = "test-lib"
 version = "0.1.0"
 
 [dependencies]
-windjammer-runtime = {{ path = "{}" }}
+windjammer-runtime = {{ path = {} }}
 "#,
-        runtime_path_str
+        toml_path(&runtime_path)
     );
     fs::write(project_root.join("wj.toml"), &wj_toml).unwrap();
 
@@ -92,7 +94,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-windjammer-runtime = {{ path = "{}", default-features = false, features = ["full"] }}
+windjammer-runtime = {{ path = {}, default-features = false, features = ["full"] }}
 
 [lib]
 name = "test_lib"
@@ -100,7 +102,7 @@ path = "lib.rs"
 
 [workspace]
 "#,
-        runtime_path_str
+        toml_path(&runtime_path)
     );
     fs::write(lib_output.join("Cargo.toml"), cargo_toml).unwrap();
 
@@ -177,8 +179,6 @@ fn test_library_import() {
     fs::write(test_output.join("test.rs"), test_code).unwrap();
 
     // Create Cargo.toml for test
-    // NOTE: Convert to forward slashes for TOML compatibility on Windows
-    let lib_output_str = lib_output.to_string_lossy().replace('\\', "/");
     let test_cargo_toml = format!(
         r#"[package]
 name = "test-tests"
@@ -186,7 +186,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-test-lib = {{ path = "{}" }}
+test-lib = {{ path = {} }}
 
 [lib]
 name = "test_tests"
@@ -194,7 +194,7 @@ path = "test.rs"
 
 [workspace]
 "#,
-        lib_output_str
+        toml_path(&lib_output)
     );
     fs::write(test_output.join("Cargo.toml"), test_cargo_toml).unwrap();
 
