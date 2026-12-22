@@ -96,6 +96,13 @@ impl Device {
         )))
     }
 
+    /// Every adapter `open` chooses from, software ones included, in the order `open` sees them: the index
+    /// `pick_adapter` gives for this list is the adapter `open` takes. Plain data; opens no device.
+    #[cfg(feature = "wgpu-backend")]
+    pub fn list_adapters() -> Vec<(AdapterInfo, AdapterCaps)> {
+        crate::wgpu_backend::list_adapters()
+    }
+
     /// Debug builds only: process-wide counts kept by the real backend's device lifecycle (see `LifecycleCounters`).
     /// Read by `tests/real_lifecycle.rs`; plain integers, so no GPU-library type crosses the API (gate G6).
     #[cfg(all(feature = "wgpu-backend", debug_assertions))]
@@ -137,6 +144,16 @@ impl Device {
 
     pub fn adapter_info(&self) -> AdapterInfo {
         self.backend.info()
+    }
+
+    /// Bound every later wait on the GPU (`None`: wait as long as it takes). A wait past the bound is an `Err`.
+    pub fn set_wait_limit(&mut self, limit: Option<std::time::Duration>) {
+        self.backend.set_wait_limit(limit)
+    }
+
+    /// The device-level fault behind the last `Err` (lost, timed out, out of memory), if it was one.
+    pub fn take_fault(&mut self) -> Option<Fault> {
+        self.backend.take_fault()
     }
 
     /// Number of live resources the backend holds (for the lifetime gate).

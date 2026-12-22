@@ -11,6 +11,12 @@ compile_error!(
     "wj_gpu feature `software-adapter-for-tests` is for debug test builds only; build without it, or without --release"
 );
 
+// The same rule for the switch that lists non-conformant drivers.
+#[cfg(all(feature = "noncompliant-adapter-for-tests", not(debug_assertions)))]
+compile_error!(
+    "wj_gpu feature `noncompliant-adapter-for-tests` is for debug test builds only; build without it, or without --release"
+);
+
 pub mod adapter;
 pub mod backend;
 pub mod device;
@@ -24,6 +30,6 @@ pub mod readback;
 mod wgpu_backend;
 
 pub use adapter::{check_adapter, pick_adapter};
-pub use backend::{AdapterCaps, AdapterInfo, Backend, DeviceKind, Limits, PaddedImage};
+pub use backend::{AdapterCaps, AdapterInfo, Backend, DeviceKind, Fault, Limits, PaddedImage};
 pub use device::{Device, Handle, RenderPassSpec};
 pub use fake::{FakeBackend, FakeEntry, FakeProgram};

@@ -1,0 +1,80 @@
+name: GPU tests
+
+# The GPU worker and the interpreter's offload route on a real adapter. Hosted runners have no hardware GPU, so the
+# test builds take a software adapter (the test-only feature `software-adapter-for-tests`, on for test builds
+# only): lavapipe on Linux, WARP on Windows. `--require-gpu` turns a SKIPPED "no GPU adapter" test into a failure (any adapter, software included; `--require-hardware` is for GPU machines).
+# Production routing is unchanged: hardware, otherwise the CPU, never software; the script also builds the worker
+# WITHOUT the test feature and checks that it refuses software adapters.
+
+on:
+  push:
+    branches: [ main, 'next/**' ]
+    paths:
+      - 'crates/wj-gpu-worker/**'
+      - 'crates/wj-gpu-runtime/**'
+      - 'third_party/wgpu-hal-*/**'
+      - 'third_party/naga-*/**'
+      - 'src/interpreter/resolved/jit/gpu_launch.rs'
+      - 'tests/gpu_worker_route_test.rs'
+      - 'scripts/verify-gpu-real-device.sh'
+      - 'scripts/lib/kill-tree.sh'
+      - 'VERIFY-metal-precise.sh'
+      - '.github/workflows/gpu-tests.yml'
+  pull_request:
+    branches: [ main, 'next/**' ]
+    paths:
+      - 'crates/wj-gpu-worker/**'
+      - 'crates/wj-gpu-runtime/**'
+      - 'third_party/wgpu-hal-*/**'
+      - 'third_party/naga-*/**'
+      - 'src/interpreter/resolved/jit/gpu_launch.rs'
+      - 'tests/gpu_worker_route_test.rs'
+      - 'scripts/verify-gpu-real-device.sh'
+      - 'scripts/lib/kill-tree.sh'
+      - 'VERIFY-metal-precise.sh'
+      - '.github/workflows/gpu-tests.yml'
+
+concurrency:
+  group: gpu-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  gpu-linux:
+    name: GPU tests (Linux, lavapipe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install lavapipe (software Vulkan)
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - name: Self-test the timeout and process-tree kill
+        shell: bash
+        run: bash scripts/verify-gpu-real-device.sh --self-test
+      - name: Verify the GPU worker on the software adapter
+        shell: bash
+        env:
+          WJ_GPU_LOGS: ${{ runner.temp }}/gpu-logs
+        run: bash scripts/verify-gpu-real-device.sh --no-mutations --require-gpu
+
+  gpu-windows:
+    name: GPU tests (Windows, WARP)
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Self-test the timeout and process-tree kill (Git Bash, native grandchild)
+        shell: bash
+        run: bash scripts/verify-gpu-real-device.sh --self-test
+      - name: Verify the GPU worker on the software adapter (WARP ships with Windows)
+        shell: bash
+        env:
+          WJ_GPU_LOGS: ${{ runner.temp }}/gpu-logs
+          # the runner account holds the symlink privilege: the symlinked-file S1 case must run, never skip
+          WJ_REQUIRE_SYMLINK: '1'
+        run: bash scripts/verify-gpu-real-device.sh --no-mutations --require-gpu

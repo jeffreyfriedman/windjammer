@@ -135,6 +135,9 @@ mutants() {
     # Fake: entry points match by substring
     mutant substring $C/src/fake.rs 's/\.find\(\|\(name, _\)\| name == entry\)/.find(|(name, _)| name.contains(entry))/' \
         entry_points_match_exactly_never_by_substring --test fake_g3_validation
+    # The adapter listing enumerates another backend set than open (its pick index would name another adapter)
+    mutant backends $C/src/wgpu_backend.rs 's/candidate_adapters\(&shared_instance\(\)\)/pollster::block_on(shared_instance().enumerate_adapters(wgpu::Backends::all()))/' \
+        adapter_listing_and_open_enumerate_the_same_backends --test g6_boundary
 }
 
 if [ "${1:-}" = "--self-test" ]; then
@@ -150,7 +153,7 @@ if [ "${1:-}" = "--self-test" ]; then
     echo "self-test ok: g2 and g3 killed back to back, files restored"
     exit 0
 fi
-IDS="g2 g3 g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring"
+IDS="g2 g3 g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring backends"
 REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak open-admits-software"
 if [ "${1:-}" = "--list" ]; then echo "$IDS"; echo "$REAL_IDS"; exit 0; fi
 if [ "${1:-}" = "--real" ]; then

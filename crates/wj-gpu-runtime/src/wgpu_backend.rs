@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::mem::ManuallyDrop;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 fn convert_kind(t: wgpu::DeviceType) -> DeviceKind {
     match t {
@@ -34,6 +35,34 @@ fn convert_info(i: &wgpu::AdapterInfo) -> AdapterInfo {
         backend: format!("{:?}", i.backend).to_lowercase(),
         driver: format!("{} {}", i.driver, i.driver_info).trim().to_string(),
         kind: convert_kind(i.device_type),
+    }
+}
+
+/// The optional features this backend turns on where the adapter has them; `caps_of` reports each one.
+const WANTED_FEATURES: wgpu::Features = wgpu::Features::SHADER_F16
+    .union(wgpu::Features::SHADER_F64)
+    .union(wgpu::Features::SHADER_INT64)
+    .union(wgpu::Features::TIMESTAMP_QUERY);
+
+/// What a device opened on this adapter offers: `open` requests exactly the features reported here.
+fn caps_of(adapter: &wgpu::Adapter) -> AdapterCaps {
+    let l = adapter.limits();
+    let enabled = adapter.features() & WANTED_FEATURES;
+    AdapterCaps {
+        shader_f16: enabled.contains(wgpu::Features::SHADER_F16),
+        shader_f64: enabled.contains(wgpu::Features::SHADER_F64),
+        shader_int64: enabled.contains(wgpu::Features::SHADER_INT64),
+        timestamp_query: enabled.contains(wgpu::Features::TIMESTAMP_QUERY),
+        max_uniform_buffer_binding_size: l.max_uniform_buffer_binding_size,
+        max_storage_buffer_binding_size: l.max_storage_buffer_binding_size,
+        max_compute_invocations_per_workgroup: l.max_compute_invocations_per_workgroup,
+        max_compute_workgroup_size: [
+            l.max_compute_workgroup_size_x,
+            l.max_compute_workgroup_size_y,
+            l.max_compute_workgroup_size_z,
+        ],
+        max_bind_groups: l.max_bind_groups,
+        max_storage_buffers_per_shader_stage: l.max_storage_buffers_per_shader_stage,
     }
 }
 
@@ -66,6 +95,10 @@ pub struct WgpuBackend {
     lost: Shared<Option<String>>,
     /// Errors wgpu reported outside any scope (asynchronous failures); drained into the next operation's result.
     stray: Shared<Vec<String>>,
+    /// The device-level fault behind the last `Err`, until `take_fault` reads it.
+    fault: Shared<Option<Fault>>,
+    /// The longest any wait on the GPU may take (`None`: no bound).
+    wait_limit: Option<Duration>,
     next: u64,
     buffers: HashMap<u64, BufferEntry>,
     textures: HashMap<u64, TextureEntry>,
@@ -95,7 +128,18 @@ fn shared_instance() -> wgpu::Instance {
 /// The one place an instance is created (counted in debug builds, so a test sees a second one).
 fn new_instance() -> wgpu::Instance {
     lifecycle::instance_created();
-    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+    wgpu::Instance::new(instance_descriptor())
+}
+
+/// wgpu's defaults narrowed by the environment; under the test switch `noncompliant-adapter-for-tests` also the flag
+/// that lists non-conformant drivers.
+fn instance_descriptor() -> wgpu::InstanceDescriptor {
+    #[allow(unused_mut)]
+    let mut d = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    #[cfg(feature = "noncompliant-adapter-for-tests")]
+    d.flags
+        .insert(wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER);
+    d
 }
 
 /// Process-wide device-lifecycle lock: serializes creating and destroying devices, and nothing else (submission,
@@ -244,14 +288,43 @@ impl Drop for WgpuBackend {
         self.release_all();
         debug_assert_eq!(self.live_resources(), 0);
         // Let the queue finish and wgpu run its deferred destruction, then release the device inside the lock.
-        // A poll failure (device already lost) means there is nothing left to wait for.
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        // A poll failure (device already lost, or the wait limit passed) means there is nothing left to wait for: a
+        // caller that bounds its waits must not hang here on the work that already timed out.
+        let _ = self.device.poll(self.wait_type());
         // SAFETY: each field is dropped exactly once, here, and never used again (the struct is being dropped).
         unsafe {
             ManuallyDrop::drop(&mut self.queue);
             ManuallyDrop::drop(&mut self.device);
         }
     }
+}
+
+/// The adapters of this machine that `open` chooses from, in order: the primary backends (Metal, Vulkan, DX12). The one
+/// place adapters are enumerated, so `list_adapters` and `open` can not see different sets. The caller holds the
+/// lifecycle lock.
+fn candidate_adapters(instance: &wgpu::Instance) -> Vec<wgpu::Adapter> {
+    lifecycle::check_held();
+    let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+    if adapters.is_empty() {
+        // Some environments (sandboxes, remote sessions) hide the device list but still serve the default adapter.
+        let opts = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        };
+        if let Ok(a) = pollster::block_on(instance.request_adapter(&opts)) {
+            adapters.push(a);
+        }
+    }
+    adapters
+}
+
+/// What `open` chooses from, as plain data, for `Device::list_adapters`.
+pub fn list_adapters() -> Vec<(AdapterInfo, AdapterCaps)> {
+    let _lifecycle = lifecycle_lock();
+    candidate_adapters(&shared_instance())
+        .iter()
+        .map(|a| (convert_info(&a.get_info()), caps_of(a)))
+        .collect()
 }
 
 impl WgpuBackend {
@@ -273,51 +346,22 @@ impl WgpuBackend {
     fn open_with(pick: fn(&[AdapterInfo]) -> Result<usize, String>) -> Result<WgpuBackend, String> {
         // Held for the whole open: adapter enumeration, `request_adapter` and `request_device` all enter the driver.
         let _lifecycle = lifecycle_lock();
-        lifecycle::check_held();
         let instance = shared_instance();
-        let mut adapters = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
-        if adapters.is_empty() {
-            // Some environments (sandboxes, remote sessions) hide the device list but still serve the default adapter.
-            let opts = wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                ..Default::default()
-            };
-            if let Ok(a) = pollster::block_on(instance.request_adapter(&opts)) {
-                adapters.push(a);
-            }
-        }
+        let adapters = candidate_adapters(&instance);
         let infos: Vec<AdapterInfo> = adapters.iter().map(|a| convert_info(&a.get_info())).collect();
         let best = pick(&infos)?;
         let adapter = adapters.into_iter().nth(best).ok_or("adapter list changed during selection")?;
         let l = adapter.limits();
-        let f = adapter.features();
         let limits = Limits {
             max_buffer_size: l.max_buffer_size,
             max_texture_dimension: l.max_texture_dimension_2d,
             max_workgroups_per_dimension: l.max_compute_workgroups_per_dimension,
         };
-        // Request every optional feature the adapter has among the ones we report, so what `caps()` says is on is on.
-        let wanted = wgpu::Features::SHADER_F16
-            | wgpu::Features::SHADER_F64
-            | wgpu::Features::TIMESTAMP_QUERY;
-        let enabled = f & wanted;
-        let caps = AdapterCaps {
-            shader_f16: enabled.contains(wgpu::Features::SHADER_F16),
-            shader_f64: enabled.contains(wgpu::Features::SHADER_F64),
-            timestamp_query: enabled.contains(wgpu::Features::TIMESTAMP_QUERY),
-            max_storage_buffer_binding_size: l.max_storage_buffer_binding_size,
-            max_compute_invocations_per_workgroup: l.max_compute_invocations_per_workgroup,
-            max_compute_workgroup_size: [
-                l.max_compute_workgroup_size_x,
-                l.max_compute_workgroup_size_y,
-                l.max_compute_workgroup_size_z,
-            ],
-            max_bind_groups: l.max_bind_groups,
-            max_storage_buffers_per_shader_stage: l.max_storage_buffers_per_shader_stage,
-        };
+        let caps = caps_of(&adapter);
         let desc = wgpu::DeviceDescriptor {
             label: Some("wj_gpu"),
-            required_features: enabled,
+            // Every optional feature the adapter has among the ones we report, so what `caps()` says is on is on.
+            required_features: adapter.features() & WANTED_FEATURES,
             required_limits: l,
             ..Default::default()
         };
@@ -353,6 +397,8 @@ impl WgpuBackend {
             _instance: instance,
             lost,
             stray,
+            fault: Arc::new(Mutex::new(None)),
+            wait_limit: None,
             next: 1,
             buffers: HashMap::new(),
             textures: HashMap::new(),
@@ -370,7 +416,10 @@ impl WgpuBackend {
 
     fn check_alive(&self) -> Result<(), String> {
         match &*lock(&self.lost) {
-            Some(why) => Err(format!("gpu device lost ({}): create a new Device", why)),
+            Some(why) => {
+                *lock(&self.fault) = Some(Fault::Lost);
+                Err(format!("gpu device lost ({}): create a new Device", why))
+            }
             None => Ok(()),
         }
     }
@@ -382,6 +431,7 @@ impl WgpuBackend {
         what: &str,
         f: impl FnOnce(&Self) -> Result<T, String>,
     ) -> Result<T, String> {
+        *lock(&self.fault) = None;
         self.check_alive()?;
         let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
@@ -390,6 +440,9 @@ impl WgpuBackend {
         let mut errors: Vec<String> = Vec::new();
         for guard in [validation, oom, internal] {
             if let Some(e) = pollster::block_on(guard.pop()) {
+                if matches!(e, wgpu::Error::OutOfMemory { .. }) {
+                    *lock(&self.fault) = Some(Fault::OutOfMemory);
+                }
                 errors.push(e.to_string());
             }
         }
@@ -402,11 +455,21 @@ impl WgpuBackend {
         out.map_err(|e| format!("{} failed: {}", what, e))
     }
 
+    /// A wait for everything submitted so far, within the wait limit.
+    fn wait_type(&self) -> wgpu::PollType {
+        wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: self.wait_limit,
+        }
+    }
+
     fn wait_idle(&self, what: &str) -> Result<(), String> {
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map(|_| ())
-            .map_err(|e| format!("{}: waiting for the gpu failed: {}", what, e))
+        self.device.poll(self.wait_type()).map(|_| ()).map_err(|e| {
+            if matches!(e, wgpu::PollError::Timeout) {
+                *lock(&self.fault) = Some(Fault::Timeout);
+            }
+            format!("{}: waiting for the gpu failed: {}", what, e)
+        })
     }
 
     /// Copy `len` bytes at `offset` (both 4-aligned, inside the allocation) out of `src` through a staging buffer.
@@ -1117,5 +1180,23 @@ impl Backend for WgpuBackend {
             + self.shaders.len()
             + self.compute.len()
             + self.render.len()) as u64
+    }
+
+    fn set_wait_limit(&mut self, limit: Option<Duration>) {
+        self.wait_limit = limit;
+    }
+    fn take_fault(&mut self) -> Option<Fault> {
+        lock(&self.fault).take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_noncompliant_adapter_flag_is_set_only_under_its_test_feature() {
+        let on = super::instance_descriptor()
+            .flags
+            .contains(wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER);
+        assert_eq!(on, cfg!(feature = "noncompliant-adapter-for-tests"));
     }
 }

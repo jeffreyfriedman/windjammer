@@ -1,16 +1,13 @@
-#![cfg(all(
-    unix,
-    any(
-        not(any(
-            feature = "parser_tests",
-            feature = "analyzer_tests",
-            feature = "codegen_tests",
-            feature = "interpreter_tests",
-            feature = "conformance_tests",
-            feature = "integration_tests",
-        )),
+#![cfg(any(
+    not(any(
+        feature = "parser_tests",
+        feature = "analyzer_tests",
+        feature = "codegen_tests",
         feature = "interpreter_tests",
-    )
+        feature = "conformance_tests",
+        feature = "integration_tests",
+    )),
+    feature = "interpreter_tests",
 ))]
 
 //! The interpreter's GPU worker route end to end (design `interp-gpu-worker.md` §1 and §4, rung P2): `wj run --gpu
@@ -75,12 +72,16 @@ fn gpu_lines(r: &Run) -> String {
 /// Run `name` without a worker route, then through a worker with `dev` (and `caps`); the outputs must be identical and
 /// the route's lines must contain each of `says`.
 fn same_output(name: &str, dev: FakeDevice, caps: Caps, says: &[&str]) -> Run {
+    same_output_on(name, Box::new(dev), caps, says)
+}
+
+fn same_output_on(name: &str, dev: Box<dyn wj_gpu_worker::device::Device + Send>, caps: Caps, says: &[&str]) -> Run {
     let p = program(name);
     let cpu = run(&p, None, Arm::NONE);
     assert_eq!(cpu.code, Some(0), "{name} without the route:\n{}", cpu.err);
     assert!(cpu.out.lines().count() > 100, "{name} prints its lanes");
     let (_d, root) = spool();
-    let h = Handle::spawn(&root, Box::new(dev), caps).unwrap();
+    let h = Handle::spawn(&root, dev, caps).unwrap();
     let r = run(&p, Some(&root), Arm::NONE);
     drop(h);
     assert_eq!(r.code, Some(0), "{name} through the worker:\n{}", r.err);
@@ -97,6 +98,126 @@ fn a_correct_device_runs_the_loops_and_the_output_is_the_cpus() {
         let r = same_output(name, FakeDevice::new(BOTH, Fault::None), Caps::default(), &["[gpu] worker: device fake-cpu-none", "compared in full with the CPU", "committed"]);
         assert!(!r.err.contains("from now on"), "{name}: a correct device was barred:\n{}", gpu_lines(&r));
     }
+}
+
+/// A user with no spool root (no home directory; on Windows the Local AppData known-folder lookup failed) gets the
+/// CPU's output and exactly one line saying why, not silence.
+#[test]
+fn no_spool_root_is_one_line_and_the_cpus_output() {
+    let p = program("saxpy_rep_f32.wj");
+    let cpu = run(&p, None, Arm::NONE);
+    assert_eq!(cpu.code, Some(0), "without the route:\n{}", cpu.err);
+    let mut c = Command::new(WJ);
+    for v in ["WJ_JIT", "WJ_JIT_LOOP_HOT", "WJ_JIT_DEBUG", "WJ_JIT_INLINE_STEP", "WJ_JIT_SHADOW_CHECK", "WJ_GPU_DEVICE", "WJ_FOR_MUT_LOWER", "WJ_GPU", "WJ_GPU_SPOOL"] {
+        c.env_remove(v);
+    }
+    c.env("WJ_JIT_DEBUG", "1").env("WJ_JIT_LOOP_HOT", "64").env("WJ_JIT_INLINE_STEP", "1");
+    c.args(["run", "--interpret", "--no-lint", "--deterministic-time", "--engine", "resolved", "--gpu", "force", "--gpu-no-default-root"]);
+    let o = c.arg(&p).stdin(std::process::Stdio::null()).output().unwrap();
+    let r = Run { out: String::from_utf8_lossy(&o.stdout).into(), err: String::from_utf8_lossy(&o.stderr).into(), code: o.status.code() };
+    assert_eq!(r.code, Some(0), "{}", r.err);
+    assert!(r.out == cpu.out, "no spool root changed the output");
+    let said = r.err.lines().filter(|l| l.starts_with("[gpu] worker: no spool root for this user")).count();
+    assert_eq!(said, 1, "want exactly one no-root line:\n{}", gpu_lines(&r));
+}
+
+/// Phase P3: the same programs through a hardware adapter (feature `gpu-real`). Without one: `SKIPPED: <reason>`.
+#[cfg(feature = "gpu-real")]
+#[test]
+fn a_real_device_runs_the_loops_and_the_output_is_the_cpus() {
+    use wj_gpu_worker::device::Device;
+    use wj_gpu_worker::gpu::GpuDevice;
+    // the harness's device: hardware, else software (test-only feature `gpu-software-for-tests`, always on in the verify
+    // script; the worker itself never takes a software adapter)
+    let open = || -> Result<GpuDevice, String> {
+        #[cfg(feature = "gpu-software-for-tests")]
+        return GpuDevice::open_allowing_software();
+        #[cfg(not(feature = "gpu-software-for-tests"))]
+        GpuDevice::open()
+    };
+    let progs = [("saxpy_rep_f32.wj", false), ("stencil_rep_f32.wj", false), ("saxpy_rep_f64.wj", true)];
+    for (name, f64) in progs {
+        let d = match open() {
+            Ok(d) => d,
+            Err(e) => {
+                assert!(!require_device(), "WJ_GPU_REQUIRE_DEVICE=1 but there is no GPU adapter ({e}): nothing was proved on a device");
+                println!("SKIPPED: a_real_device_runs_the_loops: no GPU adapter ({e})");
+                return;
+            }
+        };
+        let a = d.admitted();
+        let (admitted, probe) = if f64 { (a.f64, d.f64_probe.clone()) } else { (a.f32, Some(d.f32_probe.clone())) };
+        if f64 && !a.f64 && !d.native_f64() {
+            println!("SKIPPED: {name}: the adapter has no native 64-bit floats (f64 stays on the CPU by design)");
+            continue;
+        }
+        if !admitted && d.is_software() {
+            // a software adapter that fails the contract probe (llvmpipe gives -0.0 for -0.0 + 0.0, which IEEE 754 makes
+            // +0) is refused by design: the loop stays on the CPU, says why, and the output is the CPU's
+            let p = probe.expect("a probed width has a report");
+            assert!(p.mismatches > 0 && p.errors == 0, "{name}: the probe failed other than by a differing lane:\n{}", d.probe_lines());
+            println!("{name}: {}: rejected by the contract probe, the loop stays on the CPU", d.adapter_line());
+            same_output_on(name, Box::new(d), Caps::default(), &["did not pass the contract probe"]);
+            continue;
+        }
+        assert!(admitted, "{} not admitted on {}:\n{}", if f64 { "f64" } else { "f32" }, d.key(), d.probe_lines());
+        let key = d.key();
+        println!("{name}: {}", d.adapter_line());
+        let r = same_output_on(name, Box::new(d), Caps::default(), &["compared in full with the CPU", "committed"]);
+        assert!(r.err.contains(&format!("[gpu] worker: device {key}")), "{name}: not the real device:\n{}", gpu_lines(&r));
+        assert!(!r.err.contains("from now on"), "{name}: the real device was barred:\n{}", gpu_lines(&r));
+        println!("{name}: real device {key}: same output as the CPU");
+    }
+}
+
+/// Is a hardware device required (`WJ_GPU_REQUIRE_DEVICE=1`, set by `verify-gpu-real-device.sh --require-hardware`, not by `--require-gpu`)? A missing
+/// adapter is then a failure, never a skip.
+#[cfg(feature = "gpu-real")]
+fn require_device() -> bool {
+    std::env::var_os("WJ_GPU_REQUIRE_DEVICE").is_some_and(|v| v == "1")
+}
+
+/// Route-level proof of DEVICE execution (the same on every OS, Windows included): the production adapter choice
+/// (`GpuDevice::open`, which never takes a software adapter) serves a worker, `wj run --gpu force` sends its loops
+/// there, and the route's own lines show them run on that adapter: the worker line names the adapter's key, loops
+/// were compared in full and committed, and nothing fell back to the CPU or was barred. The output is the CPU's.
+/// Without a hardware adapter it prints `SKIPPED: ... no hardware GPU adapter`, or, with `WJ_GPU_REQUIRE_DEVICE=1`, fails.
+#[cfg(feature = "gpu-real")]
+#[test]
+fn the_route_executes_on_the_hardware_adapter_and_not_the_cpu() {
+    use wj_gpu_worker::device::Device;
+    use wj_gpu_worker::gpu::GpuDevice;
+    let progs = [("saxpy_rep_f32.wj", false), ("stencil_rep_f32.wj", false), ("saxpy_rep_f64.wj", true)];
+    let mut ran = 0;
+    for (name, f64) in progs {
+        let d = match GpuDevice::open() {
+            Ok(d) => d,
+            Err(e) => {
+                assert!(!require_device(), "WJ_GPU_REQUIRE_DEVICE=1 but there is no hardware GPU adapter ({e}): nothing was proved on a device");
+                println!("SKIPPED: the_route_executes_on_the_hardware_adapter: no hardware GPU adapter ({e}); software adapters never serve (not counted as a missing adapter by --require-gpu; --require-hardware fails it)");
+                return;
+            }
+        };
+        assert!(!d.is_software(), "open() returned a software adapter: {}", d.adapter_line());
+        let a = d.admitted();
+        if f64 && !a.f64 {
+            assert!(!d.native_f64(), "{name}: the adapter has native f64 but the probe did not admit it:\n{}", d.probe_lines());
+            println!("NOTE: {name}: the adapter has no native 64-bit floats (f64 stays on the CPU by design)");
+            continue;
+        }
+        assert!(a.f32, "f32 not admitted on {}:\n{}", d.key(), d.probe_lines());
+        let (key, adapter) = (d.key(), d.adapter_line());
+        println!("{adapter}");
+        assert!(!key.starts_with("fake"), "the CPU-backed fake device served the route: {key}");
+        let r = same_output_on(name, Box::new(d), Caps::default(), &["compared in full with the CPU", "committed"]);
+        assert!(r.err.contains(&format!("[gpu] worker: device {key}")), "{name}: the route did not name the adapter {key}:\n{}", gpu_lines(&r));
+        for fell_back in ["from now on", "did not pass the contract probe", "the CPU runs every loop", "no worker"] {
+            assert!(!r.err.contains(fell_back), "{name}: the route fell back to the CPU (`{fell_back}`):\n{}", gpu_lines(&r));
+        }
+        println!("{name}: executed on {key}, same output as the CPU");
+        ran += 1;
+    }
+    assert!(ran >= 2, "fewer than two programs ran on the device ({ran})");
 }
 
 #[test]

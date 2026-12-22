@@ -95,6 +95,27 @@ fn every_open_shares_one_instance() {
     );
 }
 
+/// Listing adapters enters the driver as `open` does, so it needs the shared instance and the lock too. This one runs on
+/// a machine without an adapter as well: the instance is created and enumerated either way.
+#[test]
+fn listing_adapters_uses_the_shared_instance_under_the_lock() {
+    let _turn = serial();
+    at_once(8, |_, barrier| {
+        barrier.wait();
+        Device::list_adapters().len()
+    });
+    let c = Device::lifecycle_counters();
+    assert_eq!(
+        c.instances_created, 1,
+        "listing adapters created an instance of its own"
+    );
+    assert_eq!(
+        c.outside_lock, 0,
+        "adapters were listed without the lifecycle lock ({} times)",
+        c.outside_lock
+    );
+}
+
 #[test]
 fn devices_are_created_and_destroyed_under_the_lifecycle_lock() {
     let _turn = serial();

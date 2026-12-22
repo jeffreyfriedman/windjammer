@@ -56,6 +56,14 @@ impl Site {
     }
 }
 
+/// The worker client where there is a worker transport (Unix and Windows).
+#[cfg(any(unix, windows))]
+pub(crate) type WorkerClient = wj_gpu_worker::client::Client;
+
+/// No worker transport on this OS: an uninhabited client, so `Conn::Up` can never be built here.
+#[cfg(not(any(unix, windows)))]
+pub(crate) type WorkerClient = std::convert::Infallible;
+
 /// The run's connection to the worker.
 #[derive(Default)]
 pub(crate) enum Conn {
@@ -63,8 +71,7 @@ pub(crate) enum Conn {
     Untried,
     /// No worker route for the rest of the run.
     Off,
-    #[cfg(unix)]
-    Up(Box<wj_gpu_worker::client::Client>),
+    Up(Box<WorkerClient>),
 }
 
 /// The written vectors' lanes before a launch (`lo..lo + n` of each written vector, by slot).
@@ -313,7 +320,7 @@ fn slot_of(refs: &[(&'static str, usize)], name: &str) -> Option<usize> {
 }
 
 /// Send the kernel; the written vectors' new lanes, or `None` (the CPU runs the loop).
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Option<Vec<Vec<f64>>> {
     use wj_gpu_worker::proto::{Job, Reply};
     let width = k.width;
@@ -341,18 +348,22 @@ fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Opt
     }
 }
 
-/// No worker route off Unix: the CPU runs the loop.
-#[cfg(not(unix))]
+/// Send the kernel: there is no worker transport on this OS, so always `None` (the CPU runs the loop).
+#[cfg(not(any(unix, windows)))]
 fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Option<Vec<Vec<f64>>> {
     let _ = (it, site, g, k);
     None
 }
 
 /// The run's client, connecting on first use (one `[gpu]` line when there is no worker).
-#[cfg(unix)]
-fn connect(it: &mut Interpreter) -> Option<&mut wj_gpu_worker::client::Client> {
+#[cfg(any(unix, windows))]
+fn connect(it: &mut Interpreter) -> Option<&mut WorkerClient> {
     if matches!(it.gpu, Conn::Untried) {
-        let root = it.gpu_spool.clone().or_else(wj_gpu_worker::client::default_root);
+        let root = match it.gpu_spool.clone() {
+            Some(r) => Some(r),
+            None if it.gpu_no_default_root => None,
+            None => wj_gpu_worker::client::default_root(),
+        };
         it.gpu = match root.map(|r| wj_gpu_worker::client::connect(&r)) {
             Some(Ok(c)) => {
                 if it.jit_debug {
@@ -366,7 +377,14 @@ fn connect(it: &mut Interpreter) -> Option<&mut wj_gpu_worker::client::Client> {
                 }
                 Conn::Off
             }
-            None => Conn::Off,
+            None => {
+                // no home directory, or (Windows) the Local AppData known-folder lookup failed: said once, like a
+                // missing worker, never silent
+                if it.jit_debug {
+                    eprintln!("[gpu] worker: no spool root for this user: the CPU runs every loop");
+                }
+                Conn::Off
+            }
         };
     }
     match &mut it.gpu {

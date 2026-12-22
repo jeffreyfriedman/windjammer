@@ -3,7 +3,8 @@
 //! One job at a time. Nothing in `out/` is ever read (T8); no path is built from a file's contents (T3).
 
 use crate::caps::Caps;
-use crate::kir::{self, Kernel, Width};
+pub use crate::device::{Admitted, Device, DeviceError, Output};
+use crate::kir::{self, Width};
 use crate::proto::{self, Code, Kind, Reply};
 use crate::spool::{self, Fd};
 use std::io;
@@ -19,47 +20,6 @@ pub const STATUS: &str = "status";
 pub const IN: &str = "in";
 pub const OUT: &str = "out";
 pub const RING: &str = "ring";
-
-/// What a device reports after its contract probes (design §4): the widths it computes bit-exactly.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Admitted {
-    pub f32: bool,
-    pub f64: bool,
-}
-
-impl Admitted {
-    pub fn admits(self, w: Width) -> bool {
-        match w {
-            Width::F32 => self.f32,
-            Width::F64 => self.f64,
-        }
-    }
-}
-
-/// A device failure: a job error, never retried (T6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeviceError {
-    Lost,
-    Timeout,
-    OutOfMemory,
-}
-
-/// A device's answer for a launch: the written buffers' lanes `lo..lo+n` and the flagged lanes (offsets from `lo`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Output {
-    pub outs: Vec<Vec<f64>>,
-    pub flags: Vec<u32>,
-}
-
-/// A compute device. The worker hands it validated kernels only.
-pub trait Device {
-    /// A stable key for the adapter and driver (calibration and bars are per key).
-    fn key(&self) -> String;
-    /// The widths that passed the contract probe.
-    fn admitted(&self) -> Admitted;
-    /// Run a validated kernel before `deadline`.
-    fn run(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError>;
-}
 
 /// The status file's text (advisory: the client verifies every result regardless, T13).
 pub fn status_text(dev: &dyn Device) -> String {
@@ -98,7 +58,7 @@ pub enum Stopped {
 
 /// Open the spool at `root` (absolute and canonical: no component a symlink, §3.2), creating what is missing.
 fn open(root: &Path) -> io::Result<Option<Spool>> {
-    if !root.is_absolute() || std::fs::canonicalize(root)? != root {
+    if !root.is_absolute() || !spool::is_canonical(root)? {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "the spool path must be absolute and canonical"));
     }
     let dir = spool::open_dir(root)?;
@@ -180,7 +140,7 @@ fn run_job(bytes: &[u8], dev: &mut dyn Device, caps: &Caps, errors: &mut u32) ->
             let device_fault = match e {
                 DeviceError::Lost => true,
                 DeviceError::Timeout => job.deadline_ms as u64 >= caps.max_job_ms,
-                DeviceError::OutOfMemory => false,
+                DeviceError::OutOfMemory | DeviceError::Unsupported => false,
             };
             if device_fault {
                 *errors += 1;
@@ -189,6 +149,7 @@ fn run_job(bytes: &[u8], dev: &mut dyn Device, caps: &Caps, errors: &mut u32) ->
                 DeviceError::Lost => Code::DeviceLost,
                 DeviceError::Timeout => Code::Timeout,
                 DeviceError::OutOfMemory => Code::OutOfMemory,
+                DeviceError::Unsupported => Code::DeviceUnsupported,
             };
             (Reply::Err(c), k.width)
         }

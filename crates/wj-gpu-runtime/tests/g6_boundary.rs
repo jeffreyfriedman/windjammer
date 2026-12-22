@@ -248,6 +248,38 @@ fn scan_recurses_into_subfolders() {
     assert_eq!(files.len(), 1, "a file two folders down must be found");
 }
 
+/// `Device::list_adapters` and `Device::open` see one adapter list, so the index `pick_adapter` gives for the listing
+/// (the GPU worker's `adapters` evidence) is the adapter `open` takes: adapters are enumerated in one function only, and
+/// both go through it.
+#[test]
+fn adapter_listing_and_open_enumerate_the_same_backends() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/wgpu_backend.rs");
+    let code = code_only(&fs::read_to_string(&path).unwrap());
+    for call in ["enumerate_adapters(", "request_adapter("] {
+        assert_eq!(
+            code.matches(call).count(),
+            1,
+            "`{}` must be called in one place, candidate_adapters",
+            call
+        );
+    }
+    let body = |f: &str| {
+        let at = code
+            .find(f)
+            .unwrap_or_else(|| panic!("no `{}` in wgpu_backend.rs", f));
+        let rest = &code[at + "fn ".len()..];
+        rest[..rest.find("fn ").unwrap_or(rest.len())].to_string()
+    };
+    assert!(body("fn candidate_adapters(").contains("enumerate_adapters("));
+    for f in ["fn list_adapters(", "fn open_with("] {
+        assert!(
+            body(f).contains("candidate_adapters("),
+            "`{}` does not take its adapters from candidate_adapters",
+            f
+        );
+    }
+}
+
 #[test]
 fn public_handles_are_plain_copy_data() {
     fn plain<T: Copy + Send + 'static>() {}

@@ -66,11 +66,33 @@ fn cmd_doctor(json: bool, expect_head: bool, strict: bool, pin: bool) -> Result<
         if let Some(note) = windjammer::cli::tmp_janitor::doctor_note() {
             println!("{note}");
         }
+        if let Some(line) = gpu_worker_line() {
+            println!("{line}");
+        }
     }
     if !report.problems.is_empty() || (strict && !report.warnings.is_empty()) {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// The GPU worker's state for `wj doctor` (design `interp-gpu-worker.md` §6): its device key and admitted widths,
+/// read from the spool's status without connecting.
+#[cfg(all(feature = "jit", any(unix, windows)))]
+fn gpu_worker_line() -> Option<String> {
+    use wj_gpu_worker::client::{default_root, peek_status, Absent};
+    let root = windjammer::toolchain::env::get("WJ_GPU_SPOOL").filter(|s| !s.is_empty()).map(std::path::PathBuf::from).or_else(default_root)?;
+    let pass = |b: bool| if b { "pass" } else { "fail" };
+    Some(match peek_status(&root) {
+        Ok(s) => format!("gpu worker: device {} at {}: f32 {}, f64 {}", s.device, root.display(), pass(s.admitted.f32), pass(s.admitted.f64)),
+        Err(Absent::NoSpool | Absent::NoWorker) => format!("gpu worker: none serving at {} (`wj run --gpu` runs every loop on the CPU)", root.display()),
+        Err(e) => format!("gpu worker: unreadable status at {} ({e:?})", root.display()),
+    })
+}
+
+#[cfg(not(all(feature = "jit", any(unix, windows))))]
+fn gpu_worker_line() -> Option<String> {
+    None
 }
 
 fn cmd_install_dev(to: Option<std::path::PathBuf>, from: Option<std::path::PathBuf>, force: bool, dry_run: bool) -> Result<()> {

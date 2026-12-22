@@ -1,0 +1,38 @@
+--- a/src/metal/device.rs
++++ b/src/metal/device.rs
+@@ -25,6 +25,19 @@
+ };
+ 
+ use super::{conv, PassthroughShader, ShaderModuleSource};
++
++/// WJ PATCH (see VERIFY.md in crates/wj-gpu-runtime, W1/W5). Metal compiles with fast math by default, which lets
++/// the compiler assume no NaN or infinity, contract a*b+c, and use reduced-precision math functions. Windjammer needs
++/// the CPU answer bit for bit, so ask for IEEE-safe arithmetic and precise math functions.
++fn wj_precise_math(options: &MTLCompileOptions) {
++    if available!(macos = 15.0, ios = 18.0, tvos = 18.0, visionos = 2.0) {
++        options.setMathMode(objc2_metal::MTLMathMode::Safe);
++        options.setMathFloatingPointFunctions(objc2_metal::MTLMathFloatingPointFunctions::Precise);
++    } else {
++        #[allow(deprecated)]
++        options.setFastMathEnabled(false);
++    }
++}
+ use crate::{auxil::map_naga_stage, TlasInstance};
+ 
+ type DeviceResult<T> = Result<T, crate::DeviceError>;
+@@ -231,6 +244,7 @@
+                 if available!(macos = 11.0, ios = 13.0, tvos = 14.0, visionos = 1.0) {
+                     options.setPreserveInvariance(true);
+                 }
++                wj_precise_math(&options);
+ 
+                 let library = self
+                     .shared
+@@ -1173,6 +1187,7 @@
+                 num_workgroups,
+             } => {
+                 let options = MTLCompileOptions::new();
++                wj_precise_math(&options);
+                 // Obtain the device from shared
+                 let device = &self.shared.device;
+                 let library = device

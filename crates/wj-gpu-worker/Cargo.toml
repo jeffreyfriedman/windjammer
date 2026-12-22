@@ -19,7 +19,27 @@ path = "src/main.rs"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+[features]
+# The real device (design phase P3): kernels lowered to WGSL run through the wj_gpu runtime on a hardware adapter.
+# `cargo build --release -p wj-gpu-worker --features wgpu` is the worker the install kit records.
+wgpu = ["dep:wj_gpu"]
+# Test-only: `adapters` and `GpuDevice::open_allowing_software` may take a software adapter (lavapipe on Linux, WARP on
+# Windows) when there is no hardware one, so tests prove correctness off a GPU. `serve` never does. Passed by name
+# (`scripts/verify-gpu-real-device.sh` does), and only in debug builds: wj_gpu refuses to compile with it under
+# --release. `scripts/gpu-worker-kit.sh check` refuses a binary built with it (`--version` says so).
+software-adapter-for-tests = ["wgpu", "wj_gpu/software-adapter-for-tests"]
+# Test-only: the wgpu instance lists non-conformant drivers (Mesa dzn on WSL: a hardware adapter through D3D12). Validation
+# only, debug builds only; `--version` says so and `gpu-worker-kit.sh check` refuses such a binary.
+noncompliant-adapter-for-tests = ["wgpu", "wj_gpu/noncompliant-adapter-for-tests"]
+
+[dependencies]
+wj_gpu = { path = "../wj-gpu-runtime", version = "0.50.0", default-features = false, features = ["wgpu-backend"], optional = true }
+
 [dev-dependencies]
+# the device code, on for this crate's test targets (a dev-dependency self-feature; `cargo build` never sees it)
+wj-gpu-worker = { path = ".", features = ["wgpu"] }
+# validates every lowered shader on every OS (no device needed)
+naga = { version = "=29.0.4", default-features = false, features = ["wgsl-in", "spv-out", "hlsl-out", "msl-out"] }
 # gpu_real_adapter: a real wgpu device behind the worker's own `Device` trait (proves a hardware run, not a stand-in).
 wgpu = { version = "=29.0.4", default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
 pollster = "0.3"

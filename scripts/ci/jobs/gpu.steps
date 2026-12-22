@@ -23,6 +23,7 @@ linux:wj-gpu-mutant-threads|sh scripts/verify-wj-gpu-mutations.sh threads
 linux:wj-gpu-mutant-generation|sh scripts/verify-wj-gpu-mutations.sh generation
 linux:wj-gpu-mutant-swap|sh scripts/verify-wj-gpu-mutations.sh swap
 linux:wj-gpu-mutant-substring|sh scripts/verify-wj-gpu-mutations.sh substring
+linux:wj-gpu-mutant-backends|sh scripts/verify-wj-gpu-mutations.sh backends
 linux:lavapipe|dpkg -s mesa-vulkan-drivers >/dev/null 2>&1 || { sudo -n apt-get update -qq && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mesa-vulkan-drivers; }
 linux:wj-gpu-real-lavapipe|WJ_REQUIRE_GPU=1 cargo test -p wj_gpu --locked --features software-adapter-for-tests --test conformance --test real_lifecycle
 linux:wj-gpu-mutant-lifecycle-drop|sh scripts/verify-wj-gpu-mutations.sh lifecycle-drop

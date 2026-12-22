@@ -15,6 +15,9 @@ wgpu-backend = ["dep:wgpu", "dep:pollster"]
 # Test switch: `Device::open_allowing_software` may pick a software adapter (lavapipe, WARP) when there is no hardware
 # one, so a GPU-less CI lane runs the real wgpu path. Debug builds only: with --release it is a compile error (lib.rs).
 software-adapter-for-tests = ["wgpu-backend"]
+# Test switch, distinct from the software one: the instance also lists non-conformant drivers that reach real hardware
+# (Mesa dzn: Vulkan on D3D12, WSL). Validation only, and debug builds only, like the switch above.
+noncompliant-adapter-for-tests = ["wgpu-backend"]
 
 [dependencies]
 wgpu = { version = "=29.0.4", optional = true, default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
