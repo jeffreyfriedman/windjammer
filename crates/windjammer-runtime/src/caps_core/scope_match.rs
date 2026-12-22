@@ -362,3 +362,51 @@ mod tests {
         assert_eq!(program_name("ls"), "ls");
     }
 }
+
+/// t-ab4db9: a drive-relative path (`C:..\x`: a drive with no root) is resolved by Windows against that drive's
+/// current directory, so its `..` leaves the working directory. The grant check must resolve it the same way, or a
+/// `./**` grant would allow a file outside it.
+#[cfg(all(test, windows))]
+mod drive_relative_tests {
+    use super::*;
+
+    /// The working directory and its drive (`C:`), or `None` when it is a drive root (`..` cannot leave it) or not
+    /// on a lettered drive.
+    fn cwd_and_drive() -> Option<(PathBuf, String)> {
+        let cwd = std::env::current_dir().ok()?;
+        cwd.parent()?;
+        match cwd.components().next()? {
+            Component::Prefix(p) => match p.kind() {
+                std::path::Prefix::Disk(d) | std::path::Prefix::VerbatimDisk(d) => {
+                    Some((cwd.clone(), format!("{}:", d as char)))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn drive_relative_dotdot_leaves_the_scope() {
+        let Some((cwd, drive)) = cwd_and_drive() else {
+            eprintln!("skipped: working directory is a drive root or has no drive letter");
+            return;
+        };
+        let escaped = format!("{drive}..\\wj_t_ab4db9_secret.txt");
+        let p = canonical_abs(&escaped, &cwd);
+        let (shown, under) = (p.display(), cwd.display());
+        assert!(!path_matches("./**", &p, &cwd), "{escaped} resolved to {shown} and matched ./** under {under}");
+        let parent = cwd.parent().unwrap().to_string_lossy().replace('\\', "/");
+        assert!(path_matches(&format!("{parent}/*"), &p, &cwd), "{escaped} resolved to {shown}, not into {parent}");
+    }
+
+    #[test]
+    fn drive_relative_inside_stays_in_scope() {
+        let Some((cwd, drive)) = cwd_and_drive() else {
+            eprintln!("skipped: working directory is a drive root or has no drive letter");
+            return;
+        };
+        let inside = format!("{drive}sub\\x.txt");
+        assert!(path_matches("./**", &canonical_abs(&inside, &cwd), &cwd));
+    }
+}
