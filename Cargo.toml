@@ -781,3 +781,8 @@ path = "tests/hoist_traps_test.rs"
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# t-278184: `crate::` paths in a test file need a package; the error says so (cargo test --test crate_path_manifest)
+[[test]]
+name = "crate_path_manifest"
+path = "tests/interpreter_crate_path_manifest_test.rs"
