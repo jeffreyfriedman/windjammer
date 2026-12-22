@@ -8,6 +8,7 @@
 //! test file the build has not seen yet is reported loudly.
 
 #[path = "../build_support/content_key.rs"]
+#[allow(dead_code)] // only INPUTS is read here
 mod content_key;
 #[path = "../build_support/stable_build.rs"]
 mod stable_build;
