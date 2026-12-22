@@ -223,14 +223,22 @@ fn speed(wj: string, scratch: string, runs: int) {
     let _ = fs::write("${small}/main.wj", "fn main() {\n    println(\"hi\")\n}\n")
     let _ = fs::write("${small}/wj.toml", "[package]\nname = \"small\"\nversion = \"0.1.0\"\n")
     let _ = sh("cp bench/agent-dx/solutions/wj/t011_lru_cache/main.wj ${quote(mid)}/main.wj && printf '[package]\\nname = \"mid\"\\nversion = \"0.1.0\"\\n' > ${quote(mid)}/wj.toml")
-    println("speed (wall/CPU ms, median of ${runs}; load ${load_avg()} at start):")
+    println("speed (wall/CPU ms, median of ${runs}; load ${load_shown()} at start):")
     for (name, dir) in [("one-line program", small), ("t011_lru_cache solution", mid)] {
         let run = "cd ${quote(dir)} && ${quote(wj)} run --interpret main.wj < /dev/null"
         let check = "cd ${quote(dir)} && ${quote(wj)} check main.wj"
         let cold = "rm -rf ${quote(dir)}/.wj-cache"
         println("  ${name}: run warm ${time_median(run, "", runs)}, run cold ${time_median(run, cold, runs)}, check warm ${time_median(check, "", runs)}, check cold ${time_median(check, cold, runs)}")
     }
-    println("  load ${load_avg()} at end")
+    println("  load ${load_shown()} at end")
+}
+
+// The load for the printout: the figure, or "unknown" with the reason (an unreadable load is never shown as 0).
+fn load_shown() -> string {
+    match load_avg() {
+        Ok(x) => "${x}",
+        Err(e) => "unknown (${e})",
+    }
 }
 
 fn main() {
