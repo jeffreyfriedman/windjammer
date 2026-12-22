@@ -7,7 +7,7 @@
 //! `--ecosystem-ref` wins). A checkout with no `ref:` (the default branch) or with a sha of its own fails here.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const REPO: &str = "repository: jeffreyfriedman/windjammer-ecosystem";
 const FROM_STEP: &str = "ref: ${{ steps.eco_pin.outputs.ref }}";
@@ -153,7 +153,7 @@ fn plan_eco_ref(job: &str, pin: Option<&str>) -> (bool, Option<String>) {
     let dir = tempfile::tempdir().unwrap();
     let put = |p: &str, text: &str| {
         let p: PathBuf = dir.path().join(p);
-        fs::create_dir_all(p.parent().unwrap_or(Path::new("."))).unwrap();
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, text).unwrap();
     };
     put(".ci/job.toml", job);
