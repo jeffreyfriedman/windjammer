@@ -500,7 +500,7 @@ impl IntInference {
                     }
                     if path.last().map(|s| s.as_str()) == Some("*") {
                         if struct_field_registry::debug_struct_import_trace() {
-                            eprintln!(
+                            crate::neprintln!(
                                 "=== int_inference: glob import path={:?} file_module={:?}",
                                 path, self.current_file_module_path
                             );

@@ -213,7 +213,7 @@ impl ModuleCompiler {
         // LANGUAGE DESIGN CHECK: Prohibit Rust-specific patterns (.as_str())
         // This must happen immediately after parsing, before any other processing
         {
-            eprintln!(
+            crate::neprintln!(
                 "🔍 LANGUAGE CHECK (compile_module): Scanning {} for .as_str()",
                 module_path
             );
@@ -221,7 +221,7 @@ impl ModuleCompiler {
             checker_analyzer
                 .check_forbidden_rust_patterns(&program)
                 .map_err(|e| anyhow::anyhow!("{}", e))?;
-            eprintln!(
+            crate::neprintln!(
                 "✅ LANGUAGE CHECK (compile_module): No .as_str() found in {}",
                 module_path
             );
@@ -322,12 +322,12 @@ impl ModuleCompiler {
         numeric_inference.infer_program(&program);
 
         if !numeric_inference.errors.is_empty() {
-            eprintln!(
+            crate::neprintln!(
                 "🚨 Numeric type inference errors in module {} (file {:?}):",
                 module_path, file_path
             );
             for error in &numeric_inference.errors {
-                eprintln!("  {}", error);
+                crate::neprintln!("  {}", error);
             }
             return Err(anyhow::anyhow!(
                 "Numeric type inference failed with {} error(s)",

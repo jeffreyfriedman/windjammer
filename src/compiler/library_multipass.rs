@@ -21,7 +21,7 @@ fn profiling_enabled() -> bool {
 fn profile_phase(report: &crate::mem_report::MemReport, phase: &str, start: Instant) {
     report.phase(phase);
     if profiling_enabled() {
-        eprintln!("[wj-profile] {}: {}ms", phase, start.elapsed().as_millis());
+        crate::neprintln!("[wj-profile] {}: {}ms", phase, start.elapsed().as_millis());
     }
 }
 
@@ -257,7 +257,7 @@ pub(crate) fn build_library_multipass(
     let (filtered_modules_by_dir, shader_count) =
         filter_shader_files(&mut sources, &mut parsers, &mut parsed_programs);
     if shader_count > 0 {
-        eprintln!(
+        crate::neprintln!(
             "  Skipped {} shader file(s) from Rust pipeline (use WJSL target for GPU shaders)",
             shader_count
         );
@@ -305,7 +305,7 @@ pub(crate) fn build_library_multipass(
             ));
         }
         let user_count = sources.len() - needed_stdlib_modules.len();
-        eprintln!(
+        crate::neprintln!(
             "✓ All {} source files up to date, skipping transpilation",
             user_count
         );
@@ -314,7 +314,7 @@ pub(crate) fn build_library_multipass(
     }
 
     if !super::cache_management::is_compiler_stamp_fresh(output) {
-        eprintln!("⟳ Compiler changed — re-transpiling all sources");
+        crate::neprintln!("⟳ Compiler changed — re-transpiling all sources");
     }
 
     let mut reanalysis_set = super::incremental::compute_reanalysis_set(
@@ -326,7 +326,7 @@ pub(crate) fn build_library_multipass(
         &dependency_graph,
     );
     if reanalysis_set.is_empty() {
-        eprintln!(
+        crate::neprintln!(
             "⚡ Incremental: 0/{} files changed — nothing to do ({:.1}s)",
             sources.len(),
             phase_start.elapsed().as_secs_f64()
@@ -335,7 +335,7 @@ pub(crate) fn build_library_multipass(
     }
     std_stubs.mark_reanalysis(&sources, &mut reanalysis_set);
     if reanalysis_set.len() < sources.len() {
-        eprintln!(
+        crate::neprintln!(
             "⚡ Incremental analysis: {}/{} files need re-analysis",
             reanalysis_set.len(),
             sources.len()
@@ -443,7 +443,7 @@ pub(crate) fn build_library_multipass(
         super::declaration_stub_registry::DeclarationStubContribution,
     )> = (0..sources.len())
         .into_par_iter()
-        .map(|i| {
+        .map(crate::narration::carried(|i: usize| {
             let (file, _) = &sources[i];
             (
                 i,
@@ -453,7 +453,7 @@ pub(crate) fn build_library_multipass(
                     &parsed_programs[i],
                 ),
             )
-        })
+        }))
         .collect();
     indexed_contributions.sort_by_key(|(i, _)| *i);
 
@@ -508,7 +508,7 @@ pub(crate) fn build_library_multipass(
         let mut pass_changed = false;
 
         if sources.len() > 16 {
-            eprintln!(
+            crate::neprintln!(
                 "⟳ Ownership convergence pass {} ({} files)...",
                 pass_number,
                 sources.len()
@@ -524,7 +524,7 @@ pub(crate) fn build_library_multipass(
             let batch: Vec<usize> = (batch_start..batch_end).collect();
             let batch_results: Vec<(usize, SignatureRegistry)> = batch
                 .into_par_iter()
-                .map(|i| -> Result<(usize, SignatureRegistry), String> {
+                .map(crate::narration::carried(|i: usize| -> Result<(usize, SignatureRegistry), String> {
                     if !reanalysis_set.contains(&i) {
                         return Ok((i, SignatureRegistry::empty()));
                     }
@@ -537,7 +537,7 @@ pub(crate) fn build_library_multipass(
                         .analyze_program_with_global_arc(program, &global_arc)
                         .map(|(_, file_registry, _)| (i, file_registry))
                         .map_err(|e| format!("Analysis error in pass {pass_number} for {}: {e}", file.display()))
-                })
+                }))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| anyhow::anyhow!(e))?;
             for (i, reg) in batch_results {
@@ -684,14 +684,14 @@ pub(crate) fn build_library_multipass(
         for program in &parsed_programs {
             shared_analyzer
                 .register_traits_from_program(program)
-                .unwrap_or_else(|e| eprintln!("Trait registration warning: {}", e));
+                .unwrap_or_else(|e| crate::neprintln!("Trait registration warning: {}", e));
         }
 
         for program in &parsed_programs {
             if let Err(e) =
                 shared_analyzer.infer_trait_signatures_from_impls(program, global_registry.as_ref())
             {
-                eprintln!("Cross-file trait inference warning: {}", e);
+                crate::neprintln!("Cross-file trait inference warning: {}", e);
             }
         }
         shared_analyzer.analyzed_trait_methods.clone()
@@ -712,7 +712,7 @@ pub(crate) fn build_library_multipass(
     );
     let dirty_set: HashSet<usize> = dirty_indices.into_iter().collect();
     if skipped_count > 0 {
-        eprintln!(
+        crate::neprintln!(
             "⚡ Incremental: {}/{} files unchanged, regenerating {} dirty files",
             skipped_count,
             sources.len(),
@@ -780,7 +780,7 @@ pub(crate) fn build_library_multipass(
             .iter()
             .filter(|i| dirty_set.contains(i))
             .count();
-        eprintln!(
+        crate::neprintln!(
             "⚡ Step 4B-a prep: user_files={} reanalysis_set_total={} dirty_set_total={} user_in_reanalysis={} user_in_dirty={}",
             user_file_count, reanalysis_set.len(), dirty_set.len(), user_in_reanalysis, user_in_dirty
         );
@@ -844,7 +844,7 @@ pub(crate) fn build_library_multipass(
 
         step4b_analyzed_count += 1;
         if user_file_count > 16 && step4b_analyzed_count <= 20 {
-            eprintln!(
+            crate::neprintln!(
                 "⟳ Analyze: file {}/{} ({})...",
                 step_done,
                 user_file_count,
@@ -872,7 +872,7 @@ pub(crate) fn build_library_multipass(
         if user_file_count > 16 {
             let secs = file_start.elapsed().as_secs_f64();
             if secs >= 5.0 {
-                eprintln!(
+                crate::neprintln!(
                     "  ⏱ {} took {:.1}s",
                     file.file_name().and_then(|n| n.to_str()).unwrap_or("?"),
                     secs
@@ -910,7 +910,7 @@ pub(crate) fn build_library_multipass(
     }
     restored_signatures.assert_into(global_mut(&report, &mut final_global_registry));
     if step4b_skipped_count > 0 {
-        eprintln!(
+        crate::neprintln!(
             "⚡ Step 4B-a: analyzed {}, skipped {} unchanged files",
             step4b_analyzed_count, step4b_skipped_count
         );
@@ -1035,7 +1035,7 @@ pub(crate) fn build_library_multipass(
             }
             let published = publish_value_formals(&formal_scope, global_mut(&report, &mut final_global_registry), &sources, &ir_functions_by_index, &step4b_analyses);
             if !published || round == super::value_formal_fixed_point::MAX_ROUNDS {
-                ir_errors.iter().for_each(|e| eprintln!("{e}"));
+                ir_errors.iter().for_each(|e| crate::neprintln!("{e}"));
                 break;
             }
         }
@@ -1132,12 +1132,12 @@ pub(crate) fn build_library_multipass(
                     .map(|p| p.display().to_string())
             })
             .collect();
-        eprintln!("WJ_DEBUG_CODEGEN_ORDER: {order:?}");
+        crate::neprintln!("WJ_DEBUG_CODEGEN_ORDER: {order:?}");
     }
 
     let codegen_written_count = codegen_indices.len();
     if user_file_count > 16 {
-        eprintln!(
+        crate::neprintln!(
             "⚡ Step 4B-b: {} files need codegen (skipping {})",
             codegen_written_count,
             user_file_count - codegen_written_count
@@ -1173,7 +1173,7 @@ pub(crate) fn build_library_multipass(
         let batch = &codegen_indices[batch_start..batch_end];
 
         if total_codegen > 50 {
-            eprintln!(
+            crate::neprintln!(
                 "⚙️  Codegen batch {}-{}/{}",
                 batch_start + 1,
                 batch_end,
@@ -1194,7 +1194,7 @@ pub(crate) fn build_library_multipass(
                     .strip_prefix(&src_base)
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|_| file.display().to_string());
-                eprintln!(
+                crate::neprintln!(
                     "⚙️  Codegen file {}/{}: {} (registry≈{} sigs)",
                     _codegen_done + 1,
                     total_codegen,
@@ -1291,7 +1291,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_output_position(&analysis.output_file, output, src_base.as_path());
             codegen.set_source_file(file);
             codegen.set_library_source_root(src_base.clone());
-            codegen.set_type_defining_modules((*type_defining_modules_arc).clone());
+            codegen.set_package_scope(&type_defining_modules_arc, &sources, &parsed_programs);
             codegen.set_extern_submodule_qualifiers((*extern_submodule_qualifiers_arc).clone());
             codegen.set_analyzed_trait_methods(merged_trait_methods);
             codegen.set_shared_numeric_inference(std::sync::Arc::clone(&global_numeric_inference));
@@ -1358,7 +1358,7 @@ pub(crate) fn build_library_multipass(
                         .strip_prefix(&src_base)
                         .map(|p| p.display().to_string())
                         .unwrap_or_else(|_| file.display().to_string());
-                    eprintln!("⚠️  Codegen slow: {} took {}ms", rel, ms);
+                    crate::neprintln!("⚠️  Codegen slow: {} took {}ms", rel, ms);
                 }
             }
             _codegen_done += 1;
@@ -1463,7 +1463,7 @@ pub(crate) fn build_library_multipass(
             &sources, &src_base, output, &cache_root, &dep_roots, Some(dep_epoch_snapshot),
         );
         if !stale.is_empty() {
-            eprintln!(
+            crate::neprintln!(
                 "⚠️  {} file(s) have stale fingerprints after codegen (will self-heal on next build): {:?}",
                 stale.len(),
                 stale.iter().take(5).collect::<Vec<_>>()
@@ -1694,7 +1694,7 @@ fn run_parallel_numeric_inference(
         let chunk_end = (chunk_start + chunk).min(sources.len());
         let partials: Vec<UnifiedNumericInference> = (chunk_start..chunk_end)
             .into_par_iter()
-            .map(|i| {
+            .map(crate::narration::carried(|i: usize| {
                 let file = &sources[i].0;
                 let mut local = base.clone();
                 let file_module =
@@ -1704,7 +1704,7 @@ fn run_parallel_numeric_inference(
                 local.register_own_functions(&parsed_programs[i]);
                 local.collect_program_constraints(&parsed_programs[i]);
                 local
-            })
+            }))
             .collect();
         for partial in partials {
             global.merge_parallel_state(partial);
