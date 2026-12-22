@@ -88,13 +88,13 @@ pub fn load_source_maps(output_dir: &Path) -> Result<source_map::SourceMap> {
     }
 
     if map_count == 0 {
-        eprintln!(
+        crate::neprintln!(
             "{} No source maps found in {}. Errors will reference Rust code.",
             "Warning:".yellow().bold(),
             output_dir.display()
         );
     } else {
-        eprintln!(
+        crate::neprintln!(
             "{} Loaded {} source map{} with {} mapping{}",
             "Info:".cyan(),
             map_count,
@@ -531,7 +531,7 @@ edition = "2021"
         project_name, crate::cargo_cache::crate_version(output_dir), deps_section, crate::cargo_cache::build_profile::own_bin_names(output_dir, &lib_or_bin_section), release_profile
     );
 
-    eprintln!(
+    crate::neprintln!(
         "DEBUG: Generated Cargo.toml with package name: {}",
         project_name
     );
@@ -642,7 +642,7 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
     use colored::*;
     use std::process::Command;
 
-    println!("\n{} Rust compilation...", "Checking".cyan().bold());
+    crate::nprintln!("\n{} Rust compilation...", "Checking".cyan().bold());
 
     // Shared cache: reuse compiled deps across projects; avoid polluting output_dir/target.
     let _ = crate::cargo_cache::reclaim();
@@ -658,7 +658,7 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
         .output()?;
 
     if output.status.success() {
-        println!("{} No Rust compilation errors!", "Success!".green().bold());
+        crate::nprintln!("{} No Rust compilation errors!", "Success!".green().bold());
         return Ok(());
     }
 
@@ -669,8 +669,8 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
 
     // If raw errors requested, show them and exit
     if show_raw_errors {
-        println!("{} Rust compilation errors (raw):", "Error:".red().bold());
-        println!("{}", combined_output);
+        crate::nprintln!("{} Rust compilation errors (raw):", "Error:".red().bold());
+        crate::nprintln!("{}", combined_output);
         return Err(anyhow::anyhow!("Rust compilation failed"));
     }
 
@@ -685,11 +685,11 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
 
     if wj_diagnostics.is_empty() {
         // Fallback: show raw output if we couldn't parse any diagnostics
-        println!(
+        crate::nprintln!(
             "{} Could not parse Rust compilation errors. Showing raw output:",
             "Warning:".yellow().bold()
         );
-        println!("{}", combined_output);
+        crate::nprintln!("{}", combined_output);
         return Err(anyhow::anyhow!("Rust compilation failed"));
     }
 
@@ -704,7 +704,7 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
         .count();
 
     if error_count > 0 {
-        println!(
+        crate::nprintln!(
             "\n{} {} error{} detected:\n",
             "Error:".red().bold(),
             error_count,
@@ -712,7 +712,7 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
         );
     }
     if warning_count > 0 {
-        println!(
+        crate::nprintln!(
             "{} {} warning{}\n",
             "Warning:".yellow().bold(),
             warning_count,
@@ -726,7 +726,7 @@ pub fn check_with_cargo(output_dir: &Path, show_raw_errors: bool) -> Result<()> 
 
         // Add colors
         let colored_output = colorize_diagnostic(&formatted, &diag.level);
-        println!("{}", colored_output);
+        crate::nprintln!("{}", colored_output);
     }
 
     if error_count > 0 {

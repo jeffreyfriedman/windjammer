@@ -33,7 +33,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.9
       
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -342,7 +342,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.9
       
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -505,7 +505,7 @@ jobs:
           node-version: '20'
       
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -636,7 +636,7 @@ jobs:
         uses: mozilla-actions/sccache-action@v0.0.9
       
       - name: Cache cargo dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -646,6 +646,10 @@ jobs:
             ${{ runner.os }}-cargo-publish-
             ${{ runner.os }}-cargo-registry-
       
+      # The check publish.yml and release.yml run before they publish the core: its planted cases must fail and the clean one pass.
+      - name: Self-test the core package check
+        run: scripts/ci/check_core_package.sh --selftest
+
       - name: Validate publish readiness (dry-run)
         run: |
           echo "Dry-run: windjammer (core)"

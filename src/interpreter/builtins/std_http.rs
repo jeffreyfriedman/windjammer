@@ -8,6 +8,7 @@
 use super::*;
 use crate::interpreter::http_core::HttpError;
 use crate::interpreter::native::{downcast, Native};
+use crate::interpreter::value::Payload;
 use std::any::Any;
 use std::io::{Read, Write};
 
@@ -521,6 +522,71 @@ pub fn register(r: &mut Registry) {
             });
         };
     }
+    // runtime: `post_json<T: Serialize>(url, &T) -> Result<Response, String>`: the body is the value's JSON text, sent with
+    // `Content-Type: application/json` (what reqwest's `.json(..)` sets). An unencodable value is the `Err`.
+    r.func("http::post_json", |it, a| {
+        let url = arg_str(&a, 0, "http::post_json")?;
+        let encoded =
+            it.call_builtin_fn("json::to_string", vec![arg(&a, 1, "http::post_json")?])?;
+        let text = match &encoded {
+            Value::Enum(e) if &*e.ty == "Result" => match (&*e.variant, &e.payload) {
+                ("Ok", Payload::Tuple(p)) => match p.first() {
+                    Some(Value::Str(t)) => t.to_string(),
+                    _ => {
+                        return Err(semantic(
+                            "http::post_json: the body did not encode to a string",
+                        ))
+                    }
+                },
+                _ => return Ok(encoded.clone()),
+            },
+            _ => {
+                return Err(semantic(
+                    "http::post_json: the body did not encode to a string",
+                ))
+            }
+        };
+        let opts = ReqOpts {
+            headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+            timeout_secs: None,
+        };
+        Ok(
+            match send_with(&it.http, "POST", &url, Some(&text), &opts) {
+                Ok(resp) => Value::ok(Value::Native(Rc::new(resp))),
+                Err(e) => Value::err(error_value(&e)),
+            },
+        )
+    });
+    // runtime: `parse_query_string(Option<&str>) -> HashMap<String, String>` (form-urlencoded; a repeated key keeps its last value)
+    r.func("http::parse_query_string", |_, a| {
+        let q = match arg_val(&a, 0, "http::parse_query_string")? {
+            v if v.as_option().is_some() => match v.as_option() {
+                Some(Some(Value::Str(t))) => Some(t.clone()),
+                Some(Some(other)) => {
+                    return Err(semantic(format!(
+                        "`http::parse_query_string` expects an Option<string>, found Some({})",
+                        other.type_name()
+                    )))
+                }
+                _ => None,
+            },
+            Value::Str(t) => Some(t),
+            other => {
+                return Err(semantic(format!(
+                    "`http::parse_query_string` expects an Option<string>, found {}",
+                    other.type_name()
+                )))
+            }
+        };
+        let mut m = std::collections::BTreeMap::new();
+        for (k, v) in url::form_urlencoded::parse(q.as_deref().map_or(&[][..], |t| t.as_bytes())) {
+            m.insert(
+                crate::interpreter::value::Key(Value::str(k.to_string())),
+                Value::str(v.to_string()),
+            );
+        }
+        Ok(Value::hash_map(m))
+    });
     verb!("http::get", "GET", false);
     verb!("http::post", "POST", true);
     verb!("http::put", "PUT", true);

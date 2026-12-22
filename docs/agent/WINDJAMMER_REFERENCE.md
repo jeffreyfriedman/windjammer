@@ -426,5 +426,5 @@ accepts the bare form, `wj build` does not. If `wj build` fails on other code th
 ## Where to look next
 
 `wj docs <terms>` searches this guide, cheat sheets (`cheatsheet_from_*.md`),
-built-in methods, stdlib signatures and the verified examples (`examples/verified/*.wj`, indexed by tag in
-`manifest.json`). Design decisions: `docs/adr/0014`, `0015`, `docs/design/pipe-operator.md`, `docs/INTERPRETER.md`.
+built-in methods, stdlib signatures and the verified examples (`examples/verified/*.wj`, tagged in
+`verified_manifest.json`). Design decisions: `docs/adr/0014`, `0015`, `docs/design/pipe-operator.md`, `docs/INTERPRETER.md`.

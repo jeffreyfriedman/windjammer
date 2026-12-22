@@ -42,7 +42,7 @@ jobs:
 
     - name: Cache cargo dependencies
       continue-on-error: true
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: |
           ~/.cargo/registry
@@ -51,7 +51,7 @@ jobs:
         key: ${{ runner.os }}-readiness-cargo-${{ hashFiles('Cargo.lock') }}
 
     - name: Restore readiness history (R7)
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: .wj-readiness-history.json
         key: readiness-history-${{ github.run_id }}
@@ -69,7 +69,7 @@ jobs:
 
     - name: Save readiness history (R7)
       if: always()
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@v6
       with:
         path: .wj-readiness-history.json
         key: readiness-history-${{ github.run_id }}
