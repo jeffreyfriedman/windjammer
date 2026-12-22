@@ -196,7 +196,7 @@ fn reverse_vec(it: &mut Interpreter, v: &mut Value, _: Vec<Value>) -> R {
 /// NaN that keeps its sign and the top 22 payload bits of its mantissa (`value::f64_to_f32_bits_quiet`, explicit bit
 /// operations); a signalling NaN is quieted, as the hardware conversion does. The compiled backend does the same.
 /// A non-float element is an error.
-fn to_f32s(body: &VecBody) -> R {
+pub(super) fn to_f32s(body: &VecBody) -> R {
     use crate::interpreter::value::f64_to_f32_bits_quiet as bits;
     use crate::interpreter::vecbody::Packed;
     let q = |x: f64| f32::from_bits(bits(x));
