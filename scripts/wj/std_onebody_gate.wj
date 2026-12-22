@@ -649,11 +649,11 @@ fn module_paths(roots: Vec<string>, facts: HashMap<string, SrcFacts>) -> HashMap
         let f = queue[q]
         q = q + 1
         let here = match paths.get(f) {
-            Some(p) => p.clone(),
+            Some(p) => p,
             None => "",
         }
         let decls = match facts.get(f) {
-            Some(x) => x.decls.clone(),
+            Some(x) => x.decls,
             None => Vec::new(),
         }
         for d in decls {
@@ -720,7 +720,7 @@ fn shared_cores(src_root: string, rt_root: string) -> Cores {
             }
             let target = if d.inline || d.path == "" { "" } else { normalize("${dir_of(d.file)}/${d.path}") }
             let parent = match paths.get(normalize(d.file)) {
-                Some(p) => p.clone(),
+                Some(p) => p,
                 None => "",
             }
             let what = if d.inline {
@@ -785,7 +785,7 @@ fn shared_cores(src_root: string, rt_root: string) -> Cores {
         if it.kind == "use" {
             // an import of the include itself (`use crate::interpreter::mime_core;`) binds the same module
             let here = match paths.get(it.file) {
-                Some(p) => p.clone(),
+                Some(p) => p,
                 None => "",
             }
             if !core_paths.contains(from_crate_root(it.target, here)) {

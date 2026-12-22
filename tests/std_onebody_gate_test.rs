@@ -337,7 +337,9 @@ fn the_gate_selftest_plants_go_red() {
     let eco = ecosystem().expect(
         "the selftest needs windjammer-ecosystem: set WJ_ECOSYSTEM to a checkout (or clone it at the repository root)",
     );
-    let tmp = std::env::temp_dir().canonicalize().unwrap();
+    // the script builds its trees in the temp directory it is given, which goes away with `dir`
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path().canonicalize().unwrap();
     let out = Command::new(WJ)
         .args(["run", "--interpret"])
         .args(["--allow", &format!("fs.read={}/**", tmp.display())])
@@ -345,6 +347,7 @@ fn the_gate_selftest_plants_go_red() {
         .arg(repo().join("scripts/wj/std_onebody_gate.wj"))
         .arg("--selftest")
         .env("WJ_ECOSYSTEM", eco)
+        .env("TMPDIR", &tmp)
         .current_dir(repo())
         .output()
         .unwrap();
