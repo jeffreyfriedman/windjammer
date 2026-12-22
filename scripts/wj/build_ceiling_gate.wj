@@ -9,7 +9,6 @@
 // cannot start their interpreter thread under 2 GB of virtual memory, so those need `ulimit -v` of at least 8 GB or an RSS watchdog.
 // The run is killed by an alarm at five times the wall-clock ceiling. `--selftest` judges planted measurements.
 use std::env
-use std::fs
 use std::process
 use std::strings
 use wj_proc::sh
@@ -41,7 +40,9 @@ fn within(m: Measure, secs: int, mb: int) -> bool {
     m.status == 0 && m.secs <= (secs as f64) && m.mb >= 0 && m.mb <= mb
 }
 
-fn measure(cmd: string, limit: int) -> Measure {
+// One shell owns the scratch directory `$d` of a measured run: it makes it, runs `setup` (shell that fills it) and the
+// measured command, and removes it on any exit (`trap ... EXIT`), so an interrupted or failed run leaves nothing in the temp dir.
+fn measure(setup: string, cmd: string, limit: int) -> Measure {
     let wrapped = "perl -e 'alarm ${limit * 5}; exec @ARGV' ${cmd}"
     let start = match sh("perl -MTime::HiRes=time -e 'print time'") {
         Ok(r) => strings.trim(r.stdout).parse::<f64>().unwrap_or(0.0),
@@ -52,7 +53,7 @@ fn measure(cmd: string, limit: int) -> Measure {
         Err(_) => false,
     }
     let timer = if probe { "/usr/bin/time -l" } else { "/usr/bin/time -v" }
-    let (status, err) = match sh("${timer} ${wrapped} > /dev/null") {
+    let (status, err) = match sh("d=$(mktemp -d) || exit 125; trap 'rm -rf \"$d\"' EXIT; ${setup}${timer} ${wrapped} > /dev/null") {
         Ok(r) => (r.status, r.stderr),
         Err(e) => (-1, e),
     }
@@ -115,10 +116,6 @@ fn main() {
         }
         i += 2
     }
-    let scratch = match sh("mktemp -d") {
-        Ok(r) => strings.trim(r.stdout),
-        Err(_) => "/tmp/wj-ceiling",
-    }
     let mut failed = 0
     let mut n = 0
     for f in strings.split_lines(sh("ls tests/perf_ceiling/*.wj").map(|r| r.stdout).unwrap_or("")) {
@@ -126,7 +123,7 @@ fn main() {
             continue
         }
         n += 1
-        let m = measure("${wj} build ${quote(f)} --no-cargo --no-generate-cargo-toml -o ${quote(scratch)}/out", secs)
+        let m = measure("", "${wj} build ${quote(f)} --no-cargo --no-generate-cargo-toml -o \"$d\"/out", secs)
         if within(m, secs, mb) {
             println("  ok    ${f}: ${m.secs} s, ${m.mb} MB")
         } else {
@@ -135,10 +132,9 @@ fn main() {
         }
     }
     for size in [4, 16, 64] {
-        let file = "${scratch}/synthetic_${size}.wj"
-        let _ = fs.write(file, synthetic(size))
         n += 1
-        let m = measure("${wj} build ${quote(file)} --no-cargo --no-generate-cargo-toml -o ${quote(scratch)}/out_${size}", secs)
+        let setup = "printf '%s' ${quote(synthetic(size))} > \"$d\"/synthetic.wj; "
+        let m = measure(setup, "${wj} build \"$d\"/synthetic.wj --no-cargo --no-generate-cargo-toml -o \"$d\"/out", secs)
         if within(m, secs, mb) {
             println("  ok    ${size} mutually recursive functions: ${m.secs} s, ${m.mb} MB")
         } else {
@@ -146,7 +142,6 @@ fn main() {
             failed += 1
         }
     }
-    let _ = sh("rm -rf ${quote(scratch)}")
     if n == 0 {
         println("build-ceiling gate: no programs in tests/perf_ceiling")
         process.exit(1)

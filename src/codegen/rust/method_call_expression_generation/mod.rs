@@ -110,7 +110,7 @@ impl<'ast> CodeGenerator<'ast> {
             .infer_type_name(object)
             .or_else(|| self.infer_indexed_element_type_name(object));
         let mut_sibling: Option<String> = if self.upgrade_get_to_get_mut
-            && crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+            && self.is_std_map_shared_get_call(
                 method,
                 receiver_type_name.as_deref(),
                 &self.signature_registry,

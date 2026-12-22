@@ -6,6 +6,9 @@
 //! second run changes nothing), and `after` passes all three with the same output. The pair is the gate's own
 //! mutation check: with the resolver rule restored, `before` passes `wj check` and the first test fails.
 
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -35,10 +38,8 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-fn scratch(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("wj-reexports-{tag}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    d
+fn scratch(tag: &str) -> Scratch {
+    Scratch::new(&format!("reexports-{tag}"))
 }
 
 fn read(p: &Path) -> String {
@@ -64,7 +65,6 @@ fn implicit_reexport_is_refused_by_check_interpreter_and_build() {
     let (_, text) = run(&dir, &["check"]);
     assert!(text.contains("`serve` is not re-exported") && text.contains("`Server` is not re-exported"), "{text}");
     assert!(!text.contains("`encode` is not re-exported"), "an explicit `pub use` is accepted:\n{text}");
-    let _ = std::fs::remove_dir_all(&out);
 }
 
 #[test]
@@ -79,7 +79,6 @@ fn explicit_reexport_passes_and_prints_the_same() {
     assert!(text.contains(read(&dir.join("expect.stdout")).trim()), "{text}");
     let (ok, text) = run(&dir, &["build", "src", "--no-cargo", "-o", out_s.as_str()]);
     assert!(ok, "{text}");
-    let _ = std::fs::remove_dir_all(&out);
 }
 
 #[test]
@@ -89,7 +88,6 @@ fn naming_the_declaring_module_needs_no_reexport() {
     std::fs::write(tmp.join("src/main.wj"), "mod adapters\n\nuse adapters::http::Server\n\nfn main() {\n    let s = Server::new(1)\n    println(\"${s.port} ${adapters::http::serve()}\")\n}\n").unwrap();
     let (ok, text) = run(&tmp, &["check"]);
     assert!(ok && !text.contains("WJ0194"), "{text}");
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -118,7 +116,6 @@ fn wj_fix_adds_the_missing_pub_use_lines_and_is_idempotent() {
     assert!(ok && !text.contains("WJ0194"), "{text}");
     let (ok, text) = run(&tmp, &["run", "--interpret"]);
     assert!(ok && text.contains("8080 7 20"), "{text}");
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -132,7 +129,6 @@ fn inline_module_has_no_file_to_fix_and_is_left_alone() {
     let (_, text) = run(&tmp, &["fix", "main.wj"]);
     assert!(text.contains("manual"), "{text}");
     assert_eq!(read(&tmp.join("main.wj")), src);
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -150,7 +146,6 @@ fn glob_import_of_a_module_does_not_reach_a_childs_items() {
     std::fs::write(tmp.join("src/adapters/mod.wj"), "pub mod http\npub mod codec\npub use http::*\n").unwrap();
     let (ok, text) = run(&tmp, &["check"]);
     assert!(ok && !text.contains("WJ0194"), "{text}");
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -164,7 +159,6 @@ fn a_name_that_is_a_module_and_a_function_is_explicit_as_the_module() {
     std::fs::write(tmp.join("src/inflate.wj"), "pub fn inflate(n: int) -> int {\n    n + 1\n}\n").unwrap();
     let (ok, text) = run(&tmp, &["check"]);
     assert!(ok && !text.contains("WJ0194"), "{text}");
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]
@@ -175,10 +169,12 @@ fn wj0194_module_paths_never_carry_the_checked_files_location() {
     let src = "mod adapters {\n    pub mod http {\n        pub fn serve() -> int {\n            1\n        }\n    }\n}\n\nfn main() {\n    println(\"${adapters::serve()}\")\n}\n";
     std::fs::write(tmp.join("deep/er/prog.wj"), src).unwrap();
     let want = "`serve` is not re-exported by `adapters`; it is declared in `adapters::http`";
-    for (label, dir, args) in [("file", tmp.join("deep/er"), vec!["check", "prog.wj"]), ("dir root", tmp.clone(), vec!["check", "."])] {
+    for (label, dir, args) in [
+        ("file", tmp.join("deep/er"), vec!["check", "prog.wj"]),
+        ("dir root", tmp.to_path_buf(), vec!["check", "."]),
+    ] {
         let (ok, text) = run(&dir, &args);
         assert!(!ok && text.contains(want), "[{label}] module path must be relative to the crate:\n{text}");
         assert!(!text.contains("prog::") && !text.contains("deep::"), "[{label}] checked file's path leaked:\n{text}");
     }
-    let _ = std::fs::remove_dir_all(&tmp);
 }

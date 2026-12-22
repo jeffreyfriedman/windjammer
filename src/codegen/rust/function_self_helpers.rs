@@ -150,6 +150,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.current_struct_name.as_deref(),
             Some(&self.struct_field_types),
             Some(&self.self_receiver_upgrades),
+            &|t| self.is_unit_declared_type(t),
         )
     }
 
