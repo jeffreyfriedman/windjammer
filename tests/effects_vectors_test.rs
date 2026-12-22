@@ -57,6 +57,90 @@ fn rust_model_agrees_with_the_vectors() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The rows of `caps_core/protected_fold.txt`: code point, letter.
+fn protected_fold() -> Vec<(u32, char)> {
+    std::fs::read_to_string(
+        root().join("crates/windjammer-runtime/src/caps_core/protected_fold.txt"),
+    )
+    .unwrap()
+    .lines()
+    .filter(|l| !l.starts_with('#'))
+    .map(|l| {
+        let (code, letter) = l.split_once(' ').unwrap();
+        (
+            u32::from_str_radix(code, 16).unwrap(),
+            letter.parse().unwrap(),
+        )
+    })
+    .collect()
+}
+
+/// The rows of the copy a portable runtime carries, from the line that starts with `open` to its closing line.
+fn fold_copy(file: &str, open: &str) -> Vec<(u32, char)> {
+    let text = std::fs::read_to_string(root().join(file)).unwrap();
+    text.lines()
+        .skip_while(|l| !l.starts_with(open))
+        .skip(1)
+        .take_while(|l| !l.starts_with(['}', ']']))
+        .map(|l| {
+            let code = l
+                .split("0x")
+                .nth(1)
+                .unwrap_or_else(|| panic!("{file}: not a fold row: {l}"));
+            let code = code.split(|c: char| !c.is_ascii_hexdigit()).next().unwrap();
+            let letter = l
+                .split(['\'', '"'])
+                .nth(1)
+                .unwrap_or_else(|| panic!("{file}: no letter: {l}"));
+            (
+                u32::from_str_radix(code, 16).unwrap(),
+                letter.parse().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// One table decides which spellings are protected names; the Go and JavaScript runtimes ship as single files, so each
+/// carries a copy, and a copy that differs in any row fails here.
+#[test]
+fn the_portable_runtimes_carry_the_shared_protected_name_table() {
+    let want = protected_fold();
+    assert!(!want.is_empty());
+    assert_eq!(
+        fold_copy("std/runtime/go/wj_std.go", "var wjCapProtectedFold = "),
+        want,
+        "wj_std.go"
+    );
+    assert_eq!(
+        fold_copy("std/runtime/js/wj_std.mjs", "const capsProtectedFold = "),
+        want,
+        "wj_std.mjs"
+    );
+}
+
+/// The table is complete for the Unicode version of this toolchain: every character whose case mapping lands on a
+/// letter of a protected name has a row, and no row is for anything else.
+#[test]
+fn the_protected_name_table_has_every_character_that_folds_to_a_protected_letter() {
+    let names = "wj.toml .wj-capabilities.lock";
+    let mut want = Vec::new();
+    for c in (char::MIN..=char::MAX).filter(|c| !names.contains(*c)) {
+        // upper, then lower: the long s and the dotless i reach ASCII only through their capitals. The dotted capital I
+        // lowers to an `i` and a combining dot.
+        let folded = c.to_uppercase().to_string().to_lowercase();
+        let folded = folded.strip_suffix('\u{307}').unwrap_or(&folded);
+        let mut letters = folded.chars();
+        if let (Some(l), None) = (letters.next(), letters.next()) {
+            if names.contains(l) {
+                want.push((c as u32, l));
+            }
+        }
+    }
+    let mut have = protected_fold();
+    have.sort_unstable();
+    assert_eq!(have, want);
+}
+
 fn have(tool: &str) -> bool {
     Command::new(tool).arg(if tool == "go" { "version" } else { "--version" }).output().map(|o| o.status.success()).unwrap_or(false)
 }
