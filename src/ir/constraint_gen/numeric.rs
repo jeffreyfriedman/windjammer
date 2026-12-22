@@ -564,17 +564,38 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
     /// The declared payload types of a variant a pattern or constructor names, by its path: as written, without
     /// `crate::` (`crate::shapes::Shape::Ball` is registered as `shapes::Shape::Ball`), or `Enum::Variant` when that
-    /// key is unique.
+    /// key is unique. A variant of an enum in a nested `mod shapes { .. }` block is registered as
+    /// `shapes::Token::Num`; the `Token::Num` a `use shapes::Token` file writes resolves to it through the function's
+    /// own module, else that import, by the enum's declaration.
     pub(super) fn variant_payload_fields(&self, name: &str) -> Option<HashMap<String, Type>> {
         let fields = self.struct_field_types?;
         let stripped = name.strip_prefix("crate::").unwrap_or(name);
-        if let Some(f) = fields.get(name).or_else(|| fields.get(stripped)) {
-            return Some(f.clone());
-        }
         let mut segs = stripped.rsplitn(3, "::");
-        let (variant, enum_name) = (segs.next()?, segs.next()?);
-        segs.next()?;
-        crate::type_inference::struct_field_registry::lookup_struct_field_map(fields, &format!("{enum_name}::{variant}"), &HashMap::new(), &HashMap::new()).cloned()
+        let variant = segs.next()?;
+        let Some(enum_name) = segs.next() else {
+            return fields.get(stripped).cloned();
+        };
+        let enum_variant = format!("{enum_name}::{variant}");
+        if segs.next().is_some() {
+            return fields
+                .get(stripped)
+                .or_else(|| fields.get(&enum_variant))
+                .cloned();
+        }
+        // By the enum's identity: the function's own module first (a `Token` declared inside `mod narrow` is the
+        // `Token` there, whatever the file's top-level `use wide::Token` brings in, since that import is not in scope
+        // inside the module), else the path the file imports it from (`use shapes::Token`), else the top-level enum.
+        // Two modules declaring a `Token::Num` are two variants; the bare name never picks between them.
+        let own = (!self.analyzed.module_path.is_empty())
+            .then(|| format!("{}::{enum_name}", self.analyzed.module_path.join("::")));
+        let imported = self.analyzed.imported_paths.get(enum_name).cloned();
+        own.into_iter()
+            .chain(imported)
+            .find_map(|path| {
+                let path = path.strip_prefix("crate::").unwrap_or(&path);
+                fields.get(&format!("{path}::{variant}")).cloned()
+            })
+            .or_else(|| fields.get(stripped).cloned())
     }
 
     /// `positions.push(p)` on a local bound to `Vec::new()` (element unknown): the element is the argument's declared

@@ -1,0 +1,3 @@
+/e/packages/a/	interp	PASS	test result: ok. 3 passed
+/e/packages/b/	interp	FAIL	test result: FAILED. 1 failed
+/e/packages/c/	interp	PASS	test result: ok. 5 passed

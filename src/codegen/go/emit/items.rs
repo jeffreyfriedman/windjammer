@@ -132,7 +132,9 @@ impl<'m> Go<'m> {
         let tu = Self::tparams_use(&e.type_params);
         let name = ident(&e.name);
         self.line(&format!("type {name}{tp} interface {{ is{name}() }}"));
-        for v in &e.variants {
+        // a field-less enum orders by declaration (a derived `PartialOrd` / `Ord`): each variant reports its ordinal
+        let fieldless = e.variants.iter().all(|v| v.fields.is_empty());
+        for (ordinal, v) in e.variants.iter().enumerate() {
             let vt = variant_type(&e.name, &v.name);
             self.line(&format!("type {vt}{tp} struct {{"));
             self.ind += 1;
@@ -143,6 +145,9 @@ impl<'m> Go<'m> {
             self.ind -= 1;
             self.line("}");
             self.line(&format!("func ({vt}{tu}) is{name}() {{}}"));
+            if fieldless {
+                self.line(&format!("func ({vt}{tu}) wjOrd() int {{ return {ordinal} }}"));
+            }
             let body = self.dbg_body(&v.name, &v.fields, !v.named, "self");
             self.line(&format!("func (self {vt}{tu}) wjDbgF(f *wjFmt) string {{ return {body} }}"));
         }
