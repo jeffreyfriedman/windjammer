@@ -176,7 +176,7 @@ fn bodies_that_both_call_the_shared_core_are_not_duplicates() {
     fs::write(t.path().join("crates/windjammer-runtime/src/m.rs"), "pub fn dup(x: i64) -> i64 {\n    crate::caps_core::m::dup(x)\n}\n").unwrap();
     fs::write(
         t.path().join("src/interpreter/builtins/m.rs"),
-        "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| Ok(Value::int(crate::ir::effect_facts::m::dup(int(&a, 0)?))));\n}\n",
+        "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |it, a| Ok(Value::int(crate::ir::effect_facts::m::dup(it.arg(&a, 0)))));\n}\n",
     )
     .unwrap();
     let b = ledger(t.path(), "baseline.txt", "");
@@ -195,6 +195,50 @@ fn logic_beside_the_shared_call_in_one_body_is_still_counted() {
     let b = ledger(t.path(), "baseline.txt", "");
     let p = ledger(t.path(), "prims.txt", "");
     let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(!ok, "{out}");
+    assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
+}
+
+fn plant_both(t: &tempfile::TempDir, rt: &str, interp: &str) {
+    fs::write(t.path().join("crates/windjammer-runtime/src/m.rs"), rt).unwrap();
+    fs::write(t.path().join("src/interpreter/builtins/m.rs"), interp).unwrap();
+}
+
+fn run_planted(rt: &str, interp: &str) -> Option<(bool, String)> {
+    let eco = ecosystem()?;
+    let t = planted();
+    plant_both(&t, rt, interp);
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "");
+    Some(gate(&eco, t.path(), &b, &p))
+}
+
+/// Both sides carry real logic (`let` + `if`) and one incidental shared call each: still a duplicate.
+#[test]
+fn real_logic_on_both_sides_with_an_incidental_shared_call_is_still_counted() {
+    let rt = "pub fn dup(x: i64) -> i64 {\n    let a = crate::caps_core::m::helper(x);\n    if a > 3 {\n        return a - 1;\n    }\n    a + 1\n}\n";
+    let interp = "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n        let x = crate::ir::effect_facts::m::helper(int(&a, 0)?);\n        if x > 3 {\n            return Ok(Value::int(x - 1));\n        }\n        Ok(Value::int(x + 1))\n    });\n}\n";
+    let Some((ok, out)) = run_planted(rt, interp) else { return };
+    assert!(!ok, "{out}");
+    assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
+}
+
+/// rustfmt splits the single call across lines on both sides: still one body.
+#[test]
+fn a_shared_call_split_across_lines_by_rustfmt_is_delegating() {
+    let rt = "pub fn dup(x: i64) -> String {\n    crate::caps_core::m::dup(\n        x,\n        crate::caps::installed(),\n    )\n    .to_string_lossy()\n    .to_string()\n}\n";
+    let interp = "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |it, a| {\n        Ok(Value::str(\n            crate::ir::effect_facts::m::dup(\n                it.arg(&a, 0),\n                it.cap_grant(),\n            )\n            .to_string_lossy()\n            .to_string(),\n        ))\n    });\n}\n";
+    let Some((ok, out)) = run_planted(rt, interp) else { return };
+    assert!(ok, "{out}");
+    assert!(out.contains("0 counted, 1 delegating"), "{out}");
+}
+
+/// A delegating body with a second statement is a body with logic.
+#[test]
+fn a_delegating_body_with_a_second_statement_is_counted() {
+    let rt = "pub fn dup(x: i64) -> i64 {\n    crate::caps_core::m::dup(x)\n}\n";
+    let interp = "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n        log_it();\n        Ok(Value::int(crate::ir::effect_facts::m::dup(it.arg(&a, 0))))\n    });\n}\n";
+    let Some((ok, out)) = run_planted(rt, interp) else { return };
     assert!(!ok, "{out}");
     assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
 }
