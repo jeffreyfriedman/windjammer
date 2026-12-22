@@ -29,10 +29,9 @@ fn scratch_file(test: &str) -> Option<(std::path::PathBuf, std::path::PathBuf)> 
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join(odd_name());
     if let Err(e) = std::fs::write(&file, "hello") {
-        assert!(
-            cfg!(target_os = "macos"),
-            "creating a non-UTF-8 name failed: {e}"
-        );
+        if !cfg!(target_os = "macos") {
+            panic!("creating a non-UTF-8 name failed: {e}");
+        }
         eprintln!(
             "skipped: this file system refuses non-UTF-8 names ({e}); the Linux run is the gate"
         );
