@@ -100,7 +100,7 @@ impl Case {
         self.polarity == "negative"
     }
     /// Every text the case expects to see, used to derive which error codes it proves.
-    pub fn expected_texts(&self) -> impl Iterator<Item = &str> {
+    pub fn expected_texts(&self) -> impl Iterator<Item = &String> {
         self.stdout_has.iter().chain(&self.stderr_has).chain(&self.output_has).map(Needle::text)
     }
 }
@@ -250,7 +250,7 @@ pub struct PathNeedle {
 
 impl Needle {
     /// The needle as written (placeholders not yet substituted).
-    pub fn text(&self) -> &str {
+    pub fn text(&self) -> &String {
         match self {
             Needle::Text(s) | Needle::Path(PathNeedle { path: s }) => s,
         }
