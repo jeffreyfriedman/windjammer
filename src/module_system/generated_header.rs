@@ -25,7 +25,9 @@ mod tests {
         assert!(is_generated_mod_rs(
             "// Auto-generated mod.rs by Windjammer CLI\n// This file declares all generated Windjammer modules\n\npub mod versioning;\n"
         ));
-        assert!(is_generated_mod_rs("// Auto-generated mod.rs by Windjammer\n\npub mod versioning;\n"));
+        assert!(is_generated_mod_rs(
+            "// Auto-generated mod.rs by Windjammer\n\npub mod versioning;\n"
+        ));
     }
 
     #[test]
