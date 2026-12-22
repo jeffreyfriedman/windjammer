@@ -1306,6 +1306,10 @@ fn beta_f32(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
 // A speed share is a measurement only from a quiet machine: the file must say it was a valid measurement run
 // (`valid` true, `mode` "measurement"), on a named `machine`, with `quiet` true. A missing key is MISSING and names the key,
 // the same status an invalid or smoke run gets in load_rfile; a loaded or anonymous run never reads GREEN.
+// The harness's quiet bar for the 1-minute load average (LOAD_QUIET in interp_vs_rust.wj); --selftest reads that script and
+// fails when the two differ, so there is one number in effect.
+const VS_RUST_LOAD_QUIET: f64 = 1.5
+
 fn vs_rust_provenance(doc: Json) -> string {
     match get(doc, "valid") {
         Some(j) => if as_bool(j) != Some(true) { return "has valid not true (not a valid measurement)" },
@@ -1322,6 +1326,15 @@ fn vs_rust_provenance(doc: Json) -> string {
     match get(doc, "machine") {
         Some(j) => if as_str(j).unwrap_or("") == "" { return "has an empty machine" },
         None => return "lacks the key machine",
+    }
+    for key in ["load_avg_start", "load_avg_end"] {
+        match get(doc, key) {
+            Some(j) => match num(j) {
+                Some(v) => if v > VS_RUST_LOAD_QUIET { return "has ${key} ${fmt(v)} above the quiet bar ${fmt(VS_RUST_LOAD_QUIET)} (the machine was loaded)" },
+                None => return "has ${key} that is not a number",
+            },
+            None => return "lacks the key ${key}",
+        }
     }
     ""
 }
@@ -1990,7 +2003,7 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
     }
     let good_vals = "\"values\": {\"compute_interp_s\": 18, \"compute_rust_s\": 10, \"io_interp_s\": 11, \"io_rust_s\": 10}"
     let head_text = "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", " + good_vals
-    let ok_tail = ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"fixture-host\"}"
+    let ok_tail = ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"fixture-host\", \"load_avg_start\": 0.4, \"load_avg_end\": 0.6}"
     for (label, tail, want) in [
         ("all four keys", ok_tail, "GREEN"),
         ("valid:false", ", \"valid\": false, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
@@ -2001,6 +2014,11 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
         ("no mode", ", \"valid\": true, \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
         ("no quiet", ", \"valid\": true, \"mode\": \"measurement\", \"machine\": \"h\"}", "MISSING"),
         ("no machine", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true}", "MISSING"),
+        ("loaded start", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 1.5001, \"load_avg_end\": 0.4}", "MISSING"),
+        ("loaded end", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 0.4, \"load_avg_end\": 3.0}", "MISSING"),
+        ("loads exactly 1.5", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 1.5, \"load_avg_end\": 1.5}", "GREEN"),
+        ("no load_avg_start", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_end\": 0.5}", "MISSING"),
+        ("no load_avg_end", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 0.5}", "MISSING"),
         ("empty machine", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"\"}", "MISSING"),
     ] {
         let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
@@ -2015,6 +2033,12 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
             }
         }
     }
+    // one quiet bar: the scorecard's constant equals the harness's own LOAD_QUIET
+    let harness_src = match read("scripts/wj/interp_vs_rust.wj") {
+        Some(x) => x,
+        None => "",
+    }
+    fails = expect(strings.contains(harness_src, "const LOAD_QUIET: f64 = ${fmt(VS_RUST_LOAD_QUIET)}\n"), "VS_RUST_LOAD_QUIET (${fmt(VS_RUST_LOAD_QUIET)}) differs from LOAD_QUIET in scripts/wj/interp_vs_rust.wj", fails)
     // the bar itself: exactly 0.50 (compute) and 0.80 (io) are GREEN, just below each is not (`>=`, not `>`)
     for (label, ci, ii, cw, iw) in [("exactly on both bars", "20", "12.5", "GREEN", "GREEN"), ("just below both bars", "20.0001", "12.50001", "AMBER", "AMBER"), ("compute below, io on", "20.0001", "12.5", "AMBER", "GREEN"), ("compute on, io below", "20", "12.50001", "GREEN", "AMBER")] {
         let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
