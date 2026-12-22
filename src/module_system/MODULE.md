@@ -21,6 +21,8 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Entry points
 `discover_nested_modules`, `generate_lib_rs`, `generate_mod_rs_for_submodule` (src/module_system/mod.rs).
+`GENERATED_MOD_RS_HEADER`, `is_generated_mod_rs`: the first line of every `mod.rs` a build writes, and the one check that
+tells such a file from hand-written Rust.
 `sources::{wj_files_under, program_sources}`: the one `.wj` walker (behind `compiler::find_wj_files`) and the files +
 module paths of a program, shared by the compiler, the resolver and the interpreter.
 `sources::{entry_files, build_inputs}`: the files a compiled build of a path translates (a lone file plus the sibling

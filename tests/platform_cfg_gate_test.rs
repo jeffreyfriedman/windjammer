@@ -12,6 +12,9 @@
 mod platform_cfg;
 
 use platform_cfg::*;
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
@@ -201,10 +204,8 @@ fn bootstrap_platform_cfg_baseline() {
 
 #[test]
 fn a_missing_baseline_fails_closed() {
-    let empty = std::env::temp_dir().join(format!("wj-platform-cfg-nobaseline-{}", std::process::id()));
-    std::fs::create_dir_all(&empty).unwrap();
+    let empty = Scratch::new("platform-cfg-nobaseline");
     let r = load_baseline(&empty);
-    let _ = std::fs::remove_dir_all(&empty);
     assert!(r.is_err(), "a deleted baseline must be an error, not an empty baseline");
 }
 
@@ -384,8 +385,7 @@ fn only_the_declared_platform_modules_are_exempt() {
 /// A `#[cfg(test)] mod x;` declaration hides the file it names (and what that file declares), nothing else.
 #[test]
 fn out_of_line_test_modules_are_hidden_by_their_declaration() {
-    let dir = std::env::temp_dir().join(format!("wj-platform-cfg-tree-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = Scratch::new("platform-cfg-tree");
     std::fs::create_dir_all(dir.join("src/t")).unwrap();
     let plant = "fn f() {\n    #[cfg(unix)]\n    let _p = 1;\n}\n";
     std::fs::write(dir.join("src/lib.rs"), "#[cfg(test)]\nmod t;\nmod shared;\n#[cfg(test)]\n#[path = \"alt_tests.rs\"]\nmod alt;\n").unwrap();
@@ -394,7 +394,6 @@ fn out_of_line_test_modules_are_hidden_by_their_declaration() {
     std::fs::write(dir.join("src/alt_tests.rs"), plant).unwrap();
     std::fs::write(dir.join("src/shared.rs"), plant).unwrap();
     let sites = scan_tree(&dir).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     let files: Vec<&str> = sites.iter().map(|s| s.file.as_str()).collect();
     assert_eq!(files, vec!["src/shared.rs"], "only the shared file counts: {sites:?}");
 }
@@ -517,11 +516,8 @@ fn whole_item_cfg_attr_is_not_counted_but_one_in_a_fn_is() {
 // the merge-base comparison in real git repositories
 // ---------------------------------------------------------------------------------------------
 
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("wj-platform-cfg-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    std::fs::create_dir_all(&d).unwrap();
-    d
+fn scratch(name: &str) -> Scratch {
+    Scratch::new(&format!("platform-cfg-{name}"))
 }
 
 fn run_git(dir: &Path, args: &[&str]) -> String {
@@ -530,7 +526,7 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// A repo with `main` (a baseline of `base_lines`) and a `feature` branch checked out whose baseline has `feature_lines`.
-fn repo_with(name: &str, base_lines: &[&str], feature_lines: &[&str]) -> PathBuf {
+fn repo_with(name: &str, base_lines: &[&str], feature_lines: &[&str]) -> Scratch {
     let d = scratch(name);
     run_git(&d, &["init", "-q", "-b", "main"]);
     std::fs::create_dir_all(d.join("scripts/ci")).unwrap();
@@ -560,7 +556,6 @@ fn must_fail_plant_plus_bump_is_red_through_real_git_with_the_base_required() {
         let probs = merge_base_verdict(base, policy, &measured, &baseline).expect("the base is available");
         assert!(probs.iter().any(|l| l.starts_with("baseline GREW")), "{policy:?}: {probs:?}");
     }
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 #[test]
@@ -569,12 +564,11 @@ fn a_shrinking_baseline_is_green_against_the_merge_base() {
     let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
     let measured = vec![Site { kind: 'b', file: "a.rs".into(), func: "f".into(), node: "let".into(), pred: "unix".into(), line: 1 }];
     let probs = merge_base_verdict(base, REQUIRED, &measured, &["b|a.rs|f|let|unix".to_string()]).unwrap();
-    let _ = std::fs::remove_dir_all(&d);
     assert!(probs.is_empty(), "{probs:?}");
 }
 
 /// `main` predates the baseline file (a README only); `feature` adds the file with `feature_lines`.
-fn repo_whose_base_predates_the_baseline(name: &str, feature_lines: &[&str]) -> PathBuf {
+fn repo_whose_base_predates_the_baseline(name: &str, feature_lines: &[&str]) -> Scratch {
     let d = scratch(name);
     run_git(&d, &["init", "-q", "-b", "main"]);
     std::fs::write(d.join("README"), "x").unwrap();
@@ -603,7 +597,6 @@ fn must_fail_plant_plus_bump_against_a_base_that_predates_the_baseline_is_red_wh
     assert!(err.contains("WJ_PLATFORM_CFG_ALLOW_INTRODUCE"), "{err}");
     // without the require flag (a local run) it stays a note
     assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/heads/main")), LOCAL, &measured, &baseline).unwrap().is_empty());
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// The introducing change itself: the base has no file, this change adds it, and the opt-in is set. Green.
@@ -615,7 +608,6 @@ fn the_change_that_adds_the_baseline_passes_only_with_the_opt_in() {
     let ok = merge_base_verdict(merge_base_baseline_in(&d, Some("refs/heads/main")), REQUIRED_INTRODUCING, &measured, &baseline);
     assert!(ok.as_ref().is_ok_and(|p| p.is_empty()), "{ok:?}");
     assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/heads/main")), REQUIRED, &measured, &baseline).is_err());
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// The opt-in alone is not enough: the baseline must be added by a commit in merge-base..HEAD.
@@ -631,7 +623,6 @@ fn the_opt_in_does_not_pass_a_base_without_the_file_when_this_change_does_not_ad
     assert!(matches!(base, Base::Introduced { added_by_change: false }), "{base:?}");
     assert!(merge_base_verdict(base, REQUIRED_INTRODUCING, &[], &[]).is_err());
     assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/heads/main")), LOCAL, &[], &[]).unwrap().is_empty());
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// A git error while reading the merge base's tree (not "path absent") fails closed, required or not.
@@ -648,7 +639,6 @@ fn a_git_error_reading_the_merge_base_fails_closed() {
         let base = merge_base_baseline_in(&d, Some("refs/heads/main"));
         assert!(merge_base_verdict(base, policy, &[], &[]).is_err(), "{policy:?}");
     }
-    let _ = std::fs::remove_dir_all(&d);
 }
 
 /// A shallow clone has no merge base: a note by default, an error under WJ_REQUIRE_MERGE_BASE.
@@ -656,15 +646,23 @@ fn a_git_error_reading_the_merge_base_fails_closed() {
 fn a_shallow_clone_is_not_checked_by_default_and_an_error_when_required() {
     let src = repo_with("shallow-src", &["b|a.rs|f|let|unix"], &["b|a.rs|f|let|unix"]);
     let d = scratch("shallow");
-    let _ = std::fs::remove_dir_all(&d);
-    let url = format!("file://{}", src.display());
-    git_in(&std::env::temp_dir(), &["clone", "-q", "--depth", "1", "--no-single-branch", &url, &d.to_string_lossy()]).unwrap();
+    git_in(
+        &src,
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            "--no-single-branch",
+            &src.file_url(),
+            &d.to_string_lossy(),
+        ],
+    )
+    .unwrap();
     let base = merge_base_baseline_in(&d, Some("refs/remotes/origin/main"));
     assert!(matches!(base, Base::Unavailable(_)), "{base:?}");
     assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/remotes/origin/main")), LOCAL, &[], &[]).unwrap().is_empty());
     assert!(merge_base_verdict(base, REQUIRED, &[], &[]).is_err());
-    let _ = std::fs::remove_dir_all(&d);
-    let _ = std::fs::remove_dir_all(&src);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -700,7 +698,6 @@ fn the_ci_step_uses_the_recorded_merge_base_and_every_linux_suite_run_schedules_
 fn the_ci_step_hands_the_check_exactly_the_recorded_base_and_opt_in() {
     use std::os::unix::fs::PermissionsExt;
     let d = scratch("step-behavior");
-    let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(d.join("scripts/ci")).unwrap();
     std::fs::create_dir_all(d.join("scripts/lib")).unwrap();
     std::fs::create_dir_all(d.join("bin")).unwrap();
@@ -743,5 +740,4 @@ fn the_ci_step_hands_the_check_exactly_the_recorded_base_and_opt_in() {
     assert_eq!(probe, format!("BASE={recorded}\nREQUIRE=1\nALLOW=1\n"), "yes passes the opt-in");
     let (ok, probe) = run(&format!("Platform-cfg-base: {orphan}\nPlatform-cfg-allow-introduce: no"));
     assert!(!ok && probe.is_empty(), "a base that is not an ancestor of HEAD fails the step before the check runs");
-    let _ = std::fs::remove_dir_all(&d);
 }

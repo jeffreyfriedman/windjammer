@@ -30,6 +30,8 @@ pub struct PkgHalves {
     pub crates: Vec<PkgCrate>,
     /// Functions that cannot cross to the host, with the reason.
     pub skipped: Vec<String>,
+    /// Problems in the package sources that the run reports as warnings (a generated file where Rust belongs).
+    pub notes: Vec<String>,
 }
 
 impl PkgHalves {
@@ -79,6 +81,17 @@ fn packages(project_root: &Path) -> Vec<(String, PathBuf)> {
         }
     }
     out
+}
+
+/// Is `file` a `mod.rs` the compiled build wrote? The check in front of every mount of a package's Rust: such a file is not
+/// hand-written, and it can declare modules that exist only as `.wj` sources.
+fn is_build_output(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|t| crate::module_system::is_generated_mod_rs(&t))
+}
+
+/// The warning for a build output that is not mounted. `lost` says what the run cannot call without it.
+fn build_output_note(file: &Path, lost: &str, keep: &str) -> String {
+    format!("`{}` is output of the compiled build (its header says so), not hand-written Rust, so {lost}; delete it from the sources or keep the hand-written bodies in {keep}", file.display())
 }
 
 /// Every `.rs` file under `dir` (what a mounted module directory may pull in).
@@ -225,6 +238,11 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
             continue;
         }
         let Some(parent) = file.parent() else { continue };
+        if is_build_output(&file) {
+            let lost = format!("the interpreter cannot call the functions of `crate::{module}` in `{krate}`");
+            out.notes.push(build_output_note(&file, &lost, &format!("a Rust module `{module}` without a generated header")));
+            continue;
+        }
         let source = crate::package::rust_surface_gen::CrateSource {
             name: krate.to_string(),
             package: krate.to_string(),
@@ -284,8 +302,12 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
                 Err(why) => out.skipped.push(format!("extern {why}")),
             }
         }
-        if !decls.is_empty() {
-            lib_rs.push_str(&format!("#[path = {:?}]\npub mod ffi;\n", ffi_dir.join("mod.rs").display().to_string()));
+        let mod_rs = ffi_dir.join("mod.rs");
+        if is_build_output(&mod_rs) && !decls.is_empty() {
+            let lost = format!("`{krate}`'s {} `extern fn`(s) have no body the interpreter can call [ffi.extern_fn]", decls.len());
+            out.notes.push(build_output_note(&mod_rs, &lost, "`ffi/*.rs` without a generated mod.rs"));
+        } else if !decls.is_empty() {
+            lib_rs.push_str(&format!("#[path = {:?}]\npub mod ffi;\n", mod_rs.display().to_string()));
             lib_rs.push_str(&extern_shims(&decls, &extern_sigs));
             rs_files(&ffi_dir, &mut inputs);
             sigs.extend(extern_sigs);
@@ -331,5 +353,119 @@ mod tests {
         let v: toml::Value = "x = { path = \"/a\", features = [\"web\"], default-features = false }".parse().unwrap();
         let s = inline(v.get("x").unwrap());
         assert!(s.contains("path = \"/a\"") && s.contains("features = [\"web\"]") && s.contains("default-features = false"), "{s}");
+    }
+
+    fn write(path: &Path, body: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+
+    /// A `mod.rs` as the compiled build writes it for a directory whose only module is `module` (the real writer).
+    fn built_mod_rs(module: &str) -> String {
+        let out = tempfile::tempdir().unwrap();
+        write(&out.path().join(format!("{module}.rs")), "pub fn made() {}\n");
+        crate::build_utils::generate_mod_file(out.path()).unwrap();
+        std::fs::read_to_string(out.path().join("mod.rs")).unwrap()
+    }
+
+    /// A hybrid package named `pkg` whose Cargo `lib.rs` is `lib`.
+    fn package(lib: &str) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        write(&tmp.path().join("wj.toml"), "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n");
+        write(&tmp.path().join("Cargo.toml"), "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n");
+        write(&tmp.path().join("src/lib.rs"), lib);
+        tmp
+    }
+
+    const VERSIONING_WJ: &str = "extern fn pkg_api_version() -> i64\n\npub fn version() -> i64 {\n    pkg_api_version()\n}\n";
+    const VERSIONING_RS: &str = "#[no_mangle]\npub extern \"C\" fn pkg_api_version() -> i64 {\n    7\n}\n";
+
+    /// The package of t-64cd04: `ffi/mod.rs` is checked-in build output for a module that exists only as `.wj`.
+    fn package_with_built_ffi() -> tempfile::TempDir {
+        let tmp = package("mod ffi;\n");
+        write(&tmp.path().join("src/ffi/versioning.wj"), VERSIONING_WJ);
+        write(&tmp.path().join("src/ffi/mod.rs"), &built_mod_rs("versioning"));
+        tmp
+    }
+
+    /// The warnings a run prints while it prepares the host. Only for a package that needs no host, so cargo never runs.
+    fn warnings_without_a_host(root: &Path) -> Vec<String> {
+        assert!(collect(root).crates.is_empty(), "the package needs a host build");
+        let mut lines = Vec::new();
+        let host = crate::cli::crate_host_build::ensure(root, &[], &mut |l| lines.push(l.to_string())).unwrap();
+        assert!(host.is_none());
+        lines
+    }
+
+    #[test]
+    fn a_generated_ffi_mod_rs_is_not_mounted_and_is_warned_about_once() {
+        let tmp = package_with_built_ffi();
+        let halves = collect(tmp.path());
+        assert!(halves.crates.is_empty(), "{}", halves.crates[0].lib_rs);
+        assert!(halves.sigs.is_empty());
+        assert_eq!(halves.notes.len(), 1, "{:?}", halves.notes);
+        let file = tmp.path().join("src").join("ffi").join("mod.rs");
+        assert!(halves.notes[0].contains(&file.display().to_string()), "{}", halves.notes[0]);
+        // the id the load warning and the failing call carry
+        assert!(halves.notes[0].contains("1 `extern fn`(s)") && halves.notes[0].contains("[ffi.extern_fn]"), "{}", halves.notes[0]);
+
+        assert_eq!(warnings_without_a_host(tmp.path()), [format!("warning: {}", halves.notes[0])]);
+    }
+
+    #[test]
+    fn a_hand_written_ffi_mod_rs_is_mounted() {
+        let tmp = package("mod ffi;\n");
+        write(&tmp.path().join("src/versioning.wj"), VERSIONING_WJ);
+        write(&tmp.path().join("src/ffi/mod.rs"), "// Module declarations\npub mod versioning;\n");
+        write(&tmp.path().join("src/ffi/versioning.rs"), VERSIONING_RS);
+        let halves = collect(tmp.path());
+        assert!(halves.notes.is_empty(), "{:?}", halves.notes);
+        assert_eq!(halves.crates.len(), 1);
+        assert!(halves.crates[0].lib_rs.contains("pub mod ffi;"), "{}", halves.crates[0].lib_rs);
+        assert_eq!(halves.crates[0].inputs.len(), 2, "{:?}", halves.crates[0].inputs);
+        assert_eq!(halves.sigs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["extern::pkg_api_version"]);
+    }
+
+    /// `src/trace/mod.rs` declares a module of the package; the `.wj` sources call it as `crate::trace::..`.
+    fn package_with_trace(mod_rs: &str) -> tempfile::TempDir {
+        let tmp = package("mod trace;\n");
+        write(&tmp.path().join("src/report.wj"), "use crate::trace::frame_count\n\npub fn frames() -> i64 {\n    frame_count()\n}\n");
+        write(&tmp.path().join("src/trace/mod.rs"), mod_rs);
+        tmp
+    }
+
+    #[test]
+    fn a_generated_module_mod_rs_is_not_mounted_and_is_warned_about_once() {
+        // `trace/` holds only `frames.wj` and the checked-in build output, no `mod.wj`
+        let tmp = package_with_trace(&built_mod_rs("frames"));
+        write(&tmp.path().join("src/trace/frames.wj"), "pub fn frame_count() -> i64 {\n    1\n}\n");
+        let halves = collect(tmp.path());
+        assert!(halves.crates.is_empty(), "{}", halves.crates[0].lib_rs);
+        assert_eq!(halves.notes.len(), 1, "{:?}", halves.notes);
+        let file = tmp.path().join("src").join("trace").join("mod.rs");
+        assert!(halves.notes[0].contains(&file.display().to_string()) && halves.notes[0].contains("`crate::trace`"), "{}", halves.notes[0]);
+        assert_eq!(warnings_without_a_host(tmp.path()), [format!("warning: {}", halves.notes[0])]);
+
+        // hand-written Rust elsewhere in the package is still served, without the generated module
+        write(&tmp.path().join("src/lib.rs"), "mod trace;\nmod clock;\n");
+        write(&tmp.path().join("src/clock.rs"), "pub fn ticks() -> i64 {\n    2\n}\n");
+        write(&tmp.path().join("src/timer.wj"), "use crate::clock::ticks\n\npub fn now() -> i64 {\n    ticks()\n}\n");
+        let halves = collect(tmp.path());
+        assert_eq!(halves.crates.len(), 1);
+        let lib_rs = &halves.crates[0].lib_rs;
+        assert!(lib_rs.contains("pub mod clock;") && !lib_rs.contains("pub mod trace;"), "{lib_rs}");
+        assert_eq!(halves.notes.len(), 1, "{:?}", halves.notes);
+    }
+
+    #[test]
+    fn a_hand_written_module_mod_rs_is_mounted() {
+        let tmp = package_with_trace("// Module declarations\nmod counter;\npub fn frame_count() -> i64 {\n    counter::COUNT\n}\n");
+        write(&tmp.path().join("src/trace/counter.rs"), "pub const COUNT: i64 = 3;\n");
+        let halves = collect(tmp.path());
+        assert!(halves.notes.is_empty(), "{:?}", halves.notes);
+        assert_eq!(halves.crates.len(), 1);
+        assert!(halves.crates[0].lib_rs.contains("pub mod trace;"), "{}", halves.crates[0].lib_rs);
+        assert_eq!(halves.crates[0].inputs.len(), 2, "{:?}", halves.crates[0].inputs);
+        assert_eq!(halves.sigs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["trace::frame_count"]);
     }
 }

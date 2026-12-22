@@ -16,7 +16,7 @@
 /// when calling .get() on a Vec. Vec::get takes `usize` by value, not by reference.
 /// HashMap::get takes `&K` by reference, so the heuristic must distinguish between them.
 ///
-/// Root cause: In method_call_analyzer.rs, needs_stdlib_ref() treats all .get() calls
+/// Root cause: The method-argument heuristic treated all .get() calls
 /// as HashMap::get(&K), but Vec::get(usize) takes index by value.
 ///
 /// Discovered via dogfooding: windjammer-ui/curve_editor.wj
