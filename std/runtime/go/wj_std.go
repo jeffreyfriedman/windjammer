@@ -132,7 +132,13 @@ func wjstd_caps_install(spec wjCapSpec) {
 
 func wjCapFold(s string) string {
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		return strings.ToLower(s)
+		// ASCII letters only, like caps_core::fold_case: the Kelvin sign U+212A is not "k".
+		return strings.Map(func(r rune) rune {
+			if r >= 'A' && r <= 'Z' {
+				return r + 32
+			}
+			return r
+		}, s)
 	}
 	return s
 }

@@ -74,7 +74,8 @@ export const $std_strings_byte_at = (s, i) => {
 // time. Same rules as windjammer-runtime's caps_core (the conformance vectors in tests/effects/vectors.json pin both).
 // Portable programs reach the file system only, so only fs.read / fs.write are matched here.
 let capsGrant = null;
-const capsFold = (s) => (typeof process !== "undefined" && (process.platform === "darwin" || process.platform === "win32") ? s.toLowerCase() : s);
+// ASCII letters only, like caps_core::fold_case: the Kelvin sign U+212A is not "k".
+const capsFold = (s) => (typeof process !== "undefined" && (process.platform === "darwin" || process.platform === "win32") ? s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32)) : s);
 const capsComps = (p) => p.split(/[\\/]/).filter((c) => c !== "").map(capsFold);
 
 function capsCanonical(p, base) {

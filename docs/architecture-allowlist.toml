@@ -240,7 +240,22 @@
 
 "src/codegen/rust/call_expression_generation/stdlib_call_generation.rs" = 1
 
-"src/codegen/rust/call_signature_resolution.rs" = 20
+"src/codegen/rust/call_signature_resolution.rs" = 5
+
+# ratchet-raise 8: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/codegen_tests.rs" = 8
+
+# ratchet-raise 1: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/method_for_receiver.rs" = 1
+
+# ratchet-raise 1: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/registry_keys.rs" = 1
+
+# ratchet-raise 4: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/tests.rs" = 4
+
+# ratchet-raise 1: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/trait_owned_string.rs" = 1
 
 "src/codegen/rust/call_site_borrow.rs" = 5
 
@@ -420,8 +435,6 @@
 
 "src/auto_clone.rs" = 2201
 
-"src/codegen/rust/call_signature_resolution.rs" = 3275
-
 "src/codegen/rust/int_promotion_type_inference.rs" = 2135
 
 # ratchet-raise 3781: split out of ir_call_site.rs, whose 10377-line row is gone; no code added
@@ -471,7 +484,8 @@
 
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs::generate_call_on_field_access" = 642
 
-"src/codegen/rust/call_signature_resolution.rs::effective_param_ownership" = 311
+# ratchet-raise 312: moved from call_signature_resolution.rs (311) by the module split; rustfmt puts one opening brace on its own line, nothing else changed
+"src/codegen/rust/call_signature_resolution/param_ownership.rs::effective_param_ownership" = 312
 
 "src/codegen/rust/data_structure_generation.rs::generate_struct_literal" = 355
 
@@ -637,7 +651,10 @@
 
 "src/codegen/rust/call_expression_generation/function_call_generation.rs" = 1
 
-"src/codegen/rust/call_signature_resolution.rs" = 6
+"src/codegen/rust/call_signature_resolution.rs" = 4
+
+# ratchet-raise 2: moved unchanged from call_signature_resolution.rs by the module split; the section total is the same
+"src/codegen/rust/call_signature_resolution/registry_keys.rs" = 2
 
 "src/codegen/rust/call_site_borrow.rs" = 2
 
