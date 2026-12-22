@@ -38,10 +38,18 @@ struct Result {
     hoisted: bool,
 }
 
-// Python's repr of the (1, 5, 15) minute tuple
+// Python's repr of the (1, 5, 15) minute tuple; Windows has one sampled figure, and an unreadable load says so
 fn load_tuple() -> string {
-    let xs = load_avgs()
-    "(" + float_repr(xs[0]) + ", " + float_repr(xs[1]) + ", " + float_repr(xs[2]) + ")"
+    match load_avgs() {
+        Ok(xs) => {
+            let mut parts: Vec<string> = Vec::new()
+            for x in xs {
+                parts.push(float_repr(x))
+            }
+            if parts.len() == 1 { "(" + parts[0] + ",)" } else { "(" + parts.join(", ") + ")" }
+        },
+        Err(e) => "unknown (${e})",
+    }
 }
 
 fn die(msg: string) {

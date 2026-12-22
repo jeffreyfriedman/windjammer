@@ -238,8 +238,39 @@ func wjCapPathMatches(pat, target, root string) bool {
 	return wjCapTail(tail, rest)
 }
 
+// wjCapProtectedFold is caps_core/protected_fold.txt: the characters that stand for a letter of a protected file name.
+// tests/effects_vectors_test.rs fails when the two differ.
+var wjCapProtectedFold = map[rune]rune{
+	0x0041: 'a',
+	0x0042: 'b',
+	0x0043: 'c',
+	0x0045: 'e',
+	0x0049: 'i',
+	0x004A: 'j',
+	0x004B: 'k',
+	0x004C: 'l',
+	0x004D: 'm',
+	0x004F: 'o',
+	0x0050: 'p',
+	0x0053: 's',
+	0x0054: 't',
+	0x0057: 'w',
+	0x0130: 'i',
+	0x0131: 'i',
+	0x017F: 's',
+	0x212A: 'k',
+}
+
+// wjCapProtected compares every case-equivalent spelling as one name, on every OS, like caps_core::grant::protected_name:
+// Unicode included, because APFS folds the Kelvin sign U+212A to "k" and the long s U+017F to "s". Unlike in wjCapFold,
+// a wider fold can only deny more here.
 func wjCapProtected(p string) bool {
-	name := filepath.Base(p)
+	name := strings.Map(func(r rune) rune {
+		if letter, ok := wjCapProtectedFold[r]; ok {
+			return letter
+		}
+		return r
+	}, filepath.Base(p))
 	return name == "wj.toml" || strings.HasSuffix(name, ".wj-capabilities.lock") || strings.HasSuffix(name, ".wj")
 }
 
