@@ -81,6 +81,29 @@ impl<'a> Collected<'a> {
     }
 
     /// The root `crate::` names from inside `module`: its dependency crate's root, else the program root.
+    /// Do the extension methods of `package` (a crate root, [`Self::crate_root_of`]) answer calls in `module`: it is
+    /// `module`'s own package, or `module` imports from it (`use pkg::..`, any item or module, any alias)?
+    pub fn package_visible_in(&self, module: DefId, package: DefId) -> bool {
+        if self.crate_root_of(module) == package {
+            return true;
+        }
+        let name = &self.defs.get(package).name;
+        self.modules
+            .get(&module)
+            .is_some_and(|s| s.uses.iter().any(|u| u.segments.first() == Some(name)))
+    }
+
+    /// The crate name of a package root: a dependency's mounted name, or the program's own library name.
+    pub fn package_name(&self, package: DefId) -> String {
+        if package == self.root {
+            return self
+                .own_name
+                .clone()
+                .unwrap_or_else(|| "this package".to_string());
+        }
+        self.defs.get(package).name.clone()
+    }
+
     pub fn crate_root_of(&self, module: DefId) -> DefId {
         let mut cur = module;
         loop {

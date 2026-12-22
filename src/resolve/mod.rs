@@ -18,7 +18,9 @@ pub use lookup::{Found, Ns};
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
 pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUseKind};
 pub use res::{
-    AmbiguousMethod, CallKind, CallResolution, Diagnostic, DiagnosticKind, ExprKey, FnRef, OpenTraitCall, Reason, Res, ResolveReport,
+    ambiguous_extension_message, AmbiguousMethod, CallKind, CallResolution, Diagnostic,
+    DiagnosticKind, ExprKey, ExtensionCall, ExtensionCallKind, FnRef, OpenTraitCall, Reason, Res,
+    ResolveReport,
 };
 
 use crate::parser::ast::core::Program;
@@ -69,6 +71,8 @@ pub struct ResolvedProgram<'a> {
     pub ambiguous_methods: Vec<AmbiguousMethod>,
     /// Method calls whose receiver type only the running program knows while two traits in scope declare the method.
     pub open_trait_calls: Vec<OpenTraitCall>,
+    /// Method calls on a type another package adds methods to, that the extension rule refuses ([`ExtensionCall`]).
+    pub extension_calls: Vec<ExtensionCall>,
     pub report: ResolveReport,
 }
 
@@ -132,7 +136,13 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
     }
     collected.link_impls();
     check_imports(&mut collected);
-    let (calls, fn_refs, ambiguous_methods, open_trait_calls) = walk::resolve_bodies(&collected);
+    let walk::Walked {
+        calls,
+        fn_refs,
+        ambiguous_methods,
+        open_trait_calls,
+        extension_calls,
+    } = walk::resolve_bodies(&collected);
     let report = ResolveReport::from_calls(&calls, std::mem::take(&mut collected.diagnostics));
     ResolvedProgram {
         collected,
@@ -140,6 +150,7 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
         fn_refs,
         ambiguous_methods,
         open_trait_calls,
+        extension_calls,
         report,
     }
 }
