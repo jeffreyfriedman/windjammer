@@ -781,7 +781,7 @@ pub(crate) fn global_trait_owned_plain_string_arg(
     arg_index: usize,
 ) -> bool {
     for (_key, trait_sig) in trait_definition_sigs_for_method(global, method) {
-            if !trait_sig.has_self_receiver {
+        if !trait_sig.has_self_receiver {
             continue;
         }
         let pidx = trait_sig.arg_param_index(arg_index);
@@ -826,7 +826,9 @@ pub(super) fn apply_trait_owned_string_contracts_from(
                 continue;
             }
             // E0053: an impl declares text where its trait does (another trait's same-named method may not).
-            if !trait_declares_owned_text_param(trait_sig, idx) || !trait_declares_owned_text_param(sig, idx) {
+            if !trait_declares_owned_text_param(trait_sig, idx)
+                || !trait_declares_owned_text_param(sig, idx)
+            {
                 continue;
             }
             // For trait definitions, the formal `string` type determines the contract
@@ -1026,9 +1028,9 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
                                     if crate::type_classification::is_known_copy_aggregate(name)
                             ))
                             && !crate::type_classification::is_copy_pass_by_value_formal(formal))
-                        {
-                            return OwnershipMode::Owned;
-                        }
+                    {
+                        return OwnershipMode::Owned;
+                    }
                 }
                 return OwnershipMode::Borrowed;
             }
@@ -1075,18 +1077,19 @@ pub fn effective_param_ownership(sig: &FunctionSignature, param_idx: usize) -> O
         if !matches!(formal_ty, Type::Reference(_) | Type::MutableReference(_)) {
             if let Some(converged_ty) = sig.param_types.get(param_idx) {
                 if matches!(converged_ty, Type::Reference(_) | Type::MutableReference(_))
-                    && crate::codegen::rust::types::is_windjammer_text_type(formal_ty) {
-                        if crate::codegen::rust::call_site_borrow::plain_string_formal_passes_owned_at_call_site(
+                    && crate::codegen::rust::types::is_windjammer_text_type(formal_ty)
+                {
+                    if crate::codegen::rust::call_site_borrow::plain_string_formal_passes_owned_at_call_site(
                             sig, param_idx,
                         ) {
                             return OwnershipMode::Owned;
                         }
-                        return sig
-                            .param_ownership
-                            .get(param_idx)
-                            .copied()
-                            .unwrap_or(OwnershipMode::Owned);
-                    }
+                    return sig
+                        .param_ownership
+                        .get(param_idx)
+                        .copied()
+                        .unwrap_or(OwnershipMode::Owned);
+                }
             }
         }
     }
@@ -2248,7 +2251,8 @@ mod tests {
         };
         registry.add_function("SeedReader::report_lines".into(), borrowed_slug.clone());
         registry.add_function("DbReportReader::report_lines".into(), borrowed_slug);
-        registry.record_trait_impl_method_key("SeedReader::report_lines".into(), Some("ReportReader"));
+        registry
+            .record_trait_impl_method_key("SeedReader::report_lines".into(), Some("ReportReader"));
 
         write_back_trait_owned_string_to_impls(&mut registry);
 
