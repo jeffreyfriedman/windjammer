@@ -566,11 +566,6 @@ impl LoweringTable {
         Some((trait_name.as_str(), self.built(trait_name)?.statics.get(name)?))
     }
 
-    /// The trait whose associated functions the type spelled `owner` has.
-    pub fn owner_trait<'a>(&'a self, owner: &'a str) -> &'a str {
-        self.owners.get(owner).map_or(owner, String::as_str)
-    }
-
     /// Every associated function with its trait, in (trait, name) order.
     pub fn statics(&self) -> impl Iterator<Item = (&str, &Row)> {
         self.traits.keys().filter_map(|t| Some((t, self.built(t)?))).flat_map(|(t, b)| b.statics.values().map(move |r| (t.as_str(), r)))
