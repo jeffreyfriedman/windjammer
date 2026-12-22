@@ -168,7 +168,7 @@ impl RustBackend {
         let inference_ok = numeric_inference.errors.is_empty();
         if !inference_ok {
             for e in &numeric_inference.errors {
-                eprintln!("Numeric inference error (RustBackend): {}", e);
+                crate::neprintln!("Numeric inference error (RustBackend): {}", e);
             }
         }
 
@@ -232,7 +232,7 @@ impl CodegenBackend for RustBackend {
         for diagnostic in diagnostics.iter().filter(|_| config.report_lints) {
             // Only print warnings and errors (not notes) to stderr
             if diagnostic.level != crate::linter::LintLevel::Allow {
-                eprintln!("{}", diagnostic);
+                crate::neprintln!("{}", diagnostic);
             }
         }
 
@@ -272,7 +272,7 @@ impl CodegenBackend for RustBackend {
         {
             Ok(result) => result,
             Err(e) => {
-                eprintln!(
+                crate::neprintln!(
                     "Warning: Analysis error in generate_additional_files: {}",
                     e
                 );

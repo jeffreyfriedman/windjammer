@@ -19,9 +19,15 @@ pub fn execute(path: &Path, function: Option<&str>, json: bool) -> Result<()> {
     }
     let grant = a.grants.app.as_ref();
     if json {
-        println!("{}", serde_json::to_string_pretty(&report::to_json(&a.resolved, &a.facts, grant))?);
+        crate::nprintln!(
+            "{}",
+            serde_json::to_string_pretty(&report::to_json(&a.resolved, &a.facts, grant))?
+        );
     } else {
-        print!("{}", report::to_text(&a.resolved, &a.facts, function, grant));
+        crate::nprint!(
+            "{}",
+            report::to_text(&a.resolved, &a.facts, function, grant)
+        );
     }
     Ok(())
 }

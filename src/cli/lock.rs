@@ -18,11 +18,27 @@ pub fn update(dir: Option<&Path>) -> Result<()> {
     lock::update(&root).map_err(anyhow::Error::msg)?;
     let after = lock::read_lock(&root);
     if before == after {
-        println!("{} is up to date ({} package(s))", lock::LOCKFILE, after.packages.len());
+        crate::nprintln!(
+            "{} is up to date ({} package(s))",
+            lock::LOCKFILE,
+            after.packages.len()
+        );
     } else {
-        println!("wrote {} ({} package(s), dependencies first)", lock::LOCKFILE, after.packages.len());
+        crate::nprintln!(
+            "wrote {} ({} package(s), dependencies first)",
+            lock::LOCKFILE,
+            after.packages.len()
+        );
         for (name, e) in &after.packages {
-            println!("  {name}  {}{}", e.source, if e.rev.is_empty() { String::new() } else { format!(" @ {}", &e.rev[..e.rev.len().min(12)]) });
+            crate::nprintln!(
+                "  {name}  {}{}",
+                e.source,
+                if e.rev.is_empty() {
+                    String::new()
+                } else {
+                    format!(" @ {}", &e.rev[..e.rev.len().min(12)])
+                }
+            );
         }
     }
     Ok(())
@@ -33,11 +49,11 @@ pub fn check(dir: Option<&Path>) -> Result<()> {
     let root = project(dir)?;
     match lock::enforce(&root, true) {
         Ok(_) => {
-            println!("{} matches the dependencies", lock::LOCKFILE);
+            crate::nprintln!("{} matches the dependencies", lock::LOCKFILE);
             Ok(())
         }
         Err(e) => {
-            eprintln!("{e}");
+            crate::neprintln!("{e}");
             std::process::exit(1);
         }
     }

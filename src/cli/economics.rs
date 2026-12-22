@@ -109,16 +109,19 @@ pub fn execute(file: &Path, dims: &[String], twin: Option<&Path>, json: bool) ->
                 "tokens": ratio(wj.tokens, r.tokens), "ceremony": ratio(wj.ceremony, r.ceremony),
             });
         }
-        println!("{}", serde_json::to_string_pretty(&doc)?);
+        crate::nprintln!("{}", serde_json::to_string_pretty(&doc)?);
         return Ok(());
     }
-    println!("{} (source dimension, docs/economics/DEFINITION.md D7)", file.display());
+    crate::nprintln!(
+        "{} (source dimension, docs/economics/DEFINITION.md D7)",
+        file.display()
+    );
     let row = |name: &str, w: usize, r: Option<usize>| match r {
-        Some(r) => println!(
+        Some(r) => crate::nprintln!(
             "  {name:<9} {w:>6}   twin {r:>6}   ratio {}",
             ratio(w, r).map(|x| format!("{x:.2}")).unwrap_or_else(|| "-".into())
         ),
-        None => println!("  {name:<9} {w:>6}"),
+        None => crate::nprintln!("  {name:<9} {w:>6}"),
     };
     row("lines", wj.lines, rs.map(|r| r.lines));
     row("chars", wj.chars, rs.map(|r| r.chars));

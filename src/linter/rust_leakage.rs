@@ -677,11 +677,11 @@ pub fn run_lint_if_enabled(
         if warn_only && diag.level == LintLevel::Error {
             let mut d = diag.clone();
             d.level = LintLevel::Warning;
-            eprintln!("{}", d);
+            crate::neprintln!("{}", d);
             has_errors = true;
             continue;
         }
-        eprintln!("{}", diag);
+        crate::neprintln!("{}", diag);
         if diag.level == LintLevel::Error {
             has_errors = true;
         }
@@ -690,7 +690,7 @@ pub fn run_lint_if_enabled(
         if has_errors {
             let cwd = std::env::current_dir().ok();
             let shown = cwd.as_deref().and_then(|c| file.strip_prefix(c).ok()).unwrap_or(file);
-            eprint!("{}", run_note(&shown.display().to_string()));
+            crate::neprint!("{}", run_note(&shown.display().to_string()));
         }
         return Ok(());
     }

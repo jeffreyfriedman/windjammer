@@ -441,7 +441,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .is_none_or(|local| !is_usable(local) || prefer_global_over(local, better))
             {
                 if trace {
-                    eprintln!(
+                    crate::neprintln!(
                         "[wj-sig] call-site {method} arg#{}: global SELECTED ({:?})",
                         arguments.len(),
                         better.param_types
@@ -456,7 +456,7 @@ impl<'ast> CodeGenerator<'ast> {
                 if let Some(ref better) = global_upgraded {
                     if prefer_global_over(sig, better) {
                         if trace {
-                            eprintln!(
+                            crate::neprintln!(
                                 "[wj-sig] call-site {method} arg#{}: global UPGRADED ({:?})",
                                 arguments.len(),
                                 better.param_types
@@ -468,7 +468,7 @@ impl<'ast> CodeGenerator<'ast> {
                 if let Some(ref mc_sig) = mc_resolved {
                     if prefer_global_over(sig, mc_sig) {
                         if trace {
-                            eprintln!(
+                            crate::neprintln!(
                                 "[wj-sig] call-site {method} arg#{}: mc_resolve UPGRADED ({:?})",
                                 arguments.len(),
                                 mc_sig.param_types
@@ -478,7 +478,7 @@ impl<'ast> CodeGenerator<'ast> {
                     }
                 }
                 if trace {
-                    eprintln!(
+                    crate::neprintln!(
                         "[wj-sig] call-site {method} arg#{}: mc_resolve (types={:?} own={:?} name={})",
                         arguments.len(),
                         sig.param_types,
@@ -496,7 +496,7 @@ impl<'ast> CodeGenerator<'ast> {
                 .is_none_or(|local| prefer_global_over(local, better))
             {
                 if trace {
-                    eprintln!(
+                    crate::neprintln!(
                         "[wj-sig] call-site {method} arg#{}: global over mc_resolved ({:?})",
                         arguments.len(),
                         better.param_types
@@ -551,7 +551,7 @@ impl<'ast> CodeGenerator<'ast> {
                     .filter(|s| validate_arg_count(s, arguments.len()))
                     .map(|sig| {
                         if trace {
-                            eprintln!(
+                            crate::neprintln!(
                                 "[wj-sig] call-site {method} arg#{}: pick_codegen_refreshed ({:?} own={:?})",
                                 arguments.len(),
                                 sig.param_types,
@@ -579,7 +579,7 @@ impl<'ast> CodeGenerator<'ast> {
                     })
                 {
                     if trace {
-                        eprintln!(
+                        crate::neprintln!(
                             "[wj-sig] call-site {method} arg#{}: no-receiver SKIP conflicting homonyms",
                             arguments.len(),
                         );
@@ -611,7 +611,7 @@ impl<'ast> CodeGenerator<'ast> {
                     .filter(|s| is_usable(s))
                     .map(|sig| {
                         if trace {
-                            eprintln!(
+                            crate::neprintln!(
                                 "[wj-sig] call-site {method} arg#{}: no-receiver pick_codegen_refreshed ({:?})",
                                 arguments.len(),
                                 sig.param_types,

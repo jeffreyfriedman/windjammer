@@ -145,7 +145,9 @@ pub fn intercept(args: &[String]) -> Option<i32> {
         return None;
     }
     if take(args, "--stdin-file").is_some() {
-        eprintln!("error: --stdin-text and --stdin-file both give standard input: use one of them");
+        crate::neprintln!(
+            "error: --stdin-text and --stdin-file both give standard input: use one of them"
+        );
         return Some(2);
     }
     let mut inputs = Vec::with_capacity(texts.len());
@@ -154,7 +156,7 @@ pub fn intercept(args: &[String]) -> Option<i32> {
             Ok(b) => inputs.push(b),
             Err(e) => {
                 let which = if texts.len() > 1 { format!(" (input {})", n + 1) } else { String::new() };
-                eprintln!("error: --stdin-text{which}: {} (at byte {} of the text)", e.message, e.offset);
+                crate::neprintln!("error: --stdin-text{which}: {} (at byte {} of the text)", e.message, e.offset);
                 return Some(2);
             }
         }
@@ -183,13 +185,13 @@ fn run_compiled_set(inputs: Vec<Vec<u8>>, rest: &[String]) -> i32 {
     let dir = match tempfile::TempDir::new() {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("error: cannot hold the inputs: {e}");
+            crate::neprintln!("error: cannot hold the inputs: {e}");
             return 1;
         }
     };
     for (n, bytes) in inputs.iter().enumerate() {
         if let Err(e) = std::fs::write(dir.path().join(format!("{}", n + 1)), bytes) {
-            eprintln!("error: cannot hold the inputs: {e}");
+            crate::neprintln!("error: cannot hold the inputs: {e}");
             return 1;
         }
     }
@@ -236,13 +238,13 @@ fn each_input_diagnosed_once(inputs: Vec<Vec<u8>>, rest: &[String]) -> i32 {
         let (code, stdout, stderr) = run_captured(bytes, rest);
         let split = crate::cli::stdin_diagnostics::split(&String::from_utf8_lossy(&stderr), agent, cwd.as_deref());
         if n == 0 {
-            eprint!("{}", split.diagnostics);
+            crate::neprint!("{}", split.diagnostics);
         }
         let _ = std::io::stderr().flush();
         let _ = writeln!(out, "=== input {} ===", n + 1);
         let _ = out.write_all(&stdout);
         let _ = out.flush();
-        eprint!("{}", split.rest);
+        crate::neprint!("{}", split.rest);
         let _ = std::io::stderr().flush();
         let _ = writeln!(out, "=== input {}: exit status {code} ===", n + 1);
         codes.push(code);
@@ -284,7 +286,7 @@ pub fn feed(mut cmd: std::process::Command, bytes: Vec<u8>) -> i32 {
     let mut child = match cmd.stdin(std::process::Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("error: cannot run the program: {e}");
+            crate::neprintln!("error: cannot run the program: {e}");
             return 1;
         }
     };
@@ -309,7 +311,7 @@ fn run_with_bytes(bytes: Vec<u8>, rest: &[String], inputs_dir: Option<&std::path
     let mut child = match spawned {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("error: cannot run wj: {e}");
+            crate::neprintln!("error: cannot run wj: {e}");
             return 1;
         }
     };

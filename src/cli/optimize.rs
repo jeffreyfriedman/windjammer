@@ -77,12 +77,20 @@ pub fn list(json: bool) -> Result<()> {
             .iter()
             .map(|p| serde_json::json!({"name": p.name, "default_on": p.default_on, "rewrite": p.rewrite, "soundness": format!("{DOC}{}", p.soundness)}))
             .collect();
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({ "passes": v }))?);
+        crate::nprintln!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({ "passes": v }))?
+        );
         return Ok(());
     }
     for p in PASSES {
-        println!("{:<16} {:<4} {}", p.name, if p.default_on { "on" } else { "off" }, p.rewrite);
-        println!("{:<21} soundness: {DOC}{}", "", p.soundness);
+        crate::nprintln!(
+            "{:<16} {:<4} {}",
+            p.name,
+            if p.default_on { "on" } else { "off" },
+            p.rewrite
+        );
+        crate::nprintln!("{:<21} soundness: {DOC}{}", "", p.soundness);
     }
     Ok(())
 }
@@ -112,17 +120,21 @@ pub fn explain(file: &Path, only: Option<&str>, json: bool) -> Result<()> {
             "clones_before": clones(&before),
             "clones_after": clones(&out.code),
         });
-        println!("{}", serde_json::to_string_pretty(&doc)?);
+        crate::nprintln!("{}", serde_json::to_string_pretty(&doc)?);
         return Ok(());
     }
-    println!("{}", file.display());
+    crate::nprintln!("{}", file.display());
     if rows.is_empty() {
-        println!("  no pass changed this file");
+        crate::nprintln!("  no pass changed this file");
     }
     for (p, n) in &rows {
-        println!("  {}: {} edit(s)  {}", p.name, n, p.rewrite);
-        println!("    soundness: {DOC}{}", p.soundness);
+        crate::nprintln!("  {}: {} edit(s)  {}", p.name, n, p.rewrite);
+        crate::nprintln!("    soundness: {DOC}{}", p.soundness);
     }
-    println!("  .clone() in the emitted Rust: {} before, {} after", clones(&before), clones(&out.code));
+    crate::nprintln!(
+        "  .clone() in the emitted Rust: {} before, {} after",
+        clones(&before),
+        clones(&out.code)
+    );
     Ok(())
 }

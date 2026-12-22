@@ -64,7 +64,7 @@ pub fn write_if_enabled(
     }
     let map = build_source_map(wj_file, wj_src, rust_file, rust_src);
     if let Err(e) = map.save_to_file(rust_file.with_extension("rs.map")) {
-        eprintln!("Warning: Failed to save source map: {}", e);
+        crate::neprintln!("Warning: Failed to save source map: {}", e);
     }
 }
 
