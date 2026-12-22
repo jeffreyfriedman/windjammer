@@ -190,7 +190,11 @@ impl Lo<'_, '_> {
             return None;
         }
         let recv = self.vexpr(object)?;
-        let f = self.it.methods.get(&(recv.name.to_string(), method.to_string()))?.clone();
+        let key = (recv.name.to_string(), method.to_string());
+        if self.it.extensions.keys.contains(&key) {
+            return None; // an extension method: the calling module decides which package's runs
+        }
+        let f = self.it.methods.get(&key)?.clone();
         if !self.inlinable(&f, args.len()) {
             return None;
         }

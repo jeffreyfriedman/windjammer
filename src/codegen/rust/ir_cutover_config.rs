@@ -53,15 +53,6 @@ impl IrCutoverConfig {
         }
     }
 
-    pub fn all_enabled(&self) -> bool {
-        self.ownership
-            && self.clones
-            && self.param_types
-            && self.str_ref
-            && self.call_sites
-            && self.locals
-    }
-
     pub fn all_disabled(&self) -> bool {
         !self.ownership
             && !self.clones

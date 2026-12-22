@@ -13,7 +13,8 @@ version = "0.50.0"
 edition = "2021"
 authors = ["Jeffrey Friedman <20387583+jeffreyfriedman@users.noreply.github.com>", "Windjammer Contributors"]
 license = "MIT OR Apache-2.0"
-rust-version = "1.90"
+# The rust-toolchain.toml channel; tests/toolchain_pin_gate.rs fails when they differ.
+rust-version = "1.100.1"
 
 [package]
 name = "windjammer"
@@ -37,6 +38,9 @@ include = [
     "std/**/*",
     "stdlib_meta/**/*",
     "agent_index/**/*",
+    # the `wj docs` index sources the build embeds (build.rs, embed_docs_sources)
+    "docs/agent/*.md",
+    "examples/verified/*.wj",
     "templates/**/*",
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src/**/*",
@@ -162,7 +166,7 @@ dhat = { version = "0.3", optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 jsonwebtoken = "9"
 # std::db in the interpreter (SQLite; the same library sqlx bundles for windjammer-runtime)
-libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+libsqlite3-sys = { version = "0.39", features = ["bundled"] }
 libloading = "0.8"
 
 # Windows equivalents of the Unix libc calls (process liveness, peak memory); already in the lock file via
@@ -778,3 +782,8 @@ path = "tests/hoist_traps_test.rs"
 [[test]]
 name = "std_io_names"
 path = "tests/interpreter_std_io_names_test.rs"
+
+# t-7e6a12: http::post_json and http::parse_query_string in the interpreter (cargo test --test std_http_names)
+[[test]]
+name = "std_http_names"
+path = "tests/interpreter_std_http_names_test.rs"

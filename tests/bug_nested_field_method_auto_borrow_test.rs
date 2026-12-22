@@ -18,7 +18,7 @@ mod test_utils;
 ///
 /// Root cause: infer_type_name may fail for deeply nested field accesses
 /// (self.renderer.voxel_renderer), returning None, which prevents signature
-/// lookup. Without the signature, should_add_ref falls through to false.
+/// lookup. Without the signature, no borrow was added.
 #[test]
 #[cfg_attr(tarpaulin, ignore)]
 fn test_nested_field_method_auto_borrow_vec() {
