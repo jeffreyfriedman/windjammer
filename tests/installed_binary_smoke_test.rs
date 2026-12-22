@@ -658,7 +658,7 @@ fn mutant_cwd_sensitive_binary_is_detected() {
     // (treat ./src/lib.rs as a pre-built library) must make the comparator fail.
     let scratch = TempDir::new().unwrap();
     // Windows runs no `#!/bin/sh` script ("not a valid Win32 application", t-77cc01): there the mutant is a batch
-    // file, and the sandbox keeps its `.cmd` so it runs through cmd.exe.
+    // file, and the sandbox keeps its `.cmd` so Windows will start it.
     #[cfg(windows)]
     let (mutant, text) = (
         scratch.path().join("wj-mutant.cmd"),

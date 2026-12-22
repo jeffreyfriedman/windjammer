@@ -48,10 +48,13 @@ impl Sandbox {
         let r = plain_dir(root.path());
         let prefix = r.join("prefix/bin");
         fs::create_dir_all(&prefix).unwrap();
-        // keep the extension of the program copied: `wj.exe` on Windows, and a `.cmd` mutant must stay a `.cmd` to run
-        let bin = match bin_src.extension() {
-            Some(ext) => prefix.join("wj").with_extension(ext),
-            None => prefix.join("wj"),
+        // Installed as plain `wj` (cases spell `{bin_dir}/wj`); Windows runs an extensionless `.exe` by full path. A
+        // batch file is the exception: Windows starts it only by its `.cmd`/`.bat` extension (the mutant on Windows).
+        let bin = match bin_src.extension().and_then(|e| e.to_str()) {
+            Some(ext) if ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat") => {
+                prefix.join("wj").with_extension(ext)
+            }
+            _ => prefix.join("wj"),
         };
         exec_copy::copy_executable(bin_src, &bin);
         let home = r.join("home");
