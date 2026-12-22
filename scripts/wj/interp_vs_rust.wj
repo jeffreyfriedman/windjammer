@@ -1,4 +1,7 @@
-// Interpreted-vs-compiled measurement harness: scorecard row `ib_runtime_vs_rust` (docs/design/interpreter-beta-definition.md).
+// Interpreted-vs-compiled measurement harness: scorecard rows `ib_compute_vs_rust` and `ib_io_vs_rust` (docs/design/interpreter-beta-definition.md).
+// Their GREEN bars (owner 2026-12-22 and 2026-12-14) are 0.50 for compute after warm-up and 0.80 for library/IO, as Rust time over
+// interpreter time; the scorecard reads the per-class keys values.compute_*_s and values.io_*_s (results/README.md). The ladder
+// below (--check-ladder, --replay) still carries the older 10% compute figure: moving it to 50% is open work (tracker t-c2be93).
 //
 // Owner ladder (2026-12-14): library/IO-heavy workloads run interpreted at 80% or more of compiled Rust speed; pure
 // compute kernels at 10% or more, and never slower than Node. Every workload runs three ways: `wj run --interpret`, the
@@ -310,6 +313,11 @@ fn values_json(rows: Vec<Row>) -> Json {
         from_float(lib.interp_total_s + cmp.interp_total_s),
     )
     v = with(v, "rust_total_s", from_float(lib.rust_total_s + cmp.rust_total_s))
+    // per-class totals for the scorecard rows ib_io_vs_rust and ib_compute_vs_rust (results/README.md); "io" is the LIBRARY class
+    v = with(v, "io_interp_s", from_float(lib.interp_total_s))
+    v = with(v, "io_rust_s", from_float(lib.rust_total_s))
+    v = with(v, "compute_interp_s", from_float(cmp.interp_total_s))
+    v = with(v, "compute_rust_s", from_float(cmp.rust_total_s))
     v = with(v, "library_pct_of_rust", from_float(lib.geomean_pct))
     v = with(v, "compute_pct_of_rust", from_float(cmp.geomean_pct))
     v = with(v, "compute_slower_than_node", from_int(cmp.slower_than_node as i64))
@@ -366,6 +374,10 @@ fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
     for k in [
         "interp_total_s",
         "rust_total_s",
+        "io_interp_s",
+        "io_rust_s",
+        "compute_interp_s",
+        "compute_rust_s",
         "library_pct_of_rust",
         "compute_pct_of_rust",
         "compute_slower_than_node",
@@ -1409,7 +1421,9 @@ fn main() {
     let epoch = time::now_unix()
     let commit = first_line("git", ["rev-parse", "HEAD"])
     let load1 = load_avg()
-    let values = values_json(rows)
+    let mut values = values_json(rows)
+    // warm-up policy and run count, as numbers the scorecard page can show (warm-up runs are discarded, then `runs` are timed)
+    values = with(with(values, "warmup_runs", from_int(warm as i64)), "measured_runs", from_int(runs as i64))
     let mut doc = with(
         with(
             with(with(object(), "schema", from_int(1)), "producer", from_str(PRODUCER)),
@@ -1435,6 +1449,18 @@ fn main() {
         from_int(runs as i64),
     )
     doc = with(with(doc, "load_avg_start", from_float(load0)), "load_avg_end", from_float(load1))
+    doc = with(doc, "quiet", Json::Bool(load0 <= LOAD_QUIET && load1 <= LOAD_QUIET))
+    let mut kernels = object()
+    for cls in [(LIBRARY, "io"), (COMPUTE, "compute")] {
+        let mut names = array()
+        for w in workloads() {
+            if w.0 == cls.0 {
+                names = push(names, from_str(w.1))
+            }
+        }
+        kernels = with(kernels, cls.1, names)
+    }
+    doc = with(doc, "kernels", kernels)
     doc = with(with(with(doc, "values", values), "classes", classes), "workloads", wdoc)
     // the written figures must be the ones the written runs give (the check --replay runs on a file)
     // test hook (tests/interp_vs_rust_script_test.rs): --plant-figure-error halves the written values.rust_total_s, which the
