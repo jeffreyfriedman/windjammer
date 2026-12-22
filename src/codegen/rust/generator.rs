@@ -1987,49 +1987,6 @@ impl<'ast> CodeGenerator<'ast> {
         )
     }
 
-    /// Is `name` (leaf of a path, generics ignored) a type this unit declares itself? A unit's own `struct Map` is
-    /// not the std `Map` (whose `get` is lowered to `HashMap::get`), so its methods get no map handling.
-    pub(crate) fn is_unit_declared_type(&self, name: &str) -> bool {
-        let base = name.split('<').next().unwrap_or(name);
-        self.user_declared_struct_names
-            .contains(crate::type_classification::type_name_leaf(base))
-    }
-
-    /// `stdlib_method_traits::is_map_shared_get_call` for a receiver in this unit: a type the unit declares is never
-    /// the std map, whatever its name.
-    pub(crate) fn is_std_map_shared_get_call(
-        &self,
-        method: &str,
-        receiver_type: Option<&str>,
-        registry: &SignatureRegistry,
-    ) -> bool {
-        if receiver_type.is_some_and(|rt| self.is_unit_declared_type(rt)) {
-            return false;
-        }
-        crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
-            method,
-            receiver_type,
-            registry,
-        )
-    }
-
-    /// `stdlib_method_traits::hashmap_key_method_signature_for_wrapper` for a receiver in this unit: a type the unit
-    /// declares is never the std map (or a wrapper of it) whose key lookup that signature describes.
-    pub(crate) fn std_map_key_signature_for_wrapper(
-        &self,
-        method: &str,
-        receiver_type: Option<&str>,
-    ) -> Option<crate::analyzer::FunctionSignature> {
-        if receiver_type.is_some_and(|rt| self.is_unit_declared_type(rt)) {
-            return None;
-        }
-        crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-            method,
-            receiver_type,
-            &self.signature_registry,
-        )
-    }
-
     /// Rewrite `Request` / `Request::get` using import-driven stdlib type paths.
     ///
     /// Prefer modules the file actually `use`d (`std::net::Request`) over the global
