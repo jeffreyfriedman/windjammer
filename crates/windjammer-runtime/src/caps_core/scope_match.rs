@@ -69,9 +69,9 @@ fn components(p: &Path) -> Vec<String> {
 }
 
 /// Case folding for names on the case-insensitive file systems (macOS, Windows): ASCII letters only (t-49328f). Full
-/// Unicode lowering maps the Kelvin sign U+212A to `k`, which NTFS keeps as a different name, so a grant for `./k/**`
-/// reached a different directory. Folding less can only make a grant match fewer paths: a non-ASCII name must be
-/// spelled the way it is granted.
+/// Unicode lowering maps the Kelvin sign U+212A to `k`, so a grant for `./k/**` would reach another directory. This is
+/// stricter than NTFS and APFS, which also fold some non-ASCII letters: it can only deny more, so a non-ASCII name must
+/// be spelled the way it is granted.
 fn fold_case(s: &str) -> String {
     if cfg!(any(target_os = "macos", target_os = "windows")) {
         s.to_ascii_lowercase()
@@ -257,6 +257,32 @@ pub fn program_name(cmd: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No Unicode lowering anywhere in caps_core: it maps U+212A to `k` (t-49328f). Use `fold_case` or
+    /// `to_ascii_lowercase`.
+    #[test]
+    fn caps_core_has_no_unicode_lowercasing() {
+        let needle = concat!("to_low", "ercase(");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/caps_core");
+        let mut hits = Vec::new();
+        let mut files = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                let code = line.split("//").next().unwrap_or("");
+                if code.contains(needle) {
+                    hits.push(format!("{}:{}", path.display(), i + 1));
+                }
+            }
+        }
+        assert!(files > 0, "no caps_core sources found under {}", dir.display());
+        assert!(hits.is_empty(), "Unicode lowercasing in caps_core: {hits:?}");
+    }
 
     fn base() -> PathBuf {
         std::env::temp_dir().join("wj_scope_match_test_base")

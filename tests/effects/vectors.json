@@ -917,6 +917,32 @@
    "resource": "/dev/stdin",
    "expect": "deny",
    "portable": true
+  },
+  {
+   "name": "kelvin sign is not k in the path",
+   "allow": {
+    "fs.read": [
+     "./k/**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.read",
+   "resource": "/proj/\u212A/x.txt",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "k is not the kelvin sign in the grant",
+   "allow": {
+    "fs.read": [
+     "./\u212A/**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.read",
+   "resource": "/proj/k/x.txt",
+   "expect": "deny",
+   "portable": true
   }
  ]
 }
