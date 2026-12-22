@@ -404,6 +404,12 @@ const NOT_WRITABLE_AS_PATH: &[&str] = &["json::string"];
 /// evaluated to a silent `None`/unit (the stale-binary bug this gate exists for).
 #[test]
 fn calling_an_unimplemented_std_function_stops_with_exit_2() {
+    // The allowlists must equal what is really missing (declared by std or the runtime, absent from the registry), so
+    // an empty list can only mean nothing is missing, not that the lists were emptied: the gate cannot pass vacuously.
+    let mut declared = declared_std();
+    declared.extend(declared_runtime());
+    let missing = missing_from(&Registry::standard(), &declared);
+    assert_eq!(allowlisted(), missing, "the allowlists differ from the names std/the runtime declare and the interpreter lacks");
     let names: Vec<String> = allowlisted().into_iter().collect();
     let failures = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
