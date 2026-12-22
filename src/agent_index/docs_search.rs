@@ -321,10 +321,7 @@ pub fn run_cli(query: &str, limit: usize, json: bool) -> Result<()> {
         if terms.len() > 1 {
             crate::nprintln!("all terms must match; results per term:");
             for t in &terms {
-                crate::nprintln!(
-                    "  `{t}`: {} entr(ies)",
-                    search(&index, t, usize::MAX).len()
-                );
+                crate::nprintln!("  `{t}`: {} entr(ies)", search(&index, t, usize::MAX).len());
             }
             crate::nprintln!("drop the term with 0 entries, or search one term at a time.");
         } else {
