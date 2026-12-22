@@ -344,7 +344,20 @@
 
 "src/codegen/rust/self_analysis.rs" = 3
 
-"src/codegen/rust/signature_promotion.rs" = 26
+# ratchet-raise 14: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/call_site_resolution.rs" = 14
+
+# ratchet-raise 9: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/prefer_shared_runtime_tests.rs" = 9
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/refresh_merge.rs" = 1
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/stdlib_homonyms.rs" = 1
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/stub_convergence.rs" = 1
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
@@ -406,8 +419,6 @@
 "src/codegen/rust/method_call_expression_generation/finalize.rs" = 2125
 
 "src/codegen/rust/self_analysis.rs" = 2025
-
-"src/codegen/rust/signature_promotion.rs" = 4327
 
 "src/codegen/rust/statement_generation.rs" = 2410
 
@@ -667,7 +678,11 @@
 
 "src/codegen/rust/method_call_expression_generation/signature_resolution.rs" = 2
 
-"src/codegen/rust/signature_promotion.rs" = 7
+# ratchet-raise 6: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/call_site_resolution.rs" = 6
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/refresh_merge.rs" = 1
 
 "src/codegen/rust/statement_mut_binding_scan.rs" = 1
 
