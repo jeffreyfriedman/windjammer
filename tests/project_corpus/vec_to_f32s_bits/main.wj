@@ -21,6 +21,7 @@
 // expect: 4290775322
 // expect: 2147483647
 // expect: 0
+// oracle: check
 fn main() {
     let mut xs: Vec<f64> = Vec::new()
     xs.push(0.1)
@@ -45,7 +46,9 @@ fn main() {
     let ys: Vec<f32> = xs.to_f32s()
     for y in ys {
         println("{}", y.to_bits())
+//~@9 WARN W0008 `println` with a `{}` format string: use `${..}` i
     }
     let none: Vec<f64> = Vec::new()
     println("{}", none.to_f32s().len())
+//~@5 WARN W0008 `println` with a `{}` format string: use `${..}` i
 }

@@ -9,6 +9,7 @@ pub mod caps;
 #[path = "../../crates/windjammer-runtime/src/durable_core/mod.rs"]
 pub mod durable_core;
 mod host_api;
+mod test_api;
 // Raw sockets (ADR-0032): one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/net_core/mod.rs).
 #[path = "../../crates/windjammer-runtime/src/net_core/mod.rs"]
 pub(crate) mod net_core;
@@ -20,6 +21,7 @@ pub mod effect_port;
 mod c_library;
 mod call;
 mod coerce;
+mod contracts;
 pub mod crate_host;
 pub mod compiled_facts;
 pub mod parse_share;

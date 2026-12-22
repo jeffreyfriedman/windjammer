@@ -92,12 +92,7 @@ pub fn install(src: &Path, dest: &Path, force: bool, dry_run: bool) -> Result<In
     };
     std::fs::copy(src, &tmp)
         .map_err(|e| cleanup(format!("copy {} -> {}: {e}", src.display(), tmp.display())))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| cleanup(e.to_string()))?;
-    }
+    crate::platform::make_executable(&tmp).map_err(|e| cleanup(e.to_string()))?;
     let staged =
         probe(&tmp).map_err(|e| cleanup(format!("the staged binary {e}; nothing was changed")))?;
     if staged.commit != new.commit {

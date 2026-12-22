@@ -140,6 +140,18 @@ id = "wj add --path"
 statement = "Local path dependency"
 
 [[promise]]
+id = "wj add --git"
+statement = "Git dependency URL"
+
+[[promise]]
+id = "wj add --rev"
+statement = "Pin a git dependency to this commit (needs --git; not with --branch)"
+
+[[promise]]
+id = "wj add --branch"
+statement = "Follow this branch of a git dependency (needs --git; not with --rev)"
+
+[[promise]]
 id = "wj agent-index"
 statement = "Generate agent index artifacts for MCP (errors, stdlib, spec JSON)"
 
@@ -988,6 +1000,12 @@ id = "code WJ0211"
 
 [[promise]]
 id = "code WJ0212"
+
+[[promise]]
+id = "code WJ0214"
+
+[[promise]]
+id = "code WJ0223"
 
 [[promise]]
 id = "code WJ0195"

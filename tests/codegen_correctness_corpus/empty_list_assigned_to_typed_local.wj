@@ -1,4 +1,6 @@
 // expect: ["ab", "c"]
+// needs-runtime: encoding::utf8_decode links windjammer_runtime
+use std::encoding
 // `cur = Vec::new()` for a local declared `Vec<u8>` keeps the local's type; it was emitted `Vec::<String>::new()`
 // from the function's `Vec<string>` return type.
 fn split(text: string) -> Vec<string> {
@@ -9,7 +11,7 @@ fn split(text: string) -> Vec<string> {
     while i < b.len() {
         let c = b[i]
         if c == 59 {
-            match String::from_utf8(cur.clone()) {
+            match encoding.utf8_decode(cur.clone()) {
                 Ok(s) => out.push(s),
                 Err(_) => {}
             }

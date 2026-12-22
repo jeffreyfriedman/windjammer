@@ -146,6 +146,130 @@ fn the_historical_miss_is_refused() {
     );
 }
 
+/// Integer methods rustc defines on only signed or only unsigned receivers (WJ0015 in a compiled build): `wj check` and so the
+/// interpreter reject the others, and accept the receivers that have them.
+#[test]
+fn integer_methods_missing_on_a_receiver_are_refused_like_rustc() {
+    let prog = |decl: &str, call: &str| {
+        format!("fn main() {{\n    let x: {decl}\n    println(\"${{{call}}}\")\n}}\n")
+    };
+    let bad = [
+        ("u32 = 5", "x.checked_abs():?"),
+        ("u32 = 5", "x.checked_isqrt():?"),
+        ("i32 = 5", "x.checked_next_power_of_two():?"),
+        ("i32 = 5", "x.checked_next_multiple_of(3):?"),
+    ];
+    for (decl, call) in bad {
+        let o = exercise(&prog(decl, call));
+        assert!(
+            !o.check_ok && !o.run_ok && o.run_stdout.is_empty(),
+            "{call} on {decl}: check_ok={} run_ok={} stdout={:?}",
+            o.check_ok,
+            o.run_ok,
+            o.run_stdout
+        );
+        assert!(
+            o.run_stderr.contains("WJ0015"),
+            "{call} on {decl}: not WJ0015: {}",
+            o.run_stderr
+        );
+        assert_eq!(judge(call, &o), None);
+    }
+    let good = [
+        ("i32 = -5", "x.checked_abs():?", "Some(5)"),
+        ("i32 = 99", "x.checked_isqrt():?", "Some(9)"),
+        ("u32 = 5", "x.checked_next_power_of_two():?", "Some(8)"),
+        ("u32 = 5", "x.checked_next_multiple_of(3):?", "Some(6)"),
+    ];
+    for (decl, call, want) in good {
+        let o = exercise(&prog(decl, call));
+        assert!(
+            o.check_ok && o.run_ok && o.run_stdout.trim() == want,
+            "{call} on {decl}: check_ok={} run_ok={} stdout={:?} stderr={}",
+            o.check_ok,
+            o.run_ok,
+            o.run_stdout,
+            o.run_stderr
+        );
+    }
+}
+
+/// Receivers `wj check` does not type (a suffixed literal binding, a struct field, a list element, an arithmetic result):
+/// the interpreter refuses the same methods from the same table, as a compiled build does (rustc E0599, WJ0015), and never
+/// prints a `Some(..)` the compiled program could not have produced. The receivers that have the method still run.
+#[test]
+fn integer_methods_missing_on_an_untyped_receiver_are_refused_at_run_time() {
+    let main = |body: &str| {
+        format!("struct S {{\n    u: u32,\n    i: i64,\n}}\n\nfn main() {{\n{body}\n}}\n")
+    };
+    let bad = [
+        (
+            "    let x = 5u32\n    println(\"${x.checked_abs():?}\")",
+            "checked_abs",
+        ),
+        (
+            "    let s = S { u: 5, i: 5 }\n    println(\"${s.u.checked_abs():?}\")",
+            "checked_abs",
+        ),
+        (
+            "    let x: u32 = 5\n    println(\"${(x + 1).checked_isqrt():?}\")",
+            "checked_isqrt",
+        ),
+        (
+            "    let v: Vec<u32> = [5]\n    println(\"${v[0].checked_abs():?}\")",
+            "checked_abs",
+        ),
+        (
+            "    let s = S { u: 5, i: 5 }\n    println(\"${s.i.checked_next_power_of_two():?}\")",
+            "checked_next_power_of_two",
+        ),
+        (
+            "    let s = S { u: 5, i: 5 }\n    println(\"${s.i.checked_next_multiple_of(3):?}\")",
+            "checked_next_multiple_of",
+        ),
+    ];
+    for (body, method) in bad {
+        let o = exercise(&main(body));
+        assert!(
+            !o.run_ok && o.run_stdout.is_empty(),
+            "{body}: run_ok={} stdout={:?} stderr={}",
+            o.run_ok,
+            o.run_stdout,
+            o.run_stderr
+        );
+        assert!(
+            o.run_stderr.contains("WJ0015") && o.run_stderr.contains(method),
+            "{body}: not WJ0015 for `{method}`: {}",
+            o.run_stderr
+        );
+    }
+    let good = [
+        (
+            "    let x = 5u32\n    println(\"${x.checked_next_power_of_two():?}\")",
+            "Some(8)",
+        ),
+        (
+            "    let s = S { u: 5, i: -5 }\n    println(\"${s.i.checked_abs():?}\")",
+            "Some(5)",
+        ),
+        (
+            "    let v: Vec<u32> = [5]\n    println(\"${v[0].checked_next_multiple_of(3):?}\")",
+            "Some(6)",
+        ),
+        ("    println(\"${(99).checked_isqrt():?}\")", "Some(9)"),
+    ];
+    for (body, want) in good {
+        let o = exercise(&main(body));
+        assert!(
+            o.run_ok && o.run_stdout.trim() == want,
+            "{body}: run_ok={} stdout={:?} stderr={}",
+            o.run_ok,
+            o.run_stdout,
+            o.run_stderr
+        );
+    }
+}
+
 #[test]
 fn selftest_judge_detects_a_permissive_interpreter() {
     let permissive = Outcome {

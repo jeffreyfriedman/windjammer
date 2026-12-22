@@ -3,6 +3,7 @@
 // the turn's first store. Under `--for-mut-lower` they keep the write-back loop (resolved/formut.rs), so the failing
 // turn's first store is not kept; `bump` (a local declared `f32`) is accepted. Mutant `formutlocal` (accept any
 // local) changes the failure report.
+// oracle: check
 struct C {
     x: f32,
     y: f32,
@@ -28,6 +29,7 @@ fn wide(v: Vec<C>, k: f64) {
 }
 
 fn by_ref(v: Vec<C>, k: &f32) {
+//~@25 ERROR W0001 explicit ownership annotation
     for p in mut v {
         p.y += k
     }

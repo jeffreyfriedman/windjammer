@@ -1,6 +1,6 @@
 pub trait Port {
-    fn open(self) -> bool
-    fn played(self) -> int
+    fn open(&mut self) -> bool
+    fn played(&self) -> int
 
     fn summary(self) -> string {
         "port opened ${self.played()}"

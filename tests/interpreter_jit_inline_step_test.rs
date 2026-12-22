@@ -125,7 +125,9 @@ fn stepinline(err: &str) -> u64 {
 
 /// Counter `name` of a `WJ_JIT_DEBUG` run's `[fast]` line.
 fn counter(err: &str, name: &str) -> u64 {
-    let line = err.lines().find_map(|l| l.strip_prefix("[fast] ")).expect("no [fast] line");
+    // an internal error (a failed shadow or table check) is the finding, not the missing counters it causes
+    assert!(!err.contains("shadow store mismatch") && !err.contains("internal: parameter table"), "{err}");
+    let line = err.lines().find_map(|l| l.strip_prefix("[fast] ")).unwrap_or_else(|| panic!("no [fast] line:\n{err}"));
     let mut words = line.split_whitespace();
     while let Some(w) = words.next() {
         if w == name {
@@ -396,12 +398,16 @@ fn judged(p: &Path, hot: Option<&str>, a: Arm) -> (Run, String) {
 /// stdout or stderr, judged on a baseline that shows the reach (`mutant::killed`).
 #[cfg(debug_assertions)]
 fn each_changes_its_program(table: &[(&str, &str, &str, fn(&str) -> bool)], hot: Option<&str>) {
+    // every mutant is judged, and the failure lists all that survived, so one run shows the whole picture
+    let mut failures = Vec::new();
     for (m, name, what, reach) in table {
         let p = prog(name);
         let reached = |o: &(Run, String)| reach(&o.1);
-        mutant::killed(name, m, &|a| judged(&p, hot, a), (what, &reached), &|c, m| (&m.0.out, &m.0.err) != (&c.0.out, &c.0.err))
-            .unwrap_or_else(|e| panic!("{e}"));
+        if let Err(e) = mutant::killed(name, m, &|a| judged(&p, hot, a), (what, &reached), &|c, m| (&m.0.out, &m.0.err) != (&c.0.out, &c.0.err)) {
+            failures.push(format!("{m}: {e}"));
+        }
     }
+    assert!(failures.is_empty(), "{} of {} mutants not killed:\n{}", failures.len(), table.len(), failures.iter().map(|f| f.lines().next().unwrap_or("").to_string()).collect::<Vec<_>>().join("\n"));
 }
 
 /// Each obligation's mutant with a program whose output (stdout, stderr) it changes with the switch on.
@@ -467,6 +473,22 @@ const SHADOW_MUTANTS: &[MutantRow] = &[
     ("dropkeptb", "step_inline_shadow_passb.wj", "a versioned loop runs and an exit inside the inlined call is taken", |e| {
         counter(e, "calleeexit") > 0 && counter(e, "hoisted") > 0 && e.contains("shadow stores (pass B)")
     }),
+    // the callee's exit lists the variables of a helper inlined into it, which belong to the nested frame
+    ("inlpurepath", "step_inline_resume_helper.wj", "an exit inside the inlined call is taken with a helper inlined in it", |e| counter(e, "calleeexit") > 0),
+    // the parameter table's mutated struct: its first two fields read from each other's variables
+    ("inlstructfield", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    // an integer parameter rebuilt as an i64 whatever its declared width
+    ("inlwidth", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    // an f32 parameter rebuilt as an f64
+    ("inlf32as64", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    // a scalar place parameter's cell is the caller's variable (the table and the callee's scope disagree)
+    ("inlplacecell", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    // the table leaves out a mutated struct's last field: the table is incomplete, not wrong in any cell it has
+    ("inlfieldcell", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    // the table has no entry for one of several scalar parameters passed by value (`small`, `scale`, `k`)
+    ("inlentry", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
+    // the callee declares a parameter its parameter scope does not bind: the check reports it, it is not skipped
+    ("inlmissingparam", "step_inline_resume_matrix.wj", "an exit with every kind of parameter is taken", |e| counter(e, "paramcheck") > 0),
 ];
 
 #[cfg(debug_assertions)]
@@ -488,6 +510,8 @@ fn shadow_stores_hold_every_callee_value_an_exit_needs() {
         "step_inline_shadow_stale.wj",
         "step_inline_shadow_two_live.wj",
         "step_inline_shadow_passb.wj",
+        "step_inline_resume_matrix.wj",
+        "step_inline_resume_helper.wj",
     ] {
         let p = prog(name);
         let w = run(&p, "walker", false, None, Arm::NONE, false);
@@ -496,7 +520,7 @@ fn shadow_stores_hold_every_callee_value_an_exit_needs() {
         for hot in [None, HOT0] {
             let on = run(&p, "resolved", true, hot, Arm::NONE, true);
             assert!(counter(&on.err, "calleeexit") > 0, "{name} (hot {hot:?}): no exit inside the inlined call:\n{}", on.err);
-            assert!(!on.err.contains("shadow store mismatch"), "{name} (hot {hot:?}):\n{}", on.err);
+            assert!(!on.err.contains("shadow store mismatch") && !on.err.contains("internal: parameter table"), "{name} (hot {hot:?}):\n{}", on.err);
             assert!(on.err.contains("WJ_JIT_INLINE_STEP"), "{name} (hot {hot:?}): no loud error:\n{}", on.err);
         }
     }
@@ -509,18 +533,32 @@ fn shadow_stores_hold_every_callee_value_an_exit_needs() {
 #[test]
 fn the_shadow_check_switch_checks_every_exit_inside_an_inlined_call() {
     let check = [("WJ_JIT_SHADOW_CHECK", "1")];
-    for name in [
-        "step_inline_shadow_reach.wj",
-        "step_inline_shadow_trap_locals.wj",
-        "step_inline_shadow_loop.wj",
-        "step_inline_shadow_stale.wj",
-        "step_inline_shadow_two_live.wj",
-        "step_inline_shadow_passb.wj",
+    // each program with the number of table cells its exits compare (`paramcheck`). A callee whose parameters are all
+    // handles has none (a handle is its own value; C2 checks its kind). `jit_hoist_scalar_store.wj` is 0 today because
+    // the inlined call is `run(...)`, which takes handles only, and the stage-3 error ends the program at its first
+    // exit, before `overrun` (a by-value `int`) runs: the count changes when C2 lets the program continue.
+    for (name, cells) in [
+        ("step_inline_shadow_reach.wj", 2),
+        ("step_inline_shadow_trap_locals.wj", 2),
+        ("step_inline_shadow_loop.wj", 1),
+        ("step_inline_shadow_stale.wj", 1),
+        ("step_inline_shadow_two_live.wj", 1),
+        ("step_inline_shadow_passb.wj", 1),
+        ("step_inline_resume_matrix.wj", 6),
+        ("step_inline_resume_helper.wj", 1),
+        ("jit_fnunit_trap_glue.wj", 0),
+        ("jit_fnunit_trap_loop2.wj", 0),
+        ("jit_fnunit_trap_oob.wj", 0),
+        ("jit_loop_defer_trap.wj", 0),
+        ("jit_fnunit_alias.wj", 0),
+        ("jit_hoist_scalar_store.wj", 0),
     ] {
         let on = run_env(&prog(name), "resolved", true, HOT0, Arm::NONE, true, &check);
         let exits = counter(&on.err, "calleeexit");
         assert!(exits > 0 && counter(&on.err, "shadowcheck") == exits, "{name}: an exit inside the call went unchecked:\n{}", on.err);
-        assert!(!on.err.contains("shadow store mismatch"), "{name}:\n{}", on.err);
+        assert!(!on.err.contains("shadow store mismatch") && !on.err.contains("internal: parameter table"), "{name}:\n{}", on.err);
+        assert_eq!(counter(&on.err, "paramcheck"), cells, "{name}: table cells compared:\n{}", on.err);
+        assert!(!on.err.contains("internal: callee exit lists"), "{name}:\n{}", on.err);
         if name == "step_inline_shadow_passb.wj" {
             assert!(counter(&on.err, "hoisted") > 0 && on.err.contains("shadow stores (pass B)"), "{name}: not lowered in pass B:\n{}", on.err);
         }

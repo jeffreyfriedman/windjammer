@@ -57,6 +57,12 @@ pub fn hex_decode_string(s: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|e| e.to_string())
 }
 
+/// Decode UTF-8 bytes to a string (Windjammer `std::encoding::utf8_decode`). Invalid UTF-8 is an error naming the
+/// first bad byte's index; nothing is replaced. Takes the bytes by value, so a valid buffer becomes the string without a copy.
+pub fn utf8_decode(data: Vec<u8>) -> Result<String, String> {
+    String::from_utf8(data).map_err(|e| e.to_string())
+}
+
 /// URL-encode a string (Windjammer `std::encoding::url_encode`).
 pub fn url_encode(data: impl AsRef<str>) -> String {
     urlencoding::encode(data.as_ref()).into_owned()

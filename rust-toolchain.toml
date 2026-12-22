@@ -1,0 +1,10 @@
+# The compiler builds with this exact stable toolchain (owner decision 2026-12-15).
+# Local builds, CI lanes and Colab all resolve to it, so the build-dir layout, lint set and
+# clippy baselines (scripts/ci/clippy-baseline-*.toml) mean the same thing everywhere.
+# Moving the pin is one reviewed change: edit `channel`, rebase the clippy baselines, update the docs.
+# Checked by: cargo test --test toolchain_pin_gate
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip1"]

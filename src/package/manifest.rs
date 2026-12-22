@@ -172,6 +172,7 @@ mod tests {
                 branch: None,
                 package: None,
                 registry: None,
+                rev: None,
             },
         );
 

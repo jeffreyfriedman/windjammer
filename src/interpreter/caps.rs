@@ -158,7 +158,9 @@ pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network
     });
     if let Some(app) = grants.app.as_mut() {
         for a in allow {
-            app.allow_flag(a)?;
+            for spec in expand_allow_temp(a) {
+                app.allow_flag(&spec)?;
+            }
         }
         if allow_network {
             app.allow_flag("net.connect=*")?;
@@ -179,6 +181,16 @@ pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network
     }))
 }
 
+/// `--allow KIND=$TMP/..` names the system temp directory the way a `[capabilities]` table does
+/// ([`expand_temp`](crate::ir::effect_facts::manifest::expand_temp)), so one spelling grants scratch space on every OS
+/// (`/tmp` is not the temp directory on macOS, and on Windows it is a folder at the root of the current drive).
+fn expand_allow_temp(spec: &str) -> Vec<String> {
+    match spec.split_once('=') {
+        Some((kind, pat)) => crate::ir::effect_facts::manifest::expand_temp(pat.trim()).into_iter().map(|p| format!("{kind}={p}")).collect(),
+        None => vec![spec.to_string()],
+    }
+}
+
 /// A fresh private directory under the system temp directory, removed when the guard is dropped.
 pub struct Scratch(PathBuf);
 
@@ -189,11 +201,7 @@ impl Scratch {
         let dir = (0..32u32)
             .map(|i| std::env::temp_dir().join(format!("wj-scratch-{}-{:x}", std::process::id(), nanos.wrapping_add(i.wrapping_mul(7919)))))
             .find(|d| std::fs::create_dir(d).is_ok())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-        }
+        crate::platform::restrict_dir_to_owner(&dir);
         // the canonical form: grants compare canonical paths (macOS /var is /private/var)
         Some(Scratch(std::fs::canonicalize(&dir).unwrap_or(dir)))
     }
@@ -535,6 +543,26 @@ mod tests {
         assert_eq!(default.mode, CapMode::Enforce);
         assert_eq!(gate_for_run(&entry, false, &[], false, "warn").unwrap().unwrap().mode, CapMode::Warn);
         assert!(gate_for_run(&entry, false, &[], false, "off").unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `--allow fs.write=$TMP/**` grants the system temp directory by its named and resolved forms, as the
+    /// `[capabilities]` table does, so a program that keeps scratch files in `env::temp_dir()` runs on every OS
+    /// (`/tmp` is not that directory on macOS, and on Windows it names a folder at the root of the drive).
+    #[test]
+    fn allow_flag_temp_token_grants_the_system_temp_directory() {
+        let dir = std::env::temp_dir().join(format!("wj_caps_allow_tmp_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let entry = dir.join("m.wj");
+        std::fs::write(&entry, "fn main() {}\n").unwrap();
+        let g = gate_for_run(&entry, false, &["fs.write=$TMP/**".to_string()], false, "").unwrap().expect("an explicit grant");
+        let named = std::env::temp_dir().join("wj-allow-probe").join("a.txt");
+        assert!(g.grant.check(&EffectKind::FsWrite, Some(&named.to_string_lossy())).is_ok(), "{}", named.display());
+        let resolved = std::fs::canonicalize(std::env::temp_dir()).unwrap().join("b.txt");
+        assert!(g.grant.check(&EffectKind::FsWrite, Some(&resolved.to_string_lossy())).is_ok(), "{}", resolved.display());
+        assert!(g.grant.check(&EffectKind::FsWrite, Some("/etc/wj-allow-probe")).is_err(), "only the temp directory");
+        assert_eq!(expand_allow_temp("net.connect=api.example.com"), vec!["net.connect=api.example.com".to_string()]);
+        assert_eq!(expand_allow_temp("fs.read=$TMPDIR/x"), vec!["fs.read=$TMPDIR/x".to_string()], "only the token itself expands");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

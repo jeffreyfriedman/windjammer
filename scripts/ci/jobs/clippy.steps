@@ -1,2 +1,5 @@
-# one step per line: [windows:|ubuntu:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+# one step per line: [windows:|linux:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+# A step with no OS prefix runs on every OS; `linux:` / `windows:` / `macos:` limit it to that runner (scripts/ci/shard.wj).
+# Commands run from the repo root; the compiler there is ./target/release/wj (`wj` is not on PATH).
 clippy|cargo clippy --all-targets -- -D warnings
+linux:workspace-check|cargo check --workspace --locked

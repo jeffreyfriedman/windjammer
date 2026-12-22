@@ -155,6 +155,34 @@ fn without_comments(text: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|_| text.to_string())
 }
 
+/// The `&mut ` or `&` that opens the type of the parameter starting at `at` (`name: &T`, `mut name: &mut T`): its byte
+/// offset and length. `None` when `at` is not a plain `name: &...` parameter (a receiver is found by the marker search).
+fn param_reference(text: &str, at: usize) -> Option<(usize, usize)> {
+    let rest = text.get(at..)?;
+    let skip_ws = |s: &str| s.len() - s.trim_start().len();
+    let mut i = skip_ws(rest);
+    if rest[i..].starts_with("mut ") {
+        i += 4 + skip_ws(&rest[i + 4..]);
+    }
+    let name_len = rest[i..].find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(0);
+    if name_len == 0 {
+        return None;
+    }
+    i += name_len;
+    i += skip_ws(&rest[i..]);
+    rest[i..].strip_prefix(':')?;
+    i += 1;
+    i += skip_ws(&rest[i..]);
+    let len = if rest[i..].starts_with("&mut ") {
+        5
+    } else if rest[i..].starts_with('&') {
+        1
+    } else {
+        return None;
+    };
+    Some((at + i, len))
+}
+
 /// Lint locations come from AST nodes (0-based columns, often just after the construct, or a
 /// default of 1:1); find the offending text itself.
 fn lint_span(code: &str, d: &LintDiagnostic, ix: &SourceIndex) -> super::model::Span {
@@ -174,6 +202,14 @@ fn lint_span(code: &str, d: &LintDiagnostic, ix: &SourceIndex) -> super::model::
     let code_only = without_comments(ix.text());
     let text = code_only.as_str();
     let offset = ix.offset(loc.line.max(1), loc.column);
+    // A parameter's location is where the parameter starts (`v` of `v: &mut Vec<E>`), so its `&` lies AHEAD of it. The
+    // backward search below would take the `&mut ` of the previous function, and the first function would only be right
+    // by the fallback to the first `&` in the file.
+    if code == "W0001" {
+        if let Some((i, len)) = param_reference(text, offset) {
+            return ix.span(i, i + len);
+        }
+    }
     let lo = offset.saturating_sub(600);
     let lo = (lo..=offset).find(|&i| text.is_char_boundary(i)).unwrap_or(0);
     let near = markers

@@ -33,7 +33,7 @@ pub fn base64_decode(data: string) -> Result<Vec<u8>, string> {
 /// Decode base64 string to string
 pub fn base64_decode_string(data: string) -> Result<string, string> {
     // Compiler generates platform-specific implementation:
-    // - Native: String::from_utf8(base64::decode(data)?)
+    // - Native: encoding::utf8_decode(base64::decode(data)?)
     // - WASM: atob(data)
 }
 
@@ -65,8 +65,18 @@ pub fn hex_decode(data: string) -> Result<Vec<u8>, string> {
 /// Decode hex string to string
 pub fn hex_decode_string(data: string) -> Result<string, string> {
     // Compiler generates platform-specific implementation:
-    // - Native: String::from_utf8(hex::decode(data)?)
+    // - Native: encoding::utf8_decode(hex::decode(data)?)
     // - WASM: String.fromCharCode(...hex_decode(data))
+}
+
+//===============================================
+// UTF-8 DECODING
+//===============================================
+
+/// Decode UTF-8 bytes to a string; invalid UTF-8 is an error naming the first bad byte, nothing is replaced.
+/// The other direction is `s.bytes()`.
+pub fn utf8_decode(data: Vec<u8>) -> Result<string, string> {
+    // Compiler generates: windjammer_runtime::encoding::utf8_decode
 }
 
 //===============================================

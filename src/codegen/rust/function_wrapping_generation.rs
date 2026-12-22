@@ -169,6 +169,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         output.push_str(" {\n");
+        output.push_str(&self.idiom.function_scope_imports);
         self.indent_level += 1;
 
         // Generate wrapped body
@@ -372,11 +373,12 @@ impl<'ast> CodeGenerator<'ast> {
         // Add @requires checks (preconditions)
         for req_decorator in requires_decorators {
             if let Some((_, expr)) = req_decorator.arguments.first() {
-                let condition = self.generate_expression_immut(expr);
+                let condition = self.generate_contract_condition(expr);
                 output.push_str(&self.indent());
                 output.push_str(&format!(
                     "windjammer_runtime::test::requires({}, \"{}\");\n",
-                    condition, condition
+                    condition,
+                    contract_description(&condition)
                 ));
             }
         }
@@ -391,10 +393,10 @@ impl<'ast> CodeGenerator<'ast> {
             let mut params_in_ensures = std::collections::HashSet::new();
             for ens_decorator in &ensures_decorators {
                 if let Some((_, expr)) = ens_decorator.arguments.first() {
-                    let condition = self.generate_expression_immut(expr);
-                    // Extract parameter names from the condition
-                    for param in &func.parameters {
-                        if condition.contains(&param.name) {
+                    let condition = self.generate_contract_condition(expr);
+                    // Parameters read by the condition (whole identifiers, not substrings or fields)
+                    for param in func.parameters.iter().filter(|p| p.name != "self") {
+                        if replace_ident(&condition, &param.name, "").is_some() {
                             params_in_ensures.insert(param.name.clone());
                         }
                     }
@@ -402,7 +404,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
 
             // Preserve @ensures access for parameters moved in the function body.
-            for param in &func.parameters {
+            for param in func.parameters.iter().filter(|p| p.name != "self") {
                 if params_in_ensures.contains(&param.name) {
                     let ownership_val = self
                         .get_param_ownership(&param.name, analyzed)
@@ -410,28 +412,45 @@ impl<'ast> CodeGenerator<'ast> {
                     let ownership = &ownership_val;
 
                     output.push_str(&self.indent());
-                    match ownership {
-                        crate::analyzer::OwnershipMode::Owned => {
-                            output.push_str(&format!(
-                                "let __{}__for_ensures = {}.clone();\n",
-                                param.name, param.name
-                            ));
-                        }
+                    // Entry snapshot. A borrowed `string`/`&str` becomes an owned `String`;
+                    // every other type (Vec, struct, ...) is cloned, which needs `Clone` only
+                    // where the parameter is actually named in an @ensures.
+                    let borrowed = matches!(
+                        ownership,
                         crate::analyzer::OwnershipMode::Borrowed
-                        | crate::analyzer::OwnershipMode::MutBorrowed => {
-                            // Borrowed `string`/`&str` params are still moved into struct
-                            // literals; clone for post-body @ensures checks.
-                            output.push_str(&format!(
-                                "let __{}__for_ensures = {}.to_string();\n",
-                                param.name, param.name
-                            ));
-                        }
-                    }
+                            | crate::analyzer::OwnershipMode::MutBorrowed
+                    );
+                    let ty = analyzed
+                        .inferred_param_types
+                        .get(func.parameters.iter().position(|p| p.name == param.name).unwrap_or(0))
+                        .unwrap_or(&param.type_);
+                    let is_text = matches!(ty, Type::String)
+                        || matches!(ty, Type::Custom(name) if name == "string")
+                        || matches!(ty, Type::Reference(inner) | Type::MutableReference(inner)
+                            if matches!(&**inner, Type::String)
+                                || matches!(&**inner, Type::Custom(name) if name == "string"));
+                    let method = if borrowed && is_text { "to_string" } else { "clone" };
+                    output.push_str(&format!(
+                        "let __{}__for_ensures = {}.{}();\n",
+                        param.name, param.name, method
+                    ));
                 }
             }
 
+            // The body runs inside a closure (or async block) so that EVERY exit path
+            // (`return`, `?`, the tail value) produces one value that is checked once.
+            let ret = func.return_type.as_ref().map(|t| self.type_to_rust(t));
+            let is_async =
+                func.is_async || func.decorators.iter().any(|d| d.is(DecoratorKind::Async));
             output.push_str(&self.indent());
-            output.push_str("let __result = {\n");
+            output.push_str("#[allow(clippy::redundant_closure_call)]\n");
+            output.push_str(&self.indent());
+            match (is_async, &ret) {
+                (true, Some(r)) => output.push_str(&format!("let __result: {} = (async {{\n", r)),
+                (true, None) => output.push_str("let __result = (async {\n"),
+                (false, Some(r)) => output.push_str(&format!("let __result = (|| -> {} {{\n", r)),
+                (false, None) => output.push_str("let __result = (|| {\n"),
+            }
             self.indent_level += 1;
         }
 
@@ -491,55 +510,35 @@ impl<'ast> CodeGenerator<'ast> {
         if needs_ensures {
             self.indent_level -= 1;
             output.push_str(&self.indent());
-            output.push_str("};\n");
+            output.push_str(if func.is_async || func.decorators.iter().any(|d| d.is(DecoratorKind::Async)) {
+                "}).await;\n"
+            } else {
+                "})();\n"
+            });
 
             for ens_decorator in ensures_decorators {
                 if let Some((_, expr)) = ens_decorator.arguments.first() {
-                    let mut condition = self.generate_expression_immut(expr);
-                    // Replace 'result' with '__result' in ensures conditions
-                    condition = condition.replace("result", "__result");
-
-                    // Replace parameter names with cloned versions
-                    // Replace "name" but not ".name" (field access)
-                    for param in &func.parameters {
-                        let ownership_val = self
-                            .get_param_ownership(&param.name, analyzed)
-                            .unwrap_or(crate::analyzer::OwnershipMode::Owned);
-                        let ownership = &ownership_val;
-
-                        if matches!(
-                            ownership,
-                            crate::analyzer::OwnershipMode::Owned
-                                | crate::analyzer::OwnershipMode::Borrowed
-                                | crate::analyzer::OwnershipMode::MutBorrowed
+                    let mut condition = self.generate_contract_condition(expr);
+                    // `result` is the value of the body (whatever exit path produced it)
+                    if let Some(c) = replace_ident(&condition, "result", "__result") {
+                        condition = c;
+                    }
+                    // Parameters read the entry snapshot; `self` is never snapshotted (it is the exit state, as in the interpreter).
+                    for param in func.parameters.iter().filter(|p| p.name != "self") {
+                        if let Some(c) = replace_ident(
+                            &condition,
+                            &param.name,
+                            &format!("__{}__for_ensures", param.name),
                         ) {
-                            // Split condition into tokens and replace standalone param names
-                            // Avoid replacing field accesses (e.g. ".name")
-                            let tokens: Vec<&str> = condition.split(' ').collect();
-                            let mut new_tokens = Vec::new();
-
-                            for (i, token) in tokens.iter().enumerate() {
-                                let prev_ends_with_dot = if i > 0 {
-                                    tokens[i - 1].ends_with('.')
-                                } else {
-                                    false
-                                };
-
-                                if *token == param.name && !prev_ends_with_dot {
-                                    new_tokens.push(format!("__{}__for_ensures", param.name));
-                                } else {
-                                    new_tokens.push(token.to_string());
-                                }
-                            }
-
-                            condition = new_tokens.join(" ");
+                            condition = c;
                         }
                     }
 
                     output.push_str(&self.indent());
                     output.push_str(&format!(
                         "windjammer_runtime::test::ensures({}, \"{}\");\n",
-                        condition, condition
+                        condition,
+                        contract_description(&condition)
                     ));
                 }
             }
@@ -575,4 +574,61 @@ impl<'ast> CodeGenerator<'ast> {
             "\"unnamed\"".to_string()
         }
     }
+}
+
+/// Rust source for a `@requires` / `@ensures` condition. Uses the full expression generator (the
+/// immutable fallback turns ranges and closures into constants).
+impl<'ast> CodeGenerator<'ast> {
+    fn generate_contract_condition(&mut self, expr: &Expression<'ast>) -> String {
+        self.generate_expression(expr)
+    }
+}
+
+/// The condition as a panic-message string: escaped so quotes and backslashes stay valid Rust.
+fn contract_description(condition: &str) -> String {
+    condition.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Replace every whole identifier `name` in `code` with `to`, skipping string literals, field
+/// accesses (`.name`) and longer identifiers. `None` when `name` does not occur.
+fn replace_ident(code: &str, name: &str, to: &str) -> Option<String> {
+    let chars: Vec<char> = code.chars().collect();
+    let target: Vec<char> = name.chars().collect();
+    let is_id = |c: char| c.is_alphanumeric() || c == '_';
+    let mut out = String::with_capacity(code.len());
+    let mut found = false;
+    let mut i = 0;
+    let mut in_str = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_str {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 1;
+            } else if c == '"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '"' {
+            in_str = true;
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let end = i + target.len();
+        let before_ok = i == 0 || !(is_id(chars[i - 1]) || chars[i - 1] == '.');
+        let after_ok = end >= chars.len() || !is_id(chars[end]);
+        if !target.is_empty() && end <= chars.len() && chars[i..end] == target[..] && before_ok && after_ok {
+            out.push_str(to);
+            found = true;
+            i = end;
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    found.then_some(out)
 }

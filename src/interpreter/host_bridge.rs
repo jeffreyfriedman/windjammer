@@ -100,6 +100,14 @@ pub struct ExternSig {
     pub ret: Abi,
 }
 
+impl ExternSig {
+    /// The signature of a declared `extern fn`; `None` when a type cannot cross the bridge (nothing can serve it by signature).
+    pub(crate) fn of_def(f: &super::engine::FuncDef) -> Option<ExternSig> {
+        let params = f.params.iter().map(|p| abi_of(Some(&p.type_)).ok().map(|a| (p.name.clone(), a))).collect::<Option<Vec<_>>>()?;
+        Some(ExternSig { name: f.name.clone(), params, ret: abi_of(f.ret).ok()? })
+    }
+}
+
 const SUPPORTED: &str = "supported: integers, floats, bool, string";
 
 /// Every `extern fn` in the programs, or an error naming the first item whose type cannot cross the bridge.
@@ -234,6 +242,25 @@ impl HostLib {
 
 impl Interpreter {
     /// True when a loaded host library provides `extern fn name`.
+    /// Can anything run this `extern fn`: the host bridge, the crate host, or the C library (a scalar signature whose symbol
+    /// exists). The one predicate behind both the load warning and the call's trap.
+    pub(crate) fn extern_served(&self, name: &str, sig: Option<&ExternSig>) -> bool {
+        self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || sig.is_some_and(super::c_library::callable)
+    }
+
+    /// The static warning for each `extern fn` the load preflight found unserved, one line each (empty when all are served).
+    /// The run goes on (predictions warn, never refuse) and the call traps with the same `ffi.extern_fn` diagnostic if it
+    /// executes. Every loader prints it (`run_entry`, the debugger session, code mode); a machine-readable run
+    /// (`--error-format json`) keeps stderr to the trap's own report.
+    pub(crate) fn unbridged_extern_warnings(&self) -> String {
+        let mut out = String::new();
+        for (name, e) in &self.unbridged_externs {
+            let at = e.span.as_ref().map(|s| format!("\n  --> {}", s)).unwrap_or_default();
+            out.push_str(&format!("warning[ffi.extern_fn]: `extern fn {name}` is not served by a host bridge, crate host or C library; the call fails if it runs{at}\n"));
+        }
+        out
+    }
+
     pub(crate) fn has_host_fn(&self, name: &str) -> bool {
         self.host.as_ref().is_some_and(|h| h.has(name))
     }

@@ -4,6 +4,7 @@
 // parameter whose ownership is inferred, a `&mut` parameter iterated by reference while it is pushed to, a loop
 // variable rebound and shadowed, a closure holding the loop variable, and a vector of plain integers
 // (docs/design/interp-soundness/for-in-struct.md).
+// oracle: check
 struct P {
     x: f32,
     y: f32,
@@ -97,6 +98,7 @@ fn grow_snapshot(v: Vec<E>) -> int {
 
 // a read-only loop over a `&mut` parameter runs over the caller's elements themselves: a change to a later one is seen
 fn live(v: &mut Vec<E>) -> f32 {
+//~@12 ERROR W0001 explicit ownership annotation
     let mut i = 0
     let mut s: f32 = 0.0
     for p in v {
@@ -125,6 +127,7 @@ fn neighbors(v: Vec<E>) {
 }
 
 fn by_ref_push(v: &mut Vec<E>) -> int {
+//~@19 ERROR W0001 explicit ownership annotation
     let mut turns = 0
     for i in 0..v.len() {
         turns += 1
@@ -180,9 +183,11 @@ fn main() {
     show("grown", sum(v))
     println("snapshot ${grow_snapshot(v)} ${v.len()}")
     show("live", live(&mut v))
+//~@23 ERROR W0004 explicit borrow in function call
     neighbors(v)
     show("neighbors", sum(v))
     println("byref ${by_ref_push(&mut v)} ${v.len()}")
+//~@34 ERROR W0004 explicit borrow in function call
     show("byref", sum(v))
     let mut small = make(6)
     nested(small)

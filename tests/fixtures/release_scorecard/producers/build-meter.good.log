@@ -1,0 +1,12 @@
+N=50
+        1.50 real         1.20 user         0.20 sys
+   104857600  maximum resident set size
+exit status: 0
+N=100
+        3.00 real         2.50 user         0.30 sys
+   209715200  maximum resident set size
+exit status: 0
+N=200
+        6.25 real         5.50 user         0.40 sys
+   419430400  maximum resident set size
+exit status: 0

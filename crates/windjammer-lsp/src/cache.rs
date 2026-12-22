@@ -179,28 +179,7 @@ impl CacheManager {
 
     /// Get the default cache path
     fn default_cache_path() -> Option<PathBuf> {
-        #[cfg(target_os = "linux")]
-        {
-            if let Ok(home) = std::env::var("HOME") {
-                return Some(PathBuf::from(home).join(".cache/windjammer-lsp/cache.bin"));
-            }
-        }
-
-        #[cfg(target_os = "macos")]
-        {
-            if let Ok(home) = std::env::var("HOME") {
-                return Some(PathBuf::from(home).join("Library/Caches/windjammer-lsp/cache.bin"));
-            }
-        }
-
-        #[cfg(target_os = "windows")]
-        {
-            if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
-                return Some(PathBuf::from(local_app_data).join("windjammer-lsp\\cache.bin"));
-            }
-        }
-
-        None
+        crate::platform::default_cache_path()
     }
 
     /// Load cache from disk

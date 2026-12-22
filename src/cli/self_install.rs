@@ -16,8 +16,8 @@ fn bin_dir() -> PathBuf {
 /// `plugin_dirs`: extra directories holding built plugins (the driver reads `$WJ_PLUGIN_PATH`).
 pub fn execute(dry_run: bool, plugin_dirs: &[PathBuf]) -> Result<()> {
     let verb = if dry_run { "Planning installation of" } else { "Installing" };
-    println!("{}", format!("{verb} Windjammer toolchain...").cyan().bold());
-    println!();
+    crate::nprintln!("{}", format!("{verb} Windjammer toolchain...").cyan().bold());
+    crate::nprintln!();
 
     let bin = bin_dir();
     if !dry_run {
@@ -29,11 +29,11 @@ pub fn execute(dry_run: bool, plugin_dirs: &[PathBuf]) -> Result<()> {
     let plugins = install_plugins(&bin, dry_run, plugin_dirs)?;
     install_stdlib(dry_run)?;
 
-    println!();
+    crate::nprintln!();
     check_path(&bin);
 
-    println!();
-    println!(
+    crate::nprintln!();
+    crate::nprintln!(
         "{}",
         format!(
             "Installed {} binary(ies) to {}",
@@ -66,23 +66,24 @@ fn install_compiler_binary(bin: &Path, dry_run: bool) -> Result<usize> {
 
     let dest = bin.join("wj");
     if dry_run {
-        println!("  {} wj: {} -> {}", "would install".yellow(), source.display(), dest.display());
+        crate::nprintln!(
+            "  {} wj: {} -> {}",
+            "would install".yellow(),
+            source.display(),
+            dest.display()
+        );
         return Ok(1);
     }
     if source == &dest {
-        println!("  {} wj is already {}", "ok".green(), dest.display());
+        crate::nprintln!("  {} wj is already {}", "ok".green(), dest.display());
         return Ok(1);
     }
     std::fs::copy(source, &dest)
         .with_context(|| format!("Failed to copy {} -> {}", source.display(), dest.display()))?;
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
-    }
+    crate::platform::make_executable(&dest)?;
 
-    println!("  {} wj -> {}", "installed".green(), dest.display());
+    crate::nprintln!("  {} wj -> {}", "installed".green(), dest.display());
 
     Ok(1)
 }
@@ -109,7 +110,13 @@ fn install_plugins(bin: &Path, dry_run: bool, plugin_dirs: &[PathBuf]) -> Result
             if source.exists() {
                 let dest = bin.join(name);
                 if dry_run {
-                    println!("  {} {}: {} -> {}", "would install".yellow(), name, source.display(), dest.display());
+                    crate::nprintln!(
+                        "  {} {}: {} -> {}",
+                        "would install".yellow(),
+                        name,
+                        source.display(),
+                        dest.display()
+                    );
                     count += 1;
                     break;
                 }
@@ -117,13 +124,9 @@ fn install_plugins(bin: &Path, dry_run: bool, plugin_dirs: &[PathBuf]) -> Result
                     format!("Failed to copy {} -> {}", source.display(), dest.display())
                 })?;
 
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o755))?;
-                }
+                crate::platform::make_executable(&dest)?;
 
-                println!("  {} {} -> {}", "installed".green(), name, dest.display());
+                crate::nprintln!("  {} {} -> {}", "installed".green(), name, dest.display());
                 count += 1;
                 break;
             }
@@ -139,7 +142,7 @@ fn install_stdlib(dry_run: bool) -> Result<()> {
     let std_dest = wj_home().join("std");
     let files = crate::embedded_assets::file_count(crate::embedded_assets::Asset::StdWj);
     if dry_run {
-        println!(
+        crate::nprintln!(
             "  {} stdlib: {} embedded files -> {}",
             "would install".yellow(),
             files,
@@ -154,7 +157,12 @@ fn install_stdlib(dry_run: bool) -> Result<()> {
     }
     crate::embedded_assets::write_to(crate::embedded_assets::Asset::StdWj, &std_dest)
         .with_context(|| format!("Failed to install stdlib into {}", std_dest.display()))?;
-    println!("  {} stdlib ({} files) -> {}", "installed".green(), files, std_dest.display());
+    crate::nprintln!(
+        "  {} stdlib ({} files) -> {}",
+        "installed".green(),
+        files,
+        std_dest.display()
+    );
     Ok(())
 }
 
@@ -174,17 +182,17 @@ fn check_path(bin: &Path) {
     let bin_str = bin.to_string_lossy();
 
     if path_var.split(':').any(|p| p == bin_str.as_ref()) {
-        println!("  {} {} is already in PATH", "ok".green(), bin.display());
+        crate::nprintln!("  {} {} is already in PATH", "ok".green(), bin.display());
     } else {
-        println!(
+        crate::nprintln!(
             "  {} {} is not in your PATH",
             "warning".yellow(),
             bin.display()
         );
-        println!();
-        println!("  Add this to your shell profile (~/.zshrc or ~/.bashrc):");
-        println!();
-        println!(
+        crate::nprintln!();
+        crate::nprintln!("  Add this to your shell profile (~/.zshrc or ~/.bashrc):");
+        crate::nprintln!();
+        crate::nprintln!(
             "    {}",
             format!("export PATH=\"{}:$PATH\"", bin.display()).cyan()
         );

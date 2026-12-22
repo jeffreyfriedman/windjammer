@@ -2,6 +2,7 @@ use tower_lsp::{LspService, Server};
 use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
 mod cache;
+mod platform;
 mod completion;
 pub mod database;
 mod debug_adapter;

@@ -1,1 +1,1 @@
-{"schema": 1, "generated_epoch": "@NOW@", "commit": "x", "values": {"interp_total_s": 9, "rust_total_s": 10}}
+{"schema": 1, "producer": "scripts/results/interp_results.wj vs-rust", "generated_epoch": "@NOW@", "commit": "@FIRST@", "values": {"interp_total_s": 9, "rust_total_s": 10}}

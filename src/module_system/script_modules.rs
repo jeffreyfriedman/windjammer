@@ -98,12 +98,11 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: i
 /// Every file the program `entry` starts reaches, entry first.
 /// A file that does not parse is part of the program (its own parse error is reported); nothing is reached from it.
 pub fn reached_files(entry: &Path) -> Vec<SourceFile> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let start = start_of(entry, || std::fs::read_to_string(entry).is_ok_and(|t| declares_main(ParsedItems::parse(entry, t).items())));
-    let found: Result<_, std::convert::Infallible> = walk(entry, &start, Reach::Build, |s| Ok(Some(ParsedItems::read(&s.file))));
+    let found: Result<_, std::convert::Infallible> = crate::quiet_panics::quietly(|| {
+        let start = start_of(entry, || std::fs::read_to_string(entry).is_ok_and(|t| declares_main(ParsedItems::parse(entry, t).items())));
+        walk(entry, &start, Reach::Build, |s| Ok(Some(ParsedItems::read(&s.file))))
+    });
     let Ok(found) = found;
-    std::panic::set_hook(previous);
     let mut out: Vec<SourceFile> = Vec::with_capacity(found.len());
     let mut kept: HashSet<PathBuf> = HashSet::with_capacity(found.len());
     for (s, _) in found {

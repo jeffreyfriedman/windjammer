@@ -224,49 +224,7 @@ pub fn free_disk_bytes(path: &Path) -> Option<u64> {
         probe = PathBuf::from(".");
     }
 
-    #[cfg(unix)]
-    {
-        free_disk_bytes_unix(&probe)
-    }
-    #[cfg(target_os = "windows")]
-    {
-        free_disk_bytes_windows(&probe)
-    }
-    #[cfg(not(any(unix, target_os = "windows")))]
-    {
-        let _ = probe;
-        None
-    }
-}
-
-#[cfg(unix)]
-fn free_disk_bytes_unix(path: &Path) -> Option<u64> {
-    let output = Command::new("df").args(["-Pk"]).arg(path).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    // Filesystem 1024-blocks Used Available Capacity Mounted on
-    let line = stdout.lines().nth(1)?;
-    let avail_kib: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
-    Some(avail_kib.saturating_mul(1024))
-}
-
-#[cfg(target_os = "windows")]
-fn free_disk_bytes_windows(path: &Path) -> Option<u64> {
-    let output = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!("(Get-Item -LiteralPath '{}').PSDrive.Free", path.display()),
-        ])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout.trim().parse().ok()
+    crate::platform::free_disk_bytes(&probe)
 }
 
 pub fn min_free_bytes() -> u64 {

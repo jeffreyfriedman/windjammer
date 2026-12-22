@@ -37,7 +37,7 @@ pub struct MemSample {
 
 /// Read the current and peak resident set size.
 pub fn sample() -> MemSample {
-    let (rss, peak) = platform::rss_and_peak();
+    let (rss, peak) = crate::platform::rss_and_peak();
     MemSample { rss_bytes: rss, peak_bytes: peak.max(rss) }
 }
 
@@ -104,7 +104,10 @@ impl MemReport {
     /// Print a report line for a phase boundary (no-op when the report is off).
     pub fn phase(&self, name: &str) {
         if let Some(start) = self.start {
-            eprintln!("{}", format_line(start.elapsed().as_millis(), sample(), name));
+            crate::neprintln!(
+                "{}",
+                format_line(start.elapsed().as_millis(), sample(), name)
+            );
         }
     }
 
@@ -135,7 +138,7 @@ impl MemReport {
     /// Print the work counters (no-op when the report is off).
     pub fn report_work(&self) {
         if self.enabled() {
-            eprintln!("{}", self.work_line());
+            crate::neprintln!("{}", self.work_line());
         }
     }
 }
@@ -144,90 +147,6 @@ impl MemReport {
 pub fn parse_work_line(line: &str) -> Option<Vec<(String, u64)>> {
     let rest = line.trim().strip_prefix("[wj-work] ")?;
     rest.split(' ').map(|kv| kv.split_once('=').and_then(|(k, v)| Some((k.to_string(), v.parse().ok()?)))).collect()
-}
-
-#[cfg(target_os = "linux")]
-mod platform {
-    /// VmRSS and VmHWM from /proc/self/status.
-    pub fn rss_and_peak() -> (u64, u64) {
-        let Ok(text) = std::fs::read_to_string("/proc/self/status") else {
-            return (0, super::rusage_peak());
-        };
-        let field = |key: &str| {
-            text.lines()
-                .find_map(|l| l.strip_prefix(key))
-                .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
-                .map(|kb| kb * 1024)
-                .unwrap_or(0)
-        };
-        (field("VmRSS:"), field("VmHWM:"))
-    }
-}
-
-#[cfg(target_os = "macos")]
-mod platform {
-    // mach_task_basic_info (MACH_TASK_BASIC_INFO = 20); time_value_t is two 32-bit integers.
-    #[repr(C)]
-    struct MachTaskBasicInfo {
-        virtual_size: u64,
-        resident_size: u64,
-        resident_size_max: u64,
-        user_time: [i32; 2],
-        system_time: [i32; 2],
-        policy: i32,
-        suspend_count: i32,
-    }
-    extern "C" {
-        static mach_task_self_: u32;
-        fn task_info(task: u32, flavor: u32, info: *mut i32, count: *mut u32) -> i32;
-    }
-    const MACH_TASK_BASIC_INFO: u32 = 20;
-
-    pub fn rss_and_peak() -> (u64, u64) {
-        let mut info = std::mem::MaybeUninit::<MachTaskBasicInfo>::zeroed();
-        let mut count = (std::mem::size_of::<MachTaskBasicInfo>() / 4) as u32;
-        // SAFETY: task_info writes at most `count` 32-bit words into `info`, which is that large.
-        let kr = unsafe {
-            task_info(mach_task_self_, MACH_TASK_BASIC_INFO, info.as_mut_ptr() as *mut i32, &mut count)
-        };
-        if kr != 0 {
-            return (0, super::rusage_peak());
-        }
-        // SAFETY: task_info succeeded and filled the struct (it was zeroed beforehand).
-        let info = unsafe { info.assume_init() };
-        (info.resident_size, info.resident_size_max)
-    }
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-mod platform {
-    /// Portable fallback: only the high-water mark is known; report it for both.
-    pub fn rss_and_peak() -> (u64, u64) {
-        let peak = super::rusage_peak();
-        (peak, peak)
-    }
-}
-
-/// Peak RSS from getrusage (bytes on macOS, KiB elsewhere); 0 when unavailable.
-#[cfg(all(unix, not(target_arch = "wasm32")))]
-fn rusage_peak() -> u64 {
-    // SAFETY: getrusage fills a plain struct; the pointer is valid for the call.
-    unsafe {
-        let mut ru: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_SELF, &mut ru) != 0 {
-            return 0;
-        }
-        #[cfg(target_os = "macos")]
-        let bytes = ru.ru_maxrss as u64;
-        #[cfg(not(target_os = "macos"))]
-        let bytes = (ru.ru_maxrss as u64) * 1024;
-        bytes
-    }
-}
-
-#[cfg(not(all(unix, not(target_arch = "wasm32"))))]
-fn rusage_peak() -> u64 {
-    0
 }
 
 #[cfg(test)]

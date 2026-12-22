@@ -23,6 +23,7 @@ pub mod durable;
 #[cfg(feature = "base")]
 pub mod durable_core;
 pub mod net_core;
+pub(crate) mod platform_core;
 pub mod fs;
 #[cfg(feature = "net")]
 pub mod http;

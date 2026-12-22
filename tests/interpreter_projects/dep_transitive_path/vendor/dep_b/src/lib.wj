@@ -1,0 +1,17 @@
+pub struct Inner {
+    pub value: int,
+}
+
+impl Inner {
+    pub fn make(value: int) -> Inner {
+        Inner { value: value }
+    }
+
+    pub fn add(self, n: int) -> int {
+        self.value + n
+    }
+}
+
+pub fn scale(n: int) -> int {
+    n * 10
+}

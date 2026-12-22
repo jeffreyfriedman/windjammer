@@ -118,7 +118,8 @@ fn loopback_udp_compiled() {
 }
 
 /// A client of the Rust server below: greeting, a reply sent in three pieces, half close, then a silent connection.
-const CLIENT: &str = r#"use std::env
+const CLIENT: &str = r#"use std::encoding
+use std::env
 use std::net::TcpStream
 
 fn session(addr: string) -> Result<(), string> {
@@ -127,7 +128,7 @@ fn session(addr: string) -> Result<(), string> {
     let hi = c.read_line()?
     println("greeting ${hi.trim()}")
     let piece = c.read_exact(8)?
-    match String::from_utf8(piece) {
+    match encoding::utf8_decode(piece) {
         Ok(t) => println("assembled ${t}"),
         Err(_) => println("assembled bytes"),
     }
@@ -186,8 +187,10 @@ impl RustServer {
         let exited = client_exited.clone();
         let h = std::thread::spawn(move || {
             let s = accept_until(&l, &exited, "first")?;
-            let mut r = BufReader::new(s.try_clone().unwrap());
-            let mut w = s;
+            // One socket, read and written through `&TcpStream`: never `try_clone`, whose duplicate is inheritable on Windows, so
+            // a process another test spawns meanwhile would keep this connection open and later reset it (t-02d4d7).
+            let mut r = BufReader::new(&s);
+            let mut w = &s;
             let mut line = String::new();
             r.read_line(&mut line).map_err(|e| format!("reading the greeting: {e}"))?;
             if line != "HELLO wj\n" {
@@ -202,8 +205,8 @@ impl RustServer {
             let mut rest = Vec::new();
             r.read_to_end(&mut rest).map_err(|e| format!("reading the payload: {e}"))?;
             w.write_all(format!("bytes {}\n", rest.len()).as_bytes()).unwrap();
-            drop(w);
             drop(r);
+            drop(s);
             let quiet = accept_until(&l, &exited, "second (quiet)")?;
             std::thread::sleep(Duration::from_millis(1500));
             drop(quiet);

@@ -10,10 +10,16 @@
 //! bindings the code base uses for a callee's last segment (`method`, `simple`, `method_simple`, ...). Each
 //! per-file number is compared with `docs/bare-name-lookup-baseline.toml`: it may only fall, a new file may not
 //! appear, and the baseline may never be higher than reality. Lower it after removing sites with
-//! `cargo test --test all bare_name_lookup_ratchet_test::regenerate_bare_name_lookup_baseline -- --ignored`.
+//! `scripts/ratchet-tighten.sh`.
+//! The gate is `measured <= ceiling` (a lower measurement only prints `can tighten`); with `WJ_RATCHET_BASE` set it
+//! also requires `measured <= measured at the merge-base`, so slack is never reusable.
 
 #[path = "common/arch_scan.rs"]
 mod arch_scan;
+#[path = "common/ratchet.rs"]
+mod ratchet;
+#[path = "common/scratch.rs"]
+mod scratch;
 
 use arch_scan::{compare, format_diff, per_file, Counts};
 use std::path::PathBuf;
@@ -73,7 +79,11 @@ fn count_bare_lookups(code: &str) -> u64 {
 }
 
 fn measure() -> Counts {
-    let files: Vec<_> = arch_scan::load_src_files(&root())
+    measure_at(&root())
+}
+
+fn measure_at(root: &std::path::Path) -> Counts {
+    let files: Vec<_> = arch_scan::load_src_files(root)
         .into_iter()
         .filter(|f| !f.rel.ends_with("_test.rs") && !f.rel.ends_with("/tests.rs") && !f.rel.contains("/tests/"))
         .collect();
@@ -96,10 +106,11 @@ fn render(counts: &Counts) -> String {
     let total: u64 = counts.values().sum();
     let mut s = format!(
         "# Bare-name signature lookups per file (tests/bare_name_lookup_ratchet_test.rs). May only shrink.\n\
+         # CEILINGS: measured <= ceiling; lowered only by scripts/ratchet-tighten.sh; one row per key, blank line between rows.\n\
          # Total: {total}\n\n[bare_name_lookups]\n"
     );
     for (k, v) in counts {
-        s.push_str(&format!("\"{k}\" = {v}\n"));
+        s.push_str(&format!("\n\"{k}\" = {v}\n"));
     }
     s
 }
@@ -115,18 +126,26 @@ fn scanner_counts_bare_leaf_lookups_only() {
 
 #[test]
 fn bare_name_lookups_do_not_grow() {
-    let d = compare(&measure(), &load_baseline());
+    let head = measure();
+    let d = compare(&head, &load_baseline());
     assert!(d.regressions.is_empty(), "bare-name signature lookups grew (key the lookup by the resolved callee):\n{}", format_diff("grew", &d.regressions));
+    let tree = scratch::Scratch::new("ratchet-bare-base");
+    let v = ratchet::check_against_base("bare-name lookups", &root(), ratchet::Ceiling { rel: BASELINE_PATH, format: ratchet::Format::Toml, section: None }, &["src"], tree.path(), &head, &measure_at);
+    assert!(v.is_empty(), "bare-name lookups rose above the merge-base (add `# ratchet-raise <value>: <reason>` above the row to raise on purpose):\n{}", v.join("\n"));
 }
 
+/// A baseline above reality is a note, never a failure; `scripts/ratchet-tighten.sh` lowers it.
 #[test]
-fn bare_name_lookup_baseline_is_tight() {
+fn bare_name_lookup_baseline_can_tighten() {
     let d = compare(&measure(), &load_baseline());
-    assert!(d.stale.is_empty(), "bare-name lookups fell: lower {BASELINE_PATH} (regenerate_bare_name_lookup_baseline):\n{}", format_diff("fell", &d.stale));
+    ratchet::note_can_tighten("bare-name lookups", &d.stale);
 }
 
 #[test]
 #[ignore]
 fn regenerate_bare_name_lookup_baseline() {
-    std::fs::write(root().join(BASELINE_PATH), render(&measure())).unwrap();
+    let now = measure();
+    let d = compare(&now, &load_baseline());
+    assert!(d.regressions.is_empty(), "refusing to raise the baseline (raise by hand with a marker):\n{}", format_diff("grew", &d.regressions));
+    std::fs::write(root().join(BASELINE_PATH), render(&now)).unwrap();
 }

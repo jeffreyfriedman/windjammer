@@ -36,6 +36,9 @@ pub struct FuncDef {
     /// Per-parameter (self excluded): does the body mutate it? Computed lazily.
     pub mutated: OnceCell<Rc<Vec<bool>>>,
     pub self_mutated: OnceCell<bool>,
+    /// A trait's default method instantiated for an implementor: the trait's key. Inside it, `self.m()` for a method `m`
+    /// the trait declares is that trait's `m` (Rust's `Self: Trait`), not another trait's `m` of the same name.
+    pub bound_trait: Option<Rc<str>>,
 }
 
 pub struct StructDef {
@@ -111,6 +114,8 @@ pub struct Scope {
     pub defers: Vec<&'static Statement<'static>>,
     /// Generic parameters of the running function and what they were bound to (`None` = not inferable).
     pub tparams: Vec<(Rc<str>, Option<Type>)>,
+    /// `FuncDef::bound_trait` of the running function.
+    pub bound_trait: Option<Rc<str>>,
 }
 
 impl Scope {
@@ -123,6 +128,7 @@ impl Scope {
             ret_ty: None,
             defers: Vec::new(),
             tparams: Vec::new(),
+            bound_trait: None,
         }
     }
 }
@@ -158,6 +164,12 @@ pub struct Interpreter {
     /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
     pub(crate) declared_traits: HashSet<(String, String)>,
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
+    /// Methods packages add to a type another package declares, and which modules import which package (`register.rs`).
+    pub(crate) extensions: super::register::Extensions,
+    /// `x.m()` calls whose receiver's type the resolver could not know while two or more traits in scope declare `m`
+    /// (`resolve::OpenTraitCall`), by the call expression's address: those traits' keys and paths. The call is E0034 when
+    /// the receiver's type implements two of them and has no inherent `m` (the rule `wj check` applies as WJ0214).
+    pub(crate) open_trait_calls: HashMap<usize, Vec<(String, String)>>,
     /// `impl From<S> for T`: every impl of a target type with its source type (several coexist; see `from_impls.rs`).
     /// The synthesized `{ ... }` block of each `thread {}` / `async {}` statement, by statement address.
     /// Struct, enum and trait names declared in several modules, and the key (`module::Name`) of each declaration
@@ -331,9 +343,10 @@ pub struct Interpreter {
     pub(crate) project_loading: bool,
     /// `impl` blocks met while `project_loading`, registered once the program's `use` items are bound.
     pub(crate) deferred_impls: Vec<(usize, &'static crate::parser::ImplBlock<'static>)>,
-    /// `wj test --interpret`: an `extern fn` that nothing serves fails only the tests that call it (each test is its own
-    /// program), instead of refusing every test at load. Keyed by the extern's name, valued by the load-time refusal.
-    pub(crate) unbridged_externs: Option<HashMap<String, RuntimeError>>,
+    /// An `extern fn` that nothing serves (no host bridge, crate host or C-library symbol) does not refuse the program: the
+    /// call traps when it executes, so a run (or a test) that never reaches it is unaffected. One entry per extern, in
+    /// first-call-site order, valued by the `ffi.extern_fn` refusal with the first call site's span.
+    pub(crate) unbridged_externs: Vec<(String, RuntimeError)>,
     /// Bridge library for `extern fn` (ADR-0020), when the project provides Rust code.
     pub(crate) host: Option<std::rc::Rc<super::host_bridge::HostLib>>,
     /// Rust crate dependencies called through the crate host (ADR-0031).
@@ -366,6 +379,8 @@ impl Interpreter {
             trait_impls: Vec::new(),
             declared_traits: HashSet::new(),
             methods: HashMap::new(),
+            extensions: Default::default(),
+            open_trait_calls: HashMap::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),
             dup_types: Default::default(),
@@ -461,7 +476,7 @@ impl Interpreter {
             body_use_modules: HashMap::new(),
             project_loading: false,
             deferred_impls: Vec::new(),
-            unbridged_externs: None,
+            unbridged_externs: Vec::new(),
             host: None,
             crate_host: None,
             hot: None,
@@ -796,6 +811,8 @@ pub(crate) struct FastHits {
     /// Exits inside an inlined step call whose shadow stores were checked against the exit's own values (`jit/shadow.rs`:
     /// debug builds, or the test switch `WJ_JIT_SHADOW_CHECK`).
     pub(crate) shadowcheck: u64,
+    /// Exits inside an inlined step call whose parameter table was compared with the exit's own values (`shadow::check`).
+    pub(crate) paramcheck: u64,
     /// Entries of a unit with inlined calls (expression, pure or step) refused because the stack might not hold the
     /// frames those calls stand for (`jit/osr.rs::execute`): the closures run the iteration and each call checks the depth.
     pub(crate) stackrefused: u64,
@@ -835,7 +852,7 @@ macro_rules! fast_hits_counters {
         const _: () = assert!(std::mem::size_of::<FastHits>() == 8 * [$(stringify!($f)),*].len(), "a FastHits counter is missing from fast_hits_counters!");
     };
 }
-fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck ovfelide stackrefused boundselide boundsslow nextelide);
+fast_hits_counters!(inline mapget mapins packed unboxed fmt pushstr closureenv closurescope packedidx vecresolve pushfmt packedstore rowview matchval argcopy lenfast lencmp placeargs mapjit closurecreate closurecopy scalarpipe scalarbail mapleanget mapleanins packedread mapleantyped fnunit callunit rowhandoff rowpack hoisted hoistfail pushinl pushflush vecretag f32units nestview forwb forref f32cellround loopdefer stepinline forwbdirect inlinepure inlargexpr inlmutparam vbindhoist inlreturn calleeexit shadowcheck paramcheck ovfelide stackrefused boundselide boundsslow nextelide);
 
 /// Counts of the slower paths the resolved engine took (`WJ_JIT_DEBUG`'s `[fallback]` line). Every one is correct,
 /// so no output shows it; `tests/interpreter_fallbacks_test.rs` holds each kernel's counts to its ledger.

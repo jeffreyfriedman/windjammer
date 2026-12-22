@@ -22,6 +22,22 @@ impl Decorator<'_> {
     }
 }
 
+impl Decorator<'_> {
+    /// The trait names this decorator lists (`@derive(Eq, (Ord, Hash))` gives `Eq`, `Ord`, `Hash`), appended to `out`.
+    pub fn collect_trait_identifiers(&self, out: &mut Vec<String>) {
+        fn walk(e: &super::core::Expression<'_>, out: &mut Vec<String>) {
+            match e {
+                super::core::Expression::Identifier { name, .. } => out.push(name.clone()),
+                super::core::Expression::Tuple { elements, .. } => elements.iter().for_each(|x| walk(x, out)),
+                _ => {}
+            }
+        }
+        for (_key, expr) in &self.arguments {
+            walk(expr, out);
+        }
+    }
+}
+
 impl DecoratorKind {
     /// The first decorator of this kind in `decorators`.
     pub fn find<'d, 'ast>(self, decorators: &'d [Decorator<'ast>]) -> Option<&'d Decorator<'ast>> {
@@ -58,5 +74,36 @@ mod tests {
         let ds = [Decorator { name: "serde".to_string(), arguments: Vec::new() }, d];
         assert!(DecoratorKind::Derive.on(&ds) && !DecoratorKind::Test.on(&ds));
         assert_eq!(DecoratorKind::Derive.find(&ds).map(|d| d.name.as_str()), Some("derive"));
+    }
+}
+
+/// A derivable trait the compiler itself decides on, spelled once. Codegen asks a trait list whether it names the trait
+/// (`DerivableTrait::Copy.listed_in(&traits)`) instead of comparing the list's strings with a literal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DerivableTrait {
+    Copy,
+}
+
+impl DerivableTrait {
+    /// The name `@derive(..)` and the emitted `#[derive(..)]` spell for this trait.
+    pub fn name(self) -> &'static str {
+        match self {
+            DerivableTrait::Copy => "Copy",
+        }
+    }
+
+    /// Does this list of trait names (from `@derive(..)` or an inferred set) contain the trait?
+    pub fn listed_in(self, names: &[String]) -> bool {
+        names.iter().any(|n| n == self.name())
+    }
+
+    /// Remove the trait from a list of trait names.
+    pub fn remove_from(self, names: &mut Vec<String>) {
+        names.retain(|n| n != self.name());
+    }
+
+    /// Append the trait's name to a list of trait names.
+    pub fn push_onto(self, names: &mut Vec<String>) {
+        names.push(self.name().to_string());
     }
 }

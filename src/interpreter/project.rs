@@ -128,6 +128,18 @@ impl Interpreter {
         externals: Vec<(String, Vec<LoadedFile>)>,
         rust_crates: Vec<String>,
     ) -> Result<(), RuntimeError> {
+        self.load_sources_in(files, externals, rust_crates, &super::deps::Packages::default())
+    }
+
+    /// [`Self::load_sources`] for a project whose dependency graph is `packages` (`deps::dependency_sources`): a call
+    /// into a module the calling package's own manifest does not declare is refused, naming the dependency chain.
+    pub(crate) fn load_sources_in(
+        &mut self,
+        files: Vec<LoadedFile>,
+        externals: Vec<(String, Vec<LoadedFile>)>,
+        rust_crates: Vec<String>,
+        packages: &super::deps::Packages,
+    ) -> Result<(), RuntimeError> {
         let mut all: Vec<LoadedFile> = files;
         let mut crate_paths: Vec<Vec<String>> = Vec::new();
         for (name, lib) in externals {
@@ -173,6 +185,15 @@ impl Interpreter {
         let script_root = all[0].module_path.is_empty() && !crate::module_system::project::is_crate_root_entry(&all[0].file);
         let resolved = crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root);
         let module_ids = self.module_ids(&resolved.collected);
+        // E0034 decided when the call runs: the receiver's type is the interpreter's to know (`wj check` reports the
+        // calls whose receiver type the declarations fix, WJ0214)
+        for o in &resolved.open_trait_calls {
+            let keys = o.traits.iter().filter_map(|t| {
+                let d = resolved.collected.defs.get(*t);
+                module_ids.get(&d.module).map(|&m| (self.declared_type_key(m, &d.name), d.path.clone()))
+            });
+            self.open_trait_calls.insert(o.key.0, keys.collect());
+        }
         // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
         if let Some(bad) = crate::resolve::private_uses(&resolved).first() {
             return Err(semantic_at(format!("{} (E0603)", bad.message(&resolved)), bad.location.as_ref()));
@@ -186,18 +207,31 @@ impl Interpreter {
         for (m, block) in impls {
             self.register_impl(m, block);
         }
+        // methods a package adds to another package's type: the rule `wj check` applies (WJ0223, WJ0015), at load
+        self.note_extension_imports(&resolved, &module_ids);
+        if let Some(x) = resolved.extension_calls.first() {
+            let code = if x.kind == crate::resolve::ExtensionCallKind::Ambiguous {
+                "WJ0223"
+            } else {
+                "WJ0015"
+            };
+            // no span here: `wj check`, which `wj run --interpret` runs first, reports the call's span
+            return Err(semantic_at(
+                format!("{} ({code}); {}", x.message(), x.help()),
+                None,
+            ));
+        }
+        let project_crates: Vec<&str> = [self.own_crate.as_deref(), self.root_crate.as_deref()].into_iter().flatten().collect();
+        packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root))?;
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
-        let mut deferred = self.unbridged_externs.take();
+        let mut deferred = std::mem::take(&mut self.unbridged_externs);
         let c_sigs = super::host_bridge::extern_signatures(&progs).unwrap_or_default();
-        let bridged = |name: &str| {
-            self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || c_sigs.iter().find(|s| s.name == name).is_some_and(super::c_library::callable)
-        };
+        let bridged = |name: &str| self.extern_served(name, c_sigs.iter().find(|s| s.name == name));
         let std_fn = |path: &str| self.builtins.has_function(path);
         let crate_fn = |path: &str| self.is_crate_fn(path);
-        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, deferred.as_mut());
-        // the call raises it with its own call site and backtrace (`annotate`), not the first site the preflight saw
-        self.unbridged_externs = deferred.map(|m| m.into_iter().map(|(k, e)| (k, RuntimeError { span: None, ..e })).collect());
+        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &mut deferred);
+        self.unbridged_externs = deferred;
         checked?;
         self.finish_registration()
     }

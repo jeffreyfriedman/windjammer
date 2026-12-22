@@ -1,7 +1,7 @@
 # Ungated Instant::now()/SystemTime::now() reads per file in src/ (tests/wasm_clock_gate_test.rs). wasm32 panics on them.
 # Format: FILE COUNT. Raise a count only for code the browser playground never reaches (native CLI, build, test runner).
 # cargo_cache/mod.rs (size_budget test) and typing/core_surface.rs (parse_cost_report) read the clock in #[cfg(test)] code only: native test binaries, never the wasm library. signature_promotion_tests.rs (a timing assert in a unit test) likewise.
-# interpreter/test_watchdog.rs (the `wj test --interpret --timeout` watchdog thread) needs real wall time and is declared `#[cfg(not(target_arch = "wasm32"))]` in interpreter/mod.rs: the playground never links it.
+# interpreter/test_watchdog.rs (the `wj test --interpret --timeout` watchdog thread) reads real wall time, but its `mod` is declared `#[cfg(not(target_arch = "wasm32"))]` in interpreter/mod.rs, so the gate skips the file and it has no line here.
 src/cargo_cache/active.rs 1
 src/cargo_cache/entries.rs 2
 src/cargo_cache/mod.rs 4
@@ -12,16 +12,15 @@ src/cli/tmp_janitor.rs 3
 src/cli/watch.rs 1
 src/codegen/rust/signature_promotion_tests.rs 1
 src/compiler/library_multipass.rs 19
-src/compiler/multipass_bare_pass_demotion.rs 3
+src/compiler/multipass_bare_pass_demotion/tests.rs 3
 src/error_statistics.rs 7
 src/interpreter/builtins/std_fns.rs 1
 src/interpreter/builtins/std_net.rs 1
 src/interpreter/builtins/time.rs 1
 src/interpreter/caps.rs 1
-src/interpreter/effect_port/mod.rs 7
 src/interpreter/limits.rs 1
 src/interpreter/sched.rs 1
-src/interpreter/test_watchdog.rs 3
+src/package/graph.rs 1
 src/reduce/engine.rs 1
 src/reduce/mod.rs 1
 src/reduce/proc.rs 1

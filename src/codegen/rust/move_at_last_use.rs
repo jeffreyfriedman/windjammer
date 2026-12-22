@@ -335,7 +335,11 @@ impl<'ast> CodeGenerator<'ast> {
             HashSet::new()
         };
         if crate::debug_env::enabled("WJ_DEBUG_LIVENESS") {
-            eprintln!("liveness {:?}: dying {:?}", self.current_function_name, dying);
+            crate::neprintln!(
+                "liveness {:?}: dying {:?}",
+                self.current_function_name,
+                dying
+            );
         }
         match self.auto_clone_analysis.as_mut() {
             Some(a) => std::mem::replace(&mut a.dying_here, dying),

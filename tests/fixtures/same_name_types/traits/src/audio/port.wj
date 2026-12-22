@@ -1,6 +1,6 @@
 pub trait Port {
-    fn play(self, name: string)
-    fn played(self) -> int
+    fn play(&mut self, name: string)
+    fn played(&self) -> int
 
     fn summary(self) -> string {
         "audio played ${self.played()}"

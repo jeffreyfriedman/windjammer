@@ -229,8 +229,11 @@ fn parse_target(target: &str) -> (String, Vec<(String, String)>) {
     }
 }
 
+/// Reads through `&TcpStream`, never a `try_clone`: on Windows the duplicate is inheritable, so a process spawned while the
+/// request is read (by another interpreter thread) would keep the connection open after the response, and its exit would
+/// then reset it (t-02d4d7).
 fn read_request(stream: &std::net::TcpStream) -> Option<RawRequest> {
-    let mut reader = BufReader::new(stream.try_clone().ok()?);
+    let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
     let mut parts = line.split_whitespace();
@@ -451,5 +454,53 @@ fn register_responses(r: &mut Registry) {
             hs.insert(Key(s(&arg_str(&a, 0, "header")?)), s(&arg_str(&a, 1, "header")?));
             Ok(set_field(v, "headers", Value::btree_map(hs)))
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A process that outlives the connection and inherits handles, like any `Command` child.
+    fn long_child() -> std::process::Child {
+        let mut c = if cfg!(windows) {
+            let mut c = std::process::Command::new("cmd");
+            c.args(["/c", "ping -n 11 127.0.0.1 >nul"]);
+            c
+        } else {
+            let mut c = std::process::Command::new("sleep");
+            c.arg("10");
+            c
+        };
+        c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap()
+    }
+
+    /// t-02d4d7: a child spawned while a request is being read must not hold the connection. Before, `read_request` read
+    /// through `try_clone`, whose duplicate is inheritable on Windows: the child kept the connection open after the
+    /// response, so the client saw no end of stream until the child exited (and then a reset).
+    #[test]
+    fn a_child_spawned_while_a_request_is_read_does_not_hold_the_connection() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let (s, _) = l.accept().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut s = s;
+            let req = read_request(&s).expect("a request");
+            write_response(&mut s, 200, &[], req.path.as_bytes());
+        });
+        std::thread::sleep(Duration::from_millis(300)); // the server is now blocked reading the request line
+        let mut child = long_child();
+        client.write_all(b"GET /ok HTTP/1.1\r\nhost: x\r\n\r\n").unwrap();
+        server.join().unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut got = Vec::new();
+        let r = client.read_to_end(&mut got);
+        let _ = child.kill();
+        let _ = child.wait();
+        let got = String::from_utf8_lossy(&got);
+        // A held connection shows as a read timeout (Err) instead of end of stream; no clock read needed.
+        assert!(r.is_ok(), "no end of stream within 2s, a child holds the connection ({r:?}); got {got:?}");
+        assert!(got.starts_with("HTTP/1.1 200 OK") && got.ends_with("/ok"), "{got}");
     }
 }

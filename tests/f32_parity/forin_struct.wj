@@ -4,6 +4,7 @@
 // vector, a copy of the loop variable changed on its own, and elements built from one shared struct (a write to one
 // never reaches another). None of these loops is a walker island (docs/design/interp-soundness/for-in-struct.md);
 // the bits must be the walker's and compiled Rust's (tests/interpreter_f32_compiled_bits_test.rs).
+// oracle: check
 struct P {
     x: f32,
     y: f32,
@@ -46,6 +47,7 @@ fn sum(v: Vec<E>) -> f32 {
 }
 
 fn step(v: &mut Vec<E>, dt: f32) {
+//~@12 ERROR W0001 explicit ownership annotation
     for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y += p.vel.y * dt
@@ -53,7 +55,9 @@ fn step(v: &mut Vec<E>, dt: f32) {
 }
 
 fn damp(v: &mut Vec<E>) {
+//~@12 ERROR W0001 explicit ownership annotation
     for mut p in v.iter_mut() {
+//~@20 ERROR W0003 explicit .iter() call
         p.vel.y = p.vel.y * 0.5
         p.hp -= 0.25
     }

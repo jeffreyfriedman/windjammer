@@ -410,7 +410,7 @@ A `resource` needs async in both engines (R8). Until R8 passes its own parity ga
 and then is WJ0414 ("`resource` needs async support (R8)") from `wj check`, so `wj run`, `wj test --interpret` and
 `wj build` all refuse it the same way. The parity rule is never traded for a partial feature. After R8: `resource u = e`,
 where `e` is an async call, lowers to `Resource::new(|| async e)`. The resource re-runs when its tracked reads change, and
-the previous task is cancelled through the owner scope. `match u { Loading => .., Failed(e) => .., Ready(v) => .. }` is an
+the previous task is canceled through the owner scope. `match u { Loading => .., Failed(e) => .., Ready(v) => .. }` is an
 ordinary match on `Resource`'s state enum.
 
 ### 4.7 Diagnostics

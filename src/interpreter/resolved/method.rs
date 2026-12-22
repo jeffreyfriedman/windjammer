@@ -55,6 +55,14 @@ fn method_call_generic(
     arguments: &'static [(Option<String>, E)],
     loc: Option<&'static Location>,
 ) -> Option<X> {
+    // a call that may name two traits' methods (E0034, decided on the receiver's type) runs in the walker alone
+    if !cx.it.open_trait_calls.is_empty() && cx.it.open_trait_calls.contains_key(&(whole as *const _ as usize)) {
+        return None;
+    }
+    // a method a package adds to another package's type: which package's runs depends on the calling module (walker)
+    if !cx.it.extensions.keys.is_empty() && cx.it.extensions.keys.iter().any(|(_, m)| m == method) {
+        return None;
+    }
     // `x.parse::<T>()` parser quirk, legacy `Type.f()` / `module.f()` spellings, `&mut` arguments
     if method.is_empty() || arguments.iter().any(|(_, a)| matches!(a, Expression::Unary { op: UnaryOp::MutRef, .. })) {
         return None;

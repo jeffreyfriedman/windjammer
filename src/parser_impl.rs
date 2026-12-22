@@ -9,7 +9,7 @@
 // 2. PARSER CORE (lines ~344-400)
 //    - Parser struct
 //    - Basic utilities: new(), current_token(), advance(), expect(), peek()
-//    - Helper: type_to_string()
+//    - Helper: parser::type_format::format_wj_type()
 //
 // 3. TOP-LEVEL PARSING (lines ~400-700)
 //    - parse() - main entry point
@@ -686,16 +686,7 @@ impl Parser {
                     location: self.current_location(),
                 })
             }
-            Token::Enum => {
-                self.advance();
-                let mut enum_decl = self.parse_enum()?;
-                enum_decl.is_pub = is_pub;
-                enum_decl.doc_comment = doc_comment;
-                Ok(Item::Enum {
-                    decl: enum_decl,
-                    location: self.current_location(),
-                })
-            }
+            Token::Enum => self.parse_enum_item(&decorators, is_pub, doc_comment),
             Token::Trait => {
                 self.advance();
                 let mut trait_decl = self.parse_trait()?;

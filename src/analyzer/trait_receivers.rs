@@ -74,17 +74,30 @@ fn for_each_item<'p, 'ast>(items: &'p [Item<'ast>], f: &mut impl FnMut(&'p Item<
     }
 }
 
-fn collect_bounds(bounds: &mut TypeBounds, params: &[TypeParam], where_clause: &[(String, Vec<String>)]) {
+/// The trait a bound names, by its declaration: a bare name the file imports under an alias
+/// (`use crate::net::Port as NetPort`, then `P: NetPort`) names the imported trait (`Port`), not the alias.
+fn declared_trait_name(written: &str, imports: &HashMap<String, String>) -> String {
+    let leaf = type_name_leaf(written.trim());
+    let imported = (!written.contains("::")).then(|| imports.get(leaf)).flatten();
+    type_name_leaf(imported.map_or(leaf, String::as_str)).to_string()
+}
+
+fn collect_bounds(
+    bounds: &mut TypeBounds,
+    params: &[TypeParam],
+    where_clause: &[(String, Vec<String>)],
+    imports: &HashMap<String, String>,
+) {
     let declared = params.iter().map(|p| (&p.name, &p.bounds)).chain(where_clause.iter().map(|(n, b)| (n, b)));
     for (name, traits) in declared {
-        bounds.entry(name.clone()).or_default().extend(traits.iter().map(|t| type_name_leaf(t).to_string()));
+        bounds.entry(name.clone()).or_default().extend(traits.iter().map(|t| declared_trait_name(t, imports)));
     }
 }
 
 impl<'ast> Analyzer<'ast> {
     pub(super) fn enter_type_bounds(&mut self, func: &FunctionDecl<'ast>) {
         let mut bounds = self.impl_type_bounds.clone();
-        collect_bounds(&mut bounds, &func.type_params, &func.where_clause);
+        collect_bounds(&mut bounds, &func.type_params, &func.where_clause, &self.imported_paths);
         self.type_bounds = bounds;
     }
 
@@ -95,7 +108,7 @@ impl<'ast> Analyzer<'ast> {
         let base = block.type_name.split('<').next().unwrap_or(block.type_name.as_str()).to_string();
         self.self_impl_context = Some(super::ImplSelfFieldContext::new(base, program));
         self.impl_type_bounds.clear();
-        collect_bounds(&mut self.impl_type_bounds, &block.type_params, &block.where_clause);
+        collect_bounds(&mut self.impl_type_bounds, &block.type_params, &block.where_clause, &self.imported_paths);
     }
 
     pub(super) fn leave_impl_body(&mut self) {
@@ -106,9 +119,7 @@ impl<'ast> Analyzer<'ast> {
 
     /// The traits a value of type `ty` is known by, supertraits included. Empty for a concrete type.
     fn bound_traits(&self, ty: &Type) -> Vec<String> {
-        fn named(list: &str) -> Vec<String> {
-            list.split('+').map(|t| type_name_leaf(t.trim()).to_string()).collect()
-        }
+        let named = |list: &str| -> Vec<String> { list.split('+').map(|t| declared_trait_name(t, &self.imported_paths)).collect() };
         let direct = match ty {
             Type::Reference(inner) | Type::MutableReference(inner) => return self.bound_traits(inner),
             // a pointer to a trait object (`Box<dyn T>`): the object's traits

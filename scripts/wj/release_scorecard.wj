@@ -2,7 +2,9 @@
 //
 //   wj run scripts/wj/release_scorecard.wj                 print the scorecard (text), no files written
 //   wj run scripts/wj/release_scorecard.wj -- --write      also rewrite docs/RELEASE_SCORECARD.md and docs/generated/release_scorecard.json
-//   wj run scripts/wj/release_scorecard.wj -- --check      the page and JSON on disk match the definition and each other (what CI runs)
+//   wj run scripts/wj/release_scorecard.wj -- --check      the generator works: a fresh render into a scratch dir passes the checks below (PR gate)
+//   wj run scripts/wj/release_scorecard.wj -- --check-committed   the committed page and JSON match the definition and each other, and
+//                                                          are at most COMMITTED_MAX_AGE days old (weekly routine and merge train, after --write)
 //   wj run scripts/wj/release_scorecard.wj -- --selftest [--scratch DIR]   fixtures prove every criterion can turn RED, GREEN, STALE and MISSING
 //   wj run scripts/wj/release_scorecard.wj -- --beta       the interpreter beta rows only; exit 1 unless every one is GREEN
 //   With WJ_ECOSYSTEM set, add --allow "fs.read=$WJ_ECOSYSTEM/**" to any of these (the sibling checkout is read).
@@ -32,6 +34,7 @@ use wj_json_doc::members
 use wj_json_doc::as_str
 use wj_json_doc::as_i64
 use wj_json_doc::as_f64
+use wj_json_doc::as_bool
 use wj_json_doc::object
 use wj_json_doc::with
 use wj_json_doc::from_str
@@ -360,6 +363,97 @@ fn schema_problems(doc: Json) -> Vec<string> {
     out
 }
 
+// Seconds a results file may be dated after the reader's clock (two machines' clocks differ by a little); the writer
+// refuses a later --now by the same allowance (scripts/results/results_write.wj).
+const CLOCK_SKEW_S: int = 600
+
+// The registered producer of a results file: every stem has exactly one subcommand of the two producer scripts, and
+// that is the only `producer` the scorecard reads. A file from the bare writer (its default producer is
+// `scripts/results/results_write.wj`), one typed by hand, or one with an unknown stem has none: "" here.
+fn expected_producer(name: string) -> string {
+    if !strings.ends_with(name, ".json") {
+        return ""
+    }
+    let stem = name.substring(0, name.len() - 5)
+    for s in ["suite", "explain-counts", "build-meter", "engine-transpile", "pilot7", "targets", "fmt", "ecosystem", "docs"] {
+        if stem == s {
+            return "scripts/results/results_produce.wj " + s
+        }
+    }
+    for os in ["linux", "macos", "windows"] {
+        if stem == "interp-test-" + os {
+            return "scripts/results/interp_results.wj test"
+        }
+    }
+    for (s, sub) in [("interp-dogfood", "dogfood"), ("interp-switch-qual", "switch-qual"), ("interp-heuristics", "heuristics"), ("interp-vs-rust", "vs-rust")] {
+        if stem == s {
+            return "scripts/results/interp_results.wj " + sub
+        }
+    }
+    ""
+}
+
+// interp-vs-rust.json has a second registered producer: the harness that measures it, which writes the whole file itself
+// (the two totals with `valid`, `mode` and the per-workload runs). `interp_results.wj vs-rust` only records two totals.
+const VS_RUST_HARNESS: string = "scripts/wj/interp_vs_rust.wj"
+
+fn is_registered_producer(name: string, producer: string) -> bool {
+    producer == expected_producer(name) || (name == "interp-vs-rust.json" && producer == VS_RUST_HARNESS)
+}
+
+// A full sha: exactly 40 lowercase hex characters (what results_write stamps; a short or hand-typed sha is not one).
+fn is_full_sha(s: string) -> bool {
+    if s.len() != 40 {
+        return false
+    }
+    for ch in s.chars() {
+        if !strings.contains("0123456789abcdef", ch.to_string()) {
+            return false
+        }
+    }
+    true
+}
+
+// Why a results file may not be read as a measurement, or "" when it may. It must name its stem's registered producer,
+// its `commit` must be a full sha of a commit in the checkout at `root` (the head that was measured), and it must not be
+// dated more than CLOCK_SKEW_S after `now` (a future date would keep the row fresh forever). Shared by load_rfile (the
+// row reads MISSING with this reason) and --check (the same reason is a problem).
+fn provenance_problem(root: string, name: string, doc: Json, now: int) -> string {
+    let want = expected_producer(name)
+    let producer = match get(doc, "producer") {
+        Some(j) => as_str(j).unwrap_or(""),
+        None => "",
+    }
+    if want == "" {
+        return "results/${name} is not a known results file (no registered producer for its stem)"
+    }
+    if !is_registered_producer(name, producer) {
+        return "results/${name} names producer `${producer}`, not its registered producer `${want}` (a hand-typed or bare-writer file is never read: run the producer)"
+    }
+    let commit = match get(doc, "commit") {
+        Some(j) => as_str(j).unwrap_or(""),
+        None => "",
+    }
+    if !is_full_sha(commit) {
+        return "results/${name} commit `${commit}` is not a full 40-hex sha"
+    }
+    let resolves = match sh_in(root, "git rev-parse --verify --quiet " + commit + "^{commit}") {
+        Ok(o) => o.status == 0,
+        Err(_) => false,
+    }
+    if !resolves {
+        return "results/${name} commit ${commit} is not a commit in this checkout"
+    }
+    let epoch = match get(doc, "generated_epoch") {
+        Some(j) => as_i64(j).unwrap_or(0) as int,
+        None => 0,
+    }
+    if epoch > now + CLOCK_SKEW_S {
+        return "results/${name} is dated ${epoch - now} seconds in the future (generated_epoch ${epoch})"
+    }
+    ""
+}
+
 fn load_rfile(c: Ctx, name: string, enforce_age: bool) -> RFile {
     let path = c.results + "/" + name
     let empty = RFile { state: "missing", note: "missing: results/${name} (written by the PC verification flow)", epoch: 0, commit: "", values: object(), doc: object() }
@@ -377,6 +471,20 @@ fn load_rfile(c: Ctx, name: string, enforce_age: bool) -> RFile {
         },
         None => {},
     }
+    // a run that was not a valid measurement (a failed workload, differing outputs, a loaded start, a smoke or partial run)
+    // is never a result: the harness writes "valid": false, or a mode other than "measurement", and the row reads MISSING
+    match get(doc, "valid") {
+        Some(j) => if as_bool(j) != Some(true) {
+            return RFile { state: "missing", note: "results/${name} is marked invalid (not a valid measurement; see its invalid_reasons)", epoch: 0, commit: "", values: object(), doc: object() }
+        },
+        None => {},
+    }
+    match get(doc, "mode") {
+        Some(j) => if as_str(j).unwrap_or("") != "measurement" {
+            return RFile { state: "missing", note: "results/${name} is a ${as_str(j).unwrap_or("")} run, not a measurement", epoch: 0, commit: "", values: object(), doc: object() }
+        },
+        None => {},
+    }
     let epoch = match get(doc, "generated_epoch") {
         Some(j) => as_i64(j).unwrap_or(0) as int,
         None => 0,
@@ -390,10 +498,15 @@ fn load_rfile(c: Ctx, name: string, enforce_age: bool) -> RFile {
     if epoch == 0 {
         return RFile { state: "missing", note: "results/${name} has no generated_epoch", epoch: 0, commit: commit, values: values, doc: doc }
     }
-    if enforce_age && age > c.max_age {
-        return RFile { state: "stale", note: "results/${name} is ${fmt(age)} days old (limit ${fmt(c.max_age)})", epoch: epoch, commit: commit, values: values, doc: doc }
+    let why = provenance_problem(c.root, name, doc, c.now)
+    if why != "" {
+        return RFile { state: "missing", note: why, epoch: epoch, commit: commit, values: values, doc: doc }
     }
-    RFile { state: "ok", note: "results/${name}, ${fmt(age)} days old", epoch: epoch, commit: commit, values: values, doc: doc }
+    let short = commit.substring(0, 12)
+    if enforce_age && age > c.max_age {
+        return RFile { state: "stale", note: "results/${name} at ${short} is ${fmt(age)} days old (limit ${fmt(c.max_age)})", epoch: epoch, commit: commit, values: values, doc: doc }
+    }
+    RFile { state: "ok", note: "results/${name} at ${short}, ${fmt(age)} days old", epoch: epoch, commit: commit, values: values, doc: doc }
 }
 
 fn rv(f: RFile, key: string) -> Option<f64> {
@@ -1007,9 +1120,9 @@ fn beta_conformance(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
 fn beta_tracker(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let id = "ib_correctness_bugs"
     if c.tasks == "" {
-        return unavailable(ms, id, "missing", "WJ_TASKS is not set (the task-tracker checkout to read)")
+        return unavailable(ms, id, "missing", "WJ_TASKS is not set (set it to the task-tracker checkout, the one with tools/tasks/tasks.wj)")
     }
-    if !fs.is_file(c.tasks + "/tools/tasks/tasks.wj") {
+    if !file_exists(c.root, c.tasks + "/tools/tasks/tasks.wj") {
         return unavailable(ms, id, "missing", "WJ_TASKS has no tools/tasks/tasks.wj")
     }
     let wj = env.get_or("WJ_BIN", "wj")
@@ -1134,7 +1247,7 @@ fn beta_os_suite(ms: Vec<Metric>, c: Ctx, id: string, name: string) -> Vec<Metri
 fn beta_bug_issues(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let id = "ib_bug_issues_open"
     if c.bug_repo == "" {
-        return unavailable(ms, id, "missing", "WJ_BUG_REPO is not set (owner/name of the compiler repository)")
+        return unavailable(ms, id, "missing", "WJ_BUG_REPO is not set and no origin remote names the compiler repository (set WJ_BUG_REPO=owner/name)")
     }
     let cmd = quote(c.gh) + " issue list --repo " + quote(c.bug_repo) + " --label bug --state open --limit 1000 --json number </dev/null"
     let out = match sh_in(c.root, cmd) {
@@ -1367,7 +1480,7 @@ fn replace_region(text: string, begin: string, end: string, body: string) -> str
 }
 
 fn page_template() -> string {
-    "# Release scorecard\n\nThe answer to \"is it ready?\" is a table of numbers, each against a fixed threshold, produced by\n`scripts/wj/release_scorecard.wj`. Nothing on this page is typed by hand: the definition and the latest run are\ngenerated regions (`wj run scripts/wj/release_scorecard.wj -- --write`), and CI runs `-- --check` to prove the page\nmatches the script and `docs/generated/release_scorecard.json`.\n\nGREEN means the target is met, AMBER means within reach, RED means not yet. Criteria that need a build or a quiet machine\nread `results/*.json` files written by the verification flow (see `results/README.md`); an absent file shows MISSING and\na file older than the age limit shows STALE. Neither is green. The weekly routine is in `docs/ROUTINES.md`.\n\n## Definition\n\n" + BEGIN_DEF + "\n" + END_DEF + "\n\n## Latest run\n\n" + BEGIN_RUN + "\n" + END_RUN + "\n"
+    "# Release scorecard\n\nThe answer to \"is it ready?\" is a table of numbers, each against a fixed threshold, produced by\n`scripts/wj/release_scorecard.wj`. Nothing on this page is typed by hand: the definition and the latest run are\ngenerated regions (`wj run scripts/wj/release_scorecard.wj -- --write`, run by the weekly routine and the merge train,\nwhich then run `-- --check-committed` to prove the page matches the script and `docs/generated/release_scorecard.json`).\nPRs never regenerate it: their gate, `-- --check`, checks a fresh render.\n\nGREEN means the target is met, AMBER means within reach, RED means not yet. Criteria that need a build or a quiet machine\nread `results/*.json` files written by the verification flow (see `results/README.md`); an absent file shows MISSING and\na file older than the age limit shows STALE. Neither is green. The weekly routine is in `docs/ROUTINES.md`.\n\n## Definition\n\n" + BEGIN_DEF + "\n" + END_DEF + "\n\n## Latest run\n\n" + BEGIN_RUN + "\n" + END_RUN + "\n"
 }
 
 fn head_of(c: Ctx) -> string {
@@ -1535,7 +1648,265 @@ fn check_selftest(green_dir: string, t: int, fails_in: Vec<string>) -> Vec<strin
     fails
 }
 
-fn selftest(base_now: int, scratch: string) -> bool {
+// ---------------------------------------------------------------- producers
+// Every results file has a producer script (results/README.md). Each case runs it on a good input (the file must read OK with the
+// exact values), on the same input with an old --now (STALE) and on a broken input (exit non-zero, no file: MISSING).
+
+struct ProducerCase {
+    file: string,
+    script: string,
+    stem: string,
+    good: string,
+    bad: string,
+    more_bad: Vec<string>,
+    want: Vec<string>,
+}
+
+fn pc(file: string, script: string, stem: string, good: string, bad: string, want: Vec<string>) -> ProducerCase {
+    ProducerCase { file: file, script: script, stem: stem, good: good, bad: bad, more_bad: Vec::new(), want: want }
+}
+
+/// The same case with more broken inputs; each must also exit non-zero and leave no file.
+fn also_bad(k: ProducerCase, more: Vec<string>) -> ProducerCase {
+    ProducerCase { file: k.file, script: k.script, stem: k.stem, good: k.good, bad: k.bad, more_bad: more, want: k.want }
+}
+
+fn producer_cases() -> Vec<ProducerCase> {
+    let p = FIXTURES + "/producers"
+    let known = "--known " + p + "/suite.known.txt "
+    let mut v: Vec<ProducerCase> = Vec::new()
+    v.push(also_bad(pc("suite.json", "results_produce", "suite", known + "--from-log " + p + "/suite.good.log", known + "--from-log " + p + "/suite.bad.log", ["new_failures=1", "known_failures_seen=1", "total=5"]), [known + "--from-log " + p + "/suite.cut.log"]))
+    v.push(also_bad(pc("explain-counts.json", "results_produce", "explain-counts", "--from-log " + p + "/explain-counts.good.log", "--from-log " + p + "/explain-counts.bad.log", ["d_width_owners=19"]), ["--from-log " + p + "/explain-counts.nofilter.log"]))
+    v.push(also_bad(pc("build-meter.json", "results_produce", "build-meter", "--from-log " + p + "/build-meter.good.log", "--from-log " + p + "/build-meter.bad.log", ["n50_rss_mb=100", "n100_rss_mb=200", "n200_rss_mb=400", "n50_wall_s=1.5", "n100_wall_s=3", "n200_wall_s=6.25"]), ["--from-log " + p + "/build-meter.failed.log", "--from-log " + p + "/build-meter.nostatus.log"]))
+    v.push(also_bad(pc("engine-transpile.json", "results_produce", "engine-transpile", "--from-log " + p + "/engine-transpile.good.log", "--from-log " + p + "/engine-transpile.bad.log", ["peak_rss_mb=2048", "wall_s=62.5"]), ["--from-log " + p + "/engine-transpile.failed.log", "--from-log " + p + "/engine-transpile.nostatus.log"]))
+    v.push(pc("pilot7.json", "results_produce", "pilot7", "--from-log " + p + "/pilot7.good.txt", "--from-log " + p + "/pilot7.bad.txt", ["wj_cost_per_task_usd=0.12", "rust_cost_per_task_usd=0.3", "wj_pass_rate=0.9", "reference_total=9", "reference_verified=9"]))
+    let tgood = " --web-plan " + p + "/web-plan.good.md --parity-log " + p + "/parity.good.log"
+    v.push(also_bad(pc("targets.json", "results_produce", "targets", "--from-log " + p + "/targets.good.log" + tgood, "--from-log " + p + "/targets.bad.log" + tgood, ["engine_native_build_errors=2", "web_stage=1", "playground_parity_failures=2"]), ["--from-log " + p + "/targets.good.log --web-plan " + p + "/web-plan.bad.md --parity-log " + p + "/parity.good.log", "--from-log " + p + "/targets.good.log --web-plan " + p + "/web-plan.unticked.md --parity-log " + p + "/parity.good.log", "--from-log " + p + "/targets.good.log --web-plan " + p + "/web-plan.good.md --parity-log " + p + "/parity.bad.log", "--from-log " + p + "/targets.good.log --web-stage 1 --playground-failures 2"]))
+    v.push(also_bad(pc("fmt.json", "results_produce", "fmt", "--from-log " + p + "/fmt.good.log", "--from-log " + p + "/fmt.bad.log", ["failing_files=2"]), ["--from-log " + p + "/fmt.empty.log", "--from-log " + p + "/fmt.notfound.log", "--from-log " + p + "/fmt.contradict.log"]))
+    v.push(pc("ecosystem.json", "results_produce", "ecosystem", "--from-log " + p + "/ecosystem.good.log", "--from-log " + p + "/ecosystem.bad.log", ["sweep_total=3", "sweep_pass=2"]))
+    v.push(pc("docs.json", "results_produce", "docs", "--claims-log " + p + "/docs-claims.good.log --orphan-log " + p + "/docs-orphans.good.log", "--claims-log " + p + "/docs-claims.bad.log --orphan-log " + p + "/docs-orphans.bad.log", ["stale_or_hand_typed_numbers=3", "orphan_tests=2"]))
+    v.push(pc("interp-test-linux.json", "interp_results", "test", "--os linux --from-json " + p + "/test.good.json", "--os linux --from-json " + p + "/test.bad.json", ["total=11", "failing=3", "skipped_files=1"]))
+    v.push(pc("interp-dogfood.json", "interp_results", "dogfood", "--from-json-ecosystem " + p + "/dogfood-ecosystem.json --from-json-game " + p + "/dogfood-game.json --from-json-tool " + p + "/dogfood-tool.json", "--from-json-ecosystem " + p + "/test.bad.json --from-json-game " + p + "/dogfood-game.json --from-json-tool " + p + "/dogfood-tool.json", ["ecosystem_failing=1", "game_failing=0", "tool_failing=3"]))
+    v.push(pc("interp-switch-qual.json", "interp_results", "switch-qual", "--from-tsv " + p + "/switch.good.tsv", "--from-tsv " + p + "/switch.bad.tsv", ["parity_ecosystem=1", "parity_game=0", "parity_tool=0", "timing_regressions=1"]))
+    v.push(pc("interp-heuristics.json", "interp_results", "heuristics", "--root " + p + "/heuristics", "--root " + p + "/no-such-tree", ["sites=5"]))
+    v.push(pc("interp-vs-rust.json", "interp_results", "vs-rust", "--interp-s 12.5 --rust-s 1.5", "--interp-s 0 --rust-s 1.5", ["interp_total_s=12.5", "rust_total_s=1.5"]))
+    v
+}
+
+/// The full sha of the checkout's head: the commit the producer fixtures claim to have measured (the writer requires a real one).
+fn head_sha() -> string {
+    match sh("git rev-parse HEAD") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+}
+
+fn run_producer(k: ProducerCase, args: string, dir: string, now: int) -> int {
+    let wj = env.get_or("WJ_BIN", "wj")
+    let cmd = quote(wj) + " run --interpret scripts/results/" + k.script + ".wj -- " + k.stem + " " + args + " --out " + quote(dir + "/results") + " --now " + now.to_string() + " --commit " + head_sha()
+    match sh(cmd + " 2>&1") {
+        Ok(o) => o.status,
+        Err(_) => 127,
+    }
+}
+
+/// The `# e.g.` line of results/README.md, run verbatim (with `wj` swapped for WJ_BIN and --out pointed at the scratch directory).
+fn check_readme_command(scratch: string, fails: Vec<string>) -> Vec<string> {
+    let mut f = fails
+    let line = match sh("grep '^# e.g.  wj run --interpret scripts/results/results_write.wj' results/README.md") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+    f = expect(line != "", "results/README.md has no `# e.g.  wj run --interpret scripts/results/results_write.wj ...` line", f)
+    if line == "" {
+        return f
+    }
+    let out = scratch + "/readme-command"
+    let _ = sh("rm -rf " + quote(out))
+    let cmd = strings.replace(strings.replace(line, "# e.g.  wj ", quote(env.get_or("WJ_BIN", "wj")) + " "), "-- suite", "-- suite --out " + quote(out))
+    let st = match sh(cmd + " 2>&1") {
+        Ok(o) => o.status,
+        Err(_) => 127,
+    }
+    let wrote = file_exists(".", out + "/suite.json")
+    f = expect(st == 0 && wrote, "the README command `${line}` exited ${st}, wrote the file: ${wrote}", f)
+    let _ = sh("rm -rf " + quote(out))
+    f
+}
+
+/// Run a producer script from the repository root with a raw argument string; (exit status, combined output).
+fn run_raw(script: string, args: string, env_prefix: string) -> (int, string) {
+    let wj = env.get_or("WJ_BIN", "wj")
+    match sh(env_prefix + quote(wj) + " run --interpret scripts/results/" + script + ".wj -- " + args + " 2>&1") {
+        Ok(o) => (o.status, o.stdout),
+        Err(_) => (127, ""),
+    }
+}
+
+/// The writer refuses a commit that is not a full sha of a commit here and a --now that is not Unix seconds or ISO-8601 UTC,
+/// and the producers name the variable of a checkout that is not set (no sibling folder is guessed).
+fn check_writer_and_discovery(scratch: string, now: int, fails: Vec<string>) -> Vec<string> {
+    let mut f = fails
+    let out = scratch + "/writer-checks"
+    let _ = sh("rm -rf " + quote(out) + " && mkdir -p " + quote(out))
+    let base = "t --out " + quote(out) + " x=1 "
+    let head = head_sha()
+    let good = run_raw("results_write", base + "--commit " + head + " --now 2026-12-21T12:00:00Z", "")
+    f = expect(good.0 == 0 && file_exists(".", out + "/t.json"), "results_write with a full sha and an ISO-8601 --now exited ${good.0}: ${good.1}", f)
+    let text = match sh("cat " + quote(out + "/t.json")) {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
+    f = expect(strings.contains(text, "\"generated_epoch\": 1797854400"), "an ISO-8601 --now of 2026-12-21T12:00:00Z was not written as 1797854400: ${text}", f)
+    f = expect(strings.contains(text, "\"commit\": \"" + head + "\""), "the commit written is not the full sha given", f)
+    // a leap day exists in a leap year
+    let leap = run_raw("results_write", base + "--commit " + head + " --now 2024-02-29T00:00:00Z", "")
+    let leap_text = match sh("cat " + quote(out + "/t.json")) {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
+    f = expect(leap.0 == 0 && strings.contains(leap_text, "\"generated_epoch\": 1709164800"), "results_write --now 2024-02-29T00:00:00Z exited ${leap.0} (want 0 and epoch 1709164800): ${leap.1}", f)
+    let upper = strings.replace(head, "a", "A")
+    let mut bads: Vec<string> = Vec::new()
+    bads.push("--commit abc")
+    bads.push("--commit 0123456789abcdef0123456789abcdef01234567")
+    bads.push("--commit " + head + "0")
+    if upper != head {
+        bads.push("--commit " + upper)
+    }
+    bads.push("--now yesterday")
+    bads.push("--now 2026-13-01T00:00:00Z")
+    bads.push("--now 12.5")
+    bads.push("--now 2026-12-21")
+    // impossible calendar dates (no roll-over into the next month) and a date in the future (it would never go STALE)
+    bads.push("--now 2026-02-31T00:00:00Z")
+    bads.push("--now 2025-02-29T00:00:00Z")
+    bads.push("--now 2026-04-31T00:00:00Z")
+    bads.push("--now 2026-12-21T23:59:60Z")
+    bads.push("--now 2099-01-01T00:00:00Z")
+    bads.push("--now 4070908800")
+    bads.push("--now " + (now + 2 * 86400).to_string())
+    for bad in bads {
+        let _ = sh("rm -f " + quote(out + "/t.json"))
+        let r = run_raw("results_write", base + bad, "")
+        let wrote = file_exists(".", out + "/t.json")
+        f = expect(r.0 != 0 && !wrote, "results_write ${bad} exited ${r.0}, wrote the file: ${wrote}", f)
+    }
+    // checkout discovery: only the flag or the variable; unset names the variable
+    let unset = run_raw("interp_results", "dogfood --resolve-only --ecosystem /e --tool /t", "env -u WJ_GAME ")
+    f = expect(unset.0 != 0 && strings.contains(unset.1, "WJ_GAME"), "dogfood with no game checkout exited ${unset.0}, output: ${unset.1}", f)
+    let by_env = run_raw("interp_results", "dogfood --resolve-only --ecosystem /e --tool /t", "WJ_GAME=/from/the/variable ")
+    f = expect(by_env.0 == 0 && strings.contains(by_env.1, "game=/from/the/variable"), "dogfood with WJ_GAME set exited ${by_env.0}, output: ${by_env.1}", f)
+    let by_flag = run_raw("interp_results", "dogfood --resolve-only --ecosystem /e --tool /t --game /from/the/flag", "env -u WJ_GAME ")
+    f = expect(by_flag.0 == 0 && strings.contains(by_flag.1, "game=/from/the/flag"), "dogfood with --game exited ${by_flag.0}, output: ${by_flag.1}", f)
+    f
+}
+
+/// The same context with another checkout root (where results commits are resolved and git rows run).
+fn rooted(c: Ctx, root: string) -> Ctx {
+    Ctx { root: root, results: c.results, now: c.now, max_age: c.max_age, eco: c.eco, siblings: c.siblings, tasks: c.tasks, gh: c.gh, bug_repo: c.bug_repo, docs_metrics: c.docs_metrics, docs_error: c.docs_error }
+}
+
+/// Provenance plants: only a file its registered producer wrote, naming a commit of this checkout and not dated in the
+/// future, is read. Each plant replaces the GREEN fixture's ecosystem.json (whose row is GREEN as committed) and must
+/// read MISSING with the reason, and --check must report it. The first plant is the hand-typed file of the PR #116 round-1
+/// review, byte for byte: the bare writer's producer and a 39-character commit.
+fn check_provenance(scratch: string, green_dir: string, t: int, fails: Vec<string>) -> Vec<string> {
+    let mut f = fails
+    let dir = scratch + "/provenance"
+    let file = dir + "/results/ecosystem.json"
+    let _ = sh("rm -rf " + quote(dir) + " && cp -R " + quote(green_dir) + " " + quote(dir))
+    let head = match sh_in(dir, "git rev-parse HEAD") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+    let typed = fs.read_to_string(FIXTURES + "/producers/handtyped-ecosystem.json").unwrap_or("")
+    f = expect(strings.contains(typed, "\"producer\": \"scripts/results/results_write.wj\""), "the hand-typed plant fixture is missing or changed", f)
+    let real = "scripts/results/results_produce.wj ecosystem"
+    let typed_epoch = "1797868618"
+    // (name, file text, the clock the scorecard reads it with, a word the MISSING reason must contain)
+    let mut plants: Vec<(string, string, int, string)> = Vec::new()
+    plants.push(("hand-typed (round-1 review file)", typed, t, "producer"))
+    let now_typed = strings.replace(typed, typed_epoch, t.to_string())
+    plants.push(("bare writer, real commit", strings.replace(now_typed, "3a9260012444f7009875a58f46e8ff07df6b0f7", head), t, "producer"))
+    let with_producer = strings.replace(now_typed, "scripts/results/results_write.wj", real)
+    plants.push(("registered producer, 39-character commit", with_producer, t, "40-hex"))
+    plants.push(("registered producer, unknown 40-hex commit", strings.replace(with_producer, "3a9260012444f7009875a58f46e8ff07df6b0f7", "0123456789abcdef0123456789abcdef01234567"), t, "not a commit"))
+    let real_file = strings.replace(with_producer, "3a9260012444f7009875a58f46e8ff07df6b0f7", head)
+    plants.push(("registered producer, dated a day in the future", strings.replace(real_file, t.to_string(), (t + 86400).to_string()), t, "future"))
+    plants.push(("the interp-vs-rust harness named for another stem", strings.replace(real_file, real, VS_RUST_HARNESS), t, "producer"))
+    for p in plants {
+        let _ = fs.write(file, p.1)
+        let c = fixture_ctx(dir, p.2, "")
+        let ms = collect(c)
+        let row = ms[find(ms, "eco_sweep_failing") as usize]
+        f = expect(status(row) == "MISSING" && strings.contains(row.note, p.3), "provenance plant `${p.0}`: eco_sweep_failing gave ${status(row)} (${row.note}), want MISSING naming ${p.3}", f)
+        let probs = results_provenance_problems(dir, dir + "/results", p.2, Vec::new())
+        f = expect(probs.len() == 1 && strings.contains(probs[0], "results/ecosystem.json"), "provenance plant `${p.0}`: --check gave ${probs.len()} results problems (${strings.join(probs, "; ")}), want one for results/ecosystem.json", f)
+    }
+    // control: the same file with its registered producer, a commit of the checkout and the present time reads GREEN
+    let _ = fs.write(file, real_file)
+    let ms = collect(fixture_ctx(dir, t, ""))
+    let row = ms[find(ms, "eco_sweep_failing") as usize]
+    f = expect(status(row) == "GREEN" && strings.contains(row.note, head.substring(0, 12)), "provenance control: eco_sweep_failing gave ${status(row)} (${row.note}), want GREEN showing the commit", f)
+    f = expect(results_provenance_problems(dir, dir + "/results", t, Vec::new()).len() == 0, "provenance control: --check reports a results problem for a well-formed file", f)
+    // --check's own shape: the outputs are rendered outside the checkout, and the commits still resolve in the checkout
+    let render = scratch + "/provenance-render"
+    let _ = sh("rm -rf " + quote(render))
+    let c = fixture_ctx(dir, t, "")
+    write_outputs(render, ms, c, head)
+    let apart = check_outputs(render, dir, c.results, c.max_age, t)
+    f = expect(apart.len() == 0, "provenance control: --check on outputs rendered outside the checkout gave ${apart.len()} problems (${strings.join(apart, "; ")}), want 0", f)
+    let _ = sh("rm -rf " + quote(render))
+    let _ = sh("rm -rf " + quote(dir))
+    f
+}
+
+fn check_producers(scratch: string, now: int, fails: Vec<string>) -> Vec<string> {
+    let mut f = check_readme_command(scratch, fails)
+    f = check_writer_and_discovery(scratch, now, f)
+    for k in producer_cases() {
+        let dir = scratch + "/producer-" + k.stem
+        let _ = sh("rm -rf " + quote(dir) + " && mkdir -p " + quote(dir + "/results"))
+        // the producers stamp this checkout's head, so the files' commits resolve here, not in the scratch directory
+        let c = rooted(fixture_ctx(dir, now, ""), ".")
+        let name = k.stem + " -> " + k.file
+        let st = run_producer(k, k.good, dir, now)
+        let good = load_rfile(c, k.file, true)
+        f = expect(st == 0 && good.state == "ok", "${name}: good input gave exit ${st}, file state ${good.state} (${good.note})", f)
+        for w in k.want {
+            let kv = strings.split(w, "=")
+            let got = rv(good, kv[0])
+            let want = kv[1].parse::<f64>().unwrap_or(-1.0)
+            f = expect(got.is_some() && got.unwrap_or(-2.0) == want, "${name}: ${kv[0]} is ${fmt(got.unwrap_or(-2.0))}, want ${kv[1]}", f)
+        }
+        let _ = sh("rm -f " + quote(dir + "/results/" + k.file))
+        let st2 = run_producer(k, k.good, dir, now - 20 * 86400)
+        let old = load_rfile(c, k.file, true)
+        f = expect(st2 == 0 && old.state == "stale", "${name}: a 20 day old file is ${old.state}, want stale (exit ${st2})", f)
+        let _ = sh("rm -f " + quote(dir + "/results/" + k.file))
+        let mut bads: Vec<string> = [k.bad]
+        for extra in k.more_bad {
+            bads.push(extra)
+        }
+        for bad_args in bads {
+            let st3 = run_producer(k, bad_args, dir, now)
+            let none = load_rfile(c, k.file, true)
+            f = expect(st3 != 0 && none.state == "missing", "${name}: broken input (${bad_args}) gave exit ${st3}, file state ${none.state}, want non-zero and missing", f)
+            let _ = sh("rm -f " + quote(dir + "/results/" + k.file))
+        }
+        let _ = sh("rm -rf " + quote(dir))
+    }
+    f
+}
+
+fn selftest(base_now: int, scratch_in: string) -> bool {
+    // absolute: the fixture contexts run commands from their own root
+    let _ = sh("mkdir -p " + quote(scratch_in))
+    let scratch = match sh("cd " + quote(scratch_in) + " && pwd") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => scratch_in,
+    }
     let mut fails: Vec<string> = Vec::new()
     let red_dir = stage(scratch, "red", true, base_now)
     let green_dir = stage(scratch, "green", false, base_now)
@@ -1575,6 +1946,23 @@ fn selftest(base_now: int, scratch: string) -> bool {
     let gr = beta_runtime_vs_rust(specs(), fixture_ctx(green_dir, t, ""), 1.0, 1.5)
     fails = expect(status(rr[find(rr, "ib_runtime_vs_rust") as usize]) == "RED", "ib_runtime_vs_rust over a set target is not RED", fails)
     fails = expect(status(gr[find(gr, "ib_runtime_vs_rust") as usize]) == "GREEN", "ib_runtime_vs_rust under a set target is not GREEN", fails)
+    // must-fail fixture: a run that is not a valid measurement (invalid, smoke, partial) never reads GREEN or AMBER, even with a
+    // target set and numbers that would pass; the same file marked valid and a measurement still reads GREEN
+    let inv_dir = green_dir + "-invalid"
+    let rpath = inv_dir + "/results/interp-vs-rust.json"
+    // the harness's own producer and a commit of the fixture checkout: only valid/mode may decide these rows
+    let inv_head = match sh_in(green_dir, "git rev-parse HEAD") {
+        Ok(o) => strings.trim(o.stdout),
+        Err(_) => "",
+    }
+    let base_text = "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {\"interp_total_s\": 9, \"rust_total_s\": 10}"
+    for (label, extra, want) in [("valid measurement", ", \"valid\": true, \"mode\": \"measurement\"}", "GREEN"), ("valid:false", ", \"valid\": false, \"mode\": \"measurement\"}", "MISSING"), ("smoke mode", ", \"valid\": true, \"mode\": \"smoke\"}", "MISSING"), ("valid not a bool", ", \"valid\": \"yes\"}", "MISSING")] {
+        let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
+        let _ = fs.write(rpath, base_text + extra)
+        let iv = beta_runtime_vs_rust(specs(), fixture_ctx(inv_dir, t, ""), 1.0, 1.5)
+        let got = status(iv[find(iv, "ib_runtime_vs_rust") as usize])
+        fails = expect(got == want, "ib_runtime_vs_rust with a ${label} results file gave ${got}, want ${want}", fails)
+    }
     // exact RED values: every key of a multi-key results file has its own value, so reading the wrong key is caught
     for (id, want) in [("ib_dogfood_ecosystem", 4.0), ("ib_dogfood_game", 10.0), ("ib_dogfood_tool", 20.0), ("ib_switch_parity", 7.0), ("ib_switch_timing", 3.0), ("ib_bug_issues_open", 4.0), ("ib_correctness_bugs", 4.0), ("ib_test_linux", 10.0), ("ib_test_macos", 11.0), ("ib_test_windows", 12.0), ("ib_f32_vs_python3", F32_RED), ("interp_f32_vs_python3", F32_RED), ("ib_node_rows_lost", NODE_RED), ("interp_kernels_slower_than_node", NODE_RED_PAIRS)] {
         let x = red[find(red, id) as usize]
@@ -1648,6 +2036,30 @@ fn selftest(base_now: int, scratch: string) -> bool {
     no_tracker.tasks = ""
     let nt = collect(no_tracker)
     fails = expect(status(nt[find(nt, "ib_correctness_bugs") as usize]) == "MISSING", "ib_correctness_bugs without WJ_TASKS is not MISSING", fails)
+    // tracker discovery is the variable alone: set, it is used as given; unset, the row is MISSING and names the variable (no guessed folder)
+    fails = expect(resolve_tasks_from("/explicit/tracker") == "/explicit/tracker", "WJ_TASKS set is not used as given", fails)
+    fails = expect(resolve_tasks_from("") == "", "WJ_TASKS unset did not give an empty answer", fails)
+    fails = expect(strings.contains(nt[find(nt, "ib_correctness_bugs") as usize].note, "WJ_TASKS"), "the MISSING note of ib_correctness_bugs does not name WJ_TASKS", fails)
+    // wj-docs is never built here: with no WJ_DOCS and no binary the answer is an error that names the variable, and nothing is created
+    let docs_root = scratch + "/docs-bin-root"
+    let _ = sh("rm -rf " + quote(docs_root) + " && mkdir -p " + quote(docs_root))
+    let on_path = match sh("command -v wj-docs") {
+        Ok(o) => o.status == 0,
+        Err(_) => false,
+    }
+    if !on_path {
+        match find_docs_in(docs_root, "", "") {
+            Ok(b) => fails = expect(false, "find_docs_in found ${b} in an empty root", fails),
+            Err(why) => {
+                fails = expect(strings.contains(why, "set WJ_DOCS") && !strings.contains(why, "failed"), "no wj-docs: the reason is `${why}`", fails)
+            },
+        }
+        fails = expect(!file_exists(docs_root, docs_root + "/target"), "a missing wj-docs made a target directory (a build was started)", fails)
+    }
+    match find_docs_in(docs_root, docs_root + "/no-such-wj-docs", "") {
+        Ok(b) => fails = expect(false, "a WJ_DOCS that is not a file gave ${b}", fails),
+        Err(_) => {},
+    }
     let mut bad_tracker = fixture_ctx(green_dir, t, "")
     bad_tracker.tasks = red_dir + "/tracker-broken"
     let _ = sh("mkdir -p " + quote(red_dir + "/tracker-broken/tools/tasks") + " && printf 'fn main() {\\n    println(\"not json\")\\n}\\n' > " + quote(red_dir + "/tracker-broken/tools/tasks/tasks.wj"))
@@ -1722,6 +2134,8 @@ fn selftest(base_now: int, scratch: string) -> bool {
     let back = from_json(to_json(green, c, head))
     fails = expect(run_md(back, c, head) == run_md(green, c, head), "JSON round trip changes the rendered run", fails)
     fails = check_selftest(green_dir, t, fails)
+    fails = check_producers(scratch, t, fails)
+    fails = check_provenance(scratch, green_dir, t, fails)
     let _ = sh("rm -rf " + quote(red_dir) + " " + quote(green_dir) + " " + quote(none_dir))
     let _ = missing
     for f in fails {
@@ -1733,13 +2147,48 @@ fn selftest(base_now: int, scratch: string) -> bool {
 
 // ---------------------------------------------------------------- check
 
-// What --check verifies: STRUCTURE and EVIDENCE REFERENCES, never live counts. Every row's value is read live when
+// What --check-committed verifies (and --check, on a fresh render): STRUCTURE and EVIDENCE REFERENCES, never live counts. Every row's value is read live when
 // --write generates the page, and other PRs legitimately move those counts (a fixed divergence, a merged stage), so a
 // count that differs from the checkout is not a stale page. Structure: the definition region matches the script, the JSON
 // holds exactly the script's rows in order with the script's criterion, title, unit, direction, thresholds and source,
 // each stored status agrees with its stored value, and the latest-run region renders from the JSON. Evidence: a row that
-// was measured from a single named file still finds that file in the checkout.
+// was measured from a single named file still finds that file in the checkout. Provenance: each committed results file
+// passes results_provenance_problems (below).
+
+// --check on the committed results: every `results/*.json` must name its registered producer and a full sha of a commit
+// in this checkout, and must not be dated in the future (provenance_problem). Its age is not checked: an old file is
+// STALE on the page, not a broken tree.
+fn results_provenance_problems(root: string, results: string, now: int, problems_in: Vec<string>) -> Vec<string> {
+    let mut problems = problems_in
+    let mut names: Vec<string> = Vec::new()
+    for e in fs.read_dir(results).unwrap_or(Vec::new()) {
+        let n = e.name()
+        if strings.ends_with(n, ".json") && !strings.starts_with(n, ".") {
+            names.push(n)
+        }
+    }
+    names.sort()
+    for n in names {
+        let text = read(results + "/" + n).unwrap_or("")
+        match parse(text) {
+            Ok(doc) => {
+                let why = provenance_problem(root, n, doc, now)
+                problems = expect(why == "", why, problems)
+            },
+            Err(_) => problems.push("results/${n} is not valid JSON"),
+        }
+    }
+    problems
+}
+
 fn check_problems(root: string, results: string, max_age: f64, now: int) -> Vec<string> {
+    check_outputs(root, root, results, max_age, now)
+}
+
+// check_problems on outputs under `root` whose evidence files and results-file commits are looked up under `evidence` (the
+// checkout): --check renders fresh outputs into a scratch directory, which need not be inside any git work tree, and
+// checks them against the checkout.
+fn check_outputs(root: string, evidence: string, results: string, max_age: f64, now: int) -> Vec<string> {
     let mut problems: Vec<string> = Vec::new()
     let page = read(root + "/" + PAGE).unwrap_or("")
     let def = region(page, BEGIN_DEF, END_DEF)
@@ -1782,11 +2231,12 @@ fn check_problems(root: string, results: string, max_age: f64, now: int) -> Vec<
         if x.state == "ok" && strings.starts_with(w.source, "file ") {
             let path = strings.trim(strings.split(w.source, "file ")[1])
             if !strings.contains(path, " ") {
-                problems = expect(fs.is_file(root + "/" + path), "${w.id}: its evidence file ${path} is gone from the checkout", problems)
+                problems = expect(fs.is_file(evidence + "/" + path), "${w.id}: its evidence file ${path} is gone from the checkout", problems)
             }
         }
         i = i + 1
     }
+    problems = results_provenance_problems(evidence, results, now, problems)
     let run = region(page, BEGIN_RUN, END_RUN)
     let want_run = "\n" + run_md(stored, Ctx { root: root, results: results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: max_age, eco: "", siblings: Vec::new(), tasks: "", gh: "", bug_repo: "", docs_metrics: "", docs_error: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
     problems = expect(run.is_some() && run.unwrap_or("") == want_run, "${PAGE}: latest-run region differs from ${JSON_OUT} (run --write)", problems)
@@ -1804,6 +2254,16 @@ fn write_outputs(root: string, ms: Vec<Metric>, c: Ctx, head: string) {
 }
 
 // ---------------------------------------------------------------- main
+
+fn exit_on_problems(problems: Vec<string>, what: string) {
+    for p in problems {
+        println("FAIL ${p}")
+    }
+    println("${what}: ${problems.len()} problems")
+    if problems.len() > 0 {
+        process.exit(1)
+    }
+}
 
 fn flag(args: Vec<string>, name: string, default: string) -> string {
     let mut i = 0
@@ -1858,12 +2318,57 @@ fn discover_siblings(root: string) -> Vec<string> {
     out
 }
 
+// A file test through the shell: unlike fs.is_file it also works outside the project directory (a WJ_DOCS or WJ_TASKS
+// path), which the interpreter's file capability would refuse.
+fn file_exists(root: string, path: string) -> bool {
+    match sh_in(root, "test -f " + quote(path)) {
+        Ok(o) => o.status == 0,
+        Err(_) => false,
+    }
+}
+
+// The docs generator: WJ_DOCS when set, else the checkout's own build (target/release/wj-docs, then the directory
+// CARGO_TARGET_DIR names), else a `wj-docs` on PATH. It is never built here: this script builds nothing. Err names the reason for
+// the MISSING rows, including the variable to set.
+fn find_docs_bin(root: string) -> Result<string, string> {
+    find_docs_in(root, env.get_or("WJ_DOCS", ""), env.get_or("CARGO_TARGET_DIR", ""))
+}
+
+fn find_docs_in(root: string, want: string, tdir: string) -> Result<string, string> {
+    if want != "" {
+        if file_exists(root, want) {
+            return Ok(want)
+        }
+        return Err("WJ_DOCS names ${want}, which is not a file")
+    }
+    let mut cands: Vec<string> = [root + "/target/release/wj-docs"]
+    if tdir != "" {
+        cands.push(tdir + "/release/wj-docs")
+    }
+    for cand in cands {
+        if file_exists(root, cand) {
+            return Ok(cand)
+        }
+    }
+    match sh_in(root, "command -v wj-docs") {
+        Ok(o) => {
+            if o.status == 0 && strings.trim(o.stdout) != "" {
+                return Ok(strings.trim(o.stdout))
+            }
+        },
+        Err(_) => {},
+    }
+    Err("wj-docs was not found: set WJ_DOCS to a built wj-docs (build it through your build gate: cargo build --release --bin wj-docs)")
+}
+
 // Run `wj-docs gen --out` into a directory emptied first, so this run reads only what it generated; Ok is the path
 // of the fresh metrics.json, Err a one-line reason for the MISSING rows.
 fn gen_docs_metrics(root: string) -> Result<string, string> {
     let rel = "target/wj-scorecard/docs-gen"
-    let built = root + "/target/release/wj-docs"
-    let bin = env.get_or("WJ_DOCS", if fs.is_file(built) { built } else { "wj-docs" })
+    let bin = match find_docs_bin(root) {
+        Ok(b) => b,
+        Err(e) => return Err(e),
+    }
     match sh_in(root, "rm -rf ${quote(rel)} && ${quote(bin)} gen --out ${quote(rel)}") {
         Ok(o) => {
             let path = root + "/" + rel + "/metrics.json"
@@ -1876,6 +2381,78 @@ fn gen_docs_metrics(root: string) -> Result<string, string> {
         }
         Err(e) => Err("wj-docs gen --out could not start: ${e}"),
     }
+}
+
+// The task-tracker checkout: the directory WJ_TASKS names. "" when it is unset (the row is then MISSING and names the variable);
+// no folder name or location is guessed.
+fn resolve_tasks(root: string) -> string {
+    resolve_tasks_from(env.get_or("WJ_TASKS", ""))
+}
+
+// The lookup with the two variables passed in, so the selftest can try them set and unset.
+fn resolve_tasks_from(want: string) -> string {
+    want
+}
+
+// The compiler repository (owner/name) for the bug count: WJ_BUG_REPO, else the `repository` URL of the root Cargo.toml
+// (the repository's own identity, the same in every clone), else the first GitHub remote of the checkout.
+fn resolve_bug_repo(root: string) -> string {
+    let want = env.get_or("WJ_BUG_REPO", "")
+    if want != "" {
+        return want
+    }
+    match read(root + "/Cargo.toml") {
+        Some(t) => {
+            for line in strings.split_lines(t) {
+                let l = strings.trim(line)
+                if strings.starts_with(l, "repository") {
+                    let r = github_slug(l)
+                    if r != "" {
+                        return r
+                    }
+                }
+            }
+        },
+        None => {},
+    }
+    match sh_in(root, "git remote -v") {
+        Ok(o) => {
+            for line in strings.split_lines(o.stdout) {
+                let r = github_slug(line)
+                if r != "" {
+                    return r
+                }
+            }
+        },
+        Err(_) => {},
+    }
+    ""
+}
+
+// "owner/name" from the first github.com URL in `text` (https or ssh form), "" when there is none.
+fn github_slug(text: string) -> string {
+    let parts = strings.split(text, "github.com")
+    if parts.len() < 2 {
+        return ""
+    }
+    let cs: Vec<char> = parts[1].chars().collect()
+    let mut slug = ""
+    let mut i = 0
+    if cs.len() > 0 && (cs[0] == '/' || cs[0] == ':') {
+        i = 1
+    }
+    while i < cs.len() {
+        let ch = cs[i]
+        if ch == '"' || ch == ' ' || ch == '\t' || ch == '\'' || ch == '(' {
+            break
+        }
+        slug = slug + ch.to_string()
+        i = i + 1
+    }
+    if strings.ends_with(slug, ".git") {
+        slug = strings.replace(slug, ".git", "")
+    }
+    if strings.contains(slug, "/") { slug } else { "" }
 }
 
 fn main() {
@@ -1897,25 +2474,33 @@ fn main() {
     let siblings = discover_siblings(root)
     let eco = resolve_ecosystem(root, env.get_or("WJ_ECOSYSTEM", ""))
     // --check verifies structure and evidence, never live values, so it does not generate the book metrics
-    let docs = if has(args, "--check") { Err("not generated by --check") } else { gen_docs_metrics(root) }
+    let docs = if has(args, "--check") || has(args, "--check-committed") { Err("not generated by --check") } else { gen_docs_metrics(root) }
     let mut docs_metrics = ""
     let mut docs_error = ""
     match docs {
         Ok(p) => docs_metrics = p,
         Err(e) => docs_error = e,
     }
-    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: env.get_or("WJ_TASKS", ""), gh: env.get_or("WJ_GH", "gh"), bug_repo: env.get_or("WJ_BUG_REPO", ""), docs_metrics: docs_metrics, docs_error: docs_error }
+    let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: resolve_tasks(root), gh: env.get_or("WJ_GH", "gh"), bug_repo: resolve_bug_repo(root), docs_metrics: docs_metrics, docs_error: docs_error }
     let ms = collect(c)
     let head = head_of(c)
+    if has(args, "--check-committed") {
+        exit_on_problems(check_problems(root, c.results, c.max_age, c.now), "committed release scorecard check")
+        return
+    }
     if has(args, "--check") {
-        let problems = check_problems(root, c.results, c.max_age, c.now)
-        for p in problems {
-            println("FAIL ${p}")
-        }
-        println("release scorecard check: ${problems.len()} problems")
-        if problems.len() > 0 {
-            process.exit(1)
-        }
+        // The PR gate checks the generator, never the committed copy: render the page and JSON from this checkout into a
+        // scratch directory and hold that render to the same structure and evidence rules. The render starts from the
+        // committed page's hand-written text and replaces both generated regions, so a stale or old committed copy cannot
+        // fail a PR; the weekly routine and the merge train regenerate it (--write) and run --check-committed.
+        // a subdirectory: the directory --scratch names belongs to the caller and is left in place
+        let scratch = flag(args, "--scratch", root + "/target/wj-scorecard-check") + "/render"
+        let _ = sh("rm -rf " + quote(scratch) + " && mkdir -p " + quote(scratch + "/docs/generated"))
+        let _ = fs.write(scratch + "/" + PAGE, read(root + "/" + PAGE).unwrap_or(page_template()))
+        write_outputs(scratch, ms, c, head)
+        let problems = check_outputs(scratch, root, c.results, c.max_age, c.now)
+        let _ = sh("rm -rf " + quote(scratch))
+        exit_on_problems(problems, "release scorecard generator check")
         return
     }
     if has(args, "--beta") {

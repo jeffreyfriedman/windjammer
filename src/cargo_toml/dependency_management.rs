@@ -59,6 +59,7 @@ pub(crate) fn dep_spec_to_cargo_line_with_base(
             branch,
             package,
             registry: _,
+            rev,
         } => {
             let mut parts = Vec::new();
             if let Some(v) = version {
@@ -88,6 +89,9 @@ pub(crate) fn dep_spec_to_cargo_line_with_base(
             }
             if let Some(b) = branch {
                 parts.push(format!("branch = \"{}\"", b));
+            }
+            if let Some(r) = rev {
+                parts.push(format!("rev = \"{}\"", r));
             }
             if let Some(pkg) = package {
                 parts.push(format!("package = \"{}\"", pkg));

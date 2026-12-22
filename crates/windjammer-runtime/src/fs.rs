@@ -105,12 +105,7 @@ pub fn append_bytes<P: AsRef<Path>>(path: P, contents: &[u8]) -> Result<(), Stri
 /// file, so a directory is a no-op there; a file needs write access to be flushed there.
 pub fn sync<P: AsRef<Path>>(path: P) -> Result<(), String> {
     crate::caps::fs_write(&path);
-    let p = path.as_ref();
-    if cfg!(windows) && p.is_dir() {
-        return Ok(());
-    }
-    let f = if cfg!(windows) { std::fs::OpenOptions::new().write(true).open(p) } else { std::fs::File::open(p) };
-    f.and_then(|f| f.sync_all()).map_err(|e| e.to_string())
+    crate::platform_core::sync_path(path.as_ref()).map_err(|e| e.to_string())
 }
 
 /// Write string to file (helper for common case)

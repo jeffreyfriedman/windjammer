@@ -57,43 +57,10 @@ fn rss_mb() -> u64 {
     (core::arch::wasm32::memory_size(0) as u64 * 65536) / (1024 * 1024)
 }
 
-/// Peak working set of this process in MiB (0 when unknown): the Windows counterpart of `ru_maxrss`.
-#[cfg(windows)]
+/// Peak resident set size of this process in MiB (0 when unknown).
+#[cfg(not(target_arch = "wasm32"))]
 fn rss_mb() -> u64 {
-    use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    // SAFETY: the counters struct is plain data sized by `cb`; the current-process pseudo handle needs no close.
-    unsafe {
-        let mut pmc: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
-        pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-        if GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) == 0 {
-            return 0;
-        }
-        pmc.PeakWorkingSetSize as u64 / (1024 * 1024)
-    }
-}
-
-/// Resident set size of this process in MiB (0 when unknown).
-#[cfg(all(unix, not(target_arch = "wasm32")))]
-fn rss_mb() -> u64 {
-    // SAFETY: getrusage fills a plain struct; the pointer is valid for the call.
-    unsafe {
-        let mut ru: libc::rusage = std::mem::zeroed();
-        if libc::getrusage(libc::RUSAGE_SELF, &mut ru) != 0 {
-            return 0;
-        }
-        // ru_maxrss is bytes on macOS and kilobytes elsewhere
-        #[cfg(target_os = "macos")]
-        let bytes = ru.ru_maxrss as u64;
-        #[cfg(not(target_os = "macos"))]
-        let bytes = (ru.ru_maxrss as u64) * 1024;
-        bytes / (1024 * 1024)
-    }
-}
-
-#[cfg(not(any(unix, windows, target_arch = "wasm32")))]
-fn rss_mb() -> u64 {
-    0
+    crate::platform::peak_rss_bytes() / (1024 * 1024)
 }
 
 /// The message of the error a `--timeout` stop ends the test with.

@@ -4,6 +4,7 @@
 // accepted operator, an empty and a one-element vector, a nested pair (only the inner loop is
 // accepted), elements that share one struct, and a loop run often enough to enter machine code. Output is
 // the walker's (the write-back loop) bit for bit.
+// oracle: check
 struct V2 {
     x: f32,
     y: f32,
@@ -53,6 +54,7 @@ fn integrate(v: Vec<Ent>, dt: f32) {
 }
 
 fn shape(v: &mut Vec<Ent>, k: f32) {
+//~@13 ERROR W0001 explicit ownership annotation
     for e in mut v {
         e.hp = e.hp * 0.75 - k
         e.vel.x = -e.vel.x

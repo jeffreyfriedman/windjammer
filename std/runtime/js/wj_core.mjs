@@ -227,6 +227,8 @@ export function $cmp(a, b) {
     }
     return a.length - b.length < 0 ? -1 : a.length > b.length ? 1 : 0;
   }
+  // enum variants: the declaration order decides first (`$o`), then the payload fields
+  if (a.$o !== undefined && a.$o !== b.$o) return a.$o < b.$o ? -1 : 1;
   for (const k of Object.keys(a)) {
     if (k === "$t") continue;
     const c = $cmp(a[k], b[k]);

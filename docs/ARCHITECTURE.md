@@ -11,7 +11,7 @@ WGSL). For the Rust target the output is then built by `cargo`. Windjammer has n
 rustc is the type checker of last resort (see [ADR-0005](adr/0005-error-strategy.md)).
 
 Workspace crates (`Cargo.toml`): `windjammer` (compiler library plus the `wj`, `windjammer` and `wj-lint` binaries),
-`windjammer-runtime`, `windjammer-lsp`, `windjammer-mcp`. Rust 1.90+.
+`windjammer-runtime`, `windjammer-lsp`, `windjammer-mcp`. Rust 1.100.1 (pinned by `rust-toolchain.toml`).
 
 ## 2. Target layering (what the plan enforces)
 
@@ -62,7 +62,7 @@ Principles and fitness tests: plan sections 2 and 4. The layering is encoded in 
   (`src/shader`) and the WJSL front end (`src/wjsl`) coexist; consolidation is plan WP 12.
 - **Optimizer (`src/optimizer`):** compiled but disabled in the pipeline (`optimize_program` in `src/compiler_database.rs`). See [ADR-0006](adr/0006-optimizer-fate.md).
 - **Diagnostics:** parser/lint/IR errors in `.wj` terms; Rust type/borrow errors are produced by cargo and mapped back by
-  `src/error_mapper.rs` with `src/source_map.rs`. Catalog: `src/error_catalog.rs`, [errors/](errors/errors.md).
+  `src/error_mapper.rs` with `src/source_map.rs`. Catalog: `src/error_catalog.rs`, [errors/](https://jeffreyfriedman.github.io/windjammer/errors/errors.md).
 - **Modules and packages:** `src/module_system`, `wj.toml` handling in `src/config.rs`, `src/cargo_toml`, `src/package` (stub). See [MODULE_SYSTEM.md](MODULE_SYSTEM.md).
 - **Tooling:** `src/linter`, `src/interpreter` (REPL), `src/ide_analysis` plus `crates/windjammer-lsp`, `crates/windjammer-mcp`, `src/agent_index`.
 - **Standard library:** `std/*.wj` over `crates/windjammer-runtime` ([STDLIB_ARCHITECTURE.md](STDLIB_ARCHITECTURE.md), [ADR-0008](adr/0008-stdlib-portability.md)).

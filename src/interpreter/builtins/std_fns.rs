@@ -62,17 +62,6 @@ pub fn register(r: &mut Registry) {
     r.func("String::with_capacity", |_, _| Ok(Value::str("")));
     r.func("String::from", |it, a| Ok(Value::str(it.display_string(&arg(&a, 0, "String::from")?)?)));
     r.func("string::from", |it, a| Ok(Value::str(it.display_string(&arg(&a, 0, "string::from")?)?)));
-    r.func("String::from_utf8", |it, a| {
-        let bytes: Vec<u8> = it.to_items(arg(&a, 0, "from_utf8")?)?.into_iter().filter_map(|v| if let Value::Int(n, _) = v { Some(n as u8) } else { None }).collect();
-        Ok(match String::from_utf8(bytes) {
-            Ok(s) => Value::ok(Value::str(s)),
-            Err(e) => Value::err(Value::str(e.to_string())),
-        })
-    });
-    r.func("String::from_utf8_lossy", |it, a| {
-        let bytes: Vec<u8> = it.to_items(arg(&a, 0, "from_utf8_lossy")?)?.into_iter().filter_map(|v| if let Value::Int(n, _) = v { Some(n as u8) } else { None }).collect();
-        Ok(Value::str(String::from_utf8_lossy(&bytes).to_string()))
-    });
     for n in ["HashMap::new", "HashMap::with_capacity"] {
         r.func(n, |_, _| Ok(Value::hash_map(BTreeMap::new())));
     }

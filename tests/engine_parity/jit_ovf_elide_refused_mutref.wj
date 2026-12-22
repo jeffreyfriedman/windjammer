@@ -1,6 +1,8 @@
 // The counter is written through `&mut j` by a call: the top-level increment overflows.
 // The overflow check stays (`jit/ovf_elide.rs`) and fires: the walker's panic, location and locals.
+// oracle: check
 fn bump(x: &mut i64) {
+//~@12 ERROR W0001 explicit ownership annotation
     *x += 1
 }
 
@@ -14,6 +16,7 @@ fn run() -> i64 {
             break
         }
         bump(&mut j)
+//~@14 ERROR W0004 explicit borrow in function call
         j += 1
     }
     j

@@ -93,12 +93,12 @@ pub(crate) fn generate_main_rust_code<'ast>(
         numeric_inference.infer_program(program);
 
         if !numeric_inference.errors.is_empty() {
-            eprintln!(
+            crate::neprintln!(
                 "🚨 Numeric type inference errors in {}:",
                 input_path.display()
             );
             for error in &numeric_inference.errors {
-                eprintln!("  {}", error);
+                crate::neprintln!("  {}", error);
             }
             return Err(anyhow::anyhow!(
                 "Type inference failed with {} error(s)",
@@ -156,12 +156,12 @@ pub(crate) fn generate_main_rust_code<'ast>(
     numeric_inference.infer_program(program);
 
     if !numeric_inference.errors.is_empty() {
-        eprintln!(
+        crate::neprintln!(
             "🚨 Numeric type inference errors in {}:",
             input_path.display()
         );
         for error in &numeric_inference.errors {
-            eprintln!("  {}", error);
+            crate::neprintln!("  {}", error);
         }
         return Err(anyhow::anyhow!(
             "Numeric type inference failed with {} error(s)",
@@ -222,7 +222,7 @@ pub(crate) fn generate_main_rust_code<'ast>(
                     let allowed = caps.to_effect_set();
                     let violations = ir_module.check_capabilities(&allowed);
                     for v in &violations {
-                        eprintln!("{}: {}", "error".red().bold(), v.message,);
+                        crate::neprintln!("{}: {}", "error".red().bold(), v.message,);
                     }
                     if !violations.is_empty() {
                         return Err(anyhow::anyhow!(
@@ -332,11 +332,11 @@ pub(crate) fn write_single_file_outputs<'ast>(
     };
 
     if is_lib_file && is_output_subdirectory {
-        eprintln!(
+        crate::neprintln!(
             "⏭️  SKIPPING lib.rs generation in subdirectory: {}",
             output_dir.display()
         );
-        eprintln!("   lib.rs should only exist at crate root, not in subdirectories");
+        crate::neprintln!("   lib.rs should only exist at crate root, not in subdirectories");
         return Ok((HashSet::new(), Vec::new()));
     }
 
@@ -344,14 +344,14 @@ pub(crate) fn write_single_file_outputs<'ast>(
         std::fs::create_dir_all(parent)?;
     }
 
-    eprintln!(
+    crate::neprintln!(
         "📝 WRITING FILE: {} ({} bytes)",
         output_file.display(),
         combined_code.len()
     );
     if combined_code.is_empty() {
-        eprintln!("    🚨 WARNING: Writing EMPTY file!");
-        eprintln!("    rust_code length: check generator output");
+        crate::neprintln!("    🚨 WARNING: Writing EMPTY file!");
+        crate::neprintln!("    rust_code length: check generator output");
     }
 
     {
@@ -360,18 +360,7 @@ pub(crate) fn write_single_file_outputs<'ast>(
         file.write_all(combined_code.as_bytes())?;
         file.flush()?;
 
-        #[cfg(target_os = "linux")]
-        {
-            file.sync_all()?;
-            drop(file);
-            if let Some(parent) = output_file.parent() {
-                let dir = std::fs::File::open(parent)?;
-                dir.sync_all()?;
-            }
-        }
-
-        #[cfg(not(target_os = "linux"))]
-        drop(file);
+        crate::platform::finish_write(file, &output_file)?;
     }
 
     if target == CompilationTarget::Rust {
@@ -449,7 +438,7 @@ pub(crate) fn write_single_file_outputs<'ast>(
         let meta_json = serde_json::to_string_pretty(&meta)?;
         std::fs::write(&meta_path, &meta_json)?;
 
-        eprintln!(
+        crate::neprintln!(
             "📋 METADATA: {} ({} functions, {} structs)",
             meta_path.display(),
             meta.functions.len(),
