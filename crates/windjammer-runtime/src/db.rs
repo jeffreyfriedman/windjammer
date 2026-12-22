@@ -126,6 +126,13 @@ impl Row {
     }
 }
 
+/// The SQL text of a `std::db` call. sqlx takes only string constants unless the caller vouches for the text;
+/// here the text is the program's own, known only at run time, and its values travel as bound parameters. SQL text
+/// built from untrusted data is what the taint check (WJ0173) looks for.
+fn caller_sql(sql: &str) -> sqlx::AssertSqlSafe<&str> {
+    sqlx::AssertSqlSafe(sql)
+}
+
 fn row_from_pg(row: &sqlx::postgres::PgRow) -> Row {
     let mut columns = HashMap::new();
     let mut ordered = Vec::new();
@@ -260,7 +267,7 @@ impl Connection {
     }
 
     pub fn query(&self, sql: impl AsRef<str>, params: Vec<String>) -> Result<Vec<Row>, String> {
-        let sql = sql.as_ref();
+        let sql = caller_sql(sql.as_ref());
         let rt = runtime()?;
         match &self.backend {
             DbBackend::Postgres(_) | DbBackend::PostgresPending { .. } => {
@@ -295,7 +302,7 @@ impl Connection {
     }
 
     pub fn execute(&self, sql: impl AsRef<str>, params: Vec<String>) -> Result<i64, String> {
-        let sql = sql.as_ref();
+        let sql = caller_sql(sql.as_ref());
         let rt = runtime()?;
         match &self.backend {
             DbBackend::Postgres(_) | DbBackend::PostgresPending { .. } => {
