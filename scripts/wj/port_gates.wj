@@ -238,6 +238,14 @@ fn time_case(case_dir: string, wj: string, repo: string, cases_root: string, ori
     median(samples)
 }
 
+// The load for the printout: one decimal, or "unknown" (never a quiet 0) when the machine would not say.
+fn load_shown(r: Result<f64, string>) -> string {
+    match r {
+        Ok(x) => fixed(x, 1),
+        Err(_) => "unknown",
+    }
+}
+
 fn main() {
     let args = env.args()
     let wj = match long_flag_value(args, "wj") {
@@ -255,7 +263,9 @@ fn main() {
     let repo = env.current_dir() ?? "."
     let time_reps: int = (long_flag_value_or(args, "time", "0")).parse::<int>() ?? 0
     if time_reps > 0 {
-        println("load average at start: ${fixed(load_avg(), 1)}; CPU seconds (user + sys), median of ${time_reps} runs per cell\n")
+        // an unreadable load is never shown as 0: the timed table is then marked provisional (t-23a1a2)
+        let load0 = load_avg()
+        println("load average at start: ${load_shown(load0)}; CPU seconds (user + sys), median of ${time_reps} runs per cell\n")
         let mut t = right_align(new(["port", "case", "original (Python/shell)", "Windjammer port", "ratio"]), [2, 3, 4])
         for port_dir in sorted_dirs(cases_root) {
             let port = fs.file_name(port_dir) ?? ""
@@ -270,7 +280,26 @@ fn main() {
             }
         }
         println(markdown(t))
-        println("\nload average at end: ${fixed(load_avg(), 1)}")
+        let load1 = load_avg()
+        println("\nload average at end: ${load_shown(load1)}")
+        let mut unreadable = false
+        match load0 {
+            Ok(_) => {},
+            Err(e) => {
+                unreadable = true
+                println("PROVISIONAL: the load at start is unknown (${e}); do not treat these timings as a quiet-machine result")
+            },
+        }
+        match load1 {
+            Ok(_) => {},
+            Err(e) => {
+                unreadable = true
+                println("PROVISIONAL: the load at end is unknown (${e}); do not treat these timings as a quiet-machine result")
+            },
+        }
+        if unreadable {
+            process.exit(3)
+        }
         process.exit(0)
     }
     let mut total = 0
