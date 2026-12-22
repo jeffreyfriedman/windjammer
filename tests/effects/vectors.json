@@ -943,6 +943,84 @@
    "resource": "/proj/k/x.txt",
    "expect": "deny",
    "portable": true
+  },
+  {
+   "name": "the manifest in uppercase is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/WJ.TOML",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a program source in uppercase is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/src/MAIN.WJ",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a lock file spelled with the kelvin sign is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/x.wj-capabilities.loc\u212A",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a lock file spelled with a long s is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/x.wj-capabilitie\u017F.lock",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a lock file spelled with a dotless i is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/x.wj-capab\u0131lities.lock",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a lock file spelled with a dotted capital i is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/x.wj-capab\u0130lities.lock",
+   "expect": "deny",
+   "portable": true
   }
  ]
 }

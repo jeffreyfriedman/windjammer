@@ -120,8 +120,11 @@ function capsPathMatches(pat, target, root) {
   return tail.length === 0 ? rest.length === 0 : capsTail(tail, rest);
 }
 
+// Every case-equivalent spelling is one name, on every OS, like caps_core::grant::protected_name: Unicode included,
+// because APFS folds the Kelvin sign U+212A to "k" and the long s U+017F to "s". Unlike in capsFold, a wider fold can
+// only deny more here.
 const capsProtected = (p) => {
-  const name = nodePath.basename(p);
+  const name = nodePath.basename(p).replaceAll("\u0130", "i").toUpperCase().toLowerCase();
   return name === "wj.toml" || name.endsWith(".wj-capabilities.lock") || name.endsWith(".wj");
 };
 

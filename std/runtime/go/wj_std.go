@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -238,8 +239,11 @@ func wjCapPathMatches(pat, target, root string) bool {
 	return wjCapTail(tail, rest)
 }
 
+// wjCapProtected compares every case-equivalent spelling as one name, on every OS, like caps_core::grant::protected_name:
+// Unicode included, because APFS folds the Kelvin sign U+212A to "k" and the long s U+017F to "s". Unlike in wjCapFold,
+// a wider fold can only deny more here.
 func wjCapProtected(p string) bool {
-	name := filepath.Base(p)
+	name := strings.Map(func(r rune) rune { return unicode.ToLower(unicode.ToUpper(r)) }, filepath.Base(p))
 	return name == "wj.toml" || strings.HasSuffix(name, ".wj-capabilities.lock") || strings.HasSuffix(name, ".wj")
 }
 
