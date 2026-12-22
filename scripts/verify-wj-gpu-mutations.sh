@@ -3,9 +3,14 @@
 # red BY ITS OWN ASSERTION (not by a compile error), and the file is restored afterwards.
 # Before planting, the same test is run unmutated and must be green and must have executed at least one test, so
 # a gate that is red for any other reason, or runs nothing, cannot pass this script.
-#   sh scripts/verify-wj-gpu-mutations.sh           every mutant, then a summary (exit 1 if any survives)
+#   sh scripts/verify-wj-gpu-mutations.sh           every fake-level mutant, then a summary (exit 1 if any survives)
+#   sh scripts/verify-wj-gpu-mutations.sh --real    every real-path mutant (needs an adapter: lavapipe in CI)
 #   sh scripts/verify-wj-gpu-mutations.sh ID...     only the named mutants (CI runs one step per mutant)
-#   sh scripts/verify-wj-gpu-mutations.sh --list    the mutant ids
+#   sh scripts/verify-wj-gpu-mutations.sh --list    the mutant ids (fake-level, then real-path)
+# Real-path mutants plant a bug in the device lifecycle of the wgpu backend. They build with the debug-only
+# software-adapter-for-tests feature (a machine without a GPU uses lavapipe) and run with WJ_REQUIRE_GPU=1, so a
+# missing adapter is a red baseline, never a green skip. `open-admits-software` is killed only where the only adapter
+# is a software one (the Linux lavapipe lane); on a machine with a GPU it survives by design.
 #   sh scripts/verify-wj-gpu-mutations.sh --self-test   run g2 then g3 back to back; both must be reported "killed" (this
 #                                                   catches a misread kill and a stale-binary restore) and every file restored
 # Run from anywhere; it works in the repository root that holds it. Through the build slot on shared machines.
@@ -21,7 +26,15 @@ bad=0
 restore() { mv "$1.mutbak" "$1" && touch "$1"; }
 trap 'rm -f "$LOG"; for f in $C/src/*.rs $C/wj_gpu.wji; do [ -e "$f.mutbak" ] && restore "$f"; done' EXIT INT TERM
 
-run_tests() { cargo test -p wj_gpu --no-default-features --locked "$@" >"$LOG" 2>&1; }
+# REAL=1 while a real-path mutant runs (set by real_mutant).
+REAL=0
+run_tests() {
+    if [ "$REAL" = 1 ]; then
+        WJ_REQUIRE_GPU=1 cargo test -p wj_gpu --no-default-features --features software-adapter-for-tests --locked "$@" >"$LOG" 2>&1
+    else
+        cargo test -p wj_gpu --no-default-features --locked "$@" >"$LOG" 2>&1
+    fi
+}
 
 # mutant ID FILE PERL-EXPRESSION EXPECT-TEST TEST-ARGS...
 mutant() {
@@ -50,6 +63,27 @@ mutant() {
         echo "WRONG TEST    $id: red, but $expect is not among the failures"; bad=$((bad + 1)); return
     fi
     echo "killed        $id: $expect"
+}
+
+# real_mutant: as mutant, on the real backend (see the header).
+real_mutant() { REAL=1; mutant "$@"; REAL=0; }
+
+real_mutants() {
+    # Colab job 43: Drop destroys the device without the lifecycle lock
+    real_mutant lifecycle-drop $C/src/wgpu_backend.rs 's/(impl Drop for WgpuBackend \{\n    fn drop\(&mut self\) \{\n)        let _lifecycle = lifecycle_lock\(\);\n/$1/' \
+        devices_are_created_and_destroyed_under_the_lifecycle_lock --test real_lifecycle
+    # Colab job 43: open enumerates adapters and creates the device without the lifecycle lock
+    real_mutant lifecycle-open $C/src/wgpu_backend.rs 's/(fn open_with\([^\n]*\{\n(?:        \/\/[^\n]*\n)*)        let _lifecycle = lifecycle_lock\(\);\n/$1/' \
+        devices_are_created_and_destroyed_under_the_lifecycle_lock --test real_lifecycle
+    # Colab job 42: every open creates its own instance
+    real_mutant instance-per-open $C/src/wgpu_backend.rs 's/INSTANCE\.get_or_init\(new_instance\)\.clone\(\)/new_instance()/' \
+        every_open_shares_one_instance --test real_lifecycle
+    # Drop never destroys the queue and the device (ManuallyDrop leaks them)
+    real_mutant device-leak $C/src/wgpu_backend.rs 's/\n\s*ManuallyDrop::drop\(&mut self\.queue\);\n\s*ManuallyDrop::drop\(&mut self\.device\);//' \
+        eight_devices_dropped_at_once_are_all_destroyed --test real_lifecycle
+    # G2 on a real stack: Device::open takes the test switch (lane-only: needs a software-only machine)
+    real_mutant open-admits-software $C/src/device.rs 's/Device::new\(Box::new\(crate::wgpu_backend::WgpuBackend::open\(\)\?\)\)/Ok(Device::with_backend(Box::new(crate::wgpu_backend::WgpuBackend::open_allowing_software()?)))/' \
+        open_refuses_what_only_the_test_switch_admits --test conformance
 }
 
 mutants() {
@@ -117,9 +151,17 @@ if [ "${1:-}" = "--self-test" ]; then
     exit 0
 fi
 IDS="g2 g3 g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring"
-if [ "${1:-}" = "--list" ]; then echo "$IDS"; exit 0; fi
-WANT="$*"
-for w in $WANT; do case " $IDS " in *" $w "*) ;; *) echo "unknown mutant id: $w (ids: $IDS)" >&2; exit 2 ;; esac; done
-mutants
+REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak open-admits-software"
+if [ "${1:-}" = "--list" ]; then echo "$IDS"; echo "$REAL_IDS"; exit 0; fi
+if [ "${1:-}" = "--real" ]; then
+    WANT="$REAL_IDS"
+    real_mutants
+else
+    WANT="$*"
+    for w in $WANT; do case " $IDS $REAL_IDS " in *" $w "*) ;; *) echo "unknown mutant id: $w (ids: $IDS $REAL_IDS)" >&2; exit 2 ;; esac; done
+    mutants
+    # Real-path mutants run only when named (they need an adapter); with no ids, WANT is empty and they are skipped.
+    if [ -n "$WANT" ]; then real_mutants; fi
+fi
 if [ "$bad" -ne 0 ]; then echo "wj_gpu mutations: $bad problem(s)"; exit 1; fi
 echo "wj_gpu mutations: every mutant killed"

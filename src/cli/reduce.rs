@@ -44,9 +44,9 @@ pub fn execute(a: Args) -> Result<()> {
         verbose: a.verbose,
     })?;
     for w in &outcome.warnings {
-        eprintln!("warning: {w}");
+        crate::neprintln!("warning: {w}");
     }
-    println!(
+    crate::nprintln!(
         "reduced {} -> {} files, {} -> {} lines in {} oracle runs{}; wrote {}",
         outcome.files_before,
         outcome.files_after,

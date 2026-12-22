@@ -131,7 +131,7 @@ pub fn generate_agent_index(output: &Path) -> Result<()> {
 
     write_json(output.join("index_meta.json"), &index_meta())?;
 
-    println!("Agent index written to {}", output.display());
+    crate::nprintln!("Agent index written to {}", output.display());
     Ok(())
 }
 

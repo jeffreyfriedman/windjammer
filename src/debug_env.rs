@@ -12,7 +12,7 @@ pub fn phase(name: &str) {
         return;
     }
     if let Some(instructions) = crate::platform::instructions_retired() {
-        eprintln!("[phase] {name} {instructions}");
+        crate::neprintln!("[phase] {name} {instructions}");
     }
 }
 

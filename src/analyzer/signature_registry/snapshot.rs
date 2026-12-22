@@ -159,8 +159,8 @@ pub(super) fn scanned_runtime_layer() -> SignatureRegistry {
     }
     let mut runtime = SignatureRegistry::empty();
     if let Err(e) = crate::stdlib_scanner::populate_runtime_signatures(&mut runtime) {
-        eprintln!("Warning: Failed to scan runtime signatures: {}", e);
-        eprintln!("Continuing with empty registry - may generate incorrect borrows");
+        crate::neprintln!("Warning: Failed to scan runtime signatures: {}", e);
+        crate::neprintln!("Continuing with empty registry - may generate incorrect borrows");
         return runtime;
     }
     if let Some((store, key)) = &shared {

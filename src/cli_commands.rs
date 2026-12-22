@@ -116,7 +116,7 @@ pub fn run_main_cli() -> Result<()> {
 
 #[allow(dead_code)]
 fn check_project(path: &Path) -> Result<()> {
-    println!(
+    crate::nprintln!(
         "{} Windjammer project: {:?}",
         "Checking".cyan().bold(),
         path
@@ -125,18 +125,18 @@ fn check_project(path: &Path) -> Result<()> {
     let wj_files = find_wj_files(path)?;
 
     if wj_files.is_empty() {
-        println!("{} No .wj files found", "Warning:".yellow().bold());
+        crate::nprintln!("{} No .wj files found", "Warning:".yellow().bold());
         return Ok(());
     }
 
-    println!("Found {} file(s) to check", wj_files.len());
+    crate::nprintln!("Found {} file(s) to check", wj_files.len());
 
     // For now, just parse all files to check for syntax errors
     let mut has_errors = false;
 
     for file in &wj_files {
         let file_name = file.file_name().unwrap().to_str().unwrap();
-        print!("  Checking {:?}... ", file_name);
+        crate::nprint!("  Checking {:?}... ", file_name);
 
         let source = std::fs::read_to_string(file)?;
         let mut lexer = lexer::Lexer::new(&source);
@@ -144,22 +144,22 @@ fn check_project(path: &Path) -> Result<()> {
         let mut parser = parser::Parser::new(tokens);
 
         match parser.parse() {
-            Ok(_) => println!("{}", "✓".green()),
+            Ok(_) => crate::nprintln!("{}", "✓".green()),
             Err(e) => {
-                println!("{}", "✗".red());
-                println!("    Error: {}", e);
+                crate::nprintln!("{}", "✗".red());
+                crate::nprintln!("    Error: {}", e);
                 has_errors = true;
             }
         }
     }
 
     if !has_errors {
-        println!(
+        crate::nprintln!(
             "\n{} All files passed syntax check!",
             "Success!".green().bold()
         );
     } else {
-        println!("\n{} Some files have errors", "Error:".red().bold());
+        crate::nprintln!("\n{} Some files have errors", "Error:".red().bold());
     }
 
     Ok(())

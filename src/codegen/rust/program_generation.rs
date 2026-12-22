@@ -1246,7 +1246,7 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         if let Some(report_path) = self.config.cache_locality_json.as_ref() {
             let json = crate::analyzer::cache_locality_json_report(analyzed);
             if let Err(e) = std::fs::write(report_path, json) {
-                eprintln!(
+                crate::neprintln!(
                     "windjammer: cache locality report failed to write {}: {}",
                     report_path.display(),
                     e

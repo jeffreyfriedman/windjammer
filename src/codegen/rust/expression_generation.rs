@@ -831,7 +831,7 @@ impl<'ast> CodeGenerator<'ast> {
     pub(crate) fn generate_expression(&mut self, expr: &Expression<'ast>) -> String {
         // RECURSION GUARD: Check depth before processing expression
         if let Err(e) = self.enter_recursion("generate_expression") {
-            eprintln!("{}", e);
+            crate::neprintln!("{}", e);
             return format!("/* {} */", e);
         }
 
