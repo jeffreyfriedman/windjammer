@@ -264,6 +264,10 @@ pub struct CrateMetadata {
     /// before this field existed: unknown). A dependent's derive inference reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serde_types: Option<Vec<String>>,
+    /// Extension traits the crate declares (`module::Trait`): inherent impls on a dependency's type, lowered to a
+    /// trait that a dependent crate must import (`use crate_name::module::Trait as _;`) to call the methods.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extension_traits: Vec<String>,
     /// Version for compatibility
     pub version: String,
 }
@@ -284,6 +288,7 @@ impl CrateMetadata {
             variant_payloads: Default::default(),
             consts: Default::default(),
             serde_types: None,
+            extension_traits: Vec::new(),
             version: env!("CARGO_PKG_VERSION").to_string(),
         }
     }
@@ -578,6 +583,11 @@ pub(in crate::metadata) fn merge_crate_metadata_file_with_alias(
         for name in crate_meta.structs.keys().cloned().chain(enums).chain(serde.iter().cloned()) {
             let derives = serde.contains(&name);
             registry.record_dependency_type_serde(name, derives);
+        }
+    }
+    if let Some(alias) = crate_alias {
+        for path in &crate_meta.extension_traits {
+            registry.record_dependency_extension_trait(format!("{alias}::{path}"));
         }
     }
     for (struct_name, fields) in &crate_meta.structs {

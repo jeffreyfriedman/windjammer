@@ -86,7 +86,7 @@ pub fn execute(path: &Path, code: Option<&str>, severity: Option<&str>) -> Resul
     let severity = severity.map(parse_severity).transpose()?;
     let report = super::check::check_path(path);
     let selected = filter(&report.diagnostics, code, severity);
-    print!("{}", render(&report.diagnostics, &selected));
+    crate::nprint!("{}", render(&report.diagnostics, &selected));
     Ok(())
 }
 

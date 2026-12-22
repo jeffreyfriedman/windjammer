@@ -42,6 +42,7 @@ Generated from `src/error_codes.rs`, `src/error_catalog.rs` and `src/linter/code
 | `WJ0211` | Parameter changed and also moved out | HighConfidence |  | A parameter is changed by the body and its value also leaves the body: it is returned, stored (a field, a list, an enum payload), captured by a closure or given to a function that keeps it |
 | `WJ0212` | Function that changes its parameter used as a value | HighConfidence |  | A function that changes a parameter (or its receiver) is used as a value: bound to a name, passed to a function, stored in a field, a list, a tuple, an `Option` or an enum payload, or returned; or a closure used as a value changes its own parameter, directly or by passing it on to a function that changes it |
 | `WJ0214` | Method call two traits in scope both answer | HighConfidence | E0034 | Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we |
+| `WJ0223` | Method two imported packages both add to a type | HighConfidence |  | A method call `x.m()` on a type that two packages the calling module imports both extend with an `m` (an inherent `impl` a package adds to another package's type; compiled builds lower it to an extension trait), while the type's own package declares no `m` |
 
 ## Error catalog (translated rustc and intrinsic codes)
 

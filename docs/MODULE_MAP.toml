@@ -85,7 +85,7 @@ known_violations = []
 layer = "driver"
 owner_stage = "command-line subcommands"
 module_md = "src/cli/MODULE.md"
-allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "doctest", "ejector", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "formatter", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "intrinsics", "ir", "lexer", "linter", "mem_report", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "reduce", "resolve", "rust_integration_tests", "source_map", "stdlib_scanner", "stdlib_surface", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_runner", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "toolchain", "platform"]
+allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "doctest", "ejector", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "formatter", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "intrinsics", "ir", "lexer", "linter", "mem_report", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "reduce", "resolve", "rust_integration_tests", "source_map", "stdlib_scanner", "stdlib_surface", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_runner", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "toolchain", "platform", "narration"]
 known_violations = []
 
 [modules.cli_args]
@@ -141,7 +141,7 @@ known_violations = []
 layer = "driver"
 owner_stage = "compilation orchestration (driver)"
 module_md = "src/compiler/MODULE.md"
-allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "codegen", "compiler_config", "compiler_database", "component_analyzer", "config", "debug_env", "quiet_panics", "mem_report", "decorator_registry", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "doctest", "platform"]
+allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "codegen", "compiler_config", "compiler_database", "component_analyzer", "config", "debug_env", "quiet_panics", "mem_report", "decorator_registry", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "ir", "lexer", "linter", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "rust_integration_tests", "source_map", "stdlib_scanner", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "doctest", "platform", "narration"]
 known_violations = ["resolve"]
 
 [modules.compiler_database]
@@ -365,7 +365,7 @@ known_violations = []
 layer = "tooling"
 owner_stage = "package management (stubs)"
 module_md = "src/package/MODULE.md"
-allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "toolchain", "platform"]
+allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "toolchain", "platform", "narration"]
 known_violations = []
 
 [modules.parser]
@@ -567,6 +567,13 @@ layer = "support"
 owner_stage = "build memory report (`wj build --mem-report`, diagnostics only)"
 module_md = ""
 allowed_imports = ["debug_env", "quiet_panics", "stdlib_surface", "platform"]
+known_violations = []
+
+[modules.narration]
+layer = "support"
+owner_stage = "build narration, quiet per build (nprintln! and siblings)"
+module_md = ""
+allowed_imports = ["quiet_panics"]
 known_violations = []
 
 [modules.debug_env]

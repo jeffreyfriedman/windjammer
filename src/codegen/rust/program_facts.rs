@@ -43,6 +43,20 @@ pub(crate) struct IdiomScratch {
     /// Crates the project's `wj.toml` declares as dependencies: `use dep::m::T` names that crate, never a module
     /// of this one, whatever directories sit next to the build output.
     pub(crate) dependency_crates: HashSet<String>,
+    /// Type names this file imports from a declared dependency crate (`use dep::m::T`) and does not declare itself:
+    /// an inherent `impl T` here is rejected by Rust (E0116), so it lowers to an extension trait.
+    pub(crate) dependency_imported_types: HashSet<String>,
+    /// Inherent impl blocks per dependency type in this file, and how many were emitted so far (trait names).
+    pub(crate) extension_impl_counts: std::collections::HashMap<String, usize>,
+    pub(crate) extension_impl_emitted: std::collections::HashMap<String, usize>,
+    /// Every extension trait the package being built declares, `(module path, trait name)`: each of its modules imports
+    /// the ones the other modules declare, so the methods answer in every module of the package (subdirectories too).
+    pub(crate) package_extension_traits: Vec<(Vec<String>, String)>,
+    /// This file's module path in the package being built (empty for the crate root); `None` when no package is known.
+    pub(crate) package_module: Option<Vec<String>>,
+    /// Imports of other packages' extension traits every function body of this file opens with, instead of the file
+    /// itself: a file with child modules would leak them there (the children's generated `use super::*`).
+    pub(crate) function_scope_imports: String,
     /// Free functions this file declares at top level: a bare call names one of them before a same-named
     /// function of any other module (lexical scope beats imports and other files).
     pub(crate) file_scope_fn_names: HashSet<String>,
@@ -84,6 +98,9 @@ impl<'ast> CodeGenerator<'ast> {
         let idiom = &mut self.idiom;
         idiom.file_scope_type_names.clear();
         idiom.foreign_imported_types.clear();
+        idiom.dependency_imported_types.clear();
+        idiom.extension_impl_counts.clear();
+        idiom.extension_impl_emitted.clear();
         idiom.same_crate_use_paths.clear();
         idiom.dependency_crates = if self.current_wj_file.as_os_str().is_empty() {
             HashSet::new()
@@ -138,6 +155,17 @@ impl<'ast> CodeGenerator<'ast> {
                 _ => {}
             }
         }
+        use super::extension_trait_lowering as ext;
+        idiom.dependency_imported_types =
+            ext::dependency_imported_types(program, &idiom.dependency_crates);
+        for base in ext::extended_dependency_types(
+            program,
+            &idiom.dependency_imported_types,
+            &idiom.dependency_crates,
+        ) {
+            *idiom.extension_impl_counts.entry(base).or_insert(0) += 1;
+        }
+        self.idiom.function_scope_imports = self.function_scope_trait_imports(program);
     }
 
     /// `opt.copied().unwrap_or(d)` / `.cloned().unwrap_or(d)`: the receiver already yields owned values.
