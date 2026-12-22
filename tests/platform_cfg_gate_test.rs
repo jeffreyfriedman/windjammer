@@ -646,8 +646,7 @@ fn a_git_error_reading_the_merge_base_fails_closed() {
 fn a_shallow_clone_is_not_checked_by_default_and_an_error_when_required() {
     let src = repo_with("shallow-src", &["b|a.rs|f|let|unix"], &["b|a.rs|f|let|unix"]);
     let d = scratch("shallow");
-    let url = format!("file://{}", src.display());
-    git_in(&src, &["clone", "-q", "--depth", "1", "--no-single-branch", &url, &d.to_string_lossy()]).unwrap();
+    git_in(&src, &["clone", "-q", "--depth", "1", "--no-single-branch", &src.file_url(), &d.to_string_lossy()]).unwrap();
     let base = merge_base_baseline_in(&d, Some("refs/remotes/origin/main"));
     assert!(matches!(base, Base::Unavailable(_)), "{base:?}");
     assert!(merge_base_verdict(merge_base_baseline_in(&d, Some("refs/remotes/origin/main")), LOCAL, &[], &[]).unwrap().is_empty());

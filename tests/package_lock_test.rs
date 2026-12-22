@@ -1,5 +1,8 @@
 //! wj.lock (ADR-0010): whole-graph resolution in dependency order, content hashes, drift errors with the fixing command.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+use plain_paths::file_url;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
@@ -127,9 +130,7 @@ fn a_manifest_rev_that_disagrees_with_the_lock_fails_with_the_fix() {
     write(r, "lib/src/lib.wj", "pub fn v() -> int { 2 }\n");
     git(&r.join("lib"), &["commit", "-qam", "two"]);
     let two = git(&r.join("lib"), &["rev-parse", "HEAD"]);
-    // a file URL has `/` on every OS (`file:///C:/dir`); a backslash would also be an escape in the manifest's TOML string
-    let lib = r.join("lib").to_string_lossy().replace('\\', "/");
-    let url = format!("file:///{}", lib.trim_start_matches('/'));
+    let url = file_url(&r.join("lib"));
     let manifest = |rev: &str| format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\", rev = \"{rev}\" }}\n");
     write(r, "app/wj.toml", &manifest(&one));
     let app = r.join("app");
