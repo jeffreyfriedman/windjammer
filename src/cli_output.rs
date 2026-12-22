@@ -82,13 +82,13 @@ pub fn load_source_maps(output_dir: &Path) -> Result<source_map::SourceMap> {
     }
 
     if map_count == 0 {
-        eprintln!(
+        crate::neprintln!(
             "{} No source maps found in {}. Errors will reference Rust code.",
             "Warning:".yellow().bold(),
             output_dir.display()
         );
     } else {
-        eprintln!(
+        crate::neprintln!(
             "{} Loaded {} source map{} with {} mapping{}",
             "Info:".cyan(),
             map_count,
