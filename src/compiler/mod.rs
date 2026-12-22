@@ -222,6 +222,7 @@ pub(crate) fn write_crate_metadata_json(
     serde_types.sort();
     serde_types.dedup();
     metadata.serde_types = Some(serde_types);
+    metadata.extension_traits = crate::metadata::extension_traits::extension_traits_in_dir(output);
     let metadata_json = serde_json::to_string_pretty(&metadata)?;
     cache_management::write_if_changed(&metadata_path, &metadata_json)?;
     Ok(())

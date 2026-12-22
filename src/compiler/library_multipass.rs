@@ -1291,7 +1291,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_output_position(&analysis.output_file, output, src_base.as_path());
             codegen.set_source_file(file);
             codegen.set_library_source_root(src_base.clone());
-            codegen.set_type_defining_modules((*type_defining_modules_arc).clone());
+            codegen.set_package_scope(&type_defining_modules_arc, &sources, &parsed_programs);
             codegen.set_extern_submodule_qualifiers((*extern_submodule_qualifiers_arc).clone());
             codegen.set_analyzed_trait_methods(merged_trait_methods);
             codegen.set_shared_numeric_inference(std::sync::Arc::clone(&global_numeric_inference));
