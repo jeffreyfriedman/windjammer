@@ -113,7 +113,7 @@ impl crate::module_system::script_modules::Walked for LoadedFile {
 pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<Vec<LoadedFile>, RuntimeError> {
     use crate::module_system::{project::script_module_roots, script_modules};
     let start = script_modules::Start { module_path: Vec::new(), roots: script_module_roots(entry) };
-    let found = script_modules::walk(entry, &start, script_modules::Reach::Roots, |s| {
+    let found = script_modules::walk(entry, &start, script_modules::Reach::Roots, &crate::module_system::fs_memo::FsMemo::new(), |s| {
         parse_files(std::slice::from_ref(s), share).map(|mut one| one.pop())
     })?;
     Ok(found.into_iter().map(|(_, f)| f).collect())
