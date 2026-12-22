@@ -548,10 +548,7 @@ impl<'ast> CodeGenerator<'ast> {
                 callee_name,
                 text_sig,
             );
-        crate::codegen::rust::signature_promotion::restore_stdlib_collection_key_contract(
-            &mut text_sig,
-            Some(callee_name),
-        );
+        self.restore_std_collection_key_contract(&mut text_sig, callee_name, receiver_type_name);
         // Trait AST `string` beats prefer_shared_text_ref / impl-body `&str` refresh
         // (`authenticate(email: string, password: string)`).
         crate::codegen::rust::call_signature_resolution::apply_trait_owned_string_call_site_contracts(

@@ -12,6 +12,10 @@
 
 //! Interpreter bug-fix and coverage-gap tests — discovered by conformance dogfooding.
 
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
+
 /// Parse source and run through the interpreter, capturing output.
 fn interpret(source: &str) -> Result<String, String> {
     let mut lexer = windjammer::lexer::Lexer::new(source);
@@ -278,8 +282,7 @@ fn main() {
 // ==========================================
 
 fn run_engine(src: &str, engine: &str, tag: &str) -> String {
-    let dir = std::env::temp_dir().join(format!("wj_self_cycle_{}_{}", std::process::id(), tag));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Scratch::new(&format!("self-cycle-{tag}"));
     let path = dir.join("main.wj");
     std::fs::write(&path, src).unwrap();
     let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj"))
@@ -287,7 +290,6 @@ fn run_engine(src: &str, engine: &str, tag: &str) -> String {
         .arg(&path)
         .output()
         .unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     String::from_utf8_lossy(&o.stdout).trim().to_string()
 }
 

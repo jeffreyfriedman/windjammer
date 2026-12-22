@@ -11,6 +11,9 @@
 mod mutant;
 
 use mutant::Arm;
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::path::Path;
 use std::process::Command;
 
@@ -274,17 +277,13 @@ fn typed_arrays_are_only_for_64_bit_signed_int_values_and_keys_in_range() {
 
 /// Run `source` as a program of its own under `engine`; (stdout, stderr, exit code, killed by a signal).
 fn run_source(source: &str, engine: &str, arm: Arm) -> (String, String, Option<i32>) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!("wj-fp-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = Scratch::new("fp");
     let p = dir.join("t.wj");
     std::fs::write(&p, source).unwrap();
     let mut c = Command::new(WJ);
     c.args(["run", "--interpret", "--no-lint", "--engine", engine]).arg(&p).current_dir(&dir).stdin(std::process::Stdio::null());
     arm.apply(c.env_remove("WJ_JIT"));
     let o = c.output().unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
     (String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned(), o.status.code())
 }
 

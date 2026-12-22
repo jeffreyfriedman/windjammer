@@ -9,6 +9,7 @@
 //! This is NOT just copying Rust's module system!
 //! Windjammer infers structure while Rust forces manual declaration.
 
+mod generated_header;
 pub(crate) mod import_resolution;
 pub(crate) mod module_graph;
 pub(crate) mod module_resolution;
@@ -16,6 +17,7 @@ pub mod project;
 pub mod script_modules;
 pub mod sources;
 
+pub use generated_header::{is_generated_mod_rs, GENERATED_LIB_RS_HEADER, GENERATED_MOD_RS_HEADER};
 pub use module_graph::{discover_nested_modules, Module, ModuleTree};
 
 use anyhow::Result;
@@ -40,7 +42,8 @@ fn include_module_in_explicit_mod_wj(
     pub_mods.is_empty() || pub_mods.iter().any(|m| m == name) || is_test_module(name)
 }
 
-/// Generate lib.rs content for a Windjammer project
+/// Generate the module root of a Windjammer project. `header` is its first line: [`GENERATED_LIB_RS_HEADER`] when the
+/// caller writes it as `lib.rs`, [`GENERATED_MOD_RS_HEADER`] when it writes a `mod.rs`.
 ///
 /// The Windjammer Way:
 /// - Respect explicit pub mod / pub use declarations from mod.wj
@@ -48,11 +51,12 @@ fn include_module_in_explicit_mod_wj(
 /// - Use wildcard re-exports ONLY if no explicit pub use exists
 ///   Discover hand-written Rust modules in the project root
 pub fn generate_lib_rs(
+    header: &str,
     module_tree: &ModuleTree,
     project_root: &Path,
     output_dir: &Path,
 ) -> Result<String> {
-    let mut content = String::from("// Auto-generated lib.rs by Windjammer\n");
+    let mut content = format!("{header}\n");
     content.push_str("// This file declares all modules in your Windjammer project\n");
     content.push_str(
         "#![allow(unused_imports, unused_mut, unused_assignments, non_camel_case_types)]\n\n",
@@ -148,7 +152,7 @@ pub fn generate_lib_rs(
 
 /// Generate mod.rs content for a submodule directory
 pub fn generate_mod_rs_for_submodule(module: &Module, output_dir: &Path) -> Result<String> {
-    let mut content = String::from("// Auto-generated mod.rs by Windjammer\n\n");
+    let mut content = format!("{GENERATED_MOD_RS_HEADER}\n\n");
     // Feature-gated modules are declared in the project's `wj.toml` (`[module_features]`), never guessed from names.
     let features = crate::config::ModuleFeatures::near(&module.path);
 
@@ -537,6 +541,7 @@ pub use rendering::Color
         let output_dir = temp_dir.path().join("out");
         fs::create_dir_all(&output_dir).unwrap();
         let lib_rs = generate_lib_rs(
+            GENERATED_LIB_RS_HEADER,
             &tree,
             temp_dir.path().parent().unwrap_or(temp_dir.path()),
             &output_dir,

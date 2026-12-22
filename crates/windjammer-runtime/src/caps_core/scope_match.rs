@@ -7,7 +7,17 @@ use std::path::{Component, Path, PathBuf};
 /// Lexically normalize `p` against `base` (absolute result; `.` and `..` resolved without touching disk).
 pub fn lexical_abs(p: &str, base: &Path) -> PathBuf {
     let raw = Path::new(p);
-    let joined = if raw.is_absolute() { raw.to_path_buf() } else { base.join(raw) };
+    let joined = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else if drive_relative(raw) {
+        // Windows `C:x` / `C:..\x` (a drive with no root) names a path under that drive's current directory, which the
+        // OS fills in when the file is opened and which need not be `base`. Resolve it the way the OS will
+        // (`std::path::absolute`): joined to `base` it would lose its directory and its `..` would pop the bare
+        // `C:` to nothing, so `C:..\secret.txt` matched `./**` and opened a file outside it (t-ab4db9).
+        std::path::absolute(raw).unwrap_or_else(|_| raw.to_path_buf())
+    } else {
+        base.join(raw)
+    };
     let mut out = PathBuf::new();
     for c in joined.components() {
         match c {
@@ -19,6 +29,11 @@ pub fn lexical_abs(p: &str, base: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// A Windows drive-relative path: a prefix (`C:`) not followed by a root (`\`). Never true on Unix (no prefixes).
+fn drive_relative(p: &Path) -> bool {
+    matches!(p.components().next(), Some(Component::Prefix(_))) && !p.has_root()
 }
 
 /// Resolve symlinks of the deepest existing ancestor and append the rest (the target may not exist yet).
@@ -360,5 +375,53 @@ mod tests {
         assert!(!name_matches("AWS_*", "HOME"));
         assert_eq!(program_name("/usr/bin/git status"), "git");
         assert_eq!(program_name("ls"), "ls");
+    }
+}
+
+/// t-ab4db9: a drive-relative path (`C:..\x`: a drive with no root) is resolved by Windows against that drive's
+/// current directory, so its `..` leaves the working directory. The grant check must resolve it the same way, or a
+/// `./**` grant would allow a file outside it.
+#[cfg(all(test, windows))]
+mod drive_relative_tests {
+    use super::*;
+
+    /// The working directory and its drive (`C:`), or `None` when it is a drive root (`..` cannot leave it) or not
+    /// on a lettered drive.
+    fn cwd_and_drive() -> Option<(PathBuf, String)> {
+        let cwd = std::env::current_dir().ok()?;
+        cwd.parent()?;
+        match cwd.components().next()? {
+            Component::Prefix(p) => match p.kind() {
+                std::path::Prefix::Disk(d) | std::path::Prefix::VerbatimDisk(d) => {
+                    Some((cwd.clone(), format!("{}:", d as char)))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn drive_relative_dotdot_leaves_the_scope() {
+        let Some((cwd, drive)) = cwd_and_drive() else {
+            eprintln!("skipped: working directory is a drive root or has no drive letter");
+            return;
+        };
+        let escaped = format!("{drive}..\\wj_t_ab4db9_secret.txt");
+        let p = canonical_abs(&escaped, &cwd);
+        let (shown, under) = (p.display(), cwd.display());
+        assert!(!path_matches("./**", &p, &cwd), "{escaped} resolved to {shown} and matched ./** under {under}");
+        let parent = cwd.parent().unwrap().to_string_lossy().replace('\\', "/");
+        assert!(path_matches(&format!("{parent}/*"), &p, &cwd), "{escaped} resolved to {shown}, not into {parent}");
+    }
+
+    #[test]
+    fn drive_relative_inside_stays_in_scope() {
+        let Some((cwd, drive)) = cwd_and_drive() else {
+            eprintln!("skipped: working directory is a drive root or has no drive letter");
+            return;
+        };
+        let inside = format!("{drive}sub\\x.txt");
+        assert!(path_matches("./**", &canonical_abs(&inside, &cwd), &cwd));
     }
 }

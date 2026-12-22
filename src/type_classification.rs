@@ -310,7 +310,8 @@ pub fn is_rust_channel_path(name: &str) -> bool {
     name.starts_with("mpsc") || name.contains("mpsc::") || name.contains("mpsc.")
 }
 
-/// Map/associative container types.
+/// Map/associative container types, by std name. A type the unit declares itself under one of these names is not
+/// a map; callers that hold the unit's declared names (the code generator) check that first.
 pub fn is_map_type(name: &str) -> bool {
     MAP_TYPE_NAMES.contains(&name)
 }

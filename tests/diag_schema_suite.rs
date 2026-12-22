@@ -15,6 +15,9 @@ use std::fs;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::path::{Path, PathBuf};
 use windjammer::check::check_sources;
 use windjammer::diagnostics::{apply, Diagnostic, Report, SCHEMA_VERSION};
@@ -153,7 +156,7 @@ fn corpus() -> Vec<(String, String)> {
     wj_files(&root().join("tests/diagnostics_oracle"), &mut files);
     let mut out: Vec<(String, String)> = files
         .iter()
-        .filter_map(|p| Some((p.strip_prefix(root()).unwrap().to_string_lossy().to_string(), fs::read_to_string(p).ok()?)))
+        .filter_map(|p| Some((rel_key(p.strip_prefix(root()).unwrap()), fs::read_to_string(p).ok()?)))
         .collect();
     let results = root().join("bench/agent-dx/results");
     let mut dirs: Vec<_> = fs::read_dir(&results).map(|rd| rd.flatten().map(|e| e.path()).collect()).unwrap_or_default();

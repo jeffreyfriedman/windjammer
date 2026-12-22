@@ -113,7 +113,7 @@ prog_bit_counting.wj	0f989f7900226b59
 prog_csv_parse.wj	e6fa8999a0fbc585
 prog_event_handlers.wj	05de9c2b964036c3
 prog_game_of_life.wj	783bb8f8ab2d5e6d
-prog_lru_cache.wj	8a4cb217a4c05046
+prog_lru_cache.wj	3b66657acc3da2c8
 prog_matrix_transpose.wj	6f9ce57ea40e347b
 prog_priority_scheduler.wj	3949ab6e90654d6d
 prog_queue_simulation.wj	8c70463263bb0976
@@ -127,8 +127,8 @@ result_collect_all_or_nothing.wj	08c5abc5591bafb8
 result_question_mark.wj	b48d15976b2fd666
 sort_stability_keys.wj	224d2c559aaae8d5
 std_cmp_ordering.wj	e704f7d106fefd6d
-std_env_args.wj	5b2405ac17b00951
-std_fs_roundtrip.wj	dba6d48200759dba
+std_env_args.wj	6c723b22f99590de
+std_fs_roundtrip.wj	605d430def8eeb49
 std_math_functions.wj	355c199a09d87cba
 std_quick_reference.wj	83be7b39cb64bffd
 strings_basics.wj	4b82beb427c377c3

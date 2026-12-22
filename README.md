@@ -28,7 +28,7 @@ target Go, JavaScript and WebAssembly from the same code. Designed for developer
 Windjammer is young, so start from its own docs rather than Rust or Python habits:
 
 - Read [docs/agent/WINDJAMMER_FOR_AGENTS.md](docs/agent/WINDJAMMER_FOR_AGENTS.md): a 2 KB sheet; the full [reference](docs/agent/WINDJAMMER_REFERENCE.md) is searchable with `wj docs <terms>`. Its code runs in CI.
-- Machine-readable index: [llms.txt](llms.txt). Everything inline: [llms-full.txt](llms-full.txt). Both are generated and drift-checked.
+- Machine-readable index: [llms.txt](https://jeffreyfriedman.github.io/windjammer/llms.txt). Everything inline: [llms-full.txt](https://jeffreyfriedman.github.io/windjammer/llms-full.txt). Both are generated and drift-checked.
 - Check with `wj check --json FILE`, run with `wj run FILE` (or `wj run` inside a project), look things up with `wj docs <terms>`.
 - MCP server: [crates/windjammer-mcp](crates/windjammer-mcp/README.md) (check, run, test, format, docs search, explain error, more).
 - Changing the compiler itself: [AGENTS.md](AGENTS.md).
@@ -232,14 +232,14 @@ test result: ok. 1 passed; 0 failed
 ```
 
 More: [agent sheet](docs/agent/WINDJAMMER_FOR_AGENTS.md), [agent reference](docs/agent/WINDJAMMER_REFERENCE.md), [grammar](docs/windjammer.ebnf),
-[keywords](docs/reference/keywords.md), [standard library](docs/reference/stdlib.md), and cheatsheets from
+[keywords](https://jeffreyfriedman.github.io/windjammer/reference/keywords.md), [standard library](https://jeffreyfriedman.github.io/windjammer/reference/stdlib.md), and cheatsheets from
 [Rust](docs/agent/cheatsheet_from_rust.md), [Go](docs/agent/cheatsheet_from_go.md),
 [Python](docs/agent/cheatsheet_from_python.md) and [TypeScript](docs/agent/cheatsheet_from_typescript.md).
 
 ## Status
 
 Windjammer is pre-1.0 and moving quickly. Every backend runs the shared conformance suite in
-`tests/conformance_programs/`; per-program details are in [docs/reference/targets.md](docs/reference/targets.md):
+`tests/conformance_programs/`; per-program details are in [docs/reference/targets.md](https://jeffreyfriedman.github.io/windjammer/reference/targets.md):
 
 <!-- wj:gen name=targets_summary -->
 | Backend | Conformance programs passing | Known unsupported |
@@ -275,7 +275,7 @@ them. See [benchmarks/README.md](benchmarks/README.md).
 ## The `wj` command
 
 `wj new`, `wj run`, `wj build`, `wj check`, `wj test`, `wj docs`, `wj explain` and more: see the generated
-[CLI reference](docs/reference/cli.md).
+[CLI reference](https://jeffreyfriedman.github.io/windjammer/reference/cli.md).
 
 ## Roadmap and contributing
 
