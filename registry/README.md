@@ -26,15 +26,24 @@ under `src/`, `[[promise]]` tables in `docs/promises.toml`, `tests/promises/*.to
 in `CHANGELOG.md`, the method array in `src/stdlib_surface/known_methods.rs`) stay retired. Every problem names its
 file relative to the repository root with forward slashes, on every OS.
 
-A branch started before these registries existed moves its new entries with
-`wj run scripts/wj/registry_split.wj -- --since "$(git merge-base HEAD <base>)"`, then merges the base and resolves
-each old list in favor of the base.
+A branch started before these registries existed (or a base that still adds to the old lists) is merged with one more command:
+
+```sh
+git merge <base>                        # stops on conflicts in the old lists
+wj run scripts/wj/registry_split.wj     # from the repository root
+git commit
+```
+
+The script carries every entry the branch added, changed or deleted in an old list to the entry's own file (a three-way merge
+when the base has that file too), then takes the base's side of the lists and stages the result. It exits 1 while a retired list
+still holds an entry or one needs a decision, with a `LEFT` line that names the file and says what to do: a code written only in
+one of the second code tables, an entry both sides changed, an edit outside the entries. Do it and run the script
+again. `tests/registry_split_script_test.rs` runs it on scratch repositories.
 
 The entry is all a new code needs: `wj explain` (by code or by any of its `rust_codes`), `wj docs`, `errors.json` and
 the MCP server all read `registry/diagnostics/`, and `tests/diagnostics_suite.rs` fails when a code named in `src/` has no
 entry or `wj docs` does not find it. Once the code has a promise, `registry/promises/code-<code>.toml`, the generated
 code pages (`docs/reference/errors.md` and `docs/book/src/reference/diagnostic-codes.md`) list it too.
 
-Not here, on purpose: `src/error_catalog.rs` (the sample catalog behind `wj errors`) takes no new codes and only
-shrinks, which `tests/registry_fragments_test.rs` enforces. Shrink-only ratchet
-lists such as `tests/golden/rustc_rejects.txt` only lose lines, so they never conflict on additions.
+Not here, on purpose: shrink-only ratchet lists such as `tests/golden/rustc_rejects.txt` only lose lines, so they never
+conflict on additions.

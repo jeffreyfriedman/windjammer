@@ -1,11 +1,12 @@
-// Moves entries of the retired shared lists into one-file-per-entry registries (registry/README.md).
+// Moves a branch's entries out of the retired shared lists and into the one-file-per-entry registries (registry/README.md).
 //
-//   wj run scripts/wj/registry_split.wj -- --since REV      (an open branch: only the entries it added or changed)
-//   wj run scripts/wj/registry_split.wj -- --all            (the one-time migration: every entry)
+//   git merge BASE                                  (stops on conflicts in the retired lists, which BASE deleted)
+//   wj run scripts/wj/registry_split.wj             (from the repository root, before committing the merge)
+//   git commit
 //
-// Run from the repository root, on a branch that still has the old lists (before merging a base that retired them).
-// It reads each old list at HEAD (and, with --since, at REV, usually `git merge-base HEAD <base>`), and writes one
-// fragment per entry that is new or different at HEAD:
+// Of the two sides of the merge, one still has the old lists: usually the branch (HEAD), or the merged side when a base that
+// has them is merged into a branch that retired them. For each list the script compares that side with the merge base and carries
+// every entry it added, changed or deleted over to the entry's own file, as a three-way merge against the other side's file:
 //
 //   src/diagnostics/codes_errors.rs, codes_lints.rs  ->  registry/diagnostics/<CODE>.rs
 //   docs/promises.toml [[promise]]                    ->  registry/promises/<slug of id>.toml
@@ -13,9 +14,12 @@
 //   CHANGELOG.md, `## [Unreleased]` bullets           ->  registry/changelog/<section>/<slug>.md
 //   src/stdlib_surface/known_methods.rs               ->  registry/std_methods/<name>
 //
-// Entries a branch deleted are listed, not deleted: delete those fragment files by hand. After it runs, merge the base
-// and resolve each old list in favor of the base (`git checkout --theirs -- FILE`, or `git rm FILE` when the base
-// deleted it). `cargo test --test all registry_fragments` then checks every fragment.
+// src/error_codes.rs, src/linter/codes.rs and src/error_catalog.rs only repeated codes of the first two lists in other words: a code
+// added or changed there has to come with an entry. A list whose entries are all carried over is then resolved in favor of the
+// side that retired it, and the result is staged.
+//
+// Exit 0: no retired list holds an entry. Exit 1: some are left, each on a `LEFT` line that says what to do; do it and run the script
+// again. Outside a merge it only checks. `cargo test --test all registry_fragments` then checks every entry file.
 use std::collections::HashMap
 use std::collections::HashSet
 use std::env
@@ -83,6 +87,7 @@ fn slug(id: string) -> string {
     s
 }
 
+/// One entry of a list, and the file it belongs in.
 struct Entry {
     dir: string,
     stem: string,
@@ -170,32 +175,30 @@ fn section_dir(title: string) -> string {
     strings.to_lower(strings.trim(title))
 }
 
-// bullets of `## [Unreleased]`; `numbered` keeps their order with a `NNN-` prefix (the one-time migration)
-fn split_changelog(text: string, numbered: bool) -> Vec<Entry> {
+// bullets of `## [Unreleased]`
+fn split_changelog(text: string) -> Vec<Entry> {
     let mut out = Vec::new()
     let mut in_unreleased = false
     let mut section = ""
     let mut cur: Vec<string> = Vec::new()
-    let mut n = 0
     for l in text.lines() {
         if l.starts_with("## ") {
             if cur.len() > 0 {
-                out.push(bullet(section, cur, n, numbered))
+                out.push(bullet(section, cur))
                 cur = Vec::new()
             }
             in_unreleased = l == "## [Unreleased]"
         } else if in_unreleased {
             if l.starts_with("### ") {
                 if cur.len() > 0 {
-                    out.push(bullet(section, cur, n, numbered))
+                    out.push(bullet(section, cur))
                     cur = Vec::new()
                 }
                 section = section_dir(after(l, "### "))
             } else if l.starts_with("- ") {
                 if cur.len() > 0 {
-                    out.push(bullet(section, cur, n, numbered))
+                    out.push(bullet(section, cur))
                 }
-                n = n + 1
                 cur = [l]
             } else if cur.len() > 0 {
                 cur.push(l)
@@ -203,36 +206,27 @@ fn split_changelog(text: string, numbered: bool) -> Vec<Entry> {
         }
     }
     if cur.len() > 0 {
-        out.push(bullet(section, cur, n, numbered))
+        out.push(bullet(section, cur))
     }
     out
 }
 
-fn bullet(section: string, lines: Vec<string>, n: int, numbered: bool) -> Entry {
+fn bullet(section: string, lines: Vec<string>) -> Entry {
     let first = strings.replace(after(lines[0], "- "), "*", "")
-    let words: Vec<string> = strings.split_whitespace(first)
     let mut head: Vec<string> = Vec::new()
-    for w in words {
+    for w in strings.split_whitespace(first) {
         if head.len() < 8 {
             head.push(w)
         }
     }
-    let base = slug(strings.join(head, " "))
-    let stem = if numbered {
-        let num = "${n}"
-        let pad = strings.repeat("0", 3 - strings.char_count(num))
-        "${pad}${num}-${base}"
-    } else {
-        base
-    }
-    Entry { dir: "registry/changelog/${section}", stem: stem, ext: "md", text: text_of(lines) }
+    Entry { dir: "registry/changelog/${section}", stem: slug(strings.join(head, " ")), ext: "md", text: text_of(lines) }
 }
 
 fn split_methods(text: string) -> Vec<Entry> {
     let mut out = Vec::new()
     let mut inside = false
     for l in text.lines() {
-        if l.starts_with("pub const KNOWN_METHODS") {
+        if l.starts_with("pub const KNOWN_METHODS") && l.ends_with("[") {
             inside = true
         } else if inside && l == "];" {
             inside = false
@@ -248,76 +242,153 @@ fn split_methods(text: string) -> Vec<Entry> {
     out
 }
 
-// ---- sources ----
-
-fn git_show(rev: string, path: string) -> string {
-    match process::run("git show '${rev}:${path}' 2>/dev/null") {
-        Ok(t) => t,
-        Err(_) => "",
-    }
-}
-
-fn read_at(rev: string, path: string) -> string {
-    if rev == "" { "" } else if rev == "WORKTREE" { fs.read_to_string(path) ?? "" } else { git_show(rev, path) }
-}
-
-fn case_groups(rev: string) -> Vec<string> {
+// `name = "..."` blocks of a second copy (src/error_codes.rs, src/linter/codes.rs, src/error_catalog.rs) by code: from the line
+// that opens the block to the line that closes it, or one line
+fn copied_codes(text: string) -> Vec<Entry> {
     let mut out = Vec::new()
-    let listing = if rev == "WORKTREE" {
-        let mut names: Vec<string> = Vec::new()
-        for e in fs.read_dir("tests/promises") ?? Vec::new() {
-            names.push(fs.file_name(e.path()) ?? "")
+    let mut cur: Vec<string> = Vec::new()
+    let mut code = ""
+    let mut end = ""
+    for l in text.lines() {
+        let t = strings.trim(l)
+        if end == "" {
+            let opens = t.ends_with("(WjErrorCode {") || t.ends_with("(ErrorEntry {")
+            let one_line = t.starts_with("LintCode { code: \"")
+            if opens || one_line {
+                cur = []
+                code = ""
+                end = if opens { strings.replace(l, strings.trim_start(l), "") + "});" } else { l }
+            }
         }
-        strings.join(names, "\n")
-    } else {
-        match process::run("git ls-tree --name-only '${rev}' tests/promises/") {
-            Ok(t) => t,
-            Err(_) => "",
-        }
-    }
-    for l in listing.lines() {
-        let name = after(l, "tests/promises/")
-        if name.ends_with(".toml") {
-            out.push(strings.replace(name, ".toml", ""))
-        }
-    }
-    out.sort()
-    out
-}
-
-fn entries_at(rev: string, numbered: bool) -> Vec<Entry> {
-    let mut out = Vec::new()
-    for e in split_codes(read_at(rev, "src/diagnostics/codes_errors.rs")) {
-        out.push(e)
-    }
-    for e in split_codes(read_at(rev, "src/diagnostics/codes_lints.rs")) {
-        out.push(e)
-    }
-    for e in split_tables(read_at(rev, "docs/promises.toml"), "[[promise]]", "id", "registry/promises", false) {
-        if e.stem != "" {
-            out.push(e)
-        }
-    }
-    let groups = if rev == "" { Vec::new() } else { case_groups(rev) }
-    for g in groups {
-        for e in split_tables(read_at(rev, "tests/promises/${g}.toml"), "[[case]]", "name", "tests/promises/${g}", true) {
-            if e.stem != "" || e.text != "" {
-                out.push(e)
+        if end != "" {
+            cur.push(t)
+            if code == "" && t.contains("code: \"") {
+                let quoted = strings.split(t, "\"")
+                code = quoted[1]
+            }
+            if l == end {
+                out.push(Entry { dir: "registry/diagnostics", stem: code, ext: "rs", text: text_of(cur) })
+                end = ""
             }
         }
     }
-    for e in split_changelog(read_at(rev, "CHANGELOG.md"), numbered) {
-        out.push(e)
-    }
-    for e in split_methods(read_at(rev, "src/stdlib_surface/known_methods.rs")) {
-        out.push(e)
-    }
     out
 }
 
-fn key_of(e: Entry) -> string {
-    // changelog bullets are matched by text (their stems are derived from it); everything else by path
-    if e.dir.starts_with("registry/changelog/") { "${e.dir}|${e.text}" } else { path_of(e) }
+// ---- the lists ----
+
+const CODE_LISTS: [string; 2] = ["src/diagnostics/codes_errors.rs", "src/diagnostics/codes_lints.rs"]
+const SECOND_COPIES: [string; 3] = ["src/error_codes.rs", "src/linter/codes.rs", "src/error_catalog.rs"]
+const PROMISES: string = "docs/promises.toml"
+const CHANGELOG: string = "CHANGELOG.md"
+const METHODS: string = "src/stdlib_surface/known_methods.rs"
+
+fn entries_of(list: string, text: string) -> Vec<Entry> {
+    if CODE_LISTS.contains(list) {
+        split_codes(text)
+    } else if list == PROMISES {
+        split_tables(text, "[[promise]]", "id", "registry/promises", false)
+    } else if list == CHANGELOG {
+        split_changelog(text)
+    } else if list == METHODS {
+        split_methods(text)
+    } else if SECOND_COPIES.contains(list) {
+        copied_codes(text)
+    } else {
+        let group = strings.replace(after(list, "tests/promises/"), ".toml", "")
+        split_tables(text, "[[case]]", "name", "tests/promises/${group}", true)
+    }
+}
+
+// the lines of a list that belong to no entry, without blank and comment lines: an edit there has no entry file to go to
+fn outside_entries(list: string, text: string) -> string {
+    let mut out: Vec<string> = Vec::new()
+    let mut in_entry = false
+    let mut unreleased = false
+    let mut end = ""
+    for l in text.lines() {
+        let t = strings.trim(l)
+        if list == CHANGELOG {
+            if l.starts_with("## ") {
+                unreleased = l == "## [Unreleased]"
+                in_entry = false
+            } else if unreleased && (l.starts_with("- ") || l.starts_with("### ")) {
+                in_entry = true
+            }
+        } else if list.ends_with(".toml") {
+            in_entry = in_entry || l == "[[promise]]" || l == "[[case]]"
+        } else if end == "" {
+            if l == "    CodeInfo {" {
+                end = "    },"
+            } else if l.starts_with("pub const KNOWN_METHODS") && l.ends_with("[") {
+                end = "];"
+            } else if t.ends_with("(WjErrorCode {") || t.ends_with("(ErrorEntry {") {
+                end = strings.replace(l, strings.trim_start(l), "") + "});"
+            } else if t.starts_with("LintCode { code: \"") {
+                continue
+            }
+        }
+        if !in_entry && end == "" && t != "" && !t.starts_with("//") && !t.starts_with("#") {
+            out.push(l)
+        }
+        if l == end {
+            end = ""
+        }
+    }
+    strings.join(out, "\n")
+}
+
+fn has_markers(text: string) -> bool {
+    text.starts_with("<<<<<<< ") || text.contains("\n<<<<<<< ")
+}
+
+// ---- git and the working tree ----
+
+fn git(args: Vec<string>) -> Result<string, string> {
+    process::run_with_args("git", args)
+}
+
+fn git_or_stop(args: Vec<string>) -> string {
+    let shown = strings.join(args, " ")
+    match git(args) {
+        Ok(out) => out,
+        Err(e) => {
+            println("git ${shown}: ${e}")
+            process::exit(2)
+            ""
+        }
+    }
+}
+
+// a file as it is somewhere: absent and empty are different (a std method's entry is an empty file)
+struct Found {
+    there: bool,
+    text: string,
+}
+
+fn at(rev: string, path: string) -> Found {
+    match git(["show", "${rev}:${path}"]) {
+        Ok(t) => Found { there: true, text: t },
+        Err(_) => Found { there: false, text: "" },
+    }
+}
+
+fn here(path: string) -> Found {
+    if !fs.exists(path) {
+        return Found { there: false, text: "" }
+    }
+    let text = fs.read_to_string(path) ?? ""
+    Found { there: true, text: strings.replace(text, "\r\n", "\n") }
+}
+
+fn case_lists(rev: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for l in (git(["ls-tree", "--name-only", rev, "tests/promises/"]) ?? "").lines() {
+        if l.ends_with(".toml") {
+            out.push(l)
+        }
+    }
+    out
 }
 
 /// wj-taint: sanitizer
@@ -339,93 +410,329 @@ fn safe_path(dir: string, stem: string, ext: string) -> string {
     if ext == "" { "${dir}/${stem}" } else { "${dir}/${stem}.${ext}" }
 }
 
-fn write_entry(e: Entry) -> bool {
-    let name = if e.stem == "" { "README" } else { e.stem }
-    let path = safe_path(e.dir, name, e.ext)
-    if path == "" {
-        println("REFUSED ${e.dir}/${name}: not a valid registry entry name")
-        return false
-    }
+fn file_of(e: Entry) -> string {
+    safe_path(e.dir, if e.stem == "" { "README" } else { e.stem }, e.ext)
+}
+
+// the preamble entry of a list that has none
+fn is_nothing(e: Entry) -> bool {
+    e.stem == "" && e.text == ""
+}
+
+fn put(path: string, text: string) -> string {
     let _ = fs.create_dir_all(fs.parent(path) ?? "registry")
-    if fs.exists(path) {
-        let old = fs.read_to_string(path) ?? ""
-        if old != e.text {
-            println("CONFLICT ${path}: a different entry already has this name; rename one of them")
-            return false
-        }
-        return true
-    }
-    match fs.write(path, e.text) {
+    match fs.write(path, text) {
         Ok(_) => {
-            println("wrote ${path}")
-            true
+            println("wrote   ${path}")
+            ""
         }
-        Err(err) => {
-            println("FAILED ${path}: ${err}")
-            false
+        Err(e) => "${path}: cannot write it: ${e}",
+    }
+}
+
+// ---- carrying one entry over; each returns "" when done, else what is left to do ----
+
+// `mine` added the entry or changed it from `was`; `theirs` is the other side's file, `now` the working tree's
+fn carry(path: string, mine: string, was: Found, theirs: Found, now: Found) -> string {
+    if now.there && has_markers(now.text) {
+        return "${path}: resolve the conflict markers"
+    }
+    if now.there && now.text == mine {
+        return ""
+    }
+    if !theirs.there {
+        if now.there {
+            return ""
+        }
+        if was.there {
+            println("note    ${path}: the other side deleted this entry and this one changed it; it is kept")
+        }
+        return put(path, mine)
+    }
+    if !now.there || now.text != theirs.text {
+        return ""
+    }
+    if was.there && was.text == theirs.text {
+        return put(path, mine)
+    }
+    let tmp = "${env.temp_dir()}/registry_split_${process::pid()}"
+    let _ = fs.write("${tmp}.was", was.text)
+    let _ = fs.write("${tmp}.theirs", theirs.text)
+    let failed = put(path, mine)
+    let merged = git(["merge-file", "-q", "-L", "the side with the list", "-L", "merge base", "-L", "the other side", path, "${tmp}.was", "${tmp}.theirs"])
+    let _ = fs.remove_file("${tmp}.was")
+    let _ = fs.remove_file("${tmp}.theirs")
+    if failed != "" {
+        return failed
+    }
+    match merged {
+        Ok(_) => "",
+        Err(_) => "${path}: both sides have this entry and differ; resolve the conflict markers (or, to accept the file as it then is, `--keep ${path}`)",
+    }
+}
+
+fn drop_entry(path: string, was: string, now: Found) -> string {
+    if !now.there {
+        return ""
+    }
+    if now.text != was {
+        return "${path}: one side deleted this entry and the other changed it; delete the file, or `--keep ${path}`"
+    }
+    match fs.remove_file(path) {
+        Ok(_) => {
+            println("deleted ${path}")
+            ""
+        }
+        Err(e) => "${path}: cannot delete it: ${e}",
+    }
+}
+
+// a changelog bullet's file can have any name (a kept `NNN-` prefix, a renamed file): it is found by its text
+fn bullet_file(e: Entry) -> string {
+    for f in fs.read_dir(e.dir) ?? Vec::new() {
+        let stem = fs.file_stem(f.path()) ?? ""
+        let path = safe_path(e.dir, stem, "md")
+        if path != "" && here(path).text == e.text {
+            return path
         }
     }
+    ""
+}
+
+// ---- the check: what the retired lists in the working tree still hold ----
+
+fn still_listed() -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for list in [CODE_LISTS[0], CODE_LISTS[1], SECOND_COPIES[0], SECOND_COPIES[1], SECOND_COPIES[2]] {
+        if fs.exists(list) {
+            out.push("${list}: this list is retired; a code is one file in registry/diagnostics/")
+        }
+    }
+    for f in fs.read_dir("tests/promises") ?? Vec::new() {
+        let name = fs.file_name(f.path()) ?? ""
+        if name.ends_with(".toml") {
+            out.push("tests/promises/${name}: this list is retired; a case is one file in tests/promises/<group>/")
+        }
+    }
+    for list in [PROMISES, CHANGELOG, METHODS] {
+        let text = here(list).text
+        let mut n = 0
+        for e in entries_of(list, text) {
+            if e.stem != "" {
+                n = n + 1
+            }
+        }
+        if n > 0 {
+            out.push("${list}: ${n} entries that belong in registry/")
+        }
+        if has_markers(text) {
+            out.push("${list}: conflict markers")
+        }
+    }
+    out
+}
+
+fn finish(left: Vec<string>, moved: usize) {
+    for l in left {
+        println("LEFT    ${l}")
+    }
+    if left.len() > 0 {
+        println("${left.len()} left. Do what each line says, then run this again.")
+        process::exit(1)
+    }
+    println("ok: ${moved} entries carried over, no retired list holds an entry")
 }
 
 fn main() {
     let args = env::args()
-    let mut since = ""
-    let mut all = false
-    let mut i = 0
+    let mut keep: Vec<string> = Vec::new()
+    // args[0] is the script
+    let mut i = 1
     while i < args.len() {
-        if args[i] == "--since" && i + 1 < args.len() {
-            since = args[i + 1]
-        } else if args[i] == "--all" {
-            all = true
+        if args[i] == "--keep" && i + 1 < args.len() {
+            keep.push(args[i + 1])
+            i = i + 2
+        } else {
+            println("usage: registry_split.wj [--keep FILE]...   (from the repository root, during a merge)")
+            process::exit(2)
         }
-        i = i + 1
     }
-    if !all && since == "" {
-        println("usage: registry_split.wj --since REV | --all")
+    if git_or_stop(["rev-parse", "--show-cdup"]).trim() != "" {
+        println("run this from the repository root")
         process::exit(2)
     }
-    let head = entries_at("WORKTREE", all)
-    let mut before: HashSet<string> = HashSet::new()
-    if !all {
-        for e in entries_at(since, false) {
-            before.insert(key_of(e))
+    let merged = strings.trim(git(["rev-parse", "-q", "--verify", "MERGE_HEAD"]) ?? "")
+    let probe = CODE_LISTS[0]
+    let head_has = at("HEAD", probe).there
+    let merged_has = merged != "" && at(merged, probe).there
+    if merged == "" || head_has == merged_has {
+        if merged == "" && head_has {
+            println("this branch still has the shared lists; run this during the merge: `git merge BASE` first")
+        }
+        finish(still_listed(), 0)
+        return
+    }
+    let mine = if head_has { "HEAD" } else { merged }
+    let other = if head_has { merged } else { "HEAD" }
+    let base = strings.trim(git_or_stop(["merge-base", "HEAD", merged]))
+
+    let mut lists: Vec<string> = [CODE_LISTS[0], CODE_LISTS[1], PROMISES, CHANGELOG, METHODS]
+    for rev in [mine, base] {
+        for l in case_lists(rev) {
+            if !lists.contains(l) {
+                lists.push(l)
+            }
         }
     }
-    let mut seen: HashMap<string, string> = HashMap::new()
-    let mut ok = true
-    let mut written = 0
-    for e in head {
-        if before.contains(key_of(e)) {
-            continue
+    // every entry on both sides of the comparison, by the file it belongs in (an entry can move from one list to another)
+    let mut was: HashMap<string, string> = HashMap::new()
+    let mut now: HashMap<string, string> = HashMap::new()
+    // path + text of the merge base's entries, and the paths whose entry is new or different since
+    let mut unchanged: HashSet<string> = HashSet::new()
+    let mut changed: HashSet<string> = HashSet::new()
+    let mut bullets_was: HashSet<string> = HashSet::new()
+    let mut bullets_now: HashSet<string> = HashSet::new()
+    let mut left: Vec<string> = Vec::new()
+    let mut unsettled: HashSet<string> = HashSet::new()
+    let mut settled: Vec<string> = Vec::new()
+    let mut moved: usize = 0
+    let mut changed_lists: Vec<string> = Vec::new()
+    for list in lists {
+        let before = at(base, list).text
+        let after_text = at(mine, list).text
+        if before != after_text {
+            changed_lists.push(list)
         }
-        if e.stem != "" {
-            let p = path_of(e)
-            if seen.contains_key(p) {
-                println("DUPLICATE ${p}: two entries share this id; give one a distinct id")
-                ok = false
+        for e in entries_of(list, before) {
+            if list == CHANGELOG {
+                bullets_was.insert(e.text)
+            } else if !is_nothing(e) {
+                was.insert(file_of(e), e.text)
+                unchanged.insert("${file_of(e)}\n${e.text}")
+            }
+        }
+        for e in entries_of(list, after_text) {
+            let path = file_of(e)
+            if list == CHANGELOG {
+                bullets_now.insert(e.text)
+            } else if !is_nothing(e) && (path == "" || !unchanged.contains("${path}\n${e.text}")) {
+                if path == "" || changed.contains(path) {
+                    left.push("${list}: the entry `${e.stem}` has no usable name of its own (two entries with one id, or an id without letters)")
+                    unsettled.insert(list)
+                }
+                changed.insert(path)
+                now.insert(path, e.text)
+            } else if !is_nothing(e) && !now.contains_key(path) {
+                now.insert(path, e.text)
+            }
+        }
+    }
+    for list in changed_lists {
+        for e in entries_of(list, at(mine, list).text) {
+            let path = file_of(e)
+            if path == "" || is_nothing(e) {
                 continue
             }
-            seen.insert(p, p)
+            let mut to_do = ""
+            let mut file = path
+            if list == CHANGELOG {
+                if bullets_was.contains(e.text) {
+                    continue
+                }
+                file = bullet_file(e)
+                if file == "" {
+                    file = path
+                    to_do = carry(path, e.text, Found { there: false, text: "" }, at(other, path), here(path))
+                }
+            } else {
+                let old = Found { there: was.contains_key(path), text: was.get(path) ?? "" }
+                if unchanged.contains("${path}\n${e.text}") {
+                    continue
+                }
+                if !keep.contains(path) {
+                    to_do = carry(path, e.text, old, at(other, path), here(path))
+                }
+            }
+            moved = moved + 1
+            if to_do == "" {
+                settled.push(file)
+            } else {
+                left.push(to_do)
+                unsettled.insert(list)
+            }
         }
-        if write_entry(e) {
-            written = written + 1
-        } else {
-            ok = false
-        }
-    }
-    if !all {
-        let mut head_keys: HashSet<string> = HashSet::new()
-        for e in entries_at("WORKTREE", false) {
-            head_keys.insert(key_of(e))
-        }
-        for e in entries_at(since, false) {
-            if e.stem != "" && !head_keys.contains(key_of(e)) && !e.dir.starts_with("registry/changelog/") {
-                println("REMOVED-OR-CHANGED ${path_of(e)}: the branch changed or deleted this entry; if deleted, delete the fragment")
+        for e in entries_of(list, at(base, list).text) {
+            let mut path = file_of(e)
+            if path == "" || is_nothing(e) {
+                continue
+            }
+            if list == CHANGELOG {
+                if bullets_now.contains(e.text) {
+                    continue
+                }
+                path = bullet_file(e)
+                if path == "" {
+                    continue
+                }
+            } else if now.contains_key(path) || keep.contains(path) {
+                continue
+            }
+            moved = moved + 1
+            let to_do = drop_entry(path, e.text, here(path))
+            if to_do == "" {
+                settled.push(path)
+            } else {
+                left.push(to_do)
+                unsettled.insert(list)
             }
         }
     }
-    println("${written} fragment(s) written")
-    if !ok {
-        process::exit(1)
+    for list in SECOND_COPIES {
+        let before = at(base, list).text
+        let after_text = at(mine, list).text
+        if before == after_text {
+            continue
+        }
+        changed_lists.push(list)
+        let mut old: HashMap<string, string> = HashMap::new()
+        for e in entries_of(list, before) {
+            old.insert(e.stem, e.text)
+        }
+        for e in entries_of(list, after_text) {
+            let path = file_of(e)
+            if (old.get(e.stem) ?? "") == e.text || keep.contains(list) {
+                continue
+            }
+            let entry = here(path)
+            let carried = changed.contains(path) || (entry.there && entry.text != at(other, path).text)
+            if !carried {
+                left.push("${list}: ${e.stem} was added or changed only in this copy; put what it says into ${path}, or `--keep ${list}` when the entry already says it")
+                unsettled.insert(list)
+            }
+        }
     }
+    for list in changed_lists {
+        if !keep.contains(list) && outside_entries(list, at(base, list).text) != outside_entries(list, at(mine, list).text) {
+            left.push("${list}: it was also edited outside its entries; make that edit in the file the other side has now, if any, then `--keep ${list}`")
+            unsettled.insert(list)
+        }
+        if unsettled.contains(list) {
+            continue
+        }
+        if keep.contains(list) && fs.exists(list) && at(other, list).there {
+            settled.push(list)
+        } else if at(other, list).there {
+            git_or_stop(["checkout", "-q", other, "--", list])
+        } else {
+            git_or_stop(["rm", "-q", "-f", "--ignore-unmatch", "--", list])
+        }
+    }
+    for f in settled {
+        // the pathspec matches nothing when a file is gone from both the index and the disk
+        let _ = git(["add", "-A", "--", f])
+    }
+    if left.len() == 0 {
+        left = still_listed()
+    }
+    finish(left, moved)
 }
