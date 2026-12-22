@@ -377,7 +377,20 @@
 
 "src/compiler/library_multipass.rs" = 6
 
-"src/compiler/multipass_bare_pass_demotion.rs" = 13
+# ratchet-raise 1: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/hard_owned_forwarding.rs" = 1
+
+# ratchet-raise 3: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/hint_collection.rs" = 3
+
+# ratchet-raise 3: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/owned_callee_forwarding.rs" = 3
+
+# ratchet-raise 2: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/owned_formal_restore.rs" = 2
+
+# ratchet-raise 4: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/tests.rs" = 4
 
 "src/ir/constraint_gen.rs" = 1
 
@@ -425,8 +438,6 @@
 "src/codegen/rust/stdlib_method_traits.rs" = 2423
 
 "src/codegen/rust/string_utilities.rs" = 2029
-
-"src/compiler/multipass_bare_pass_demotion.rs" = 4047
 
 "src/stdlib_scanner.rs" = 2081
 
@@ -694,7 +705,8 @@
 
 "src/compiler/library_multipass.rs" = 1
 
-"src/compiler/multipass_bare_pass_demotion.rs" = 1
+# ratchet-raise 1: moved unchanged from multipass_bare_pass_demotion.rs by the module split; the section total is the same
+"src/compiler/multipass_bare_pass_demotion/hint_collection.rs" = 1
 
 "src/compiler/std_stubs.rs" = 1
 
