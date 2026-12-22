@@ -133,6 +133,8 @@ pub struct EnumDecl {
     pub type_params: Vec<TypeParam>, // Generic type parameters: enum Option<T>, enum Result<T, E>
     pub variants: Vec<EnumVariant>,
     pub doc_comment: Option<String>, // Documentation comment (/// lines)
+    /// Traits the user listed in `@derive(..)` on the enum; codegen adds them to the inferred set.
+    pub derives: Vec<String>,
 }
 
 // ============================================================================

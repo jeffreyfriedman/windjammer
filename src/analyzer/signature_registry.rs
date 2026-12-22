@@ -154,8 +154,8 @@ pub struct SignatureRegistry {
     /// Keys two impls of one type define with different formals (`Mul<f32>` and `Mul<V>`); not in the snapshot.
     overloads: identity::Overloads,
     impl_method_traits: BTreeMap<String, String>, // `Type::method` of `impl Trait for Type` -> the declared `Trait`
-    /// Types declared by dependencies, with whether their crate derives `Serialize` for them.
-    dependency_type_serde: std::collections::BTreeMap<String, bool>,
+    /// Types and extension traits the dependencies declare.
+    dependency: identity::DependencyFacts,
     /// `Type::method` keys of inherent impls (`impl Type`) the program declares.
     pub(super) inherent_method_keys: HashSet<String>,
     /// WJ `std::module` names populated by the runtime scanner (`http`, `csv` from
@@ -240,7 +240,7 @@ impl SignatureRegistry {
             trait_impl_method_keys: HashSet::new(),
             impl_method_traits: BTreeMap::new(),
             overloads: Default::default(),
-            dependency_type_serde: std::collections::BTreeMap::new(),
+            dependency: Default::default(),
             inherent_method_keys: HashSet::new(),
             runtime_std_modules: HashSet::new(),
             runtime_std_rust_stems: HashMap::new(),
@@ -1858,8 +1858,7 @@ impl SignatureRegistry {
         self.trait_impl_method_keys.extend(other.trait_impl_method_keys.iter().cloned());
         self.impl_method_traits.extend(other.impl_method_traits.iter().map(|(k, v)| (k.clone(), v.clone())));
         self.overloads.extend_from(&other.overloads);
-        self.dependency_type_serde
-            .extend(other.dependency_type_serde.iter().map(|(k, v)| (k.clone(), *v)));
+        self.dependency.merge_from(&other.dependency);
         self.inherent_method_keys.extend(other.inherent_method_keys.iter().cloned());
         self.runtime_std_modules
             .extend(other.runtime_std_modules.iter().cloned());

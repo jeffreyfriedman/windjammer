@@ -333,7 +333,7 @@ pub fn invalidate_meta_cache_on_compiler_change(src_base: &Path, cache_root: &Pa
             let p = entry.path();
             let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
         }
-        eprintln!(
+        crate::neprintln!(
             "⟳ Compiler changed — cleared analysis cache at {}",
             meta_root.display()
         );

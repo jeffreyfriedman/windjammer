@@ -135,6 +135,27 @@ fn corpus_conforms_on_typescript() {
     assert!(failures.is_empty(), "{} typescript failure(s):\n{}", failures.len(), failures.join("\n"));
 }
 
+/// `<` / `>` on an enum that derives `PartialOrd`/`Ord` compares by declaration order on every
+/// backend (corpus program 183), decided from the enum's declared derives.
+#[test]
+fn derived_enum_ordering_follows_declaration_order_on_every_backend() {
+    let probe = probe_all();
+    let programs = program::discover(&root());
+    let p = programs.iter().find(|p| p.name == "183_enum_derive_ordering").expect("corpus program 183");
+    let support = Support::load(&root().join("SUPPORT.toml"));
+    let work = work_dir("enum-ordering");
+    let mut failures = Vec::new();
+    for (tool, b) in [(Tool::Node, Backend::Js), (Tool::Node, Backend::Ts), (Tool::Go, Backend::Go), (Tool::Rustc, Backend::Rust)] {
+        if !probe.has(tool) {
+            continue;
+        }
+        if let Verdict::Fail(msg) = eval_program(&wj(), p, b, &support, &work) {
+            failures.push(format!("{} [{}]: {msg}", p.name, b.name()));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 // ---------------------------------------------------------------------------------------------
 // Harness self-tests: the harness itself must be unfakeable
 // ---------------------------------------------------------------------------------------------

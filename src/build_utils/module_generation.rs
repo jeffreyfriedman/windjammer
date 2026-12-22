@@ -650,17 +650,17 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
         .collect();
 
     if !conflicting_symbols.is_empty() {
-        println!("{} Detected conflicting symbol exports:", "⚠".yellow());
+        crate::nprintln!("{} Detected conflicting symbol exports:", "⚠".yellow());
         for (symbol, modules_list) in &symbol_conflicts {
             if modules_list.len() > 1 {
-                println!(
+                crate::nprintln!(
                     "  • {} exported by: {}",
                     symbol.cyan(),
                     modules_list.join(", ")
                 );
             }
         }
-        println!(
+        crate::nprintln!(
             "{} Using selective re-exports for conflicting modules",
             "→".yellow()
         );
@@ -831,7 +831,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
     let mod_file_path = output_dir.join("mod.rs");
     fs::write(&mod_file_path, content)?;
 
-    println!(
+    crate::nprintln!(
         "{} Generated mod.rs with {} modules in {}",
         "✓".green(),
         modules.len(),
@@ -895,7 +895,7 @@ pub fn cleanup_stale_module_files_recursive(dir: &Path) -> Result<()> {
                     // Check that the directory has a mod.rs (confirming it's a module directory)
                     let mod_rs = path.join("mod.rs");
                     if mod_rs.exists() {
-                        eprintln!(
+                        crate::neprintln!(
                             "  Removing stale {}.rs (conflicts with {}/mod.rs)",
                             dir_name, dir_name
                         );
