@@ -13,6 +13,9 @@
 #[path = "common/check_diff_gen.rs"]
 mod check_diff_gen;
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use check_diff_gen::{instantiate, OPERATORS};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -94,7 +97,7 @@ fn corpus() -> Vec<(String, String)> {
     files
         .into_iter()
         .map(|p| {
-            let rel = p.strip_prefix(root).unwrap().display().to_string();
+            let rel = rel_key(p.strip_prefix(root).unwrap());
             (rel, std::fs::read_to_string(&p).unwrap().replace("__SEED__", "1"))
         })
         .collect()

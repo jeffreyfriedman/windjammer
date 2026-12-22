@@ -15,6 +15,9 @@
 #[path = "common/hash_iteration_lint.rs"]
 mod hash_iteration_lint;
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -71,7 +74,7 @@ fn hash_tree(dir: &Path, base: &Path, scratch: &str, out: &mut BTreeMap<String, 
             let text = String::from_utf8_lossy(&text).replace(base.to_str().unwrap(), "<OUT>").replace(scratch, "<TMP>");
             let text = mask_crate_identity(&text);
             let h = text.bytes().fold(1469598103934665603u64, |h, b| (h ^ b as u64).wrapping_mul(1099511628211));
-            out.insert(p.strip_prefix(base).unwrap().to_string_lossy().into_owned(), h);
+            out.insert(rel_key(p.strip_prefix(base).unwrap()), h);
         }
     }
 }
@@ -149,7 +152,7 @@ fn every_build_is_byte_identical_across_runs_and_thread_counts() {
                         for t in targets {
                             let r: Vec<_> = (0..runs).map(|i| build_once(f, t, [1, 4, 2, 8, 3, 16][i % 6])).collect();
                             if let Some(d) = divergence(&r) {
-                                let rel = f.strip_prefix(root()).unwrap().to_string_lossy().into_owned();
+                                let rel = rel_key(f.strip_prefix(root()).unwrap());
                                 found.push((format!("{rel} [{t}]"), d));
                             }
                         }

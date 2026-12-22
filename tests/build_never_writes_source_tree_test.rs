@@ -1,6 +1,9 @@
 //! A library build writes only into its output directory and its cache: the source tree, including
 //! hand-written Rust next to the Windjammer sources (`src/lib.rs`, `src/tests/*.rs`), is left byte for byte.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
@@ -17,7 +20,7 @@ fn source_tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
             if p.is_dir() {
                 walk(base, &p, out);
             } else {
-                out.insert(p.strip_prefix(base).unwrap().display().to_string(), std::fs::read(&p).unwrap());
+                out.insert(rel_key(p.strip_prefix(base).unwrap()), std::fs::read(&p).unwrap());
             }
         }
     }

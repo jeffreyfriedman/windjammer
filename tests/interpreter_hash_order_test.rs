@@ -20,6 +20,9 @@
 //!   listed in `tests/data/hash_order_dependent.txt` (shrink-only) until it is fixed.
 //! * `ordered_collections_match_a_python_model`: `OrderedMap`/`OrderedSet` against Python dict/list.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -127,7 +130,7 @@ fn hash_order_gate() {
         checked += 1;
         let base = run_file(p, "0");
         if ["1", "2", "3"].iter().any(|s| run_file(p, s) != base) {
-            varying.insert(p.strip_prefix(root).unwrap().to_string_lossy().to_string());
+            varying.insert(rel_key(p.strip_prefix(root).unwrap()));
         }
     }
     assert!(checked > 5, "too few programs with hash collections checked: {checked}");

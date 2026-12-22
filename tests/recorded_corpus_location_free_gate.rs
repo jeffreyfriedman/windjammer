@@ -3,6 +3,9 @@
 //! data is loaded. Source files (`.rs`, `.wj`) are code, not recorded data, and are exempt.
 //! Run: `cargo test --test recorded_corpus_location_free_gate`
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::path::{Path, PathBuf};
 
 /// `~/.wj` and friends name the product's own home layout and are fine; these name a developer's machine.
@@ -95,6 +98,6 @@ fn gitignored_tool_caches_are_not_scanned() {
     std::fs::write(r.join("tests/tracked.json"), "{}").unwrap();
     std::fs::write(r.join("tests/new.json"), "{}").unwrap();
     run(&["add", ".gitignore", "tests/tracked.json"]);
-    let got: Vec<String> = recorded_files(r, &["tests"]).iter().map(|p| p.strip_prefix(r).unwrap().to_string_lossy().into_owned()).collect();
+    let got: Vec<String> = recorded_files(r, &["tests"]).iter().map(|p| rel_key(p.strip_prefix(r).unwrap())).collect();
     assert_eq!(got, vec!["tests/new.json", "tests/tracked.json"]);
 }

@@ -7,6 +7,9 @@
 //! Second oracle: every recorded golden of the convergence gates that the prediction flags must be one rustc
 //! rejects (tests/golden/rustc_rejects.txt).
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::path::{Path, PathBuf};
 use windjammer::check::widths::{clashes, predict};
 use windjammer::cli::widths_gate::predicted_widths;
@@ -210,7 +213,7 @@ fn predictions_across_the_corpora() {
     for f in &files {
         let d = predicted_widths(f);
         if !d.is_empty() {
-            let rel = f.strip_prefix(&root).unwrap_or(f).display().to_string();
+            let rel = rel_key(f.strip_prefix(&root).unwrap_or(f));
             // independent oracle: rustc rejects the generated code with a type mismatch
             let rust = built_rust(f).expect("a predicted file builds");
             let err = rustc_rejects(&rust).unwrap_or_else(|| panic!("false positive, rustc accepts {rel}: {d:?}"));
@@ -314,7 +317,7 @@ fn flagged_goldens_are_ones_rustc_rejects() {
         if clashes(&rust).is_empty() {
             continue;
         }
-        let rel = g.strip_prefix(root.join("tests/golden/rust")).unwrap().display().to_string();
+        let rel = rel_key(g.strip_prefix(root.join("tests/golden/rust")).unwrap());
         let src = rel.trim_end_matches(".golden");
         assert!(rejects.lines().any(|l| l.starts_with(&format!("{src} |"))), "{src}: flagged, but rustc accepts its golden");
     }

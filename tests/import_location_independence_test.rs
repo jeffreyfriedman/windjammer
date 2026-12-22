@@ -17,6 +17,9 @@
 //! `generated` and `gen_x`, from checkouts at different depths, with and without a sibling directory named like a
 //! module; every build must produce the same `use` lines, and one of them must compile.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -63,7 +66,7 @@ fn use_lines(out: &Path) -> BTreeMap<String, Vec<String>> {
             } else if p.extension().is_some_and(|x| x == "rs") {
                 let text = fs::read_to_string(&p).unwrap();
                 let uses = text.lines().filter(|l| l.trim_start().starts_with("use ") || l.trim_start().starts_with("pub use ")).map(str::to_string).collect();
-                map.insert(p.strip_prefix(out).unwrap().display().to_string(), uses);
+                map.insert(rel_key(p.strip_prefix(out).unwrap()), uses);
             }
         }
     }
