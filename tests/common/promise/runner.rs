@@ -50,9 +50,14 @@ pub fn run_wj(sb: &Sandbox, cwd: &Path, args: &[String], stdin: Option<&str>, ex
     }
 }
 
-/// `{w}` scratch dir, `{bin_dir}` directory holding the installed `wj` under test, `{root}` the compiler checkout.
-fn subst(s: &str, w: &Path, bin_dir: &Path) -> String {
-    s.replace("{w}", w.to_str().unwrap()).replace("{bin_dir}", bin_dir.to_str().unwrap()).replace("{root}", env!("CARGO_MANIFEST_DIR"))
+/// `{w}` scratch dir, `{bin_dir}` directory holding the installed `wj` under test, `{wj}` that binary itself (its
+/// file name is platform-specific: `wj.exe` on Windows), `{root}` the compiler checkout.
+fn subst(s: &str, w: &Path, wj: &Path) -> String {
+    let bin_dir = wj.parent().unwrap();
+    s.replace("{w}", w.to_str().unwrap())
+        .replace("{bin_dir}", bin_dir.to_str().unwrap())
+        .replace("{wj}", wj.to_str().unwrap())
+        .replace("{root}", env!("CARGO_MANIFEST_DIR"))
 }
 
 /// The host toolchain, resolved ONCE from the test process's real environment (the sandbox isolates HOME, so
@@ -120,11 +125,10 @@ fn toolchain_env(case: &Case) -> Vec<(&'static str, String)> {
 
 /// Runs one case; `Err` explains which expectation failed.
 pub fn run_case(sb: &Sandbox, case: &Case) -> Result<(), String> {
-    let bin_dir = sb.bin.parent().unwrap().to_path_buf();
     let dir = tempfile::TempDir::new().unwrap();
     let w = dir.path().canonicalize().unwrap();
     for (rel, text) in &case.files {
-        super::super::installed_sandbox::write(&w.join(rel), &subst(text, &w, &bin_dir));
+        super::super::installed_sandbox::write(&w.join(rel), &subst(text, &w, &sb.bin));
     }
     let mut env = toolchain_env(case);
     // A private temp dir: commands like `wj clean` must never see other processes' temp files.
@@ -149,17 +153,17 @@ pub fn run_case(sb: &Sandbox, case: &Case) -> Result<(), String> {
             env.push(("WJ_CARGO_TARGET_ROOT", root.to_string_lossy().into_owned()));
         }
     }
-    let case_env: Vec<(String, String)> = case.env.iter().map(|(k, v)| (k.clone(), subst(v, &w, &bin_dir))).collect();
+    let case_env: Vec<(String, String)> = case.env.iter().map(|(k, v)| (k.clone(), subst(v, &w, &sb.bin))).collect();
     let env: Vec<(&str, String)> = env.into_iter().chain(case_env.iter().map(|(k, v)| (k.as_str(), v.clone()))).collect();
     for step in &case.setup {
-        let args: Vec<String> = step.iter().map(|a| subst(a, &w, &bin_dir)).collect();
+        let args: Vec<String> = step.iter().map(|a| subst(a, &w, &sb.bin)).collect();
         let r = run_wj(sb, &w, &args, None, &env);
         if r.code != Some(0) {
             return Err(format!("setup `wj {}` exited {:?}\n{}{}", args.join(" "), r.code, r.stdout, r.stderr));
         }
     }
-    let cwd = case.cwd.as_ref().map(|c| w.join(subst(c, &w, &bin_dir))).unwrap_or_else(|| w.clone());
-    let args: Vec<String> = case.args.iter().map(|a| subst(a, &w, &bin_dir)).collect();
+    let cwd = case.cwd.as_ref().map(|c| w.join(subst(c, &w, &sb.bin))).unwrap_or_else(|| w.clone());
+    let args: Vec<String> = case.args.iter().map(|a| subst(a, &w, &sb.bin)).collect();
     let r = run_wj(sb, &cwd, &args, case.stdin.as_deref(), &env);
     let ctx = || format!("`wj {}` exit {:?}\n--- stdout ---\n{}\n--- stderr ---\n{}", case.args.join(" "), r.code, r.stdout, r.stderr);
     let both = format!("{}\n{}", r.stdout, r.stderr);
@@ -172,13 +176,13 @@ pub fn run_case(sb: &Sandbox, case: &Case) -> Result<(), String> {
     }
     for (hay, needles, label) in [(&r.stdout, &case.stdout_has, "stdout"), (&r.stderr, &case.stderr_has, "stderr"), (&both, &case.output_has, "output")] {
         for n in needles {
-            if !hay.contains(&subst(n, &w, &bin_dir)) {
+            if !hay.contains(&subst(n, &w, &sb.bin)) {
                 why.push(format!("{label} lacks {n:?}"));
             }
         }
     }
     for n in &case.output_lacks {
-        if both.contains(&subst(n, &w, &bin_dir)) {
+        if both.contains(&subst(n, &w, &sb.bin)) {
             why.push(format!("output must not contain {n:?}"));
         }
     }
