@@ -160,7 +160,7 @@ fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize
     };
     let outcome = crate::check::apply_fixes(&checked.report.diagnostics, &checked.sources, !check)?;
     for f in &outcome.files_skipped {
-        eprintln!("warning: {f}: adding `mut` would not parse; left unchanged");
+        crate::neprintln!("warning: {f}: adding `mut` would not parse; left unchanged");
     }
     // only a diagnostic with a fix gets a `mut`: a changed loop copy (WJ0208) is the author's choice of two rewrites
     for d in checked.report.diagnostics.iter().filter(|d| !d.fixes.is_empty()) {
@@ -168,7 +168,7 @@ fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize
         let name = checked.sources.get(&decl.file).and_then(|t| t.get(decl.byte_start..decl.byte_end)).unwrap_or("?");
         let verb = if check { "is missing" } else { "added" };
         let what = if d.code == crate::check::local_mut::param_moved::CODE { "a local copy" } else { "`mut`" };
-        println!("{}:{}: `{name}` is changed: {what} {verb} ({})", decl.file, decl.line_start, d.code);
+        crate::nprintln!("{}:{}: `{name}` is changed: {what} {verb} ({})", decl.file, decl.line_start, d.code);
     }
     let (mut files, mut edits) = (outcome.files_changed, outcome.edits_applied);
     if docs {
@@ -180,7 +180,7 @@ fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize
             if n > 0 {
                 files += 1;
                 edits += n;
-                println!("fixed {} ({n} `mut` added in code fences)", file.display());
+                crate::nprintln!("fixed {} ({n} `mut` added in code fences)", file.display());
                 if !check {
                     fs::write(file, new)?;
                 }
@@ -211,17 +211,30 @@ fn add_missing_reexports(path: &Path, check: bool) -> Result<(usize, usize, usiz
         manual = diags.iter().filter(|d| d.fixes.is_empty()).count();
         let outcome = crate::check::apply_fixes(diags, &checked.sources, !check)?;
         for f in &outcome.files_skipped {
-            eprintln!("warning: {f}: adding a `pub use` would not parse; left unchanged");
+            crate::neprintln!("warning: {f}: adding a `pub use` would not parse; left unchanged");
         }
         let verb = if check { "is missing" } else { "added" };
         for d in diags {
             match d.fixes.first().and_then(|f| f.edits.first()) {
                 Some(e) => {
                     if printed.insert(format!("{}\n{}", e.span.file, e.replacement)) {
-                        println!("{}:{}: `{}` ({verb}, {})", e.span.file, e.span.line_start, e.replacement.trim(), d.code)
+                        crate::nprintln!(
+                            "{}:{}: `{}` ({verb}, {})",
+                            e.span.file,
+                            e.span.line_start,
+                            e.replacement.trim(),
+                            d.code
+                        )
                     }
                 }
-                None => println!("{}: {} (needs a manual `pub use`)", d.primary_span.as_ref().map(|s| format!("{}:{}", s.file, s.line_start)).unwrap_or_default(), d.message),
+                None => crate::nprintln!(
+                    "{}: {} (needs a manual `pub use`)",
+                    d.primary_span
+                        .as_ref()
+                        .map(|s| format!("{}:{}", s.file, s.line_start))
+                        .unwrap_or_default(),
+                    d.message
+                ),
             }
         }
         edits += outcome.edits_applied;
@@ -331,10 +344,15 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
         };
         summary.skipped += out.skipped_count() + option_declined.len();
         for d in &option_declined {
-            println!("{}:{}: `unwrap_or` needs manual migration to `??`: {}", file.display(), d.line, d.reason);
+            crate::nprintln!(
+                "{}:{}: `unwrap_or` needs manual migration to `??`: {}",
+                file.display(),
+                d.line,
+                d.reason
+            );
         }
         for f in out.findings.iter().filter(|f| f.replacement.is_none() && f.original.starts_with("vec!")) {
-            println!("{}:{}:{}: {}", file.display(), f.line, f.col, f.message);
+            crate::nprintln!("{}:{}:{}: {}", file.display(), f.line, f.col, f.message);
         }
         if out.text == source {
             continue;
@@ -342,7 +360,9 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
         let name = file.display().to_string();
         // a file the ADR-0004 migration changed did not parse before it; the result must parse
         if !is_md && !((conc_rewrites > 0 || parses(&name, &source)) && parses(&name, &out.text)) {
-            eprintln!("warning: {name}: does not parse before/after rewrite; left unchanged");
+            crate::neprintln!(
+                "warning: {name}: does not parse before/after rewrite; left unchanged"
+            );
             summary.skipped += 1; // the file keeps its old spelling: counted, never silent
             continue;
         }
@@ -351,7 +371,11 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
         if !check {
             fs::write(file, &out.text)?;
         }
-        println!("fixed {} ({} rewrite(s))", name, out.changed_count() + conc_rewrites);
+        crate::nprintln!(
+            "fixed {} ({} rewrite(s))",
+            name,
+            out.changed_count() + conc_rewrites
+        );
     }
     // ADR-0040: every name a module is used for without re-exporting it gets its `pub use` line
     let (re_files, re_edits, re_manual) = add_missing_reexports(path, check)?;
@@ -362,7 +386,7 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
     let (mut_files, mut_edits) = add_missing_mut(path, check, docs)?;
     summary.files_changed += mut_files;
     summary.rewrites += mut_edits;
-    println!(
+    crate::nprintln!(
         "wj fix: {} file(s) scanned, {} changed, {} rewrite(s), {} occurrence(s) need manual migration",
         summary.files_scanned, summary.files_changed, summary.rewrites, summary.skipped
     );

@@ -1181,7 +1181,7 @@ impl<'ast> CodeGenerator<'ast> {
                     let type_str =
                         self.borrowed_formal_rust_type_for_param(param, func, param_idx);
                     if crate::debug_env::enabled("WJ_DEBUG_FORMAL") && param.name != "self" {
-                        eprintln!("[FORMAL-BORROW] fn={} param={} type_str={}", func.name, param.name, type_str);
+                        crate::neprintln!("[FORMAL-BORROW] fn={} param={} type_str={}", func.name, param.name, type_str);
                     }
                     self.emitted_rust_ref_formals.insert(param.name.clone());
                     self.inferred_borrowed_params.insert(param.name.clone());

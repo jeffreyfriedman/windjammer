@@ -218,13 +218,13 @@ pub fn generate_mod_rs_for_submodule(module: &Module, output_dir: &Path) -> Resu
         .any(|modules_list| modules_list.len() > 1);
 
     if has_conflicts {
-        eprintln!("⚠ Detected conflicting symbol exports in {}:", module.name);
+        crate::neprintln!("⚠ Detected conflicting symbol exports in {}:", module.name);
         for (symbol, modules_list) in &symbol_conflicts {
             if modules_list.len() > 1 {
-                eprintln!("  • {} exported by: {}", symbol, modules_list.join(", "));
+                crate::neprintln!("  • {} exported by: {}", symbol, modules_list.join(", "));
             }
         }
-        eprintln!("→ Skipping glob re-exports to prevent ambiguity");
+        crate::neprintln!("→ Skipping glob re-exports to prevent ambiguity");
     }
 
     // Check if this module has a mod.wj

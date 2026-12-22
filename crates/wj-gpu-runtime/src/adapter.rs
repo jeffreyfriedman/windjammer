@@ -42,6 +42,17 @@ fn rank(kind: DeviceKind) -> u32 {
     }
 }
 
+/// Test switch only (feature `software-adapter-for-tests`, debug builds): the best hardware adapter when there is
+/// one, else the best-ranked software one. Only `Device::open_allowing_software` reaches it; `Device::open` never does.
+#[cfg(feature = "software-adapter-for-tests")]
+pub(crate) fn pick_adapter_allowing_software(infos: &[AdapterInfo]) -> Result<usize, String> {
+    pick_adapter(infos).or_else(|refused| {
+        (0..infos.len())
+            .min_by_key(|i| rank(infos[*i].kind))
+            .ok_or(refused)
+    })
+}
+
 /// Index of the best acceptable adapter: discrete, then integrated, then virtual.
 /// When every adapter is refused the `Err` lists each refusal.
 pub fn pick_adapter(infos: &[AdapterInfo]) -> Result<usize, String> {

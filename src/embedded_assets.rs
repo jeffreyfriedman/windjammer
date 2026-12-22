@@ -221,7 +221,7 @@ pub fn materialize_or_warn(asset: Asset) -> Option<PathBuf> {
         Ok(p) => Some(p),
         Err(e) if e.kind() == std::io::ErrorKind::Unsupported => None,
         Err(e) => {
-            eprintln!("warning: cannot materialize embedded {}: {e}", asset.slug());
+            crate::neprintln!("warning: cannot materialize embedded {}: {e}", asset.slug());
             None
         }
     }
