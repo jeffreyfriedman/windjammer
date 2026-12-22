@@ -48,6 +48,10 @@ never compared with each other; capabilities existed in code but not in the CLI;
 - **Mutation testing** (`scripts/mutants.sh`, cargo-mutants): mutates the CLI, test runner, linter and checker files
   and runs the acceptance suites against each mutant; survivors are recorded in a text file the script writes under `docs/generated/`.
   Nightly / CI-optional (each mutant rebuilds the compiler).
+- **Codegen equivalence** (`scripts/codegen_equiv.sh [BASE]`): for a branch that moves or decomposes compiler code and claims
+  no change in output. It builds the compiler at BASE (default: the merge-base) and at the checkout, runs `wj build --no-cargo` with both
+  on every tracked `.wj` file under `tests/` and `examples/`, and requires the same exit code and byte-identical Rust.
+  `--selftest` plants a changed byte, a lost file, an extra file and a changed exit code, and each must be caught.
 
 ### Adding to a gate
 
