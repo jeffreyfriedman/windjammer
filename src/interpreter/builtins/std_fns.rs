@@ -239,6 +239,7 @@ pub fn register(r: &mut Registry) {
             Err(e) => io_err(e),
         })
     });
+    register_io_free_fns(r);
     r.pure(Kind::Struct, "read_line", |it, v, a| {
         if !matches!(v, Value::Struct(s) if &*s.name == "Stdin") {
             return Err(semantic("`read_line` is only available on stdin"));
@@ -504,4 +505,115 @@ pub fn assoc_numeric(it: &mut Interpreter, path: &str, args: &[Value]) -> Option
         ("Option", "default") => Some(Ok(Value::none())),
         _ => None,
     }
+}
+
+/// Which standard stream a handle value names (`io::stdout()`, `io::stderr()`, `io::stdin()`).
+fn std_stream(v: &Value) -> Option<&'static str> {
+    match v {
+        Value::Struct(s) => match &*s.name {
+            "Stdout" => Some("Stdout"),
+            "Stderr" => Some("Stderr"),
+            "Stdin" => Some("Stdin"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The free functions of `windjammer_runtime::io` that print, write to a stream handle or read a whole stream.
+/// Handles are the standard streams only: files are not interpreter values, so `buf_reader` and `buf_writer`
+/// (which take a `File`) stay compiled-only.
+fn register_io_free_fns(r: &mut Registry) {
+    r.func("io::print", |it, a| {
+        it.write_out(&arg_str(&a, 0, "io::print")?);
+        Ok(Value::Unit)
+    });
+    r.func("io::println", |it, a| {
+        let s = arg_str(&a, 0, "io::println")?;
+        it.write_out(&s);
+        it.write_out("\n");
+        Ok(Value::Unit)
+    });
+    r.func("io::eprint", |it, a| {
+        it.write_err(&arg_str(&a, 0, "io::eprint")?);
+        Ok(Value::Unit)
+    });
+    r.func("io::eprintln", |it, a| {
+        let s = arg_str(&a, 0, "io::eprintln")?;
+        it.write_err(&s);
+        it.write_err("\n");
+        Ok(Value::Unit)
+    });
+    r.func("io::stdout", |_, _| Ok(strukt("Stdout", vec![])));
+    r.func("io::stderr", |_, _| Ok(strukt("Stderr", vec![])));
+    r.func("io::is_terminal", |_, _| {
+        use std::io::IsTerminal;
+        Ok(Value::Bool(std::io::stdout().is_terminal()))
+    });
+    fn put(it: &mut Interpreter, w: &Value, s: &str, what: &str) -> R<Value> {
+        match std_stream(w) {
+            Some("Stdout") => it.write_out(s),
+            Some("Stderr") => it.write_err(s),
+            _ => {
+                return Err(semantic(&format!(
+                    "`{what}` writes to io::stdout() or io::stderr() in the interpreter"
+                )))
+            }
+        }
+        Ok(Value::ok(Value::Unit))
+    }
+    r.func("io::write_str", |it, a| {
+        let s = arg_str(&a, 1, "io::write_str")?;
+        put(it, &a[0], &s, "io::write_str")
+    });
+    r.func("io::write_all", |it, a| {
+        let items = it.to_items(a[1].clone())?;
+        let bytes: Vec<u8> = items
+            .iter()
+            .map(|v| arg_int(std::slice::from_ref(v), 0, "io::write_all").map(|n| n as u8))
+            .collect::<R<_>>()?;
+        put(it, &a[0], &String::from_utf8_lossy(&bytes), "io::write_all")
+    });
+    r.func("io::flush", |it, a| {
+        match std_stream(&a[0]) {
+            Some("Stdout") => it.flush(),
+            Some(_) => {}
+            None => {
+                return Err(semantic(
+                    "`io::flush` flushes io::stdout() or io::stderr() in the interpreter",
+                ))
+            }
+        }
+        Ok(Value::ok(Value::Unit))
+    });
+    r.func("io::read_all", |_, a| {
+        use std::io::Read;
+        if std_stream(&a[0]) != Some("Stdin") {
+            return Err(semantic(
+                "`io::read_all` reads io::stdin() in the interpreter",
+            ));
+        }
+        let mut buf = Vec::new();
+        Ok(match std::io::stdin().read_to_end(&mut buf) {
+            Ok(_) => Value::ok(Value::vec(
+                buf.into_iter().map(|b| Value::int(b as i128)).collect(),
+            )),
+            Err(e) => io_err(e),
+        })
+    });
+    r.func("io::read_lines", |_, a| {
+        use std::io::BufRead;
+        if std_stream(&a[0]) != Some("Stdin") {
+            return Err(semantic(
+                "`io::read_lines` reads io::stdin() in the interpreter",
+            ));
+        }
+        let lines = std::io::stdin()
+            .lock()
+            .lines()
+            .map_while(Result::ok)
+            .map(Value::str)
+            .collect();
+        Ok(Value::vec(lines))
+    });
 }
