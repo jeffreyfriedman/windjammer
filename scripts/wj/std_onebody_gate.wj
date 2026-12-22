@@ -16,7 +16,8 @@
 //         module path (`crate::interpreter::mime_core`). Any other declaration of the name (an interpreter-local copy)
 //         means the module is not shared. A `mod <x>_core` (the shared-module convention) that is not such an include
 //         is an error, even before a pair calls it; so is a `use ... as <name>` alias of a shared module, and any other
-//         item that binds a shared module's name (`struct`, `fn`, `const`, ..., or a single-line `use` of another path);
+//         item that binds a shared module's name (`struct`, `fn`, `const`, ..., or a single-line `use` of another path).
+//         A `#[path]` the gate cannot read (in a `cfg_attr`, over several lines) is an error wherever it is;
 //       - the adapters: each body is ONE expression that converts arguments, makes exactly one call into the shared
 //         file BY ITS FULL PATH (`crate::mime_core::f(` in the runtime, `crate::interpreter::mime_core::f(` in the
 //         interpreter; a short `mime_core::f(` is a finding, as any import or local item could rebind it) and converts
@@ -390,7 +391,39 @@ fn path_attr(raw: Vec<string>, l: usize) -> string {
     ""
 }
 
+// The `#[path]`s of file `f` that `path_attr` cannot read (inside a `cfg_attr`, spread over lines, or sharing a line with something
+// else), each as a finding: rustc would follow one to a file this gate never opened.
+fn hidden_paths(raw: Vec<string>, f: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut l = 0
+    while l < raw.len() {
+        let first = raw[l].trim()
+        let at = l + 1
+        l = l + 1
+        if !first.starts_with("#[") {
+            continue
+        }
+        let mut attr = first.to_string()
+        while attr.matches("[").count() > attr.matches("]").count() && l < raw.len() {
+            attr = attr + raw[l].trim()
+            l = l + 1
+        }
+        let tight = attr.replace(" ", "")
+        let sets_path = tight.contains("#[path=") || (tight.contains("cfg_attr(") && tight.contains(",path="))
+        if sets_path && !(attr == first && first.starts_with("#[path = \"") && first.ends_with("\"]") && first.matches("\"").count() == 2) {
+            // not an attribute when the line is part of a string (a source text some test writes)
+            let code: Vec<string> = strip(raw.join("\n")).split("\n").collect()
+            if at > code.len() || !code[at - 1].trim_start().starts_with("#[") {
+                continue
+            }
+            out.push("HIDDEN #[path]: ${f}:${at} sets a module's file with `${attr}`; write it as `#[path = \"...\"]` on a line of its own, so this gate reads the file rustc compiles")
+        }
+    }
+    out
+}
+
 struct SrcFacts {
+    hidden: Vec<string>,
     decls: Vec<ModDecl>,
     aliases: Vec<Alias>,
     items: Vec<NamedItem>,
@@ -584,7 +617,7 @@ fn src_facts(f: string) -> SrcFacts {
         }
         decls = out
     }
-    SrcFacts { decls: decls, aliases: aliases, items: items }
+    SrcFacts { hidden: hidden_paths(raw, f), decls: decls, aliases: aliases, items: items }
 }
 
 // The modules windjammer-runtime's lib.rs declares at its top level, with the file each one is.
@@ -686,9 +719,22 @@ fn shared_cores(src_root: string, rt_root: string) -> Cores {
     let mut decls: Vec<ModDecl> = Vec::new()
     let mut aliases: Vec<Alias> = Vec::new()
     let mut items: Vec<NamedItem> = Vec::new()
+    let mut errors: Vec<string> = Vec::new()
+    for f in walk(rt_root, ".rs", Vec::new()) {
+        let text = match fs.read_to_string(f) {
+            Ok(t) => t,
+            Err(_) => "",
+        }
+        for e in hidden_paths(text.split("\n").collect(), f) {
+            errors.push(e)
+        }
+    }
     for f0 in walk(src_root, ".rs", Vec::new()) {
         let f = normalize(f0)
         let x = src_facts(f)
+        for e in x.hidden {
+            errors.push(e)
+        }
         for d in x.decls {
             decls.push(d)
         }
@@ -709,7 +755,6 @@ fn shared_cores(src_root: string, rt_root: string) -> Cores {
         }
     }
     let mut interp: Vec<CoreMod> = Vec::new()
-    let mut errors: Vec<string> = Vec::new()
     for n in names {
         let mut file = ""
         let mut one_file = true
@@ -2775,6 +2820,12 @@ fn selftest_cases() -> Vec<Case> {
     cases.push(plant("N9d an operator after a match", with_file(clean, native, native_dup("        Ok(${wrap}(match crate::interpreter::m_core::dup(${arg}) { n => n } * 2))\n")), [dup, "the operator `*`"]))
     cases.push(plant("N9e an item named `Ok`", with_file(clean, "src/interpreter/other.rs", "pub fn Ok(v: Value) -> R {\n    twice(v)\n}\n"), ["ITEM named after the standard library", "binds `Ok`"]))
     cases.push(plant("N9f a module named `std`", with_file(clean, interp_mod, "pub mod builtins;\npub mod value;\nmod std;\n#[path = \"../../crates/windjammer-runtime/src/m_core/mod.rs\"]\npub(crate) mod m_core;\n"), ["ITEM named after the standard library", "declares `mod std`"]))
+    // rustc follows these to another file than the one the gate reads
+    let copy = "pub fn dup(x: i64) -> i64 {\n    x\n}\n"
+    let hidden_mod = |attr: string| "pub mod builtins;\npub mod value;\n${attr}\nmod other;\n#[path = \"../../crates/windjammer-runtime/src/m_core/mod.rs\"]\npub(crate) mod m_core;\n"
+    cases.push(plant("N11 a #[path] inside cfg_attr", with_two(clean, interp_mod, hidden_mod("#[cfg_attr(all(), path = \"copy.rs\")]"), "src/interpreter/copy.rs", copy), ["HIDDEN #[path]", "cfg_attr(all(), path"]))
+    cases.push(plant("N11b a #[path] over several lines", with_two(clean, interp_mod, hidden_mod("#[path\n    = \"copy.rs\"]"), "src/interpreter/copy.rs", copy), ["HIDDEN #[path]"]))
+    cases.push(plant("N11c a #[path] on the line of its module", with_two(clean, interp_mod, hidden_mod("#[path = \"copy.rs\"] mod copy;"), "src/interpreter/copy.rs", copy), ["HIDDEN #[path]"]))
     // a helper may decode a variant's own name and skip a part beside one it binds; a method of that name binds nothing
     let decode = "    match std::option::Option::ok_or(<[_]>::get(args, i), i)? {\n        (\"Int\", n) => Ok(crate::interpreter::value::Value::Int(n)),\n        crate::interpreter::value::Value::Text(t, _) => {\n            Ok(crate::interpreter::value::Value::Text(t))\n        }\n        other => Err(crate::interpreter::value::Value::kind(other)),\n    }\n"
     let method = "struct Args;\nimpl Args {\n    fn int(&self) -> i64 {\n        self.0 + 1\n    }\n}\n"

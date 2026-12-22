@@ -6,8 +6,7 @@
 //! baseline entry whose duplicate still exists fails, a grown or stale entry fails, a primitive needs a reason.
 //! `the_gate_selftest_plants_go_red` runs the script's own `--selftest`: the shared-core plants (logic in either
 //! adapter, an interpreter-local copy of a `_core` module, logic in a listed conversion, and the rest) must each fail, and the clean shape must pass.
-//! The script resolves packages from windjammer-ecosystem (`WJ_ECOSYSTEM`, or a checkout at the repository root);
-//! without it the ledger fixtures skip and say so, and `the_gate_selftest_plants_go_red` fails (set WJ_ECOSYSTEM).
+//! They run a copy of the script outside scripts/wj, so none of them needs the windjammer-ecosystem packages.
 #![cfg(unix)]
 
 use std::fs;
@@ -20,36 +19,24 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
-fn ecosystem() -> Option<PathBuf> {
-    let at_root = repo().join("windjammer-ecosystem");
-    let candidates = [
-        std::env::var_os("WJ_ECOSYSTEM").map(PathBuf::from),
-        Some(at_root),
-    ];
-    let found = candidates
-        .into_iter()
-        .flatten()
-        .find(|p| p.join("packages").is_dir());
-    if found.is_none() {
-        eprintln!("SKIPPED: windjammer-ecosystem is not available (set WJ_ECOSYSTEM)");
-    }
-    found
+/// A copy of the gate script in `dir`, to run from there. Next to `scripts/wj/wj.toml` the script would need the
+/// windjammer-ecosystem packages that manifest names for the other scripts; it imports only `std`, so on its own it runs
+/// on every machine and no test here has a reason to skip.
+fn script_in(dir: &Path) -> PathBuf {
+    let own = dir.join("std_onebody_gate.wj");
+    fs::copy(repo().join("scripts/wj/std_onebody_gate.wj"), &own).unwrap();
+    own
 }
 
 /// Run the gate on `root` with the given ledgers; returns (success, stdout + stderr).
-fn gate(eco: &Path, root: &Path, baseline: &Path, prims: &Path) -> (bool, String) {
-    gate_with(eco, root, baseline, prims, false)
+fn gate(root: &Path, baseline: &Path, prims: &Path) -> (bool, String) {
+    gate_with(root, baseline, prims, false)
 }
 
 /// `gate`, with `--write` (and the right to write next to the baseline) when `write` is set.
-fn gate_with(
-    eco: &Path,
-    root: &Path,
-    baseline: &Path,
-    prims: &Path,
-    write: bool,
-) -> (bool, String) {
-    let script = repo().join("scripts/wj/std_onebody_gate.wj");
+fn gate_with(root: &Path, baseline: &Path, prims: &Path, write: bool) -> (bool, String) {
+    let home = tempfile::tempdir().unwrap();
+    let script = script_in(home.path());
     let grant = |p: &Path| format!("{}/**", p.canonicalize().unwrap().display());
     let mut cmd = Command::new(WJ);
     cmd.args(["run", "--interpret"]);
@@ -73,7 +60,6 @@ fn gate_with(
         .arg("--primitives")
         .arg(prims)
         .args(write.then_some("--write"))
-        .env("WJ_ECOSYSTEM", eco)
         .current_dir(repo())
         .output()
         .unwrap();
@@ -117,10 +103,8 @@ fn ledger(dir: &Path, name: &str, body: &str) -> PathBuf {
 
 #[test]
 fn repo_baseline_holds() {
-    let Some(eco) = ecosystem() else { return };
     let r = repo();
     let (ok, out) = gate(
-        &eco,
         &r,
         &r.join("tests/ledgers/std_onebody_baseline.txt"),
         &r.join("tests/ledgers/std_onebody_primitives.txt"),
@@ -130,11 +114,10 @@ fn repo_baseline_holds() {
 
 #[test]
 fn planted_duplicate_with_logic_is_counted_and_fails() {
-    let Some(eco) = ecosystem() else { return };
     let t = planted();
     let b = ledger(t.path(), "baseline.txt", "");
     let p = ledger(t.path(), "prims.txt", "");
-    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    let (ok, out) = gate(t.path(), &b, &p);
     assert!(!ok, "{out}");
     assert!(out.contains("1 counted"), "{out}");
     assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
@@ -142,25 +125,23 @@ fn planted_duplicate_with_logic_is_counted_and_fails() {
 
 #[test]
 fn removing_a_baseline_entry_whose_duplicate_still_exists_fails() {
-    let Some(eco) = ecosystem() else { return };
     let t = planted();
     let p = ledger(t.path(), "prims.txt", "");
     let with = ledger(t.path(), "with.txt", "m::dup | 10\n");
-    let (ok, out) = gate(&eco, t.path(), &with, &p);
+    let (ok, out) = gate(t.path(), &with, &p);
     assert!(ok, "a recorded duplicate passes: {out}");
     let without = ledger(t.path(), "without.txt", "# entry removed\n");
-    let (ok, out) = gate(&eco, t.path(), &without, &p);
+    let (ok, out) = gate(t.path(), &without, &p);
     assert!(!ok, "{out}");
     assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
 }
 
 #[test]
 fn a_grown_duplicate_fails() {
-    let Some(eco) = ecosystem() else { return };
     let t = planted();
     let p = ledger(t.path(), "prims.txt", "");
     let b = ledger(t.path(), "baseline.txt", "m::dup | 3\n");
-    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    let (ok, out) = gate(t.path(), &b, &p);
     assert!(!ok, "{out}");
     assert!(out.contains("GREW: m::dup"), "{out}");
 }
@@ -168,7 +149,6 @@ fn a_grown_duplicate_fails() {
 /// An added or raised entry cites the tracker item that will remove it; the size still counts and `--write` keeps the id.
 #[test]
 fn a_baseline_entry_may_cite_one_tracker_id() {
-    let Some(eco) = ecosystem() else { return };
     let t = planted();
     let p = ledger(t.path(), "prims.txt", "");
     for (entry, needle) in [
@@ -177,12 +157,12 @@ fn a_baseline_entry_may_cite_one_tracker_id() {
         ("m::dup | 10 | later\n", "not one tracker id"),
     ] {
         let b = ledger(t.path(), "baseline.txt", entry);
-        let (ok, out) = gate(&eco, t.path(), &b, &p);
+        let (ok, out) = gate(t.path(), &b, &p);
         assert_eq!(ok, needle.ends_with("ok"), "{entry}: {out}");
         assert!(out.contains(needle), "{entry}: {out}");
     }
     let b = ledger(t.path(), "baseline.txt", "m::dup | 99 | t-1a2b3c\n");
-    let (ok, out) = gate_with(&eco, t.path(), &b, &p, true);
+    let (ok, out) = gate_with(t.path(), &b, &p, true);
     assert!(ok, "{out}");
     let written = fs::read_to_string(&b).unwrap();
     let line = written.lines().find(|l| l.starts_with("m::dup")).unwrap();
@@ -194,38 +174,35 @@ fn a_baseline_entry_may_cite_one_tracker_id() {
 
 #[test]
 fn a_stale_baseline_entry_fails_so_the_ratchet_only_goes_down() {
-    let Some(eco) = ecosystem() else { return };
     let t = planted();
     let p = ledger(t.path(), "prims.txt", "m::dup | host primitive\n");
     let b = ledger(t.path(), "baseline.txt", "m::dup | 10\nm::gone | 5\n");
-    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    let (ok, out) = gate(t.path(), &b, &p);
     assert!(!ok, "{out}");
     assert!(out.contains("STALE baseline entry"), "{out}");
 }
 
 #[test]
 fn a_listed_primitive_is_allowed_but_needs_a_reason() {
-    let Some(eco) = ecosystem() else { return };
     let t = planted();
     let b = ledger(t.path(), "baseline.txt", "");
     let listed = ledger(t.path(), "prims.txt", "m::dup | syscall wrapper\n");
-    let (ok, out) = gate(&eco, t.path(), &b, &listed);
+    let (ok, out) = gate(t.path(), &b, &listed);
     assert!(ok, "{out}");
     assert!(out.contains("1 listed primitives, 0 counted"), "{out}");
     let bare = ledger(t.path(), "bare.txt", "m::dup\n");
-    let (ok, out) = gate(&eco, t.path(), &b, &bare);
+    let (ok, out) = gate(t.path(), &b, &bare);
     assert!(!ok, "{out}");
     assert!(out.contains("without a one-line reason"), "{out}");
 }
 
 #[test]
 fn a_native_without_a_declared_std_function_is_not_a_pair() {
-    let Some(eco) = ecosystem() else { return };
     let t = planted();
     fs::write(t.path().join("std/m.wj"), "fn other(x: int) -> int {\n}\n").unwrap();
     let b = ledger(t.path(), "baseline.txt", "");
     let p = ledger(t.path(), "prims.txt", "");
-    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    let (ok, out) = gate(t.path(), &b, &p);
     assert!(ok, "{out}");
     assert!(out.contains("0 pairs"), "{out}");
 }
@@ -279,19 +256,16 @@ const NATIVE_CALLS_CORE: &str = "        Ok(crate::interpreter::value::Value::In
 /// `builtins/mod.rs`: the one listed helper the native uses, a pure conversion.
 const HELPERS: &str = "pub mod m;\n\npub(crate) fn int(args: &[i64], i: usize) -> R<&i64> {\n    std::option::Option::ok_or(<[_]>::get(args, i), i)\n}\n";
 
-fn gate_with_empty_ledgers(t: &tempfile::TempDir) -> Option<(bool, String)> {
-    let eco = ecosystem()?;
+fn gate_with_empty_ledgers(t: &tempfile::TempDir) -> (bool, String) {
     let b = ledger(t.path(), "baseline.txt", "");
     let p = ledger(t.path(), "prims.txt", "");
-    Some(gate(&eco, t.path(), &b, &p))
+    gate(t.path(), &b, &p)
 }
 
 #[test]
 fn two_thin_adapters_over_one_core_function_are_one_body() {
     let t = shared(RUNTIME_CALLS_CORE, NATIVE_CALLS_CORE);
-    let Some((ok, out)) = gate_with_empty_ledgers(&t) else {
-        return;
-    };
+    let (ok, out) = gate_with_empty_ledgers(&t);
     assert!(ok, "{out}");
     assert!(
         out.contains("0 counted; 1 more share one core body"),
@@ -316,9 +290,7 @@ fn a_body_that_does_not_call_the_shared_core_is_still_a_duplicate() {
         ("a small branch in the adapter", branch.as_str()),
     ] {
         let t = shared(RUNTIME_CALLS_CORE, native);
-        let Some((ok, out)) = gate_with_empty_ledgers(&t) else {
-            return;
-        };
+        let (ok, out) = gate_with_empty_ledgers(&t);
         assert!(!ok, "{what}: {out}");
         assert!(
             out.contains("NEW duplicate with logic: m::dup"),
@@ -327,9 +299,7 @@ fn a_body_that_does_not_call_the_shared_core_is_still_a_duplicate() {
     }
     let t = shared(RUNTIME_CALLS_CORE, NATIVE_CALLS_CORE);
     fs::remove_file(t.path().join("crates/windjammer-runtime/src/m_core/mod.rs")).unwrap();
-    let Some((ok, out)) = gate_with_empty_ledgers(&t) else {
-        return;
-    };
+    let (ok, out) = gate_with_empty_ledgers(&t);
     assert!(
         !ok && out.contains("NEW duplicate with logic: m::dup"),
         "no such core: {out}"
@@ -365,9 +335,7 @@ fn a_listed_helper_with_logic_or_a_local_double_fails() {
     ] {
         let t = shared(RUNTIME_CALLS_CORE, NATIVE_CALLS_CORE);
         fs::write(t.path().join("src/interpreter/builtins").join(file), body).unwrap();
-        let Some((ok, out)) = gate_with_empty_ledgers(&t) else {
-            return;
-        };
+        let (ok, out) = gate_with_empty_ledgers(&t);
         assert!(!ok, "{file}: {out}");
         for n in needles {
             assert!(out.contains(n), "{file}: {out}");
@@ -378,9 +346,6 @@ fn a_listed_helper_with_logic_or_a_local_double_fails() {
 /// The gate's built-in fixtures: every plant must go red and the clean shared-core tree green.
 #[test]
 fn the_gate_selftest_plants_go_red() {
-    let eco = ecosystem().expect(
-        "the selftest needs windjammer-ecosystem: set WJ_ECOSYSTEM to a checkout (or clone it at the repository root)",
-    );
     // the script builds its trees in the temp directory it is given, which goes away with `dir`
     let dir = tempfile::tempdir().unwrap();
     let tmp = dir.path().canonicalize().unwrap();
@@ -388,9 +353,9 @@ fn the_gate_selftest_plants_go_red() {
         .args(["run", "--interpret"])
         .args(["--allow", &format!("fs.read={}/**", tmp.display())])
         .args(["--allow", &format!("fs.write={}/**", tmp.display())])
-        .arg(repo().join("scripts/wj/std_onebody_gate.wj"))
+        .args(["--allow", &format!("fs.write={}/**/*.wj", tmp.display())])
+        .arg(script_in(&tmp))
         .arg("--selftest")
-        .env("WJ_ECOSYSTEM", eco)
         .env("TMPDIR", &tmp)
         .current_dir(repo())
         .output()
