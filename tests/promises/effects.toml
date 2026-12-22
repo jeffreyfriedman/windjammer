@@ -41,6 +41,7 @@ stdout_has = ["\"function\": \"roll\"", "\"effect\": \"random\""]
 
 [[case]]
 name = "run --sandbox stops a program that reads a file with exit status 126"
+os = "unix"
 polarity = "negative"
 covers = ["wj run --sandbox"]
 files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"start\")\n    let r = fs::read_to_string(\"/etc/hosts\")\n    println(\"leaked ${r.is_ok()}\")\n}\n" }
@@ -60,6 +61,7 @@ stdout_has = ["ok true"]
 
 [[case]]
 name = "run --allow grants one effect to a sandboxed run"
+os = "unix"
 polarity = "positive"
 covers = ["wj run --allow"]
 files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"/etc/hosts\")}\")\n}\n" }
@@ -98,6 +100,7 @@ output_lacks = ["done"]
 
 [[case]]
 name = "run --caps enforce stops a call outside the local profile; warn lets it through"
+os = "unix"
 polarity = "negative"
 covers = ["wj run --caps"]
 files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"/etc/hosts\")}\")\n}\n" }
@@ -107,6 +110,7 @@ output_has = ["capability denied: fs.read(/etc/hosts)"]
 
 [[case]]
 name = "run --caps warn runs the call and says what would be denied"
+os = "unix"
 polarity = "positive"
 covers = ["wj run --caps"]
 files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"/etc/hosts\")}\")\n}\n" }
@@ -410,6 +414,7 @@ exit = 1
 
 [[case]]
 name = "mcp bind --stdio asks a live server for its tools"
+os = "unix"
 polarity = "positive"
 files = { "srv.sh" = "read l\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"serverInfo\":{\"name\":\"s\",\"version\":\"1\"}}}'\nread n\nread l\necho '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"ping\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}'\n" }
 args = ["mcp", "bind", "demo", "--stdio", "/bin/sh {w}/srv.sh"]

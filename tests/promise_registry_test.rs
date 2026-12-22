@@ -178,7 +178,10 @@ fn every_promise_has_positive_and_negative_acceptance_cases() {
 
 fn run_all(sb: &Sandbox, cases: &[(String, Case)]) -> Vec<String> {
     let cargo = std::env::var("WJ_PROMISES_CARGO").is_ok();
-    let runnable: Vec<&(String, Case)> = cases.iter().filter(|(_, c)| cargo || c.needs.as_deref() != Some("cargo")).collect();
+    let runnable: Vec<&(String, Case)> = cases
+        .iter()
+        .filter(|(_, c)| (cargo || c.needs.as_deref() != Some("cargo")) && c.runs_on_this_os())
+        .collect();
     if runnable.iter().any(|(_, c)| c.needs.is_some()) {
         if let Err(msg) = promise::runner::require_toolchain() {
             return vec![msg];
@@ -328,6 +331,73 @@ fn selftest_mutant_that_never_fails_is_caught_by_negative_cases() {
     assert!(cases.len() >= 10, "need negative cases to run the self-test");
     let fails = run_all(&sb, &cases);
     assert_eq!(fails.len(), cases.len(), "every negative case must reject the always-exit-0 mutant");
+}
+
+/// The first Unix system path a case names (`/etc/hosts`, `/usr/bin/grep`, `/bin/sh`), if any. Such a case cannot
+/// pass on Windows however correct `wj` is. `/dev/stdin`, `/dev/stdout` and `/dev/stderr` are not on the list: they are
+/// Windjammer's documented portable console paths, so a case that fails on them on Windows is a real bug (an `xfail`),
+/// not Unix data.
+fn unix_system_path(c: &Case) -> Option<String> {
+    const ROOTS: &[&str] = &["/etc/", "/bin/", "/sbin/", "/usr/", "/dev/", "/proc/", "/tmp/", "/var/", "/opt/", "/home/"];
+    const PORTABLE: &[&str] = &["/dev/stdin", "/dev/stdout", "/dev/stderr"];
+    let texts = c
+        .args
+        .iter()
+        .chain(c.setup.iter().flatten())
+        .chain(c.files.values())
+        .chain(c.stdin.iter())
+        .chain(c.env.values())
+        .chain(c.expected_texts())
+        .chain(&c.output_lacks)
+        .chain(c.file_has.values());
+    for t in texts {
+        for (i, _) in t.char_indices().filter(|(_, ch)| *ch == '/') {
+            let starts_token = i == 0 || matches!(t.as_bytes()[i - 1], b' ' | b'"' | b'\'' | b'=' | b'(' | b'\n' | b'\t');
+            let rest = &t[i..];
+            if starts_token && ROOTS.iter().any(|r| rest.starts_with(r)) && !PORTABLE.iter().any(|p| rest.starts_with(p)) {
+                return Some(rest.split(|ch: char| ch.is_whitespace() || "\"'),".contains(ch)).next().unwrap_or(rest).to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Unix-only probe data runs only on Unix (t-c58c93): a case that names a Unix system path must say `os = "unix"`,
+/// or the Windows run reports it as a broken promise. Holds on every OS, so a new ungated case fails on Linux too.
+#[test]
+fn cases_naming_unix_system_paths_run_only_on_unix() {
+    let cases = model::load_cases(&root());
+    let mut problems = Vec::new();
+    for (file, c) in &cases {
+        c.runs_on_this_os(); // an unknown `os` value panics here, on every platform
+        if let Some(path) = unix_system_path(c) {
+            if c.os.as_deref() != Some("unix") {
+                problems.push(format!("{file}: {:?} names {path} but lacks `os = \"unix\"`", c.name));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "Unix-only cases that would run on Windows:\n{}", problems.join("\n"));
+    let gated = cases.iter().filter(|(_, c)| c.os.is_some()).count();
+    assert!(gated * 10 < cases.len(), "{gated} of {} cases are OS-gated: port them instead", cases.len());
+}
+
+#[test]
+fn selftest_os_gate_and_unix_path_scan() {
+    let mut c = case(&["reduce", "p", "--oracle", "cmd '/usr/bin/grep -rq x .'"], "positive").1;
+    assert_eq!(unix_system_path(&c).as_deref(), Some("/usr/bin/grep"));
+    assert!(c.runs_on_this_os());
+    c.os = Some("unix".into());
+    assert_eq!(c.runs_on_this_os(), cfg!(unix));
+    c.os = Some("windows".into());
+    assert_eq!(c.runs_on_this_os(), cfg!(windows));
+    let mut c = case(&["run", "{w}/m.wj"], "positive").1;
+    c.files.insert("m.wj".into(), "let t = fs::read_to_string(\"/etc/hosts\")".into());
+    assert_eq!(unix_system_path(&c).as_deref(), Some("/etc/hosts"));
+    // the documented console paths, project-relative paths and URLs are not Unix data
+    c.files.insert("m.wj".into(), "fs::read_to_string(\"/dev/stdin\") {w}/usr/x https://h/etc/x a/bin/b".into());
+    assert_eq!(unix_system_path(&c), None);
+    c.os = Some("macos".into());
+    assert!(std::panic::catch_unwind(|| c.runs_on_this_os()).is_err(), "an unknown os must be refused");
 }
 
 fn case(args: &[&str], polarity: &str) -> (String, Case) {
