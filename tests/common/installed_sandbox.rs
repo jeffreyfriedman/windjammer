@@ -26,6 +26,8 @@ pub struct Sandbox {
     pub bin: PathBuf,
     pub home: PathBuf,
     pub empty_path: PathBuf,
+    /// The child's temp dir on Windows (see [`Sandbox::command`]).
+    pub tmp: PathBuf,
     /// Working directories, `(label, path)`; the first is the baseline.
     pub cwds: Vec<(&'static str, PathBuf)>,
 }
@@ -56,6 +58,8 @@ impl Sandbox {
         fs::create_dir_all(&home).unwrap();
         let empty_path = r.join("emptypath");
         fs::create_dir_all(&empty_path).unwrap();
+        let tmp = r.join("tmp");
+        fs::create_dir_all(&tmp).unwrap();
 
         let plain = r.join("cwd-plain");
         let homelike = r.join("home/work/Documents");
@@ -91,6 +95,7 @@ impl Sandbox {
             bin,
             home,
             empty_path,
+            tmp,
             cwds: vec![
                 ("plain-tmp", plain),
                 ("home-like", homelike),
@@ -109,6 +114,14 @@ impl Sandbox {
             .env("PATH", &self.empty_path)
             .env("HOME", &self.home)
             .env("NO_COLOR", "1");
+        // An installed `wj` on Windows always has a temp dir and a profile; with neither, `temp_dir()` falls back to
+        // `C:\Windows`, which is not writable, and the embedded std cannot be materialized (t-77cc01). Unix needs
+        // nothing here: `temp_dir()` falls back to `/tmp`.
+        if cfg!(windows) {
+            c.env("TEMP", &self.tmp)
+                .env("TMP", &self.tmp)
+                .env("USERPROFILE", &self.home);
+        }
         // Coverage runs (cargo llvm-cov) need the profile path in the child to count its lines.
         for k in ["LLVM_PROFILE_FILE", "CARGO_LLVM_COV", "CARGO_LLVM_COV_TARGET_DIR"] {
             if let Ok(v) = std::env::var(k) {

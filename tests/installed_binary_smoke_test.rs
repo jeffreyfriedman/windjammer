@@ -107,7 +107,14 @@ fn tree_normalized(dir: &Path, subs: &[(String, &str)]) -> Vec<(String, u64)> {
         let Ok(rd) = fs::read_dir(d) else { return };
         for e in rd.flatten() {
             let p = e.path();
-            let rel = p.strip_prefix(base).unwrap().to_string_lossy().to_string();
+            // `/`-separated on every OS, so the filters below and the reported file lists read the same on Windows
+            let rel = p
+                .strip_prefix(base)
+                .unwrap()
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/");
             // `.wj-cache` entries are keyed by the absolute project path (the check cache's file name and
             // fingerprint), so they legitimately differ between two work directories; the behavior under test
             // is what the command prints and which source files it leaves behind.
