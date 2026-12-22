@@ -50,9 +50,9 @@ Per file (top of the list; C/Q/D/E as above, T+other last). Every file in the li
 | `src/codegen/rust/ir_call_site/` | 125 | 75 | 47 | 0 | 3 | 0 |
 | `src/analyzer/signature_registry.rs` | 28 | 8 | 9 | 0 | 10 | 1 |
 | `src/stdlib_scanner.rs` | 26 | 4 | 1 | 0 | 20 | 1 |
-| `src/codegen/rust/signature_promotion.rs` | 26 | 7 | 9 | 0 | 9 | 1 |
+| `src/codegen/rust/signature_promotion.rs` and `signature_promotion/` | 26 | 7 | 9 | 0 | 9 | 1 |
 | `src/codegen/rust/function_generation_prepare/` | 26 | 9 | 15 | 2 | 0 | 0 |
-| `src/codegen/rust/generator.rs` | 23 | 9 | 6 | 8 | 0 | 0 |
+| `src/codegen/rust/generator.rs` and `generator/` | 23 | 9 | 6 | 8 | 0 | 0 |
 | `src/codegen/rust/call_signature_resolution.rs` | 23 | 1 | 6 | 2 | 13 | 1 |
 | `src/codegen/rust/stdlib_method_traits.rs` | 21 | 3 | 8 | 0 | 8 | 2 |
 | `src/compiler/multipass_bare_pass_demotion.rs` | 17 | 0 | 15 | 0 | 2 | 0 |

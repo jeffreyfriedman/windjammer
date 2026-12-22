@@ -233,7 +233,13 @@ fn resolver_errors(program: &Program) -> Checked {
     let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
     let mut found = Vec::new();
     project::resolve_phase(&program.root, &refs, &by_file, &mut found);
-    found.retain(|d| matches!(d.code.as_str(), "WJ0013" | "WJ0019" | "WJ0194"));
+    // WJ0223 and the extension rule's WJ0015 (`project::extension_call_diagnostics`): one rule for both engines
+    found.retain(|d| {
+        matches!(
+            d.code.as_str(),
+            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015"
+        )
+    });
     program.checked(finish(found))
 }
 

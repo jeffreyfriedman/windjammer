@@ -164,6 +164,8 @@ pub struct Interpreter {
     /// the declarations that decide whether its values have the `Ord` / `PartialOrd` methods (`builtins/option.rs`).
     pub(crate) declared_traits: HashSet<(String, String)>,
     pub(crate) methods: HashMap<(String, String), Rc<FuncDef>>,
+    /// Methods packages add to a type another package declares, and which modules import which package (`register.rs`).
+    pub(crate) extensions: super::register::Extensions,
     /// `x.m()` calls whose receiver's type the resolver could not know while two or more traits in scope declare `m`
     /// (`resolve::OpenTraitCall`), by the call expression's address: those traits' keys and paths. The call is E0034 when
     /// the receiver's type implements two of them and has no inherent `m` (the rule `wj check` applies as WJ0214).
@@ -377,6 +379,7 @@ impl Interpreter {
             trait_impls: Vec::new(),
             declared_traits: HashSet::new(),
             methods: HashMap::new(),
+            extensions: Default::default(),
             open_trait_calls: HashMap::new(),
             from_impls: HashMap::new(),
             op_impls: HashMap::new(),
