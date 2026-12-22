@@ -3,6 +3,9 @@
 //! and two processes writing one cache root leave whole entries.
 //! Run: cargo test --release --test shared_caches
 
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -263,9 +266,8 @@ fn a_changed_build_key_is_a_cold_run() {
 #[test]
 fn concurrent_writers_leave_whole_entries() {
     let _turn = INSTALL.lock().unwrap_or_else(|e| e.into_inner());
-    let dir: PathBuf = std::env::temp_dir().join(format!("wj-shared-caches-test-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("shared-caches-test");
+    let dir: PathBuf = scratch.path().to_path_buf();
     struct Disk(RegistryStore);
     impl LayerStore for Disk {
         fn get(&self, key: &str) -> Option<String> {
@@ -295,5 +297,4 @@ fn concurrent_writers_leave_whole_entries() {
     assert!(names.iter().all(|n| !n.contains(".tmp")), "no temporary file is left: {names:?}");
     let stored = std::fs::read_to_string(dir.join(names.iter().find(|n| n.ends_with(".json")).unwrap())).unwrap();
     assert_eq!(serde_json::to_string(&serde_json::from_str::<StdlibTables>(&stored).unwrap()).unwrap(), computed, "the entry on disk is whole");
-    let _ = std::fs::remove_dir_all(&dir);
 }
