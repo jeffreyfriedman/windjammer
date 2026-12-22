@@ -798,11 +798,13 @@ impl<'ast> CodeGenerator<'ast> {
             method,
             Some(&recv_name),
             &self.signature_registry,
-        ) && !crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
-            method,
-            Some(&recv_name),
-            crate::analyzer::SignatureRegistry::stdlib(),
-        ) {
+        ) && (crate::type_classification::is_unit_declared_type(&recv_name)
+            || !crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                method,
+                Some(&recv_name),
+                crate::analyzer::SignatureRegistry::stdlib(),
+            ))
+        {
             return None;
         }
         Some(Type::Option(Box::new(Type::Reference(inner.clone()))))

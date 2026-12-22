@@ -296,9 +296,37 @@ pub fn is_rust_channel_path(name: &str) -> bool {
     name.starts_with("mpsc") || name.contains("mpsc::") || name.contains("mpsc.")
 }
 
-/// Map/associative container types.
+thread_local! {
+    /// Type names the unit being compiled declares itself. A unit's own `struct Map` is not the std `Map`
+    /// (whose `get` is lowered to `HashMap::get`), so its methods get no map handling.
+    static UNIT_DECLARED_TYPES: std::cell::RefCell<std::collections::HashSet<String>> = std::cell::RefCell::new(std::collections::HashSet::new());
+}
+
+/// Restores the previous unit-declared type names when dropped; see [`declare_unit_types`].
+pub struct UnitDeclaredTypesGuard(std::collections::HashSet<String>);
+
+impl Drop for UnitDeclaredTypesGuard {
+    fn drop(&mut self) {
+        UNIT_DECLARED_TYPES.with(|d| *d.borrow_mut() = std::mem::take(&mut self.0));
+    }
+}
+
+/// For the lifetime of the guard, `names` are the types the current unit declares (they are never map receivers).
+pub fn declare_unit_types(names: std::collections::HashSet<String>) -> UnitDeclaredTypesGuard {
+    UnitDeclaredTypesGuard(
+        UNIT_DECLARED_TYPES.with(|d| std::mem::replace(&mut *d.borrow_mut(), names)),
+    )
+}
+
+/// Is `name` (leaf of a path, generics ignored) a type the unit being compiled declares itself?
+pub fn is_unit_declared_type(name: &str) -> bool {
+    let base = name.split('<').next().unwrap_or(name);
+    UNIT_DECLARED_TYPES.with(|d| d.borrow().contains(type_name_leaf(base)))
+}
+
+/// Map/associative container types (std names only: a type the unit declares itself is not one).
 pub fn is_map_type(name: &str) -> bool {
-    MAP_TYPE_NAMES.contains(&name)
+    MAP_TYPE_NAMES.contains(&name) && !UNIT_DECLARED_TYPES.with(|d| d.borrow().contains(name))
 }
 
 /// Map/associative container type (handles generics and module paths).
