@@ -177,9 +177,14 @@ fn promote_callees_from_bare_pass_callers_inner(
     hints.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
     for (callee_key, param_idx, mode) in hints {
         if bare_pass_hint_should_skip(
-            programs, registry, &callee_key, param_idx, mode, copy_types, &cache,
-        )
-        {
+            programs,
+            registry,
+            &callee_key,
+            param_idx,
+            mode,
+            copy_types,
+            &cache,
+        ) {
             continue;
         }
         apply_bare_pass_hint(registry, &callee_key, param_idx, mode);
@@ -231,7 +236,9 @@ fn restore_owned_formals_forwarded_to_owned_callees_with_cache(
             };
             // soft AST-Custom "owned" peers (mutual BT ticks) must not undo
             // analyzer Borrowed — only extern / Vec / consuming-body Custom are hard.
-            if !param_forwarded_bare_into_hard_owned_callee(body, param_name, registry, programs, cache) {
+            if !param_forwarded_bare_into_hard_owned_callee(
+                body, param_name, registry, programs, cache,
+            ) {
                 continue;
             }
             new_sig.param_ownership[idx] = OwnershipMode::Owned;
@@ -262,7 +269,12 @@ fn restore_owned_formals_forwarded_to_owned_callees_with_cache(
         if changed {
             registry.signatures.insert(key.clone(), new_sig.clone());
             if let Some(bare) = key.rsplit("::").next() {
-                if bare != key.as_str() && registry.signatures.get(bare).is_some_and(|s| s.has_self_receiver == new_sig.has_self_receiver) {
+                if bare != key.as_str()
+                    && registry
+                        .signatures
+                        .get(bare)
+                        .is_some_and(|s| s.has_self_receiver == new_sig.has_self_receiver)
+                {
                     registry.signatures.insert(bare.to_string(), new_sig);
                 }
             }
@@ -498,7 +510,12 @@ fn restore_pub_owned_non_copy_api_formals_with_cache(
         if changed {
             registry.signatures.insert(key.clone(), new_sig.clone());
             if let Some(bare) = key.rsplit("::").next() {
-                if bare != key.as_str() && registry.signatures.get(bare).is_some_and(|s| s.has_self_receiver == new_sig.has_self_receiver) {
+                if bare != key.as_str()
+                    && registry
+                        .signatures
+                        .get(bare)
+                        .is_some_and(|s| s.has_self_receiver == new_sig.has_self_receiver)
+                {
                     registry.signatures.insert(bare.to_string(), new_sig);
                 }
             }
@@ -1607,7 +1624,8 @@ fn is_bare_binding_pass(expr: &Expression) -> bool {
 /// Text and collections take a shared-borrow hint. User types take none: a guess of `&mut T` for any bare
 /// pass reached the solver through OWN-CALL-FORMAL and contradicted the callee's own mode (convergence O4).
 fn bare_pass_target_ownership(formal_ty: &Type) -> Option<OwnershipMode> {
-    let shared = crate::codegen::rust::types::is_windjammer_text_type(formal_ty) || is_vec_container_type(formal_ty);
+    let shared = crate::codegen::rust::types::is_windjammer_text_type(formal_ty)
+        || is_vec_container_type(formal_ty);
     shared.then_some(OwnershipMode::Borrowed)
 }
 
@@ -1750,7 +1768,7 @@ fn bare_pass_hint_should_skip(
     else {
         return false;
     };
-    
+
     match mode {
         // non-Copy Custom bare-pass targets MutBorrowed, but read-only
         // `Some(Emit { table: ast.table })` field projection must stay owned (same
@@ -1761,7 +1779,9 @@ fn bare_pass_hint_should_skip(
                 || param_whole_binding_returned(body, param_name)
                 || param_moved_into_let_binding(body, param_name)
                 || param_used_only_as_match_scrutinee(body, param_name)
-                || param_forwarded_bare_into_hard_owned_callee(body, param_name, registry, programs, cache)
+                || param_forwarded_bare_into_hard_owned_callee(
+                    body, param_name, registry, programs, cache,
+                )
                 || param_has_consuming_field_or_index_move(
                     body, param_name, formal_ty, programs, copy_types,
                 )
@@ -2349,7 +2369,8 @@ fn callee_pub_owned_formal_skip_bare_pass(
         // bare forward into hard Owned (extern / Vec / consuming
         // Custom). Soft Owned AST peers that are themselves readonly walks must not
         // lock the formal — mutual BT ticks converge to Borrowed.
-        if param_forwarded_bare_into_hard_owned_callee(body, param_name, registry, programs, cache) {
+        if param_forwarded_bare_into_hard_owned_callee(body, param_name, registry, programs, cache)
+        {
             return true;
         }
     }
@@ -2652,8 +2673,9 @@ fn param_forwarded_bare_into_hard_owned_callee(
     programs: &[&Program],
     cache: &HardOwnedCache,
 ) -> bool {
-    body.iter()
-        .any(|stmt| stmt_forwards_bare_into_hard_owned_callee(stmt, param_name, registry, programs, cache))
+    body.iter().any(|stmt| {
+        stmt_forwards_bare_into_hard_owned_callee(stmt, param_name, registry, programs, cache)
+    })
 }
 
 fn stmt_forwards_bare_into_hard_owned_callee(
@@ -2677,7 +2699,9 @@ fn stmt_forwards_bare_into_hard_owned_callee(
             expr_forwards_bare_into_hard_owned_callee(value, param_name, registry, programs, cache)
                 || else_block.as_ref().is_some_and(|b| {
                     b.iter().any(|s| {
-                        stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)
+                        stmt_forwards_bare_into_hard_owned_callee(
+                            s, param_name, registry, programs, cache,
+                        )
                     })
                 })
         }
@@ -2687,29 +2711,33 @@ fn stmt_forwards_bare_into_hard_owned_callee(
             condition,
             ..
         } => {
-            expr_forwards_bare_into_hard_owned_callee(condition, param_name, registry, programs, cache)
-                || then_block.iter().any(|s| {
-                    stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)
+            expr_forwards_bare_into_hard_owned_callee(
+                condition, param_name, registry, programs, cache,
+            ) || then_block.iter().any(|s| {
+                stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)
+            }) || else_block.as_ref().is_some_and(|b| {
+                b.iter().any(|s| {
+                    stmt_forwards_bare_into_hard_owned_callee(
+                        s, param_name, registry, programs, cache,
+                    )
                 })
-                || else_block.as_ref().is_some_and(|b| {
-                    b.iter().any(|s| {
-                        stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)
-                    })
-                })
+            })
         }
         Statement::While {
             body, condition, ..
         } => {
-            expr_forwards_bare_into_hard_owned_callee(condition, param_name, registry, programs, cache)
-                || body.iter().any(|s| {
-                    stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)
-                })
+            expr_forwards_bare_into_hard_owned_callee(
+                condition, param_name, registry, programs, cache,
+            ) || body.iter().any(|s| {
+                stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)
+            })
         }
         Statement::For { body, iterable, .. } => {
-            expr_forwards_bare_into_hard_owned_callee(iterable, param_name, registry, programs, cache)
-                || body.iter().any(|s| {
-                    stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)
-                })
+            expr_forwards_bare_into_hard_owned_callee(
+                iterable, param_name, registry, programs, cache,
+            ) || body.iter().any(|s| {
+                stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)
+            })
         }
         Statement::Match { value, arms, .. } => {
             expr_forwards_bare_into_hard_owned_callee(value, param_name, registry, programs, cache)
@@ -2745,10 +2773,13 @@ fn expr_forwards_bare_into_hard_owned_callee(
                     }
                 }
             }
-            expr_forwards_bare_into_hard_owned_callee(function, param_name, registry, programs, cache)
-                || arguments.iter().any(|(_, arg)| {
-                    expr_forwards_bare_into_hard_owned_callee(arg, param_name, registry, programs, cache)
-                })
+            expr_forwards_bare_into_hard_owned_callee(
+                function, param_name, registry, programs, cache,
+            ) || arguments.iter().any(|(_, arg)| {
+                expr_forwards_bare_into_hard_owned_callee(
+                    arg, param_name, registry, programs, cache,
+                )
+            })
         }
         Expression::MethodCall {
             object,
@@ -2765,15 +2796,19 @@ fn expr_forwards_bare_into_hard_owned_callee(
             }
             expr_forwards_bare_into_hard_owned_callee(object, param_name, registry, programs, cache)
                 || arguments.iter().any(|(_, arg)| {
-                    expr_forwards_bare_into_hard_owned_callee(arg, param_name, registry, programs, cache)
+                    expr_forwards_bare_into_hard_owned_callee(
+                        arg, param_name, registry, programs, cache,
+                    )
                 })
         }
-        Expression::Block { statements, .. } => statements
-            .iter()
-            .any(|s| stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)),
+        Expression::Block { statements, .. } => statements.iter().any(|s| {
+            stmt_forwards_bare_into_hard_owned_callee(s, param_name, registry, programs, cache)
+        }),
         Expression::Binary { left, right, .. } => {
             expr_forwards_bare_into_hard_owned_callee(left, param_name, registry, programs, cache)
-                || expr_forwards_bare_into_hard_owned_callee(right, param_name, registry, programs, cache)
+                || expr_forwards_bare_into_hard_owned_callee(
+                    right, param_name, registry, programs, cache,
+                )
         }
         Expression::Unary { operand, .. }
         | Expression::FieldAccess {
@@ -2783,12 +2818,14 @@ fn expr_forwards_bare_into_hard_owned_callee(
             object: operand, ..
         }
         | Expression::TryOp { expr: operand, .. }
-        | Expression::Await { expr: operand, .. } => {
-            expr_forwards_bare_into_hard_owned_callee(operand, param_name, registry, programs, cache)
+        | Expression::Await { expr: operand, .. } => expr_forwards_bare_into_hard_owned_callee(
+            operand, param_name, registry, programs, cache,
+        ),
+        Expression::Array { elements, .. } | Expression::Tuple { elements, .. } => {
+            elements.iter().any(|e| {
+                expr_forwards_bare_into_hard_owned_callee(e, param_name, registry, programs, cache)
+            })
         }
-        Expression::Array { elements, .. } | Expression::Tuple { elements, .. } => elements
-            .iter()
-            .any(|e| expr_forwards_bare_into_hard_owned_callee(e, param_name, registry, programs, cache)),
         Expression::StructLiteral { fields, .. } => fields.iter().any(|(_, e)| {
             expr_forwards_bare_into_hard_owned_callee(e, param_name, registry, programs, cache)
         }),
@@ -2839,7 +2876,10 @@ fn callee_arg_is_hard_owned_uncached(
             return true;
         }
         // Custom (or generic user type, `Handle<T>`) formal: hard Owned only when the callee body consumes the binding.
-        if formal.is_some_and(|t| matches!(t, Type::Custom(_) | Type::Parameterized(..)) && !crate::codegen::rust::types::is_windjammer_text_type(t)) {
+        if formal.is_some_and(|t| {
+            matches!(t, Type::Custom(_) | Type::Parameterized(..))
+                && !crate::codegen::rust::types::is_windjammer_text_type(t)
+        }) {
             if let Some((pname, body)) = find_function_body_for_registry_key(programs, &key, pidx) {
                 if !param_is_readonly_custom_walk_body(body, pname) {
                     return true;
@@ -3724,7 +3764,11 @@ fn expr_has_field_move_from_param(
         | Expression::Scope { body: operand, .. } => {
             expr_has_field_move_from_param(param_name, operand, true)
         }
-        Expression::Select { arms, .. } => arms.iter().any(|a| a.source.is_some_and(|s| expr_has_field_move_from_param(param_name, s, false)) || expr_has_field_move_from_param(param_name, a.body, true)),
+        Expression::Select { arms, .. } => arms.iter().any(|a| {
+            a.source
+                .is_some_and(|s| expr_has_field_move_from_param(param_name, s, false))
+                || expr_has_field_move_from_param(param_name, a.body, true)
+        }),
         _ => false,
     }
 }
