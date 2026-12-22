@@ -782,3 +782,8 @@ path = "tests/hoist_traps_test.rs"
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# t-3c3e65: a narrow process grant covers one program, not every program a shell line runs: cargo test --test process_grant_shell
+[[test]]
+name = "process_grant_shell"
+path = "tests/process_grant_shell_test.rs"

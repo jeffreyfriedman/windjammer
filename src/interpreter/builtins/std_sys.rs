@@ -360,15 +360,19 @@ fn register_fs(r: &mut Registry) {
 }
 
 fn register_process_and_random(r: &mut Registry) {
-    r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
-    r.func("process::run", |_, a| run_command(arg_str(&a, 0, "run")?.as_str(), &[]));
+    r.func("process::pid", |_, _| {
+        Ok(Value::Int(std::process::id() as i128, IntTy::I64))
+    });
+    r.func("process::run", |_, a| {
+        run_command(arg_str(&a, 0, "run")?.as_str(), &[], true)
+    });
     r.func("process::run_with_args", |it, a| {
         let args: Vec<String> = it
             .to_items(arg(&a, 1, "run_with_args")?)?
             .iter()
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
-        run_command(arg_str(&a, 0, "run_with_args")?.as_str(), &args)
+        run_command(arg_str(&a, 0, "run_with_args")?.as_str(), &args, false)
     });
 
     r.func("random::range", |it, a| {
@@ -629,10 +633,21 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     segs(&segments(pattern), &segments(path))
 }
 
-fn run_command(program: &str, args: &[String]) -> R {
+/// `shell_ok` is true only for `process::run`, whose capability gate checks the parsed program (`sh` for shell syntax).
+/// `run_with_args` is gated on the program's first word, so shell syntax in it is refused (fail closed): `cd . && x`
+/// must not run under a `process = ["cd"]` grant.
+fn run_command(program: &str, args: &[String], shell_ok: bool) -> R {
     // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
     let out = if args.is_empty() {
         let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(program);
+        if !shell_ok
+            && !argv.is_empty()
+            && prog == "sh"
+            && argv.first().map(String::as_str) == Some("-c")
+            && argv.get(1).map(String::as_str) == Some(program)
+        {
+            return Ok(Value::err(Value::str(format!("shell syntax is not allowed in run_with_args (use process::run under a `sh` grant): {program}"))));
+        }
         std::process::Command::new(prog).args(argv).output()
     } else {
         std::process::Command::new(program).args(args).output()
