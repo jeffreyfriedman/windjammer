@@ -2,7 +2,7 @@
 //!
 //! The index is built in memory, per call, from sources compiled into the binary: the std modules (already
 //! embedded for the compiler, read through `crate::stdlib_scanner::embedded_sources`), `agent_index/builtins.txt`, `examples/verified/*.wj`,
-//! `docs/agent/*.md` (`build.rs`, `embed_docs_sources`) and the error registry. Every build answers the same way in every
+//! `docs/agent/*.md` (`build.rs`, `embed_docs_sources`) and the diagnostics registry (`registry/diagnostics/`). Every build answers the same way in every
 //! directory, with no network, no checkout and no generated file: nothing is read from the build machine's paths or the
 //! current directory. `wj agent-index` still writes the same index to `docs_index.json` for tools that read JSON.
 
@@ -292,15 +292,14 @@ pub(crate) fn section_keywords(body: &[&str]) -> Vec<String> {
 }
 
 fn error_entries(out: &mut Vec<DocEntry>) {
-    let registry = crate::error_codes::get_registry();
-    for c in registry.all_codes() {
+    for c in crate::diagnostics::codes::all() {
         out.push(DocEntry {
             kind: "error".into(),
-            name: c.code.clone(),
+            name: c.code.to_string(),
             module: String::new(),
-            signature: c.title.clone(),
+            signature: c.title.to_string(),
             summary: c.explanation.chars().take(160).collect(),
-            source: String::new(),
+            source: format!("registry/diagnostics/{}.rs", c.code),
             tags: vec![],
         });
     }

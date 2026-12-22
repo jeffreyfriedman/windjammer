@@ -537,15 +537,9 @@ fn cmd_explain(code: &str) -> Result<()> {
         println!("{text}");
         return Ok(());
     }
-    let registry = windjammer::error_codes::get_registry();
     let catalog = windjammer::error_catalog::ErrorCatalog::new();
-    let lint = windjammer::linter::codes::LINT_CODES.iter().find(|l| l.code == code);
 
-    if let Some(wj_code) = registry.get(code) {
-        println!("{}", registry.format_explanation(&wj_code.code));
-    } else if let Some(wj_code) = registry.map_rust_code(code) {
-        println!("{}", registry.format_explanation(&wj_code.code));
-    } else if let Some(e) = catalog.get_error(code) {
+    if let Some(e) = catalog.get_error(code) {
         println!("{} - {}\n\n{}", e.code, e.title, e.explanation);
         for s in &e.solutions {
             println!("  - {s}");
@@ -553,22 +547,13 @@ fn cmd_explain(code: &str) -> Result<()> {
         for ex in &e.examples {
             println!("\n  bad:  {}\n  good: {}", ex.bad_code, ex.good_code);
         }
-    } else if let Some(l) = lint {
-        println!("{} - {} (default level: {})\n\n{}", l.code, l.name, l.default_level, l.summary);
-        println!("\nRun `wj lint <path>` to list occurrences; `wj check --json` reports them with spans.");
     } else {
         use colored::*;
         eprintln!("{}", format!("Error code '{}' not found", code).red());
         eprintln!("\n{}", "Available codes:".yellow());
 
-        let mut codes: Vec<_> = registry.all_codes();
-        codes.sort_by_key(|c| c.code.as_str());
-
-        for error_code in codes {
-            eprintln!("  {} - {}", error_code.code.cyan(), error_code.title);
-        }
-        for l in windjammer::linter::codes::LINT_CODES {
-            eprintln!("  {} - {}", l.code.cyan(), l.name);
+        for c in windjammer::diagnostics::codes::all() {
+            eprintln!("  {} - {}", c.code.cyan(), c.title);
         }
 
         eprintln!("\n{}", "Usage:".yellow());

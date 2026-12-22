@@ -81,24 +81,21 @@ pub fn index_meta() -> serde_json::Value {
     })
 }
 
-/// Every registry code, keyed by code (the `errors.json` artifact).
+/// Every code in the diagnostics registry (`registry/diagnostics/`), keyed by code (the `errors.json` artifact).
 pub fn errors_json() -> serde_json::Value {
-    let registry = crate::error_codes::get_registry();
-    let errors: serde_json::Map<String, serde_json::Value> = registry
-        .all_codes()
-        .into_iter()
-        .map(|code| {
+    let errors: serde_json::Map<String, serde_json::Value> = crate::diagnostics::codes::all()
+        .map(|c| {
             (
-                code.code.clone(),
+                c.code.to_string(),
                 json!({
-                    "code": code.code,
-                    "title": code.title,
-                    "explanation": code.explanation,
-                    "causes": code.causes,
-                    "solutions": code.solutions,
-                    "example": code.example,
-                    "rust_codes": code.rust_codes,
-                    "maturity": format!("{:?}", code.maturity),
+                    "code": c.code,
+                    "title": c.title,
+                    "explanation": c.explanation,
+                    "causes": [c.cause],
+                    "solutions": [c.fix],
+                    "example": format!("// Wrong:\n{}\n\n// Correct:\n{}", c.example_bad, c.example_good),
+                    "rust_codes": c.rust_codes,
+                    "maturity": c.maturity_name(),
                 }),
             )
         })

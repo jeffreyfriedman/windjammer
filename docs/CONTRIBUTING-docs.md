@@ -16,7 +16,7 @@ No generated file is committed: every one is built by the docs pipeline and list
 | `reference/cli.md` | clap definitions, `src/bin/wj_cli_args.rs` |
 | `reference/keywords.md` | `src/lexer/keywords.rs` (pinned to the lexer by tests); operators derived by lexing |
 | `reference/intrinsics.md` | `src/intrinsics/mod.rs` |
-| `reference/errors.md` | `src/error_codes.rs`, `src/error_catalog.rs`, `src/linter/codes.rs` |
+| `reference/errors.md` | `registry/diagnostics/`, `src/error_catalog.rs` |
 | `reference/targets.md` | `tests/conformance_programs/SUPPORT.toml` + corpus |
 | `reference/stdlib.md` | scan of `std/**/*.wj` |
 | `target/docs-gen/metrics.json` (published) | computed counts (see below) |

@@ -1,6 +1,6 @@
 //! One-file-per-entry registries (registry/README.md): every entry is well formed and named by its id, ids are unique,
 //! the compiled tables hold exactly the entries, no `.gitignore` rule hides an entry, the retired shared lists stay
-//! retired, and the legacy code tables only shrink. Each check is also planted in a scratch tree and must fail there
+//! retired, and the legacy error catalog only shrinks. Each check is also planted in a scratch tree and must fail there
 //! (`*_is_refused` tests).
 
 #[allow(dead_code)]
@@ -20,10 +20,9 @@ fn root() -> PathBuf {
 /// The changelog section directories (tools/docs_truth/changelog.rs `SECTIONS`).
 const SECTIONS: &[&str] = &["added", "changed", "deprecated", "removed", "fixed", "security"];
 
-/// Legacy code tables that take no new codes (every new code is a `registry/diagnostics/` entry) and only shrink.
-const LEGACY_ERROR_CODES_MAX: usize = 33;
+/// The legacy catalog behind `wj errors` takes no new codes (every new code is a `registry/diagnostics/` entry) and only
+/// shrinks.
 const LEGACY_ERROR_CATALOG_MAX: usize = 5;
-const LEGACY_LINT_CODES_MAX: usize = 7;
 
 fn read(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
@@ -112,7 +111,7 @@ fn registry_problems(root: &Path) -> Vec<String> {
 /// Every retired shared list that came back (empty: all stay retired).
 fn retired_list_problems(root: &Path) -> Vec<String> {
     let mut problems = Vec::new();
-    for f in ["src/diagnostics/codes_errors.rs", "src/diagnostics/codes_lints.rs"] {
+    for f in ["src/diagnostics/codes_errors.rs", "src/diagnostics/codes_lints.rs", "src/error_codes.rs", "src/linter/codes.rs"] {
         if root.join(f).exists() {
             problems.push(format!("{f}: retired; a diagnostic code is one file in registry/diagnostics/"));
         }
@@ -186,16 +185,11 @@ fn the_compiled_tables_hold_exactly_the_entries() {
 }
 
 #[test]
-fn the_legacy_code_tables_only_shrink() {
-    let counts = [
-        ("src/error_codes.rs", windjammer::error_codes::get_registry().all_codes().len(), LEGACY_ERROR_CODES_MAX),
-        ("src/error_catalog.rs", windjammer::error_catalog::ErrorCatalog::new().errors.len(), LEGACY_ERROR_CATALOG_MAX),
-        ("src/linter/codes.rs", windjammer::linter::codes::LINT_CODES.len(), LEGACY_LINT_CODES_MAX),
-    ];
-    for (file, n, max) in counts {
-        assert!(n <= max, "{file}: {n} codes, more than {max}: a new code is one file in registry/diagnostics/ (registry/README.md)");
-        assert!(n == max, "{file}: {n} codes; lower its maximum in tests/registry_fragments_test.rs to {n}");
-    }
+fn the_legacy_error_catalog_only_shrinks() {
+    let n = windjammer::error_catalog::ErrorCatalog::new().errors.len();
+    let max = LEGACY_ERROR_CATALOG_MAX;
+    assert!(n <= max, "src/error_catalog.rs: {n} codes, more than {max}: a new code is one file in registry/diagnostics/ (registry/README.md)");
+    assert!(n == max, "src/error_catalog.rs: {n} codes; lower its maximum in tests/registry_fragments_test.rs to {n}");
 }
 
 // ---- must-fail plants: each check refuses its planted fault ----
@@ -295,6 +289,8 @@ fn an_edit_to_a_retired_list_is_refused() {
         &[
             ("src/diagnostics/codes_errors.rs", "pub static ERRORS: &[CodeInfo] = &[];\n"),
             ("src/diagnostics/codes_lints.rs", "pub static LINTS: &[CodeInfo] = &[];\n"),
+            ("src/error_codes.rs", "pub fn get_registry() {}\n"),
+            ("src/linter/codes.rs", "pub const LINT_CODES: &[LintCode] = &[];\n"),
             ("docs/promises.toml", "max_pending = 0\n\n[[promise]]\nid = \"wj frob\"\n"),
             ("tests/promises/run.toml", CASE_A),
             ("CHANGELOG.md", "# Changelog\n\n## [Unreleased]\n\n### Fixed\n- frob\n\n## [0.1.0]\n"),
@@ -303,7 +299,7 @@ fn an_edit_to_a_retired_list_is_refused() {
     );
     assert_refused(
         retired_list_problems(s.path()),
-        &["codes_errors.rs", "codes_lints.rs", "docs/promises.toml", "tests/promises/run.toml", "CHANGELOG.md", "known_methods.rs"],
+        &["codes_errors.rs", "codes_lints.rs", "src/error_codes.rs", "src/linter/codes.rs", "docs/promises.toml", "tests/promises/run.toml", "CHANGELOG.md", "known_methods.rs"],
     );
 }
 

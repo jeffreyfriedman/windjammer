@@ -722,8 +722,6 @@
 
 "src/error/span_check.rs" = 1
 
-"src/error_codes.rs" = 1
-
 "src/ir/constraint_gen.rs" = 1
 
 [thread_local]

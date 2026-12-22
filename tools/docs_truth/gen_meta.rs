@@ -4,7 +4,6 @@ use super::{gen_cli, gen_errors, gen_interp, gen_targets, util, Ctx};
 use std::collections::BTreeMap;
 use windjammer::intrinsics::Intrinsic;
 use windjammer::lexer::keywords::KEYWORDS;
-use windjammer::linter::codes::LINT_CODES;
 
 /// Metrics derived from the repo and the compiler tables; deterministic, so `--check` can verify them.
 pub fn computed(ctx: &Ctx) -> BTreeMap<String, u64> {
@@ -17,7 +16,7 @@ pub fn computed(ctx: &Ctx) -> BTreeMap<String, u64> {
     m.insert("conformance.backends".into(), gen_targets::backends(ctx).len() as u64);
     m.insert("conformance.unsupported_pairs".into(), gen_targets::unsupported(ctx).len() as u64);
     m.insert("errors.codes_total".into(), gen_errors::known_codes().len() as u64);
-    m.insert("lints.w_codes".into(), LINT_CODES.len() as u64);
+    m.insert("lints.w_codes".into(), gen_errors::lints().count() as u64);
     m.insert("lexer.keywords".into(), KEYWORDS.len() as u64);
     m.insert("intrinsics.count".into(), Intrinsic::ALL.len() as u64);
     m.insert("cli.subcommands".into(), gen_cli::commands(&ctx.cli).len() as u64);

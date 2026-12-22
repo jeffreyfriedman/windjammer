@@ -1,0 +1,1 @@
+- **`wj docs CODE` finds every diagnostic code.** The offline docs index, `errors.json` and the MCP error catalog listed only an older table of 35 codes; they now read the same registry as `wj explain`, so codes such as `WJ0015`, `WJ0214` and the `W` lints are there too. An unknown code in `wj explain` lists them all.

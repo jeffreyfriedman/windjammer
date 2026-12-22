@@ -21,19 +21,20 @@ One loader, `build_support/fragments.rs`, reads all of them (build.rs, `wj-docs`
 anything but entry files: a subdirectory or a loose file where none belongs, a name outside `A-Z a-z 0-9 _ -`, a
 Windows device name (`con`, `nul`, ...), and two names that differ only in case. `tests/registry_fragments_test.rs`
 also checks that every entry's id matches its file name, that ids are unique, that no `.gitignore` rule hides an entry
-(`git add` would skip it without a word), and that the retired shared lists (the two code tables that were in
-`src/diagnostics/`, `[[promise]]` tables in `docs/promises.toml`, `tests/promises/*.toml`, bullets under
-`## [Unreleased]` in `CHANGELOG.md`, the method array in `src/stdlib_surface/known_methods.rs`) stay retired. Every
-problem names its file relative to the repository root with forward slashes, on every OS.
+(`git add` would skip it without a word), and that the retired shared lists (the code tables that were in Rust sources
+under `src/`, `[[promise]]` tables in `docs/promises.toml`, `tests/promises/*.toml`, bullets under `## [Unreleased]`
+in `CHANGELOG.md`, the method array in `src/stdlib_surface/known_methods.rs`) stay retired. Every problem names its
+file relative to the repository root with forward slashes, on every OS.
 
 A branch started before these registries existed moves its new entries with
 `wj run scripts/wj/registry_split.wj -- --since "$(git merge-base HEAD <base>)"`, then merges the base and resolves
 each old list in favor of the base.
 
-Not here, on purpose: the legacy code tables `src/error_codes.rs`, `src/error_catalog.rs` and
-`src/linter/codes.rs` take no new codes (every new code is a `registry/diagnostics/` entry) and only shrink, which
-`tests/registry_fragments_test.rs` enforces. The entry is all a new code needs: `wj explain` reads it (by code or
-by any of its `rust_codes`). Once the code has a promise, `registry/promises/code-<code>.toml`, the generated code
-pages (`docs/reference/errors.md` and `docs/book/src/reference/diagnostic-codes.md`) list it next to the legacy
-rows. Shrink-only ratchet lists such as `tests/golden/rustc_rejects.txt` only
-lose lines, so they never conflict on additions.
+The entry is all a new code needs: `wj explain` (by code or by any of its `rust_codes`), `wj docs`, `errors.json` and
+the MCP server all read `registry/diagnostics/`, and `tests/diagnostics_suite.rs` fails when a code named in `src/` has no
+entry or `wj docs` does not find it. Once the code has a promise, `registry/promises/code-<code>.toml`, the generated
+code pages (`docs/reference/errors.md` and `docs/book/src/reference/diagnostic-codes.md`) list it too.
+
+Not here, on purpose: `src/error_catalog.rs` (the sample catalog behind `wj errors`) takes no new codes and only
+shrinks, which `tests/registry_fragments_test.rs` enforces. Shrink-only ratchet
+lists such as `tests/golden/rustc_rejects.txt` only lose lines, so they never conflict on additions.

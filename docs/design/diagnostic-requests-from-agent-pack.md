@@ -90,7 +90,7 @@ Tests: `translate` unit test plus the two repros as compiled corpus programs. Ev
 ## R4. Lint messages already carry the fix (no change; pack can drop the "never `&`, `.iter()`, `.unwrap()`" detail)
 
 W0001-W0006, W0010 state what to write. Pilot 2 arm C (no pack) hit them in 45 verify calls and recovered; arms with a sheet hit them in 0-4 per 30 trials.
-Request only that `wj explain W0003` etc. keep the one-line replacement first (check `src/linter/codes.rs`), so the sheet bullet can become a pointer.
+Request only that `wj explain W0003` etc. keep the one-line replacement first (check `registry/diagnostics/W0003.rs`), so the sheet bullet can become a pointer.
 
 ## Not a diagnostic: stdin
 

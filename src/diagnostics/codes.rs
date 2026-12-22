@@ -30,6 +30,19 @@ pub struct CodeInfo {
     pub front_end_checked: bool,
 }
 
+impl CodeInfo {
+    /// `maturity` as the reference pages and `errors.json` spell it: `high_confidence` is `HighConfidence`.
+    pub fn maturity_name(&self) -> String {
+        self.maturity
+            .split('_')
+            .map(|w| {
+                let mut c = w.chars();
+                c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default()
+            })
+            .collect()
+    }
+}
+
 /// Every code (`WJxxxx` errors and `Wxxxx` lints), sorted by code.
 pub static CODES: &[CodeInfo] = include!(concat!(env!("OUT_DIR"), "/diagnostic_codes.rs"));
 
@@ -41,7 +54,9 @@ pub fn lookup(code: &str) -> Option<&'static CodeInfo> {
     all().find(|c| c.code == code)
 }
 
-/// Map a rustc error code (`E0308`) to its Windjammer code.
+/// Map a rustc error code (`E0308`) to its Windjammer code. When several list it, the lowest-numbered one answers: the
+/// general code for the rustc error comes first, and later codes that list it are narrower diagnostics `wj check`
+/// reports itself (`tests/diagnostics_suite.rs` pins every such collision).
 pub fn from_rust_code(rust: &str) -> Option<&'static CodeInfo> {
     all().find(|c| c.rust_codes.contains(&rust))
 }

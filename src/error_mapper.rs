@@ -4,7 +4,7 @@
 /// and provides a world-class error experience for Windjammer developers.
 #[cfg(feature = "cli")]
 use crate::error::suggest_fix;
-use crate::error_codes;
+use crate::diagnostics::codes;
 use crate::fuzzy_matcher::levenshtein_distance;
 use crate::source_map::{Location, SourceMap};
 use crate::syntax_highlighter::SyntaxHighlighter;
@@ -244,10 +244,7 @@ impl ErrorMapper {
         }
 
         // Map Rust error code to Windjammer error code
-        let wj_code = rustc_diag.code.as_ref().and_then(|c| {
-            let registry = error_codes::get_registry();
-            registry.map_rust_code(&c.code).map(|wj| wj.code.clone())
-        });
+        let wj_code = rustc_diag.code.as_ref().and_then(|c| codes::from_rust_code(&c.code)).map(|wj| wj.code.to_string());
 
         // Add suggestion from suggest_fix when we have an error code but no help
         #[cfg(feature = "cli")]

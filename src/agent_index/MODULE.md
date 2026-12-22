@@ -4,7 +4,7 @@
 Generates agent-facing index artifacts for MCP resources and tools, the offline docs index behind `wj docs <query>` (`docs_search.rs`) and the verified-example manifest (`verified.rs`).
 
 ## Inputs/Outputs
-In: output path, and the sources compiled into the binary (`std/`, `agent_index/builtins.txt`, `docs/agent/*.md`, `examples/verified/*.wj`). Out, all under the output path: `errors.json`, `stdlib.json`, `spec.json`, `docs_index.json`, `verified_manifest.json`, `index_meta.json` and the other `ARTIFACTS`.
+In: output path, and the sources compiled into the binary (`std/`, `agent_index/builtins.txt`, `docs/agent/*.md`, `examples/verified/*.wj`, `registry/diagnostics/`). Out, all under the output path: `errors.json`, `stdlib.json`, `spec.json`, `docs_index.json`, `verified_manifest.json`, `index_meta.json` and the other `ARTIFACTS`.
 
 ## Invariants
 - Deterministic output (docs index is sorted; no timestamps).
@@ -17,7 +17,7 @@ Index generation and search ranking (`docs_search::search`), example header pars
 Compilation.
 
 ## Allowed imports
-Layer `tooling`. May import: every module in a lower layer (support < syntax < resolve < types < ownership < ir < backend). No known violations.
+Layer `tooling`. May import: every module in a lower layer (support < syntax < resolve < types < ownership < ir < backend), and `diagnostics` for the code registry. No known violations.
 Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 
 ## Entry points

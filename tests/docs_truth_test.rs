@@ -144,13 +144,13 @@ fn panic_hook_is_only_touched_by_the_delegating_helper() {
 }
 
 /// Every `W####` code emitted anywhere in `src/` (linter, parser, CLI diagnostics) is registered in
-/// `linter::codes` or the error catalog. Only string literals count (comments may mention codes freely).
+/// `registry/diagnostics/` or the error catalog. Only string literals count (comments may mention codes freely).
 #[test]
 fn lint_codes_are_registered() {
     let ctx = real();
     let known = docs_truth::gen_errors::known_codes();
     for f in docs_truth::util::walk(&ctx.root.join("src")) {
-        if !f.ends_with(".rs") || f == "linter/codes.rs" {
+        if !f.ends_with(".rs") {
             continue;
         }
         let text = ctx.read(&format!("src/{f}"));
@@ -158,7 +158,7 @@ fn lint_codes_are_registered() {
         for c in links::scan_ids(&code_lines, "W", 4) {
             let quoted = code_lines.contains(&format!("\"{c}")) || code_lines.contains(&format!("`{c}"));
             if quoted {
-                assert!(known.contains(&c), "src/{f} emits {c}, which is not in src/linter/codes.rs or the error catalog");
+                assert!(known.contains(&c), "src/{f} emits {c}, which is not in registry/diagnostics/ or the error catalog");
             }
         }
     }
@@ -226,7 +226,7 @@ impl Scratch {
         s.write(".gitignore", &genfiles::PUBLISHED.iter().map(|(p, _)| format!("/{p}\n")).collect::<String>());
         s.write("docs/MODULE_MAP.toml", "[modules]\n");
         // paths cited by the generated headers must exist, as in the real repo
-        for f in ["src/bin/wj_cli_args.rs", "src/error_codes.rs", "src/error_catalog.rs", "src/linter/codes.rs", "src/intrinsics/mod.rs", "src/lexer/keywords.rs", "docs/adr/0014-surface.md"] {
+        for f in ["src/bin/wj_cli_args.rs", "src/error_catalog.rs", "src/intrinsics/mod.rs", "src/lexer/keywords.rs", "docs/adr/0014-surface.md"] {
             s.write(f, "");
         }
         // the llms.txt generators' declared inputs: link targets must exist, inlined documents must have a body
