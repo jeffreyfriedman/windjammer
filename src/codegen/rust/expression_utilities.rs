@@ -6,7 +6,7 @@
 use crate::parser::{Expression, Parameter, Type, UnaryOp};
 use std::collections::HashSet;
 
-/// Strip a leading `&ident` for collection key lookups so `should_add_ref` can re-add `&` only when needed.
+/// Strip a leading `&ident` for collection key lookups so call-site coercion re-adds `&` only when needed.
 /// Parser emits `obj.method(args)` as `Call { function: FieldAccess(obj, method), args }`.
 ///
 /// Ownership/borrow decisions require `sig` + `receiver_type`; when `sig` is absent, no strip occurs.

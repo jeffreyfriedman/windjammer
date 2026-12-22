@@ -899,6 +899,7 @@ pub fn function_modifies_self_or_derived_local(
         &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
     >,
     receiver_upgrades: Option<&std::collections::HashMap<String, crate::analyzer::OwnershipMode>>,
+    declared: &dyn Fn(&str) -> bool,
 ) -> bool {
     if function_modifies_self(func, registry, struct_name, field_types, receiver_upgrades) {
         return true;
@@ -911,7 +912,7 @@ pub fn function_modifies_self_or_derived_local(
             }
         }
     }
-    self_field_get_binding_is_mutated(func, registry, struct_name, field_types)
+    self_field_get_binding_is_mutated(func, registry, struct_name, field_types, declared)
 }
 
 // =============================================================================
@@ -930,10 +931,12 @@ fn self_field_get_binding_is_mutated(
     field_types: Option<
         &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
     >,
+    declared: &dyn Fn(&str) -> bool,
 ) -> bool {
     let stdlib = SignatureRegistry::stdlib();
     let reg = registry.unwrap_or(stdlib);
-    let get_bindings = collect_self_field_get_bindings(func, reg, struct_name, field_types);
+    let get_bindings =
+        collect_self_field_get_bindings(func, reg, struct_name, field_types, declared);
     if get_bindings.is_empty() {
         return false;
     }
@@ -953,6 +956,7 @@ fn collect_self_field_get_bindings(
     field_types: Option<
         &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
     >,
+    declared: &dyn Fn(&str) -> bool,
 ) -> HashSet<String> {
     let mut bindings = HashSet::new();
     for stmt in &func.body {
@@ -962,7 +966,7 @@ fn collect_self_field_get_bindings(
                 _ => None,
             };
             if let Some(name) = name {
-                if is_self_field_get_call(value, registry, struct_name, field_types) {
+                if is_self_field_get_call(value, registry, struct_name, field_types, declared) {
                     bindings.insert(name.to_string());
                 }
             }
@@ -971,38 +975,7 @@ fn collect_self_field_get_bindings(
     bindings
 }
 
-/// Check if an expression is `self.field.<map-key-get>(...)` (signature-driven, not name-only).
-pub fn is_self_field_get_call(
-    expr: &Expression,
-    registry: &SignatureRegistry,
-    struct_name: Option<&str>,
-    field_types: Option<
-        &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
-    >,
-) -> bool {
-    let Expression::MethodCall { object, method, .. } = expr else {
-        return false;
-    };
-    if !is_self_field_chain(object) {
-        return false;
-    }
-    let Some(struct_name) = struct_name else {
-        return false;
-    };
-    let Some(all_fields) = field_types else {
-        return false;
-    };
-    let Some(receiver_type_name) =
-        resolve_self_field_chain_type_name(object, struct_name, all_fields)
-    else {
-        return false;
-    };
-    crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
-        method,
-        Some(&receiver_type_name),
-        registry,
-    )
-}
+pub use super::self_field_get_call::is_self_field_get_call;
 
 /// Check if a statement contains a match/if-let that binds a get-result
 /// variable and mutates the bound value.

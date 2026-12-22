@@ -250,8 +250,11 @@ impl<'ast> CodeGenerator<'ast> {
                     continue;
                 }
             }
-            // Dedupe PascalCase type symbols across single-path and braced imports (E0252).
-            if let Some(last) = rest.rsplit("::").next() {
+            // Dedupe PascalCase type symbols across single-path and braced imports (E0252). `use path::Trait as _;`
+            // binds no name, so it never clashes: two dependencies' extension traits can share a name
+            // (`GraphExt_optim` from each package's `optim` module) and every one of them is needed in scope.
+            let binds_no_name = rest.ends_with(" as _");
+            if let Some(last) = rest.rsplit("::").next().filter(|_| !binds_no_name) {
                 if last.chars().next().is_some_and(|c| c.is_ascii_uppercase())
                     && !seen_types.insert(last.to_string())
                 {
@@ -284,18 +287,8 @@ impl<'ast> CodeGenerator<'ast> {
         self.collect_partial_eq_types(program);
 
         // PRE-PASS: local struct/enum names so `use std::url` does not import a
-        // homonym (`Url`) that shadows the WJ type (P3.530).
-        for item in &program.items {
-            match item {
-                Item::Struct { decl: s, .. } => {
-                    self.note_declared_struct(&s.name, !s.type_params.is_empty());
-                }
-                Item::Enum { decl: e, .. } => {
-                    self.user_declared_struct_names.insert(e.name.clone());
-                }
-                _ => {}
-            }
-        }
+        // homonym (`Url`) that shadows the WJ type (P3.530), and the crate types this file imports.
+        self.collect_declared_type_scope(program);
 
         // PRE-PASS: Module `const string` names — used for owned-String coercion at returns/match arms.
         for name in Self::stdlib_string_const_names() {
@@ -1200,7 +1193,7 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
 
         let body = self.with_enumerable_runtime(body, &mut implicit_imports);
         // Combine: implicit imports + explicit imports + tauri helper + body
-        let mut combined_imports = String::new();
+        let mut combined_imports = self.extension_trait_imports(program);
         if !implicit_imports.is_empty() {
             combined_imports.push_str(&implicit_imports);
         }
@@ -1539,5 +1532,23 @@ pub fn missing_auth() {}
             map.get("json_cors_error").map(String::as_str),
             Some("http::json_cors_error")
         );
+    }
+}
+
+#[cfg(test)]
+mod import_dedupe_tests {
+    use super::CodeGenerator;
+
+    #[test]
+    fn anonymous_trait_imports_of_one_name_from_two_crates_are_both_kept() {
+        let block = "use a::optim::GraphExt_optim as _;\nuse b::optim::GraphExt_optim as _;\nuse a::optim::GraphExt_optim as _;\n";
+        let out = CodeGenerator::dedupe_rust_import_lines(block);
+        assert_eq!(out, "use a::optim::GraphExt_optim as _;\nuse b::optim::GraphExt_optim as _;");
+    }
+
+    #[test]
+    fn a_type_imported_twice_by_name_is_still_deduped() {
+        let out = CodeGenerator::dedupe_rust_import_lines("use a::Graph;\nuse b::Graph;\n");
+        assert_eq!(out, "use a::Graph;");
     }
 }

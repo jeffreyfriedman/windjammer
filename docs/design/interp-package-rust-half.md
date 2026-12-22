@@ -34,6 +34,12 @@ The crate host serves the Rust half too. This is ADR-0031 option A with one more
     `X.rs` or `X/mod.rs` and that the package's `.wj` files name as `crate::X`. A Windjammer module named `X` wins.
   - Externs: the package's `extern fn` declarations, when it has an `ffi/` or `src/ffi/` directory. This is the same
     rule that `wj test --compiled` uses to mount `ffi`.
+  - Only hand-written files are mounted. A `mod.rs` that begins with the header the compiled build writes
+    (`module_system::GENERATED_MOD_RS_HEADER`) is build output and can declare modules that exist only as `.wj`
+    sources, so it is left out, for a Rust module and for `ffi` alike, and one warning names the file. A call to an
+    extern that lost its body this way fails with `[ffi.extern_fn]`, the id the warning carries.
+  - A program with nothing left to serve needs no crate host, so preparing one runs neither cargo nor rustc. The crate
+    host is built only for a surfaced crate the program names, a hand-written Rust module or a mounted `ffi`.
 - **How.** The host gets one generated library crate per such package, `pkgs/<crate>/` with crate name
   `wj_pkg_<crate>`.
   - It mounts the referenced modules and `ffi` with `#[path]`, so it compiles only the hand-written files. The
