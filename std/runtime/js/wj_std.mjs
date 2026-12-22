@@ -120,11 +120,34 @@ function capsPathMatches(pat, target, root) {
   return tail.length === 0 ? rest.length === 0 : capsTail(tail, rest);
 }
 
+// caps_core/protected_fold.txt: the characters that stand for a letter of a protected file name.
+// tests/effects_vectors_test.rs fails when the two differ.
+const capsProtectedFold = new Map([
+  [0x0041, "a"],
+  [0x0042, "b"],
+  [0x0043, "c"],
+  [0x0045, "e"],
+  [0x0049, "i"],
+  [0x004A, "j"],
+  [0x004B, "k"],
+  [0x004C, "l"],
+  [0x004D, "m"],
+  [0x004F, "o"],
+  [0x0050, "p"],
+  [0x0053, "s"],
+  [0x0054, "t"],
+  [0x0057, "w"],
+  [0x0130, "i"],
+  [0x0131, "i"],
+  [0x017F, "s"],
+  [0x212A, "k"],
+]);
+
 // Every case-equivalent spelling is one name, on every OS, like caps_core::grant::protected_name: Unicode included,
 // because APFS folds the Kelvin sign U+212A to "k" and the long s U+017F to "s". Unlike in capsFold, a wider fold can
 // only deny more here.
 const capsProtected = (p) => {
-  const name = nodePath.basename(p).replaceAll("\u0130", "i").toUpperCase().toLowerCase();
+  const name = Array.from(nodePath.basename(p), (c) => capsProtectedFold.get(c.codePointAt(0)) ?? c).join("");
   return name === "wj.toml" || name.endsWith(".wj-capabilities.lock") || name.endsWith(".wj");
 };
 
