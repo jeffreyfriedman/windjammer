@@ -320,7 +320,7 @@ impl<'ast> CodeGenerator<'ast> {
             .package_module
             .as_ref()
             .is_some_and(Vec::is_empty)
-            || self.current_wj_file.file_stem().is_some_and(|s| s == "mod")
+            || self.is_output_mod_rs()
             || program.items.iter().any(|i| matches!(i, Item::Mod { .. }))
     }
 
@@ -412,10 +412,7 @@ impl<'ast> CodeGenerator<'ast> {
             };
             let module_path = crate::analyzer::type_collector::wj_file_to_module_path(&root, file);
             // a bin's entry is a crate of its own: the package library its modules are built into cannot name it
-            if module.is_empty()
-                && module_path.is_some()
-                && file.file_name().is_none_or(|n| n != "lib.wj")
-            {
+            if module.is_empty() && module_path.as_ref().is_some_and(|m| m[..] != ["lib"]) {
                 continue;
             }
             let stem = module_path.unwrap_or_default().join("_");
