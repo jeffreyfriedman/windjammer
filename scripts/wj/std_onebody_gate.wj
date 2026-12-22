@@ -393,7 +393,7 @@ fn scan_interp(root: string) -> Vec<Item> {
                             ln = l + 1
                             rest = raw[ln].trim_start().to_string()
                         }
-                        let after = if rest.starts_with("\"") { rest[1..].to_string() } else { "".to_string() }
+                        let after = if rest.starts_with("\"") { rest[1..].to_string() } else { "" }
                         let first = match after.find("\"") {
                             Some(e) => after[..e].to_string(),
                             None => "",
