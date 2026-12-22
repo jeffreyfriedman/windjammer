@@ -1,7 +1,8 @@
 //! Toolchain pin gate: `rust-toolchain.toml` pins the compiler repo to one exact stable release
 //! (owner decision 2026-12-15). `stable`, `beta`, `nightly*` and a partial version such as `1.100`
 //! all move under us, so each is refused. The repo's scripts need clippy and rustfmt, and the
-//! wasm gates need both wasm targets; the pin must carry them.
+//! wasm gates need both wasm targets; the pin must carry them. The workspace's `rust-version` is the same
+//! release (owner decision 2026-12-22), so the two move together.
 //! Run: `cargo test --test toolchain_pin_gate`
 
 use std::path::PathBuf;
@@ -61,6 +62,48 @@ fn the_pin_is_the_one_the_docs_state() {
         let body = std::fs::read_to_string(root.join(doc_file)).unwrap();
         assert!(body.contains(&format!("Rust {channel}")), "{doc_file} must state the pinned toolchain `Rust {channel}`");
     }
+}
+
+/// Every way the manifest `text` (named `name`) declares a minimum Rust other than the pinned channel `pin`.
+/// The root manifest must state it in `[workspace.package]`; a crate either inherits it or states none.
+fn rust_version_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
+    let doc: toml::Value = match text.parse() {
+        Ok(v) => v,
+        Err(e) => return vec![format!("{name}: not valid TOML: {e}")],
+    };
+    let mut out = Vec::new();
+    if let Some(ws) = doc.get("workspace").filter(|w| w.get("members").is_some()) {
+        match ws.get("package").and_then(|p| p.get("rust-version")).and_then(|v| v.as_str()) {
+            None => out.push(format!("{name}: [workspace.package] has no rust-version (it must be \"{pin}\", the rust-toolchain.toml channel)")),
+            Some(v) if v != pin => out.push(format!("{name}: rust-version {v:?} is not the rust-toolchain.toml channel {pin:?}")),
+            Some(_) => {}
+        }
+    }
+    if let Some(v) = doc.get("package").and_then(|p| p.get("rust-version")) {
+        let inherited = v.get("workspace").and_then(|w| w.as_bool()) == Some(true);
+        if !inherited && v.as_str() != Some(pin) {
+            out.push(format!("{name}: [package] rust-version {v} is neither inherited (`rust-version.workspace = true`) nor {pin:?}"));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_declared_minimum_rust_is_the_pin() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let pin = pinned_channel();
+    let mut manifests = vec!["Cargo.toml".to_string()];
+    for entry in std::fs::read_dir(root.join("crates")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().join("Cargo.toml").is_file() {
+            manifests.push(format!("crates/{}/Cargo.toml", entry.file_name().to_string_lossy()));
+        }
+    }
+    manifests.sort();
+    assert!(manifests.len() > 1, "no crate manifests found under crates/");
+    let problems: Vec<String> =
+        manifests.iter().flat_map(|m| rust_version_problems(m, &std::fs::read_to_string(root.join(m)).unwrap(), &pin)).collect();
+    assert!(problems.is_empty(), "rust-version and rust-toolchain.toml must name one release: {problems:#?}");
 }
 
 /// The pinned channel, read from rust-toolchain.toml.
@@ -228,6 +271,32 @@ fn fixture_missing_pieces_fail() {
 }
 
 const PIN: &str = "1.100.1";
+
+#[test]
+fn fixture_rust_version_other_than_the_pin_fails() {
+    for bad in [
+        "[workspace]\nmembers = [\".\"]\n[workspace.package]\nrust-version = \"1.90\"\n",
+        "[workspace]\nmembers = [\".\"]\n[workspace.package]\nrust-version = \"1.100\"\n",
+        "[workspace]\nmembers = [\".\"]\n[workspace.package]\nrust-version = \"1.101.0\"\n",
+        "[workspace]\nmembers = [\".\"]\n[workspace.package]\nversion = \"0.1.0\"\n",
+        "[package]\nname = \"a\"\nrust-version = \"1.90\"\n",
+        "[package\n",
+    ] {
+        assert!(!rust_version_problems("Cargo.toml", bad, PIN).is_empty(), "must be refused:\n{bad}");
+    }
+}
+
+#[test]
+fn fixture_rust_version_at_the_pin_passes() {
+    for good in [
+        "[workspace]\nmembers = [\".\"]\n[workspace.package]\nrust-version = \"1.100.1\"\n[package]\nname = \"a\"\nrust-version.workspace = true\n",
+        "[package]\nname = \"a\"\nrust-version = \"1.100.1\"\n",
+        "[package]\nname = \"a\"\n",
+        "[workspace]\n[package]\nname = \"a-workspace-of-its-own\"\n",
+    ] {
+        assert_eq!(rust_version_problems("Cargo.toml", good, PIN), Vec::<String>::new(), "must pass:\n{good}");
+    }
+}
 
 #[test]
 fn fixture_workflow_overrides_fail() {
