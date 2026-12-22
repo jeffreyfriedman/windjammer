@@ -202,17 +202,29 @@ fn both_locks_work_on_every_os_and_name_the_holder() {
     let scr = Scratch::new("cache-lock-os");
     let tree = scr.join("verify");
     let build = active::serialize_builds(&tree).unwrap_or_else(|e| panic!("build lock: {e}"));
-    assert!(active::held(&tree), "a held build lock must mark the tree held");
+    assert!(
+        active::held(&tree),
+        "a held build lock must mark the tree held"
+    );
     drop(build);
-    assert!(!active::held(&tree), "a released build lock must leave the tree free");
+    assert!(
+        !active::held(&tree),
+        "a released build lock must leave the tree free"
+    );
     let hold = active::hold_path(&tree).expect("hold the tree");
     assert!(active::held(&tree), "a held tree must be held");
     let text = fs::read_to_string(tree.join(".wj-active.lock")).expect("read the hold file");
     let me = std::process::id().to_string();
-    assert!(text.lines().any(|l| l.trim() == me), "the hold file does not name this holder ({me}): {text:?}");
+    assert!(
+        text.lines().any(|l| l.trim() == me),
+        "the hold file does not name this holder ({me}): {text:?}"
+    );
     assert_eq!(active::holder(&tree), Some(std::process::id()));
     drop(hold);
-    assert!(!active::held(&tree), "a released hold must leave the tree free");
+    assert!(
+        !active::held(&tree),
+        "a released hold must leave the tree free"
+    );
 }
 
 /// Fail closed: a lock that cannot be opened is an error naming the lock path, never a run without the lock.

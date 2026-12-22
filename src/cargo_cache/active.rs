@@ -21,7 +21,11 @@ const BUILD_LOCK_FILE: &str = ".wj-build.lock";
 /// an append-only handle has neither (`Access is denied`, os error 5, t-0f10f1); `flock` on Unix takes any handle.
 /// Read plus append works on both and never truncates.
 fn lock_file(path: &Path, create: bool) -> std::io::Result<File> {
-    File::options().read(true).append(true).create(create).open(path)
+    File::options()
+        .read(true)
+        .append(true)
+        .create(create)
+        .open(path)
 }
 
 /// One cargo run owning a target tree from its first compile to its last test; released when dropped (or when the
