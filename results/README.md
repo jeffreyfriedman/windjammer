@@ -126,7 +126,8 @@ there is no flag to type a number in.
 ```
 export WJ_ECOSYSTEM=/path/to/windjammer-ecosystem   # packages of scripts/wj/wj.toml, and the live ecosystem counts
 wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --write
-wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --check      # CI: the committed page and JSON match the script's definition and each other: structure, evidence references and page age (fails once the page is over 14 days old: run --write), and the provenance of each committed results file (producer, full commit, not future-dated), never live counts
+wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --check-committed   # weekly routine and merge train, after --write: the committed page and JSON match the script's definition and each other: structure, evidence references and page age (fails once the page is over 14 days old: run --write), and the provenance of each committed results file (producer, full commit, not future-dated), never live counts
+wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --check      # PR gate: a fresh render into a scratch directory passes the same checks, including the provenance of each committed results file (the generator works); it starts from the hand-written text of the committed page and replaces both generated regions, so the numbers and age of the committed copy are never checked
 wj run --interpret scripts/wj/release_scorecard.wj -- --selftest   # fixtures: every criterion turns RED, GREEN, STALE, MISSING; results files follow the schema
 ```
 

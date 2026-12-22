@@ -113,12 +113,19 @@ jobs:
           
           echo "✓ CHANGELOG.md has proper entry for $VERSION"
 
+      # The agent index is built, not committed (gitignored), so the core is published with --allow-dirty. The check puts
+      # back an exact one: every packaged file is tracked, one of the 9 built index files, or written by cargo; all 9 are there.
+      - name: Build the agent index and check the core package against the allow-set
+        run: |
+          cargo run --release --features cli --bin wj -- agent-index -o agent_index
+          scripts/ci/check_core_package.sh
+
       - name: Dry run publish (windjammer core only)
         run: |
           echo "Dry run: wj-gpu-worker (the core's jit feature depends on it)"
           cargo publish --dry-run -p wj-gpu-worker
           echo "Dry run: windjammer (core)"
-          cargo publish --dry-run
+          cargo publish --dry-run --allow-dirty
           echo "Dry run: windjammer-runtime"
           cargo publish --dry-run -p windjammer-runtime
           # Skip dry-run for windjammer-lsp and windjammer-mcp
@@ -140,7 +147,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           echo "Publishing windjammer (core library)..."
-          cargo publish
+          cargo publish --allow-dirty
           echo "Waiting 30 seconds for crates.io to propagate..."
           sleep 30
 
