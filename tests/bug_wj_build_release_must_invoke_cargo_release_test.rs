@@ -23,6 +23,24 @@ use tempfile::TempDir;
 #[path = "common/test_utils.rs"]
 mod test_utils;
 
+/// `text` without ANSI colour escape sequences (`ESC [ ... letter`).
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            for d in chars.by_ref() {
+                if d.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 #[test]
 #[cfg_attr(tarpaulin, ignore)]
 fn wj_build_release_must_invoke_cargo_release() {
@@ -70,9 +88,12 @@ edition = "2025"
         "wj build --release failed:\nstdout={stdout}\nstderr={stderr}"
     );
 
-    let release_bin = build.join("target/release/wj_release_gate");
-    let debug_bin = build.join("target/debug/wj_release_gate");
-    let combined = format!("{stdout}{stderr}");
+    // The generated manifest names the binary after the package (`release-gate`), as cargo does.
+    let exe = format!("release-gate{}", std::env::consts::EXE_SUFFIX);
+    let release_bin = build.join("target/release").join(&exe);
+    let debug_bin = build.join("target/debug").join(&exe);
+    // CI sets CARGO_TERM_COLOR=always, which puts escape codes between `Finished` and the profile name.
+    let combined = strip_ansi(&format!("{stdout}{stderr}"));
     assert!(
         release_bin.exists() || combined.contains("Finished `release`"),
         "wj build --release must run `cargo build --release` ().\n\
