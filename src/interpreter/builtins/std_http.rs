@@ -522,8 +522,8 @@ pub fn register(r: &mut Registry) {
             });
         };
     }
-    // runtime: `post_json<T: Serialize>(url, &T) -> Result<Response, String>`: the body is the value's JSON text, sent with
-    // `Content-Type: application/json` (what reqwest's `.json(..)` sets). An unencodable value is the `Err`.
+    // runtime: `post_json<T: Serialize>(url, &T) -> Result<Response, HttpError>`: the body is the value's JSON text, sent with
+    // `Content-Type: application/json` (what reqwest's `.json(..)` sets). An unencodable value is `Err(HttpError::Other)`.
     r.func("http::post_json", |it, a| {
         let url = arg_str(&a, 0, "http::post_json")?;
         let encoded =
@@ -538,6 +538,11 @@ pub fn register(r: &mut Registry) {
                         ))
                     }
                 },
+                (_, Payload::Tuple(p)) => {
+                    let why = p.first().map(|e| it.display_string(e)).transpose()?;
+                    let why = HttpError::Other(why.unwrap_or_default());
+                    return Ok(Value::err(error_value(&why)));
+                }
                 _ => return Ok(encoded.clone()),
             },
             _ => {

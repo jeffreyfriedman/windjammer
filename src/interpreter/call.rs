@@ -1334,8 +1334,10 @@ impl Interpreter {
     /// a kind can be reused for every receiver of that kind)?
     pub(crate) fn builtin_by_kind(recv: &Value) -> bool {
         // other enums (`http::HttpError`) may have native methods, found by their type name
-        !matches!(recv, Value::Int(_, super::int::IntTy::U128) | Value::Native(_) | Value::Struct(_))
-            && !matches!(recv, Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering"))
+        !matches!(
+            recv,
+            Value::Int(_, super::int::IntTy::U128) | Value::Native(_) | Value::Struct(_)
+        ) && !matches!(recv, Value::Enum(e) if !matches!(&*e.ty, "Option" | "Result" | "Ordering"))
     }
 
     /// The second half of `call_builtin_method`: run `imp`, the registry's method `method` for `kind`.
