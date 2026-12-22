@@ -771,6 +771,27 @@ fn names_protected_suffix(pat: &str, p: &Path) -> bool {
     last.ends_with(suffix) && !last.contains("**")
 }
 
+/// The characters that stand for a letter of a protected name: `protected_fold.txt`, the table the Go and JavaScript
+/// runtimes carry too.
+fn protected_fold() -> &'static [(char, char)] {
+    static TABLE: std::sync::OnceLock<Vec<(char, char)>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        include_str!("protected_fold.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| {
+                let (code, letter) = l.split_once(' ').expect("protected_fold.txt: `HEX letter`");
+                let code =
+                    u32::from_str_radix(code, 16).expect("protected_fold.txt: a hex code point");
+                (
+                    char::from_u32(code).expect("protected_fold.txt: a code point"),
+                    letter.parse().expect("protected_fold.txt: one letter"),
+                )
+            })
+            .collect()
+    })
+}
+
 /// The file name of `p` as the protected names are compared: every case-equivalent spelling is one name, on every OS
 /// (t-e0d28f, t-8aec52). A case-insensitive file system may resolve `WJ.TOML` to the manifest, and APFS folds Unicode
 /// too: the Kelvin sign U+212A is a `k`, the long s U+017F an `s`. Scope matching (`fold_case`) folds ASCII only, because
@@ -780,9 +801,15 @@ fn protected_name(p: &Path) -> String {
         .file_name()
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
-    // upper, then lower: the long s and the dotless i reach ASCII only through their capitals. The dotted capital I
-    // (U+0130) lowers to `i` and a combining dot here but to a plain `i` in Go, so it is an `i` in every port.
-    name.replace('\u{130}', "i").to_uppercase().to_lowercase()
+    let table = protected_fold();
+    name.chars()
+        .map(|c| {
+            table
+                .iter()
+                .find(|(from, _)| *from == c)
+                .map_or(c, |(_, letter)| *letter)
+        })
+        .collect()
 }
 
 /// Files that define what a program may do or is: never reachable through a glob grant.
@@ -799,24 +826,25 @@ pub fn known_effect_names() -> String {
 mod tests {
     use super::*;
 
-    /// The non-ASCII characters that stand for one ASCII letter in a protected name. The Go and JavaScript ports fold the
-    /// same four (tests/effects/vectors.json has a case for each); a Unicode update that adds one shows up here.
+    /// A row the parser drops or misreads would let a spelling through: every row folds, and other characters stay.
     #[test]
-    fn protected_names_fold_these_characters_to_ascii() {
-        let mut folded = Vec::new();
-        for c in ('\u{80}'..=char::MAX).filter(|c| !c.is_ascii()) {
-            let name = protected_name(Path::new(c.encode_utf8(&mut [0; 4])));
-            if name.len() == 1 {
-                folded.push((c, name));
-            }
+    fn every_row_of_the_fold_table_is_applied() {
+        let rows = include_str!("protected_fold.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .count();
+        assert_eq!(protected_fold().len(), rows);
+        for (from, letter) in protected_fold() {
+            assert_eq!(
+                protected_name(Path::new(&from.to_string())),
+                letter.to_string(),
+                "{from:?}"
+            );
         }
-        let want = [
-            ('\u{130}', "i"),
-            ('\u{131}', "i"),
-            ('\u{17f}', "s"),
-            ('\u{212a}', "k"),
-        ];
-        assert_eq!(folded, want.map(|(c, n)| (c, n.to_string())));
+        assert_eq!(
+            protected_name(Path::new("G\u{e9}\u{df}-1.wj")),
+            "G\u{e9}\u{df}-1.wj"
+        );
     }
 
     /// A glob reaches a lock file only by spelling its suffix in ASCII; an exact grant names any file.

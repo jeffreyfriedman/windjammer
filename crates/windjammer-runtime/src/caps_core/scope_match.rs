@@ -258,8 +258,8 @@ pub fn program_name(cmd: &str) -> String {
 mod tests {
     use super::*;
 
-    /// No Unicode case mapping in caps_core: it maps U+212A to `k` (t-49328f). Use `fold_case` or `to_ascii_lowercase`.
-    /// The one exception is `protected_name` in grant.rs, where a wider fold can only deny more (t-8aec52).
+    /// No Unicode case mapping in caps_core: it maps U+212A to `k` (t-49328f). Use `fold_case` or `to_ascii_lowercase`;
+    /// the protected names have their own table (`protected_fold.txt`, t-8aec52).
     #[test]
     fn caps_core_has_no_unicode_lowercasing() {
         let needles = [concat!("to_low", "ercase"), concat!("to_upp", "ercase")];
@@ -271,7 +271,7 @@ mod tests {
             .find(|d| d.is_dir())
             .expect("the caps_core sources");
         let mut hits = Vec::new();
-        let (mut files, mut exempt) = (0, 0);
+        let mut files = 0;
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
@@ -279,20 +279,12 @@ mod tests {
             }
             files += 1;
             let text = std::fs::read_to_string(&path).unwrap();
-            let in_grant = path.file_name().is_some_and(|n| n == "grant.rs");
-            let mut in_exempt_fn = false;
             for (i, line) in text.lines().enumerate() {
                 if line.trim_start().starts_with("//") {
                     continue;
                 }
-                in_exempt_fn = (in_exempt_fn && line != "}")
-                    || (in_grant && line.starts_with("fn protected_name("));
                 if needles.iter().any(|n| line.contains(n)) {
-                    if in_exempt_fn {
-                        exempt += 1;
-                    } else {
-                        hits.push(format!("{}:{}", path.display(), i + 1));
-                    }
+                    hits.push(format!("{}:{}", path.display(), i + 1));
                 }
             }
         }
@@ -300,10 +292,6 @@ mod tests {
             files > 0,
             "no caps_core sources found under {}",
             dir.display()
-        );
-        assert_eq!(
-            exempt, 1,
-            "protected_name in grant.rs folds Unicode on one line"
         );
         assert!(
             hits.is_empty(),
