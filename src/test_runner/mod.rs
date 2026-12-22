@@ -11,9 +11,9 @@ use std::path::Path;
 
 mod layout_detect;
 mod options;
+mod test_api;
 mod test_discovery;
 pub mod test_execution;
-mod test_api;
 mod test_extraction;
 mod test_harness;
 mod test_reporting;
