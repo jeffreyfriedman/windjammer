@@ -8,33 +8,48 @@
 // Each pair is classified:
 //   (a) an irreducible leaf (syscall, capability check, host I/O, numeric primitive): allowed only when listed in
 //       tests/ledgers/std_onebody_primitives.txt as `key | one-line reason`;
-//   (b) one shared body: the runtime body and the native both call the same `<name>_core::<fn>` (a source file under
-//       crates/windjammer-runtime/src/<name>_core/ that both engines compile) and together are at most
-//       MAX_ADAPTER_LINES long, which leaves room to unpack arguments and wrap the result, not for logic. Not counted;
+//   (b) one shared body: both engines compile ONE source file and both bodies are adapters over one function of it.
+//       Not counted. Both halves are decided from declarations and syntax, never from a module's name or a size:
+//       - the file: crates/windjammer-runtime/src/lib.rs declares the module, and EVERY `mod` declaration of the name
+//         the interpreter calls it by (anywhere under src/) is `#[path = "..."]` resolving to that same file. Any
+//         other declaration of that name (an interpreter-local copy) means the module is not shared. A `mod <x>_core`
+//         (the shared-module convention) that is not such an include is an error, even before a pair calls it, and
+//         so is a `use ... as <name>` alias of a shared module;
+//       - the adapters: each body is ONE expression that converts arguments, makes exactly one call into the shared
+//         file (the runtime writes it `crate::<module>::<fn>(`) and converts the result. Allowed: calls of listed
+//         conversions (tests/ledgers/std_onebody_conversions.txt, `callee | reason`; a method is `.name`), field
+//         reads, `?`, `&`/`*` references, literals, closures whose body follows the same rules and uses every
+//         parameter, and one `match` whose scrutinee is the core call and whose arms bind (no `_`, no literal or
+//         guard) and use every part of the result. Anything else, whatever its size, is logic: `if`, `let`, `;`,
+//         a loop, `return`, an operator, a macro, an unlisted call. Such a pair is counted and the finding says why;
 //   (c) logic beyond a leaf: counted. tests/ledgers/std_onebody_baseline.txt records every counted pair as
 //       `key | lines` (interpreter body lines + runtime body lines). The ratchet only goes down, target 0:
 //       a counted pair that is not in the baseline, or whose size grew, fails; so does a baseline or primitives entry
 //       whose pair no longer exists (lower the ledger), and a primitives entry without a reason.
 //
 //   wj run --interpret scripts/wj/std_onebody_gate.wj [--root DIR] [--baseline FILE] [--primitives FILE]
-//                                                      [--write] [--top N] [--list]
+//                                                      [--conversions FILE] [--write] [--top N] [--list]
+//   wj run --interpret scripts/wj/std_onebody_gate.wj --selftest
 //
 // Run from the repository root (or pass --root). --write stores the current counted pairs as the baseline.
+// --conversions defaults to ROOT/tests/ledgers/std_onebody_conversions.txt.
+// --selftest builds small trees in the temp directory (one clean shared body, then plants: logic in only one engine,
+// a branch in either adapter, an interpreter-local copy of the core, ...) and checks each goes green or red as stated.
 // Keys: `mod::name` for a module function, `Type.name` for a method. Sizes count non-blank, non-comment lines.
 use std::env
 use std::fs
 use std::process
-
-/// Most lines the two adapters of one shared body may have together (runtime body + interpreter native).
-const MAX_ADAPTER_LINES: usize = 12
 
 struct Item {
     key: string,
     size: usize,
     file: string,
     line: usize,
-    /// The `<name>_core::<fn>` paths the body calls.
-    cores: Vec<string>,
+    /// The item's comment- and literal-stripped source: from `fn` (runtime) or `r.func(` / `r.native(` (interpreter)
+    /// to the end of the item.
+    text: string,
+    /// Why a pair that calls a shared core is still counted ("" when it is not).
+    why: string,
 }
 
 fn ident_char(c: char) -> bool {
@@ -225,6 +240,18 @@ fn extent(lines: Vec<string>, line: usize, col: usize, open: char, close: char) 
     lines.len() - 1
 }
 
+// Lines `from..=to` of `code` joined, the first one from column `col`.
+fn span_text(code: Vec<string>, from: usize, col: usize, to: usize) -> string {
+    let mut out = code[from][col..].to_string()
+    let mut l = from + 1
+    while l <= to && l < code.len() {
+        out += "\n"
+        out += code[l]
+        l = l + 1
+    }
+    out
+}
+
 fn size_of(raw: Vec<string>, from: usize, to: usize) -> usize {
     let mut n = 0
     let mut l = from
@@ -237,46 +264,672 @@ fn size_of(raw: Vec<string>, from: usize, to: usize) -> usize {
     n
 }
 
-// The `<name>_core::<fn>` paths that comment- and literal-stripped lines `from..=to` call: the path must be followed by `(`.
-fn core_calls(code: Vec<string>, from: usize, to: usize) -> Vec<string> {
+// ---- Which modules both engines compile from one source file (decided from declarations only)
+
+/// A module one engine calls by `name` whose source is `file` (a normalized path).
+struct CoreMod {
+    name: string,
+    file: string,
+}
+
+/// A `mod name;` / `mod name { ... }` declaration, with the `#[path = "..."]` above it ("" when there is none).
+struct ModDecl {
+    name: string,
+    inline: bool,
+    path: string,
+    file: string,
+    line: usize,
+}
+
+/// A `... as name` on a source line (a `use` alias can give another module a shared module's name).
+struct Alias {
+    name: string,
+    file: string,
+    line: usize,
+}
+
+/// The shared modules seen from each engine, and the declarations that break the sharing.
+struct Cores {
+    interp: Vec<CoreMod>,
+    runtime: Vec<CoreMod>,
+    errors: Vec<string>,
+}
+
+// `path` with `\` as `/`, and `.` and `name/..` segments resolved lexically.
+fn normalize(path: string) -> string {
+    let abs = path.starts_with("/")
+    let segs: Vec<string> = path.replace("\\", "/").split("/").collect()
     let mut out: Vec<string> = Vec::new()
-    let mut l = from
-    while l <= to && l < code.len() {
-        let parts: Vec<string> = code[l].split("_core::").collect()
-        let mut i = 1
-        while i < parts.len() {
-            let name = trailing_ident(parts[i - 1])
-            let called = ident_after(parts[i], "")
-            if name != "" && called != "" && parts[i][called.len()..].starts_with("(") {
-                out.push("${name}_core::${called}")
+    for s in segs {
+        if s == "" || s == "." {
+            continue
+        }
+        if s == ".." && out.len() > 0 && out[out.len() - 1] != ".." {
+            out.pop()
+        } else {
+            out.push(s)
+        }
+    }
+    let joined = out.join("/")
+    if abs { "/" + joined } else { joined }
+}
+
+// Directory part of `file` ("." when it has none).
+fn dir_of(file: string) -> string {
+    match file.rfind("/") {
+        Some(i) => file[..i].to_string(),
+        None => ".",
+    }
+}
+
+// The value of a `#[path = "..."]` among the attribute lines directly above line `l`, "" when there is none.
+fn path_attr(raw: Vec<string>, l: usize) -> string {
+    let mut k = l
+    while k > 0 {
+        k = k - 1
+        let t = raw[k].trim()
+        if t.starts_with("//") {
+            continue
+        }
+        if !t.starts_with("#[") {
+            return ""
+        }
+        if t.starts_with("#[path") {
+            let rest = match t.find("\"") {
+                Some(a) => t[a + 1..].to_string(),
+                None => "",
             }
-            i = i + 1
+            return match rest.find("\"") {
+                Some(e) => rest[..e].to_string(),
+                None => "",
+            }
+        }
+    }
+    ""
+}
+
+struct SrcFacts {
+    decls: Vec<ModDecl>,
+    aliases: Vec<Alias>,
+}
+
+// Module declarations and `as` aliases of one source file (raw lines; comment lines skipped).
+fn src_facts(f: string) -> SrcFacts {
+    let text = match fs.read_to_string(f) {
+        Ok(t) => t,
+        Err(_) => "",
+    }
+    let raw: Vec<string> = text.split("\n").collect()
+    let mut decls: Vec<ModDecl> = Vec::new()
+    let mut aliases: Vec<Alias> = Vec::new()
+    let mut l = 0
+    while l < raw.len() {
+        let mut t = raw[l].trim_start()
+        if t.starts_with("//") {
+            l = l + 1
+            continue
+        }
+        let mut rest = t
+        while rest.contains(" as ") {
+            let at = match rest.find(" as ") {
+                Some(i) => i,
+                None => 0,
+            }
+            rest = rest[at + 4..].trim_start()
+            let name = ident_after(rest, "")
+            if name != "" {
+                aliases.push(Alias { name: name, file: f, line: l + 1 })
+            }
+        }
+        if t.starts_with("pub(") {
+            match t.find(")") {
+                Some(e) => {
+                    t = t[e + 1..].trim_start()
+                },
+                None => {},
+            }
+        } else if t.starts_with("pub ") {
+            t = t[4..].trim_start()
+        }
+        if t.starts_with("mod ") {
+            let name = ident_after(t, "mod ")
+            let after = t[4 + name.len()..].trim_start()
+            if name != "" && (after.starts_with(";") || after.starts_with("{")) {
+                decls.push(ModDecl { name: name, inline: after.starts_with("{"), path: path_attr(raw, l), file: f, line: l + 1 })
+            }
         }
         l = l + 1
     }
+    SrcFacts { decls: decls, aliases: aliases }
+}
+
+// The modules windjammer-runtime's lib.rs declares, with the file each one is.
+fn runtime_mods(rt_root: string) -> Vec<CoreMod> {
+    let mut out: Vec<CoreMod> = Vec::new()
+    for d in src_facts("${rt_root}/lib.rs").decls {
+        if d.inline {
+            continue
+        }
+        let file = if d.path != "" {
+            normalize("${rt_root}/${d.path}")
+        } else if fs.exists("${rt_root}/${d.name}/mod.rs") {
+            normalize("${rt_root}/${d.name}/mod.rs")
+        } else {
+            normalize("${rt_root}/${d.name}.rs")
+        }
+        if fs.exists(file) {
+            out.push(CoreMod { name: d.name, file: file })
+        }
+    }
     out
 }
 
-// The identifier `s` ends with, "" when it ends with none.
-fn trailing_ident(s: string) -> string {
-    let cs: Vec<char> = s.chars().collect()
-    let mut from = cs.len()
-    while from > 0 && ident_char(cs[from - 1]) {
-        from = from - 1
+fn file_of(mods: Vec<CoreMod>, name: string) -> string {
+    for m in mods {
+        if m.name == name {
+            return m.file
+        }
     }
-    let mut out = ""
-    while from < cs.len() {
-        out += cs[from].to_string()
+    ""
+}
+
+// The modules the interpreter crate (`src_root`) compiles from a runtime source file: a name all of whose `mod`
+// declarations are `#[path]` includes of one file that windjammer-runtime's lib.rs declares. A declaration of such a
+// name, or of a `<x>_core` name, with any other source is an error; so is a `use ... as` alias of a shared name.
+fn shared_cores(src_root: string, rt_root: string) -> Cores {
+    let rt = runtime_mods(rt_root)
+    let mut rt_files: Vec<string> = Vec::new()
+    for m in rt {
+        rt_files.push(m.file)
+    }
+    let mut decls: Vec<ModDecl> = Vec::new()
+    let mut aliases: Vec<Alias> = Vec::new()
+    for f in walk(src_root, ".rs", Vec::new()) {
+        let facts = src_facts(f)
+        for d in facts.decls {
+            decls.push(d)
+        }
+        for a in facts.aliases {
+            aliases.push(a)
+        }
+    }
+    let mut names: Vec<string> = Vec::new()
+    for d in decls {
+        if !names.contains(d.name) {
+            names.push(d.name)
+        }
+    }
+    let mut interp: Vec<CoreMod> = Vec::new()
+    let mut errors: Vec<string> = Vec::new()
+    for n in names {
+        let mut file = ""
+        let mut one_file = true
+        for d in decls {
+            if d.name != n {
+                continue
+            }
+            let target = if d.inline || d.path == "" { "" } else { normalize("${dir_of(d.file)}/${d.path}") }
+            if target != "" && rt_files.contains(target) {
+                if file == "" {
+                    file = target
+                } else if file != target {
+                    one_file = false
+                }
+            } else {
+                one_file = false
+            }
+        }
+        if one_file && file != "" {
+            interp.push(CoreMod { name: n, file: file })
+        } else if n.ends_with("_core") {
+            // A `<x>_core` is the shared-module convention, so a copy of one is reported even before a pair calls it.
+            // Any other name declared both as an include and with its own source (two `model`s in different parents)
+            // is simply not shared: a pair calling it stays counted.
+            for d in decls {
+                if d.name != n {
+                    continue
+                }
+                let target = if d.inline || d.path == "" { "" } else { normalize("${dir_of(d.file)}/${d.path}") }
+                if target == "" || !rt_files.contains(target) {
+                    let what = if d.inline { "an inline body" } else if d.path == "" { "its own source file" } else { "#[path = \"${d.path}\"], which is not a module windjammer-runtime's lib.rs declares" }
+                    errors.push("LOCAL core module: ${d.file}:${d.line} declares `mod ${n}` with ${what}; the interpreter must include the runtime's own file with #[path], so both engines compile one source")
+                }
+            }
+        }
+    }
+    let mut runtime: Vec<CoreMod> = Vec::new()
+    let mut shared_files: Vec<string> = Vec::new()
+    for m in interp {
+        shared_files.push(m.file)
+    }
+    for m in rt {
+        if shared_files.contains(m.file) {
+            runtime.push(m)
+        }
+    }
+    for a in aliases {
+        if file_of(interp, a.name) != "" {
+            errors.push("ALIAS of a shared core module: ${a.file}:${a.line} names something `${a.name}`; call the shared module by its own declaration")
+        }
+    }
+    Cores { interp: interp, runtime: runtime, errors: errors }
+}
+
+// ---- Adapter shape (tokens of comment- and literal-stripped source)
+
+struct Tok {
+    /// "id", "num", "str", "chr" or "op"
+    kind: string,
+    text: string,
+}
+
+fn tokenize(code: string) -> Vec<Tok> {
+    let cs: Vec<char> = code.chars().collect()
+    let n = cs.len()
+    let mut out: Vec<Tok> = Vec::new()
+    let mut i = 0
+    while i < n {
+        let c = cs[i]
+        if c.is_whitespace() {
+            i = i + 1
+            continue
+        }
+        if ident_char(c) {
+            let digit = c.is_ascii_digit()
+            let mut text = ""
+            while i < n && (ident_char(cs[i]) || (digit && cs[i] == '.' && i + 1 < n && cs[i + 1].is_ascii_digit())) {
+                text += cs[i].to_string()
+                i = i + 1
+            }
+            out.push(Tok { kind: if digit { "num" } else { "id" }, text: text })
+            continue
+        }
+        if c == '"' {
+            // `strip` blanked the contents: the literal ends at the next quote
+            let mut k = i + 1
+            while k < n && cs[k] != '"' {
+                k = k + 1
+            }
+            out.push(Tok { kind: "str", text: "\"\"" })
+            i = k + 1
+            continue
+        }
+        if c == '\'' {
+            // a blanked char literal is a quote, only spaces, and a quote; anything else is a lifetime
+            let mut k = i + 1
+            while k < n && cs[k] == ' ' {
+                k = k + 1
+            }
+            if k > i + 1 && k < n && cs[k] == '\'' {
+                out.push(Tok { kind: "chr", text: "' '" })
+                i = k + 1
+                continue
+            }
+        }
+        let one = c.to_string()
+        let two = if i + 1 < n { one + cs[i + 1].to_string() } else { "" }
+        let three = if i + 2 < n { two + cs[i + 2].to_string() } else { "" }
+        let mut op = one
+        if three == "..=" || three == "<<=" || three == ">>=" || three == "..." {
+            op = three
+        } else {
+            for t in ["::", "=>", "->", "==", "!=", "<=", ">=", "&&", "||", "..", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=", "<<", ">>"] {
+                if two == t {
+                    op = two
+                }
+            }
+        }
+        out.push(Tok { kind: "op", text: op })
+        i = i + op.len()
+    }
+    out
+}
+
+/// A token range `from..to` of `toks`; `why` is set when the item has no adapter body at all.
+struct Body {
+    toks: Vec<Tok>,
+    from: usize,
+    to: usize,
+    why: string,
+}
+
+fn is_op(t: Tok, text: string) -> bool {
+    t.kind == "op" && t.text == text
+}
+
+// Index of the token that closes the group opened at `open`; `to` when it does not close before `to`.
+fn closer(toks: Vec<Tok>, open: usize, to: usize) -> usize {
+    let mut depth = 0
+    let mut i = open
+    while i < to {
+        let t = toks[i]
+        if is_op(t, "(") || is_op(t, "{") || is_op(t, "[") {
+            depth = depth + 1
+        } else if is_op(t, ")") || is_op(t, "}") || is_op(t, "]") {
+            depth = depth - 1
+            if depth == 0 {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    to
+}
+
+// First index in `from..to` at group depth 0 whose operator is one of `stops`; `to` when there is none. A closing
+// bracket that would leave the range's own group counts as depth 0.
+fn next_top(toks: Vec<Tok>, from: usize, to: usize, stops: Vec<string>) -> usize {
+    let mut depth = 0
+    let mut i = from
+    while i < to {
+        let t = toks[i]
+        if depth == 0 && t.kind == "op" && stops.contains(t.text) {
+            return i
+        }
+        if is_op(t, "(") || is_op(t, "{") || is_op(t, "[") {
+            depth = depth + 1
+        } else if is_op(t, ")") || is_op(t, "}") || is_op(t, "]") {
+            depth = depth - 1
+        }
+        i = i + 1
+    }
+    to
+}
+
+// The body of a runtime `fn` item: between its first `{` and the matching `}`.
+fn runtime_body(text: string) -> Body {
+    let toks = tokenize(text)
+    let mut b = 0
+    while b < toks.len() && !is_op(toks[b], "{") {
+        b = b + 1
+    }
+    if b >= toks.len() {
+        return Body { toks: toks, from: 0, to: 0, why: "no body" }
+    }
+    let c = closer(toks, b, toks.len())
+    Body { toks: toks, from: b + 1, to: c, why: "" }
+}
+
+// The body of the closure an interpreter registration (`r.func("k", |..| ...)` / `r.native("T", "m", |..| ...)`)
+// passes: after the closure's parameters, without the braces of a block body.
+fn interp_body(text: string) -> Body {
+    let toks = tokenize(text)
+    let mut open = 0
+    while open < toks.len() && !is_op(toks[open], "(") {
+        open = open + 1
+    }
+    let close = closer(toks, open, toks.len())
+    let mut k = open + 1
+    while k < close && (toks[k].kind == "str" || is_op(toks[k], ",")) {
+        k = k + 1
+    }
+    if k < close && toks[k].kind == "id" && toks[k].text == "move" {
+        k = k + 1
+    }
+    let mut from = close
+    if k < close && is_op(toks[k], "||") {
+        from = k + 1
+    } else if k < close && is_op(toks[k], "|") {
+        let mut p = k + 1
+        while p < close && !is_op(toks[p], "|") {
+            p = p + 1
+        }
+        from = p + 1
+    } else {
+        return Body { toks: toks, from: 0, to: 0, why: "the native is a named function, not an adapter closure" }
+    }
+    let mut to = close
+    if from < to && is_op(toks[from], "{") && closer(toks, from, to) == to - 1 {
         from = from + 1
+        to = to - 1
+    }
+    Body { toks: toks, from: from, to: to, why: "" }
+}
+
+fn is_keyword(s: string) -> bool {
+    for k in ["_", "if", "else", "for", "while", "loop", "return", "break", "continue", "let", "unsafe", "async", "await", "move", "as", "in", "mut", "static", "const", "fn", "impl", "struct", "enum", "use", "where", "yield", "ref", "type", "trait", "mod", "dyn", "box", "match"] {
+        if s == k {
+            return true
+        }
+    }
+    false
+}
+
+// True when the token before `i` cannot end an operand, so an `&`, `*` or `|` at `i` is a prefix (or a closure).
+fn prefix_at(toks: Vec<Tok>, from: usize, i: usize) -> bool {
+    if i == from {
+        return true
+    }
+    let p = toks[i - 1]
+    if p.kind == "num" || p.kind == "str" || p.kind == "chr" {
+        return false
+    }
+    if p.kind == "id" {
+        return is_keyword(p.text)
+    }
+    !(p.text == ")" || p.text == "]" || p.text == "?")
+}
+
+// The callee of the call whose name is token `i`: `.name` for a method, the written path otherwise.
+fn callee(toks: Vec<Tok>, from: usize, i: usize) -> string {
+    if i > from && is_op(toks[i - 1], ".") {
+        return ".${toks[i].text}"
+    }
+    let mut key = toks[i].text
+    let mut j = i
+    while j >= from + 2 && is_op(toks[j - 1], "::") && toks[j - 2].kind == "id" {
+        key = "${toks[j - 2].text}::${key}"
+        j = j - 2
+    }
+    key
+}
+
+fn mentions(toks: Vec<Tok>, from: usize, to: usize, name: string) -> bool {
+    let mut i = from
+    while i < to {
+        if toks[i].kind == "id" && toks[i].text == name {
+            return true
+        }
+        i = i + 1
+    }
+    false
+}
+
+/// What is wrong with an adapter range ("" when nothing), and the conversions it calls.
+struct Verdict {
+    why: string,
+    used: Vec<string>,
+}
+
+fn add_all(into: Vec<string>, more: Vec<string>) -> Vec<string> {
+    let mut out = into
+    for m in more {
+        if !out.contains(m) {
+            out.push(m)
+        }
     }
     out
 }
 
-// True when both bodies call one function of a core that exists under `rt_root`.
-fn share_a_core(rt_root: string, a: Vec<string>, b: Vec<string>) -> bool {
-    for path in a {
-        let segs: Vec<string> = path.split("::").collect()
-        if b.contains(path) && fs.exists("${rt_root}/${segs[0]}/mod.rs") {
+// Check `from..to` against the adapter shape: conversions around the one core call whose `(` is at `core_at`.
+fn shape(toks: Vec<Tok>, from: usize, to: usize, core_at: usize, conv: Vec<string>) -> Verdict {
+    let mut used: Vec<string> = Vec::new()
+    let mut i = from
+    while i < to {
+        let t = toks[i]
+        if t.kind == "id" && t.text == "match" {
+            let open = next_top(toks, i + 1, to, ["{"])
+            if open >= to {
+                return Verdict { why: "a `match` without arms", used: used }
+            }
+            if !(core_at > i && core_at < open) {
+                return Verdict { why: "a `match` on something other than the shared core's result", used: used }
+            }
+            let head = shape(toks, i + 1, open, core_at, conv)
+            if head.why != "" {
+                return head
+            }
+            used = add_all(used, head.used)
+            let close = closer(toks, open, to)
+            let mut a = open + 1
+            while a < close {
+                let arrow = next_top(toks, a, close, ["=>"])
+                if arrow >= close {
+                    return Verdict { why: "a `match` arm without `=>`", used: used }
+                }
+                let mut binds: Vec<string> = Vec::new()
+                let mut p = a
+                while p < arrow {
+                    let q = toks[p]
+                    if q.kind == "id" {
+                        if is_keyword(q.text) {
+                            return Verdict { why: "a `match` arm pattern with `${q.text}`, which drops or tests part of the core's result", used: used }
+                        }
+                        let named = (p + 1 < arrow && (is_op(toks[p + 1], "(") || is_op(toks[p + 1], "::"))) || (p > a && is_op(toks[p - 1], "::"))
+                        if !named {
+                            binds.push(q.text)
+                        }
+                    } else if !(is_op(q, "(") || is_op(q, ")") || is_op(q, ",") || is_op(q, "::") || is_op(q, "&")) {
+                        return Verdict { why: "a `match` arm pattern that tests a value (`${q.text}`)", used: used }
+                    }
+                    p = p + 1
+                }
+                let end = next_top(toks, arrow + 1, close, [","])
+                let arm = shape(toks, arrow + 1, end, core_at, conv)
+                if arm.why != "" {
+                    return arm
+                }
+                used = add_all(used, arm.used)
+                for b in binds {
+                    if !mentions(toks, arrow + 1, end, b) {
+                        return Verdict { why: "a `match` arm that drops `${b}` of the shared core's result", used: used }
+                    }
+                }
+                a = end + 1
+            }
+            i = close + 1
+            continue
+        }
+        if t.kind == "id" {
+            if is_keyword(t.text) {
+                return Verdict { why: "`${t.text}`", used: used }
+            }
+            if i + 1 < to && is_op(toks[i + 1], "(") && i + 1 != core_at {
+                let key = callee(toks, from, i)
+                if !conv.contains(key) {
+                    return Verdict { why: "a call of `${key}`, which is not a listed conversion", used: used }
+                }
+                if !used.contains(key) {
+                    used.push(key)
+                }
+            }
+            i = i + 1
+            continue
+        }
+        if t.kind != "op" {
+            i = i + 1
+            continue
+        }
+        let o = t.text
+        if o == "(" || o == ")" || o == "," || o == "." || o == "?" || o == "::" {
+            i = i + 1
+            continue
+        }
+        if (o == "&" || o == "&&" || o == "*") && prefix_at(toks, from, i) {
+            i = i + 1
+            continue
+        }
+        if (o == "|" || o == "||") && prefix_at(toks, from, i) {
+            // a closure: its parameters, then its body up to the end of the argument it is
+            let mut params: Vec<string> = Vec::new()
+            let mut body = i + 1
+            if o == "|" {
+                let mut p = i + 1
+                while p < to && !is_op(toks[p], "|") {
+                    let q = toks[p]
+                    if q.kind == "id" && !is_keyword(q.text) {
+                        params.push(q.text)
+                    } else if !(is_op(q, "(") || is_op(q, ")") || is_op(q, ",")) {
+                        return Verdict { why: "a closure parameter `${q.text}`, which drops or tests its argument", used: used }
+                    }
+                    p = p + 1
+                }
+                body = p + 1
+            }
+            let end = next_top(toks, body, to, [",", ")"])
+            let inner = shape(toks, body, end, core_at, conv)
+            if inner.why != "" {
+                return inner
+            }
+            used = add_all(used, inner.used)
+            for p in params {
+                if !mentions(toks, body, end, p) {
+                    return Verdict { why: "a closure that drops its argument `${p}`", used: used }
+                }
+            }
+            i = end
+            continue
+        }
+        return Verdict { why: "the operator `${o}`", used: used }
+    }
+    Verdict { why: "", used: used }
+}
+
+/// An adapter body judged: the shared function it calls (`file::fn`, "" when none) and what breaks the shape.
+struct Adapter {
+    core: string,
+    why: string,
+    used: Vec<string>,
+}
+
+// Judge one engine's body. The runtime must write the call `crate::<module>::<fn>(` (a path that resolves through
+// lib.rs); the interpreter calls a module by the name its `#[path]` declaration gives.
+fn judge(b: Body, mods: Vec<CoreMod>, runtime_side: bool, conv: Vec<string>) -> Adapter {
+    if b.why != "" {
+        return Adapter { core: "", why: b.why, used: Vec::new() }
+    }
+    let toks = b.toks
+    let mut calls = 0
+    let mut key = ""
+    let mut at = 0
+    let mut matches = 0
+    let mut i = b.from
+    while i < b.to {
+        if toks[i].kind == "id" && toks[i].text == "match" {
+            matches = matches + 1
+        }
+        if toks[i].kind == "id" && i + 3 < b.to && is_op(toks[i + 1], "::") && toks[i + 2].kind == "id" && is_op(toks[i + 3], "(") {
+            let file = file_of(mods, toks[i].text)
+            let placed = if runtime_side {
+                i >= b.from + 2 && is_op(toks[i - 1], "::") && toks[i - 2].text == "crate" && (i == b.from + 2 || !is_op(toks[i - 3], "::"))
+            } else {
+                i == b.from || !is_op(toks[i - 1], ".")
+            }
+            if file != "" && placed {
+                calls = calls + 1
+                key = "${file}::${toks[i + 2].text}"
+                at = i + 3
+            }
+        }
+        i = i + 1
+    }
+    if calls == 0 {
+        return Adapter { core: "", why: "", used: Vec::new() }
+    }
+    if calls > 1 {
+        return Adapter { core: key, why: "${calls} calls into shared cores (an adapter makes exactly one)", used: Vec::new() }
+    }
+    if matches > 1 {
+        return Adapter { core: key, why: "${matches} `match` expressions (one, on the core's result, is allowed)", used: Vec::new() }
+    }
+    let v = shape(toks, b.from, b.to, at, conv)
+    Adapter { core: key, why: v.why, used: v.used }
+}
+
+// True when `text` names one of `mods` as a path segment (`name::`): only such items are judged as adapters.
+fn names_a_core(text: string, mods: Vec<CoreMod>) -> bool {
+    for m in mods {
+        if text.contains("${m.name}::") {
             return true
         }
     }
@@ -379,7 +1032,8 @@ fn scan_defs(root: string, ext: string) -> Vec<Item> {
             if key != "" {
                 let col = indent
                 let end = extent(code, l, col, '{', '}')
-                out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1, cores: core_calls(code, l, end) })
+                let text = if ext == ".rs" { span_text(code, l, 0, end) } else { "" }
+                out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1, text: text, why: "" })
             }
             l = l + 1
         }
@@ -430,7 +1084,11 @@ fn scan_interp(root: string) -> Vec<Item> {
                         }
                         if key != "" {
                             let end = extent(code, l, at, '(', ')')
-                            out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1, cores: core_calls(code, l, end) })
+                            let from = match code[l].find(form[..form.len() - 1]) {
+                                Some(c) => c,
+                                None => at,
+                            }
+                            out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1, text: span_text(code, l, from, end), why: "" })
                         }
                     },
                     None => {},
@@ -589,38 +1247,55 @@ fn is_op_name(q: string) -> bool {
     true
 }
 
-fn main() {
-    let args = env.args()
-    let mut root = "."
-    let mut baseline = "tests/ledgers/std_onebody_baseline.txt"
-    let mut prims = "tests/ledgers/std_onebody_primitives.txt"
-    let mut write = false
-    let mut list = false
-    let mut top = 10
-    let mut i = 1
-    while i < args.len() {
-        if args[i] == "--root" && i + 1 < args.len() {
-            root = args[i + 1]
-            i = i + 1
-        } else if args[i] == "--baseline" && i + 1 < args.len() {
-            baseline = args[i + 1]
-            i = i + 1
-        } else if args[i] == "--primitives" && i + 1 < args.len() {
-            prims = args[i + 1]
-            i = i + 1
-        } else if args[i] == "--top" && i + 1 < args.len() {
-            top = args[i + 1].parse::<int>().unwrap_or(10)
-            i = i + 1
-        } else if args[i] == "--write" {
-            write = true
-        } else if args[i] == "--list" {
-            list = true
-        }
-        i = i + 1
+/// What one gate run prints (`lines`) and what makes it fail (`errors`).
+struct Outcome {
+    lines: Vec<string>,
+    errors: Vec<string>,
+}
+
+// Why a pair whose bodies call into a shared core is still counted, "" when it is one shared body.
+fn why_counted(rt: Adapter, rt_at: string, natives: Vec<Adapter>, native_at: Vec<string>) -> string {
+    if rt.why != "" {
+        return "the runtime adapter (${rt_at}) has ${rt.why}"
     }
+    let mut k = 0
+    while k < natives.len() {
+        if natives[k].why != "" {
+            return "the interpreter adapter (${native_at[k]}) has ${natives[k].why}"
+        }
+        k = k + 1
+    }
+    if rt.core == "" {
+        return "only the interpreter calls the shared core (the runtime writes no `crate::<module>::<fn>(` call)"
+    }
+    k = 0
+    while k < natives.len() {
+        if natives[k].core != rt.core {
+            return if natives[k].core == "" { "only the runtime calls the shared core (${native_at[k]} does not)" } else { "the engines call different shared functions" }
+        }
+        k = k + 1
+    }
+    ""
+}
+
+fn run_gate(root: string, baseline: string, prims: string, conversions: string, write: bool, list: bool, top: int) -> Outcome {
+    let mut lines: Vec<string> = Vec::new()
+    let mut errors: Vec<string> = Vec::new()
     let std_root = "${root}/std"
     let rt_root = "${root}/crates/windjammer-runtime/src"
     let in_root = "${root}/src/interpreter/builtins"
+    let cores = shared_cores("${root}/src", rt_root)
+    for e in cores.errors {
+        errors.push(e)
+    }
+    let conv_entries = read_ledger(conversions)
+    let mut conv: Vec<string> = Vec::new()
+    for e in conv_entries {
+        conv.push(left(e))
+        if right(e) == "" {
+            errors.push("conversions entry without a one-line reason: ${left(e)}")
+        }
+    }
     let mut declared: Vec<string> = Vec::new()
     for d in scan_defs(std_root, ".wj") {
         declared.push(d.key)
@@ -634,6 +1309,7 @@ fn main() {
     let mut pairs: Vec<Item> = Vec::new()
     let mut seen: Vec<string> = Vec::new()
     let mut shared = 0
+    let mut conv_used: Vec<string> = Vec::new()
     for it in interp {
         if seen.contains(it.key) || !declared.contains(it.key) {
             continue
@@ -641,26 +1317,55 @@ fn main() {
         match find_item(runtime, it.key) {
             Some(r) => {
                 seen.push(it.key)
-                let mut size = it.size
+                let mut size = r.size
+                let mut natives: Vec<Item> = Vec::new()
                 for other in interp {
-                    if other.key == it.key && other.file != it.file {
-                        size = size + other.size
+                    if other.key == it.key {
+                        natives.push(other)
                     }
                 }
-                size = size + r.size
-                if size <= MAX_ADAPTER_LINES && share_a_core(rt_root, r.cores, it.cores) {
-                    shared = shared + 1
-                } else {
-                    pairs.push(Item { key: it.key, size: size, file: it.file, line: it.line, cores: [] })
+                let mut calls_core = names_a_core(r.text, cores.runtime)
+                for n in natives {
+                    if other_file(n, it) {
+                        size = size + n.size
+                    }
+                    if names_a_core(n.text, cores.interp) {
+                        calls_core = true
+                    }
                 }
+                size = size + it.size
+                let mut why = ""
+                if calls_core {
+                    let rt = judge(runtime_body(r.text), cores.runtime, true, conv)
+                    let mut judged: Vec<Adapter> = Vec::new()
+                    let mut at: Vec<string> = Vec::new()
+                    for n in natives {
+                        judged.push(judge(interp_body(n.text), cores.interp, false, conv))
+                        at.push("${n.file}:${n.line}")
+                    }
+                    why = why_counted(rt, "${r.file}:${r.line}", judged, at)
+                    if why == "" {
+                        shared = shared + 1
+                        conv_used = add_all(conv_used, rt.used)
+                        for j in judged {
+                            conv_used = add_all(conv_used, j.used)
+                        }
+                        continue
+                    }
+                }
+                pairs.push(Item { key: it.key, size: size, file: it.file, line: it.line, text: "", why: why })
             },
             None => {},
+        }
+    }
+    for c in conv {
+        if !conv_used.contains(c) {
+            errors.push("STALE conversions entry (no shared adapter calls it): ${c}; remove it from ${conversions}")
         }
     }
     pairs.sort_by(|a, b| a.key.cmp(b.key))
     let prim_entries = read_ledger(prims)
     let mut prim_keys: Vec<string> = Vec::new()
-    let mut errors: Vec<string> = Vec::new()
     for e in prim_entries {
         prim_keys.push(left(e))
         if right(e) == "" {
@@ -680,20 +1385,20 @@ fn main() {
     // std declarations too; each is one counted entry (size = number of methods / distinct names).
     let cap_n = count_lines("${rt_root}/cap.rs", "    pub fn ", "")
     if cap_n > 0 {
-        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1, cores: [] })
+        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1, text: "", why: "" })
     }
     let sim_n = sim_answer_names("${root}/src/interpreter/effect_port/sim.rs")
     if sim_n > 0 {
-        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1, cores: [] })
+        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1, text: "", why: "" })
     }
-    println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted; ${shared} more share one core body")
+    lines.push("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted; ${shared} more share one core body")
     // top offenders
     let mut ranked = counted
     ranked.sort_by(|a, b| b.size.cmp(a.size))
     let mut shown = 0
     for c in ranked {
         if shown < top || list {
-            println("  ${c.size} lines  ${c.key}  (${c.file}:${c.line})")
+            lines.push("  ${c.size} lines  ${c.key}  (${c.file}:${c.line})")
             shown = shown + 1
         }
     }
@@ -706,13 +1411,10 @@ fn main() {
             body += "${c.key} | ${c.size}\n"
         }
         match fs.write_string(baseline, body) {
-            Ok(_) => println("wrote ${baseline}: ${now.len()} entries"),
-            Err(e) => {
-                stderr.println("cannot write ${baseline}: ${e}")
-                process.exit(2)
-            },
+            Ok(_) => lines.push("wrote ${baseline}: ${now.len()} entries"),
+            Err(e) => errors.push("cannot write ${baseline}: ${e}"),
         }
-        return
+        return Outcome { lines: lines, errors: errors }
     }
     let base = read_ledger(baseline)
     let mut base_keys: Vec<string> = Vec::new()
@@ -721,7 +1423,8 @@ fn main() {
     }
     for c in now {
         if !base_keys.contains(c.key) {
-            errors.push("NEW duplicate with logic: ${c.key} (${c.size} lines, ${c.file}:${c.line}); delete one body, or list it in ${prims} with a reason if it is an irreducible leaf")
+            let not_shared = if c.why != "" { "; not one shared body: ${c.why}" } else { "" }
+            errors.push("NEW duplicate with logic: ${c.key} (${c.size} lines, ${c.file}:${c.line})${not_shared}; delete one body, or list it in ${prims} with a reason if it is an irreducible leaf")
         } else {
             for b in base {
                 if left(b) == c.key {
@@ -756,11 +1459,220 @@ fn main() {
             errors.push("STALE primitives entry (no such pair): ${k}; remove it from ${prims}")
         }
     }
-    if errors.len() > 0 {
-        for e in errors {
+    if errors.len() == 0 {
+        lines.push("std_onebody_gate: ok (${now.len()} counted, baseline ${base_keys.len()})")
+    }
+    Outcome { lines: lines, errors: errors }
+}
+
+// True when `n` is a registration in another file than `first` (their sizes add up).
+fn other_file(n: Item, first: Item) -> bool {
+    n.file != first.file
+}
+
+// ---- --selftest: plants that must go red, and the clean shape that must stay green
+
+struct FileSpec {
+    rel: string,
+    body: string,
+}
+
+struct Case {
+    name: string,
+    files: Vec<FileSpec>,
+    green: bool,
+    /// Texts the output must contain.
+    needles: Vec<string>,
+}
+
+// `files` with `rel` set to `body` (added when absent; removed when `body` is "<none>").
+fn with_file(files: Vec<FileSpec>, rel: string, body: string) -> Vec<FileSpec> {
+    let mut out: Vec<FileSpec> = Vec::new()
+    for f in files {
+        if f.rel != rel {
+            out.push(f)
+        }
+    }
+    if body != "<none>" {
+        out.push(FileSpec { rel: rel, body: body })
+    }
+    out
+}
+
+fn runtime_dup(body: string) -> string {
+    "pub fn dup(x: i64) -> i64 {\n" + body + "}\n"
+}
+
+fn native_dup(body: string) -> string {
+    "use crate::interpreter::m_core;\npub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n" + body + "    });\n}\n"
+}
+
+// One declared std function `m::dup` whose logic lives in m_core/mod.rs, which the interpreter includes by #[path];
+// both engines' bodies are thin adapters over `m_core::dup`.
+fn clean_tree() -> Vec<FileSpec> {
+    let rt_fn = "crates/windjammer-runtime/src/m.rs"
+    let native = "src/interpreter/builtins/m.rs"
+    let interp_mod = "src/interpreter/mod.rs"
+    let mut f: Vec<FileSpec> = Vec::new()
+    f = with_file(f, "std/m.wj", "fn dup(x: int) -> int {\n    // wraps the runtime\n}\n")
+    f = with_file(f, "docs/std_surface.toml", "")
+    f = with_file(f, "crates/windjammer-runtime/src/lib.rs", "pub mod m;\npub mod m_core;\n")
+    f = with_file(f, "crates/windjammer-runtime/src/m_core/mod.rs", "pub fn dup(x: i64) -> i64 {\n    (x + 1) * 2 - 2\n}\n")
+    f = with_file(f, rt_fn, runtime_dup("    crate::m_core::dup(x)\n"))
+    f = with_file(f, interp_mod, "pub mod builtins;\n// the core is one source shared with windjammer-runtime\n#[path = \"../../crates/windjammer-runtime/src/m_core/mod.rs\"]\npub(crate) mod m_core;\n")
+    f = with_file(f, native, native_dup("        Ok(Value::int(m_core::dup(int(&a, 0)?)))\n"))
+    f = with_file(f, "tests/ledgers/std_onebody_conversions.txt", "Ok | wraps the native's result\nValue::int | an int as an interpreter value\nint | argument 0 as an int\n")
+    f
+}
+
+fn plant(name: string, files: Vec<FileSpec>, needles: Vec<string>) -> Case {
+    Case { name: name, files: files, green: false, needles: needles }
+}
+
+fn selftest_cases() -> Vec<Case> {
+    let rt_fn = "crates/windjammer-runtime/src/m.rs"
+    let native = "src/interpreter/builtins/m.rs"
+    let interp_mod = "src/interpreter/mod.rs"
+    let clean = clean_tree()
+    let dup = "NEW duplicate with logic: m::dup"
+    let mut cases: Vec<Case> = Vec::new()
+    cases.push(Case { name: "clean: two thin adapters over one included core", files: clean, green: true, needles: ["0 counted; 1 more share one core body"] })
+    // P1: the interpreter keeps its own copy of the logic; the runtime still calls the core
+    cases.push(plant("P1 interpreter-only logic", with_file(clean, native, native_dup("        let x = int(&a, 0)?;\n        Ok(Value::int((x + 1) * 2 - 2))\n")), [dup]))
+    // P2: a behavior-changing branch before the core call in the runtime adapter
+    cases.push(plant("P2 branch in the runtime adapter", with_file(clean, rt_fn, runtime_dup("    if x < 0 {\n        return 0;\n    }\n    crate::m_core::dup(x)\n")), [dup, "runtime adapter", "`if`"]))
+    // P3: an interpreter-local copy of the core under the same name (no #[path]), with diverging logic
+    let local = with_file(with_file(clean, interp_mod, "pub mod builtins;\npub(crate) mod m_core;\n"), "src/interpreter/m_core.rs", "pub fn dup(x: i64) -> i64 {\n    (x + 1) * 2 - 3\n}\n")
+    cases.push(plant("P3 interpreter-local copy of the core", local, ["LOCAL core module", "declares `mod m_core` with its own source file", dup]))
+    // P4: a special case before the core call in the interpreter adapter
+    cases.push(plant("P4 branch in the interpreter adapter", with_file(clean, native, native_dup("        let x = int(&a, 0)?;\n        if x == 7 {\n            return Ok(Value::int(0));\n        }\n        Ok(Value::int(m_core::dup(x)))\n")), [dup, "interpreter adapter", "`let`"]))
+    // more ways to diverge while keeping the core call
+    cases.push(plant("P5 #[path] to an interpreter copy", with_file(with_file(clean, interp_mod, "pub mod builtins;\n#[path = \"copy/m_core.rs\"]\npub(crate) mod m_core;\n"), "src/interpreter/copy/m_core.rs", "pub fn dup(x: i64) -> i64 {\n    x\n}\n"), ["LOCAL core module", dup]))
+    cases.push(plant("P6 logic without control flow (an unlisted call)", with_file(clean, rt_fn, runtime_dup("    crate::m_core::dup(x.abs())\n")), [dup, "not a listed conversion"]))
+    cases.push(plant("P7 an operator around the core call", with_file(clean, native, native_dup("        Ok(Value::int(m_core::dup(int(&a, 0)?) + 1))\n")), [dup, "the operator `+`"]))
+    cases.push(plant("P8 a match arm that tests the core's result", with_file(clean, native, native_dup("        Ok(match m_core::dup(int(&a, 0)?) {\n            0 => Value::int(0),\n            n => Value::int(n),\n        })\n")), [dup, "tests a value"]))
+    cases.push(plant("P9 the runtime does not declare the core", with_file(clean, "crates/windjammer-runtime/src/lib.rs", "pub mod m;\n"), ["LOCAL core module", dup]))
+    cases.push(plant("P10 a use-alias names another module after the core", with_file(clean, "src/interpreter/builtins/other.rs", "use crate::interpreter::elsewhere as m_core;\n"), ["ALIAS of a shared core module"]))
+    cases.push(plant("P11 the core file does not exist", with_file(clean, "crates/windjammer-runtime/src/m_core/mod.rs", "<none>"), ["LOCAL core module", dup]))
+    cases.push(plant("P12 the engines call different core functions", with_file(clean, native, native_dup("        Ok(Value::int(m_core::other(int(&a, 0)?)))\n")), [dup, "different shared functions"]))
+    cases
+}
+
+fn selftest() -> int {
+    let tmp = "${env.temp_dir()}/std_onebody_selftest_${process.pid()}"
+    let cases = selftest_cases()
+    let mut failed = 0
+    let mut k = 0
+    for c in cases {
+        k = k + 1
+        let dir = "${tmp}/case${k}"
+        for f in c.files {
+            let path = "${dir}/${f.rel}"
+            match fs.create_dir_all(dir_of(path)) {
+                Ok(_) => {},
+                Err(e) => stderr.println("selftest: cannot create ${dir_of(path)}: ${e}"),
+            }
+            match fs.write_string(path, f.body) {
+                Ok(_) => {},
+                Err(e) => stderr.println("selftest: cannot write ${path}: ${e}"),
+            }
+        }
+        let out = run_gate(dir, "${dir}/baseline.txt", "${dir}/prims.txt", "${dir}/tests/ledgers/std_onebody_conversions.txt", false, false, 0)
+        let mut text = ""
+        for l in out.lines {
+            text += l + "\n"
+        }
+        for e in out.errors {
+            text += e + "\n"
+        }
+        let green = out.errors.len() == 0
+        let mut missing: Vec<string> = Vec::new()
+        for n in c.needles {
+            if !text.contains(n) {
+                missing.push(n)
+            }
+        }
+        let want = if c.green { "green" } else { "red" }
+        let got = if green { "green" } else { "red" }
+        if green == c.green && missing.len() == 0 {
+            let mut first = if green { out.lines[0] } else { out.errors[0] }
+            for l in text.lines() {
+                if l.contains(c.needles[0]) {
+                    first = l
+                    break
+                }
+            }
+            println("  ok    ${c.name}: ${got}: ${first.replace(dir, "<case>")}")
+        } else {
+            failed = failed + 1
+            println("  FAIL  ${c.name}: want ${want}, got ${got}; missing ${missing.join(" / ")}")
+            for l in text.lines() {
+                println("          ${l.replace(dir, "<case>")}")
+            }
+        }
+    }
+    match fs.remove_dir_all(tmp) {
+        Ok(_) => {},
+        Err(_) => {},
+    }
+    let n = cases.len()
+    if failed == 0 {
+        println("std_onebody_gate selftest: ${n} of ${n} cases as expected")
+    } else {
+        println("std_onebody_gate selftest: ${failed} of ${n} cases NOT as expected")
+    }
+    failed
+}
+
+fn main() {
+    let args = env.args()
+    let mut root = "."
+    let mut baseline = "tests/ledgers/std_onebody_baseline.txt"
+    let mut prims = "tests/ledgers/std_onebody_primitives.txt"
+    let mut conversions = ""
+    let mut write = false
+    let mut list = false
+    let mut top = 10
+    let mut i = 1
+    while i < args.len() {
+        if args[i] == "--root" && i + 1 < args.len() {
+            root = args[i + 1]
+            i = i + 1
+        } else if args[i] == "--baseline" && i + 1 < args.len() {
+            baseline = args[i + 1]
+            i = i + 1
+        } else if args[i] == "--primitives" && i + 1 < args.len() {
+            prims = args[i + 1]
+            i = i + 1
+        } else if args[i] == "--conversions" && i + 1 < args.len() {
+            conversions = args[i + 1]
+            i = i + 1
+        } else if args[i] == "--top" && i + 1 < args.len() {
+            top = args[i + 1].parse::<int>().unwrap_or(10)
+            i = i + 1
+        } else if args[i] == "--write" {
+            write = true
+        } else if args[i] == "--list" {
+            list = true
+        } else if args[i] == "--selftest" {
+            if selftest() > 0 {
+                process.exit(1)
+            }
+            return
+        }
+        i = i + 1
+    }
+    if conversions == "" {
+        conversions = "${root}/tests/ledgers/std_onebody_conversions.txt"
+    }
+    let out = run_gate(root, baseline, prims, conversions, write, list, top)
+    for l in out.lines {
+        println(l)
+    }
+    if out.errors.len() > 0 {
+        for e in out.errors {
             stderr.println("std_onebody_gate: ${e}")
         }
         process.exit(1)
     }
-    println("std_onebody_gate: ok (${now.len()} counted, baseline ${base_keys.len()})")
 }

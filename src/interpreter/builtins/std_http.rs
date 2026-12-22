@@ -349,6 +349,15 @@ fn resp(v: &Value) -> R<&ResponseObj> {
     downcast::<ResponseObj>(v).ok_or_else(|| semantic("expected an http Response"))
 }
 
+/// The shared core's error behind an `HttpError` receiver (the inverse of `error_value`).
+fn http_error(v: &Value) -> R<HttpError> {
+    match v {
+        Value::Enum(e) => error_of(e),
+        _ => None,
+    }
+    .ok_or_else(|| semantic("expected an HttpError"))
+}
+
 pub fn register(r: &mut Registry) {
     r.type_name("Response");
     r.type_name("ClientRequest");
@@ -381,11 +390,7 @@ pub fn register(r: &mut Registry) {
         )))
     });
     r.native("HttpError", "is_retryable", |_, v, _| {
-        match v {
-            Value::Enum(e) => error_of(e).map(|e| Value::Bool(http_core::is_retryable(&e))),
-            _ => None,
-        }
-        .ok_or_else(|| semantic("expected an HttpError"))
+        Ok(Value::Bool(http_core::is_retryable(&http_error(v)?)))
     });
     // `request` is a sink (net.connect on the url, argument 1); `send` asks the gate again, as the compiled runtime does
     r.func("http::request", |_, a| {

@@ -4,6 +4,8 @@
 //! `repo_baseline_holds` runs the gate on this checkout (ledgers: tests/ledgers/std_onebody_{baseline,primitives}.txt).
 //! The other tests are must-fail fixtures on a throwaway tree: a planted duplicate with logic is counted, a removed
 //! baseline entry whose duplicate still exists fails, a grown or stale entry fails, a primitive needs a reason.
+//! `the_gate_selftest_plants_go_red` runs the script's own `--selftest`: the shared-core plants (logic in either
+//! adapter, an interpreter-local copy of a `_core` module, and the rest) must each fail, and the clean shape must pass.
 //! The script resolves packages from windjammer-ecosystem (`WJ_ECOSYSTEM`, or a checkout at the repository root);
 //! without it the tests skip and say so.
 #![cfg(unix)]
@@ -188,6 +190,19 @@ fn shared(runtime: &str, native: &str) -> tempfile::TempDir {
         format!("pub fn register(r: &mut Registry) {{\n    r.func(\"m::dup\", |_, a| {{\n{native}    }});\n}}\n"),
     )
     .unwrap();
+    // both engines compile the one core file: the runtime declares it, the interpreter includes it by #[path]
+    fs::write(rt.join("lib.rs"), "pub mod m;\npub mod m_core;\n").unwrap();
+    fs::write(
+        t.path().join("src/interpreter/mod.rs"),
+        "#[path = \"../../crates/windjammer-runtime/src/m_core/mod.rs\"]\npub(crate) mod m_core;\n",
+    )
+    .unwrap();
+    fs::create_dir_all(t.path().join("tests/ledgers")).unwrap();
+    fs::write(
+        t.path().join("tests/ledgers/std_onebody_conversions.txt"),
+        "Ok | the native's result\nValue::int | an int as a value\nint | argument 0 as an int\n",
+    )
+    .unwrap();
     t
 }
 
@@ -220,13 +235,13 @@ fn a_body_that_does_not_call_the_shared_core_is_still_a_duplicate() {
     let own_logic = "        let b = (int(&a, 0)? + 1) * 2;\n        Ok(Value::int(b - 2))\n";
     let only_a_comment = "        // m_core::dup(x)\n        let b = (int(&a, 0)? + 1) * 2;\n        Ok(Value::int(b - 2))\n";
     let another_function = "        Ok(Value::int(m_core::other(int(&a, 0)?)))\n";
-    let padding = "        let _ = 1;\n".repeat(12);
-    let grown = format!("{padding}{NATIVE_CALLS_CORE}");
+    // two lines, far under any size limit: logic is judged by shape, not by size
+    let branch = format!("        if int(&a, 0)? == 7 {{ return Ok(Value::int(0)); }}\n{NATIVE_CALLS_CORE}");
     for (what, native) in [
         ("own logic", own_logic),
         ("a comment", only_a_comment),
         ("another core function", another_function),
-        ("an adapter with room for logic", grown.as_str()),
+        ("a small branch in the adapter", branch.as_str()),
     ] {
         let t = shared(RUNTIME_CALLS_CORE, native);
         let Some((ok, out)) = gate_with_empty_ledgers(&t) else {
@@ -247,4 +262,24 @@ fn a_body_that_does_not_call_the_shared_core_is_still_a_duplicate() {
         !ok && out.contains("NEW duplicate with logic: m::dup"),
         "no such core: {out}"
     );
+}
+
+/// The gate's built-in fixtures: every plant must go red and the clean shared-core tree green.
+#[test]
+fn the_gate_selftest_plants_go_red() {
+    let Some(eco) = ecosystem() else { return };
+    let tmp = std::env::temp_dir().canonicalize().unwrap();
+    let out = Command::new(WJ)
+        .args(["run", "--interpret"])
+        .args(["--allow", &format!("fs.read={}/**", tmp.display())])
+        .args(["--allow", &format!("fs.write={}/**", tmp.display())])
+        .arg(repo().join("scripts/wj/std_onebody_gate.wj"))
+        .arg("--selftest")
+        .env("WJ_ECOSYSTEM", eco)
+        .current_dir(repo())
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "{text}");
+    assert!(text.contains("cases as expected") && !text.contains("NOT as expected"), "{text}");
 }

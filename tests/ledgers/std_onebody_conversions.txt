@@ -1,0 +1,21 @@
+# std_onebody_gate conversions ledger: the only calls a shared-core adapter may make besides its one core call.
+# `callee | reason`; a method is `.name`. Each entry converts a value between an engine's types and the core's
+# types and has no behavior of its own. Unused entries are STALE. Add one only with a reason a reviewer accepts.
+Ok | wraps an interpreter native's result in the native's Result
+Value::Bool | a bool as an interpreter value
+Value::ok | an Ok(...) interpreter value
+Value::err | an Err(...) interpreter value
+s | a string as an interpreter value
+arg | argument N as an interpreter value
+arg_str | argument N as a string
+resp | the receiver as the interpreter's Response object
+http_error | the receiver as the shared core's HttpError (inverse of error_value)
+error_value | the shared core's HttpError as an interpreter value
+url_value | the shared core's Url as an interpreter value
+url_of | an interpreter value as the shared core's Url
+std::path::Path::new | a string as a &Path, the core's argument type
+.as_str | a String as a &str
+.as_ref | a borrowed view of the argument, the core's argument type
+.clone | an owned copy of a borrowed value
+.to_string | a &str as an owned String
+.map | the Ok value of the core's Result converted to the adapter's type

@@ -391,8 +391,9 @@ fn register_csv_url_mime(r: &mut Registry) {
         )?)))
     });
     r.func("mime::from_path", |_, a| {
-        let path = arg_str(&a, 0, "from_path")?;
-        Ok(s(mime_core::from_path(std::path::Path::new(path.as_str()))))
+        Ok(s(mime_core::from_path(std::path::Path::new(
+            arg_str(&a, 0, "from_path")?.as_str(),
+        ))))
     });
     r.func("mime::is_text", |_, a| {
         let m = arg_str(&a, 0, "is_text")?;
