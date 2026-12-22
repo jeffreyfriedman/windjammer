@@ -5,6 +5,7 @@
 
 mod analyze_borrow_signature;
 mod copy_detection;
+mod map_key_arg;
 mod registry_lookup;
 mod stdlib_ref;
 
@@ -95,6 +96,7 @@ impl MethodCallAnalyzer {
         match_arm_bindings: &HashSet<String>,
         str_ref_optimized_params: &HashSet<String>,
         signature_registry: Option<&crate::analyzer::SignatureRegistry>,
+        declared: &dyn Fn(&str) -> bool,
     ) -> bool {
         let is_string_literal = matches!(
             arg,
@@ -246,26 +248,15 @@ impl MethodCallAnalyzer {
             }
         }
 
-        let is_collection_key_lookup_arg = || -> bool {
-            if param_idx != 0 {
-                return false;
-            }
-            if let Some(sig) = method_signature {
-                if crate::codegen::rust::stdlib_method_traits::is_collection_key_lookup(
-                    sig,
-                    param_idx,
-                    receiver_type_name,
-                ) {
-                    return true;
-                }
-            }
-            signature_registry.is_some_and(|registry| {
-                crate::codegen::rust::stdlib_method_traits::method_is_map_key_qualified(
-                    method,
-                    receiver_type_name,
-                    registry,
-                )
-            })
+        let is_collection_key_lookup_arg = || {
+            map_key_arg::is_map_key_lookup_arg(
+                method,
+                param_idx,
+                method_signature,
+                receiver_type_name,
+                signature_registry,
+                declared,
+            )
         };
 
         if matches!(arg, Expression::MethodCall { .. }) {
