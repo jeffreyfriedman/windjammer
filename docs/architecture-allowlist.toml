@@ -371,7 +371,7 @@
 
 "src/analyzer/passthrough_inference.rs" = 2242
 
-"src/analyzer/signature_registry.rs" = 2443
+"src/analyzer/signature_registry.rs" = 2442
 
 "src/analyzer/string_optimization.rs" = 2201
 
@@ -478,7 +478,7 @@
 # ratchet-raise 551: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/reuse_clone.rs::ensure_owned_move_clone_for_reuse" = 551
 
-"src/codegen/rust/item_generation.rs::generate_impl" = 391
+"src/codegen/rust/item_generation.rs::generate_impl" = 383
 
 "src/codegen/rust/let_statement_generation.rs::generate_let_statement" = 1050
 
