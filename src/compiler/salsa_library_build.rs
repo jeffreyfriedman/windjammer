@@ -57,7 +57,7 @@ pub fn build_library(
     config: &CompilerConfig,
 ) -> Result<()> {
     let built = if config.legacy_multipass {
-        eprintln!("Using legacy multipass build (WJ_LEGACY_MULTIPASS=1)");
+        crate::neprintln!("Using legacy multipass build (WJ_LEGACY_MULTIPASS=1)");
         build_library_multipass(
             wj_files,
             base_path,

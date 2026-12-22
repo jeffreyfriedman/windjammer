@@ -49,7 +49,7 @@ pub fn execute(opts: &RunOptions) -> i32 {
         Ok(Some(file)) => file,
         Ok(None) => return execute_path(opts),
         Err(e) => {
-            eprintln!("error: cannot read the program from stdin: {e}");
+            crate::neprintln!("error: cannot read the program from stdin: {e}");
             return 1;
         }
     };
@@ -63,16 +63,16 @@ fn execute_path(opts: &RunOptions) -> i32 {
     let target = match resolve_run_target(opts.path.as_deref(), &cwd, opts.bin.as_deref()) {
         Ok(t) => t,
         Err(m) => {
-            eprintln!("error: {}", m);
+            crate::neprintln!("error: {}", m);
             return 1;
         }
     };
     if opts.fix {
         match crate::cli::check::fix_in_place(&target.entry) {
             Ok(0) => {}
-            Ok(n) => eprintln!("wj run --fix: {n} edit(s) applied"),
+            Ok(n) => crate::neprintln!("wj run --fix: {n} edit(s) applied"),
             Err(e) => {
-                eprintln!("error: {e}");
+                crate::neprintln!("error: {e}");
                 return 1;
             }
         }
@@ -89,7 +89,7 @@ fn execute_path(opts: &RunOptions) -> i32 {
         Mode::Interpret | Mode::Auto => {
             // The interpreter must not be more permissive than the compiler: same front end as `wj check`.
             if let Err(e) = crate::cli::check::require_clean(&target.entry, !opts.no_lint, opts.output.format) {
-                eprintln!("Error: {e}");
+                crate::neprintln!("Error: {e}");
                 return 1;
             }
             crate::debug_env::phase("check");
@@ -98,22 +98,22 @@ fn execute_path(opts: &RunOptions) -> i32 {
             let host = match host_bridge(&target) {
                 Ok(h) => h,
                 Err(m) if auto => {
-                    eprintln!("wj: running compiled (cargo): {}; use `wj run --compiled` to skip this check", m);
+                    crate::neprintln!("wj: running compiled (cargo): {}; use `wj run --compiled` to skip this check", m);
                     return run_compiled(&target, &opts.args, &opts.target, false, opts.output);
                 }
                 Err(m) => {
-                    eprintln!("error: unsupported in the interpreter: {}", m);
+                    crate::neprintln!("error: unsupported in the interpreter: {}", m);
                     return 2;
                 }
             };
             let crates = match crate_host(&target, host.as_ref().map_or(&[], |(_, sigs)| sigs)) {
                 Ok(c) => c,
                 Err(m) if auto => {
-                    eprintln!("wj: running compiled (cargo): {}; use `wj run --compiled` to skip this check", m);
+                    crate::neprintln!("wj: running compiled (cargo): {}; use `wj run --compiled` to skip this check", m);
                     return run_compiled(&target, &opts.args, &opts.target, false, opts.output);
                 }
                 Err(m) => {
-                    eprintln!("error: unsupported in the interpreter: {}", m);
+                    crate::neprintln!("error: unsupported in the interpreter: {}", m);
                     return 2;
                 }
             };
@@ -131,12 +131,12 @@ fn execute_path(opts: &RunOptions) -> i32 {
                     // the compiled build of exactly this content already failed: say so after the program's
                     // output (stderr; stdout stays the program's), ADR-0033
                     if let Some(note) = crate::cli::verdict::lookup(&target.entry).as_ref().and_then(crate::cli::verdict::footer) {
-                        eprintln!("{note}");
+                        crate::neprintln!("{note}");
                     }
                     c
                 }
                 RunOutcome::NeedsCompiled(e) => {
-                    eprintln!("{}", fallback_notice(&e));
+                    crate::neprintln!("{}", fallback_notice(&e));
                     run_compiled(&target, &opts.args, &opts.target, false, opts.output)
                 }
             }
@@ -161,7 +161,7 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
     if sigs.is_empty() {
         return Ok(None);
     }
-    let lib = super::host_build::ensure(&root, &rust, &sigs, &mut |m| eprintln!("{}", m))?;
+    let lib = super::host_build::ensure(&root, &rust, &sigs, &mut |m| crate::neprintln!("{}", m))?;
     Ok(Some((lib, sigs)))
 }
 
@@ -183,7 +183,7 @@ fn crate_host(
         &root,
         &texts,
         &|name| bridged.iter().any(|s| s.name == name),
-        &mut |m| eprintln!("{}", m),
+        &mut |m| crate::neprintln!("{}", m),
     )?;
     Ok(p.map(super::crate_host_build::Prepared::into_host))
 }
@@ -216,14 +216,14 @@ fn run_compiled(t: &RunTarget, args: &[String], target: &str, release: bool, out
     let input = match build_input(t) {
         Ok(p) => p,
         Err(m) => {
-            eprintln!("error: {}", m);
+            crate::neprintln!("error: {}", m);
             return 1;
         }
     };
     match super::run::execute_status(&input, args, target, release, out) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("error: {:#}", e);
+            crate::neprintln!("error: {:#}", e);
             1
         }
     }

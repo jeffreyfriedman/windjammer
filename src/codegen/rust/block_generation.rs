@@ -365,7 +365,7 @@ impl<'ast> CodeGenerator<'ast> {
     pub(crate) fn generate_statement(&mut self, stmt: &Statement<'ast>) -> String {
         // RECURSION GUARD: Check depth before processing statement
         if let Err(e) = self.enter_recursion("generate_statement") {
-            eprintln!("{}", e);
+            crate::neprintln!("{}", e);
             return format!("/* {} */", e);
         }
 

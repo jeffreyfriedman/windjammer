@@ -202,7 +202,7 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
     if !bare.join("HEAD").is_file() {
         // The warning is printed when a cache is first populated, not on every reuse.
         if let Some(w) = cache_ignore_warning(root) {
-            eprintln!("{w}");
+            crate::neprintln!("{w}");
         }
         // Clone into a private temp directory, then rename into place: git writes HEAD before the objects exist,
         // so a concurrent process must never see a half-made repository under the final name.

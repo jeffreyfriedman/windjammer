@@ -14,7 +14,7 @@ pub fn execute(path: Option<&Path>, json: bool, watch: bool, fix: bool, format: 
     if let Some(manifest) = check::effects::manifest_path(root) {
         if let Some(dir) = manifest.parent() {
             for m in crate::package::graph::missing_configurable_report(dir) {
-                eprintln!("wj check: {m}");
+                crate::neprintln!("wj check: {m}");
             }
         }
     }
@@ -147,11 +147,11 @@ fn run_once(root: &Path, json: bool, fix: bool, format: render::Format, no_ignor
         fixed = Some(outcome);
     }
     if json {
-        println!("{}", checked.report.to_json());
+        crate::nprintln!("{}", checked.report.to_json());
     } else {
         print_human(&checked, format);
         if let Some(f) = fixed {
-            println!(
+            crate::nprintln!(
                 "wj check --fix: {} edit(s) applied in {} file(s){}",
                 f.edits_applied,
                 f.files_changed,
@@ -169,10 +169,10 @@ fn run_once(root: &Path, json: bool, fix: bool, format: render::Format, no_ignor
 fn print_human(c: &Checked, format: render::Format) {
     let source_of = |f: &str| c.sources.get(f).cloned();
     for d in &c.report.diagnostics {
-        println!("{}", render::render_as(d, &source_of, format));
+        crate::nprintln!("{}", render::render_as(d, &source_of, format));
     }
     let s = &c.report.summary;
-    println!(
+    crate::nprintln!(
         "wj check: {} error(s), {} warning(s) in {} file(s) ({} ms{})",
         s.errors,
         s.warnings,
@@ -181,7 +181,7 @@ fn print_human(c: &Checked, format: render::Format) {
         if s.files_cached > 0 { ", cached" } else { "" }
     );
     if let Some(line) = c.scope.skipped_line() {
-        println!("{line}");
+        crate::nprintln!("{line}");
     }
 }
 
@@ -190,7 +190,10 @@ fn watch_loop(root: &Path, json: bool, fix: bool, format: render::Format, no_ign
         let before = check::watch::snapshot(root);
         let _ = run_once(root, json, fix, format, no_ignore)?;
         if !json {
-            eprintln!("watching {} for changes (Ctrl-C to stop)...", root.display());
+            crate::neprintln!(
+                "watching {} for changes (Ctrl-C to stop)...",
+                root.display()
+            );
         }
         check::watch::wait_for_change(root, &before, Duration::from_millis(250));
     }
@@ -215,7 +218,7 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
     let run_key = check::run_cache::key(path, show_lints, &format!("{format:?}"));
     let runs = crate::cargo_cache::entries::runs_dir();
     if let Some(stderr) = run_key.as_deref().and_then(|k| crate::cargo_cache::entries::read(&runs, k)).as_deref().and_then(check::run_cache::decode) {
-        eprint!("{stderr}");
+        crate::neprint!("{stderr}");
         return Ok(());
     }
     // Cached only inside a project (`wj.toml`): results go to its `.wj-cache/`, the build's cache directory; a
@@ -273,7 +276,7 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
             stderr.push_str(&render::render_as(&d, &source_of, format));
             stderr.push('\n');
         }
-        eprint!("{stderr}");
+        crate::neprint!("{stderr}");
         // stored only when the prediction read nothing but the sources (no build of the program ran)
         if let (Some(key), None) = (run_key, built) {
             let sources: Vec<(String, String)> = checked.sources.iter().map(|(f, t)| (f.clone(), t.clone())).collect();
@@ -289,7 +292,7 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
         for sp in d.primary_span.iter_mut().chain(d.secondary_spans.iter_mut()) {
             sp.file = short(&sp.file);
         }
-        eprintln!("{}", render::render_as(&d, &source_of, format));
+        crate::neprintln!("{}", render::render_as(&d, &source_of, format));
     }
     anyhow::bail!(
         "not running {}: `wj check` reports {} error(s); the interpreter runs only programs the compiler accepts",

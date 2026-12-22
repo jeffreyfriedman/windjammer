@@ -2182,7 +2182,7 @@ mod pattern_registry_tests {
     #[test]
     fn debug_get_suffix_conflict() {
         let reg = SignatureRegistry::stdlib();
-        eprintln!(
+        crate::neprintln!(
             "conflict get={}",
             reg.suffix_has_conflicting_first_arg_ownership("get", 1)
         );
@@ -2198,11 +2198,11 @@ mod pattern_registry_tests {
             match s.param_ownership.get(s.arg_param_index(0)) {
                 Some(OwnershipMode::Owned) => owned.push(name.clone()),
                 Some(OwnershipMode::Borrowed) => borrowed += 1,
-                other => eprintln!("other {} {:?}", name, other),
+                other => crate::neprintln!("other {} {:?}", name, other),
             }
         }
-        eprintln!("OWNED get ({}): {:?}", owned.len(), owned);
-        eprintln!("BORROWED get count {}", borrowed);
+        crate::neprintln!("OWNED get ({}): {:?}", owned.len(), owned);
+        crate::neprintln!("BORROWED get count {}", borrowed);
     }
 
     #[test]
