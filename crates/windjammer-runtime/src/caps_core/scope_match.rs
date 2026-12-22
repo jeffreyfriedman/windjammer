@@ -7,7 +7,17 @@ use std::path::{Component, Path, PathBuf};
 /// Lexically normalize `p` against `base` (absolute result; `.` and `..` resolved without touching disk).
 pub fn lexical_abs(p: &str, base: &Path) -> PathBuf {
     let raw = Path::new(p);
-    let joined = if raw.is_absolute() { raw.to_path_buf() } else { base.join(raw) };
+    let joined = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else if drive_relative(raw) {
+        // Windows `C:x` / `C:..\x` (a drive with no root) names a path under that drive's current directory, which the
+        // OS fills in when the file is opened and which need not be `base`. Resolve it the way the OS will
+        // (`std::path::absolute`): joined to `base` it would lose its directory and its `..` would pop the bare
+        // `C:` to nothing, so `C:..\secret.txt` matched `./**` and opened a file outside it (t-ab4db9).
+        std::path::absolute(raw).unwrap_or_else(|_| raw.to_path_buf())
+    } else {
+        base.join(raw)
+    };
     let mut out = PathBuf::new();
     for c in joined.components() {
         match c {
@@ -19,6 +29,11 @@ pub fn lexical_abs(p: &str, base: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// A Windows drive-relative path: a prefix (`C:`) not followed by a root (`\`). Never true on Unix (no prefixes).
+fn drive_relative(p: &Path) -> bool {
+    matches!(p.components().next(), Some(Component::Prefix(_))) && !p.has_root()
 }
 
 /// Resolve symlinks of the deepest existing ancestor and append the rest (the target may not exist yet).
