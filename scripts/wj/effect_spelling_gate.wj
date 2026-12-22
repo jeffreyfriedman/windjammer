@@ -75,6 +75,21 @@ fn selftest() -> bool {
     ok
 }
 
+// A scratch directory that goes away with this process: one shell makes it and leaves a watcher that removes it
+// (`trap ... EXIT`) once this process is gone, however it ends (an error, a signal, a normal exit).
+fn scratch_dir() -> string {
+    let line = "d=$(mktemp -d) || exit 125; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\""
+    let dir = match sh(line) {
+        Ok(r) => strings.trim(r.stdout),
+        Err(_) => "",
+    }
+    if dir == "" {
+        println("cannot make a scratch directory")
+        process.exit(2)
+    }
+    dir
+}
+
 fn main() {
     let args = env::args()
     if args.len() >= 2 && args[1] == "--selftest" {
@@ -90,10 +105,7 @@ fn main() {
         process.exit(2)
     }
     let wj = quote(args[1])
-    let root = match sh("mktemp -d") {
-        Ok(r) => strings.trim(r.stdout),
-        Err(_) => "/tmp/wj-effect-spelling",
-    }
+    let root = scratch_dir()
     let mut failed = 0
     let mut checks = 0
     for e in effects() {

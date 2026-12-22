@@ -18,10 +18,12 @@ fi
 wj=${WJ:-wj}
 command -v "$wj" >/dev/null 2>&1 || { echo "ci.sh: no wj at '$wj' (set WJ=<path> or put wj on PATH)" >&2; exit 3; }
 probe_dir=$(mktemp -d "${TMPDIR:-/tmp}/ci-sh-probe.XXXXXX") || { echo "ci.sh: cannot make a probe directory" >&2; exit 3; }
+trap 'rm -rf "$probe_dir"' EXIT
 printf 'fn main() {\n}\n' > "$probe_dir/main.wj"
 probe=$(cd "$WJ_CI_ROOT" && env -u WJ_NO_STALE_WARN "$wj" run --interpret "$probe_dir/main.wj" 2>&1 >/dev/null)
 probe_rc=$?
 rm -rf "$probe_dir"
+trap - EXIT
 if [ "$probe_rc" != 0 ]; then
     echo "ci.sh: the probe run of $wj failed (exit $probe_rc), so its staleness cannot be judged: $probe" >&2
     exit 3

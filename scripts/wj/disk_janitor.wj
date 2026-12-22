@@ -435,9 +435,11 @@ fn fixture_run(t: string, mutate: bool) -> int {
     put(t + "/wt/fresh/target", false)
     let _ = sh("mkdir -p ${quote(t)}/wt/fresh/.git")
     put(t + "/wt/busy/target", true)
-    put(t + "/tmp/wj-old", true)
-    put(t + "/tmp/wj-new", false)
-    put(t + "/tmp/wfe-theirs", true)
+    // the fixture's stand-in for the temp dir (`tmp_bases` of `fixture_cfg`)
+    let tmp_root = t + "/tmp"
+    put(tmp_root + "/wj-old", true)
+    put(tmp_root + "/wj-new", false)
+    put(tmp_root + "/wfe-theirs", true)
     put(t + "/work/scratch/old", true)
     put(t + "/work/scratch/new", false)
     // a process named rustc working under wt/busy (argv0 carries the path so ps shows it on every OS)
@@ -452,9 +454,9 @@ fn fixture_run(t: string, mutate: bool) -> int {
     f += check_m(mutate, "fresh unmerged worktree: target kept (flagged)", exists(t + "/wt/fresh/target"))
     f += check_m(mutate, "old wt-* private cache removed", !exists(t + "/cache/windjammer/wt-old"))
     f += check_m(mutate, "recent wt-* private cache kept", exists(t + "/cache/windjammer/wt-new"))
-    f += check_m(mutate, "old wj-* tmp removed", !exists(t + "/tmp/wj-old"))
-    f += check_m(mutate, "recent wj-* tmp kept", exists(t + "/tmp/wj-new"))
-    f += check_m(mutate, "other session's tmp dir never touched", exists(t + "/tmp/wfe-theirs"))
+    f += check_m(mutate, "old wj-* tmp removed", !exists(tmp_root + "/wj-old"))
+    f += check_m(mutate, "recent wj-* tmp kept", exists(tmp_root + "/wj-new"))
+    f += check_m(mutate, "other session's tmp dir never touched", exists(tmp_root + "/wfe-theirs"))
     f += check_m(mutate, "old scratchpad child removed", !exists(t + "/work/scratch/old"))
     f += check_m(mutate, "recent scratchpad child kept", exists(t + "/work/scratch/new"))
     f += check_m(mutate, "shared target untouched by plain clean", exists(t + "/cache/windjammer/cargo-target"))
@@ -469,7 +471,8 @@ fn fixture_run(t: string, mutate: bool) -> int {
 }
 
 fn selftest() -> int {
-    let base = out("mktemp -d ${quote(chomp(env.get_or("TMPDIR", "/tmp"), "/"))}/wj-janitor-selftest.XXXXXX")
+    // one shell makes the directory and leaves a watcher that removes it (`trap ... EXIT`) once this process is gone
+    let base = out("d=$(mktemp -d ${quote(chomp(env.get_or("TMPDIR", "/tmp"), "/"))}/wj-janitor-selftest.XXXXXX) || exit 125; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\"")
     if base == "" {
         println("selftest: cannot make a temp dir")
         return 1

@@ -13,6 +13,9 @@
 #[path = "common/arch_scan.rs"]
 mod arch_scan;
 
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::path::{Path, PathBuf};
 
 const FORMATTER_NAMES: &[&str] = &["format_type", "format_wj_type", "type_to_string"];
@@ -82,12 +85,11 @@ fn scanner_finds_planted_formatter_copy() {
 
 #[test]
 fn planted_copy_in_a_tree_goes_red() {
-    let dir = std::env::temp_dir().join(format!("wj_type_formatter_fixture_{}", std::process::id()));
+    let dir = Scratch::new("type-formatter-fixture");
     let src = dir.join("crates/fake-lsp/src");
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(src.join("hover.rs"), "fn format_type(ty: &Type) -> String { match ty { _ => String::new() } }\n").unwrap();
     let found = stray_formatters(&dir, &workspace_src_dirs(&dir));
-    std::fs::remove_dir_all(&dir).ok();
     assert_eq!(found, vec![("crates/fake-lsp/src/hover.rs".to_string(), "format_type".to_string())]);
 }
 
