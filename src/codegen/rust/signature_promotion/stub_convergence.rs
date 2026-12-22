@@ -193,9 +193,13 @@ pub(crate) fn existing_has_stronger_shared_ref_contract(
 /// Restore stdlib `&K` lookup contracts when multipass poisoned them to owned `K`.
 ///
 /// `qualified_name` is the call-site key (`HashMap::get`); `sig.name` may be bare `get`.
+///
+/// `declared` says whether the key's type path is a type the program declares: a user `struct Map` has no std
+/// contract, so its `get` keeps the key ownership it was declared with.
 pub(crate) fn restore_stdlib_collection_key_contract(
     sig: &mut FunctionSignature,
     qualified_name: Option<&str>,
+    declared: &dyn Fn(&str) -> bool,
 ) {
     let lookup = qualified_name
         .filter(|n| n.contains("::"))
@@ -203,16 +207,17 @@ pub(crate) fn restore_stdlib_collection_key_contract(
     let Some(stdlib_sig) = SignatureRegistry::stdlib().get_signature(lookup) else {
         return;
     };
-    let receiver_base = lookup.rsplit_once("::").map(|(ty, _)| {
-        let bare = ty.rsplit("::").next().unwrap_or(ty);
-        bare.split('<').next().unwrap_or(bare)
-    });
-    let Some(base) = receiver_base else {
+    let Some((receiver, _)) = lookup.rsplit_once("::") else {
         return;
     };
+    let bare = receiver.rsplit("::").next().unwrap_or(receiver);
+    let base = bare.split('<').next().unwrap_or(bare);
     if !crate::type_classification::is_map_type_name(base)
         && !crate::type_classification::is_set_type_name(base)
     {
+        return;
+    }
+    if declared(receiver) {
         return;
     }
     for idx in 0..stdlib_sig.param_ownership.len() {

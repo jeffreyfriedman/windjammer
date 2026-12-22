@@ -51,6 +51,30 @@ impl<'ast> CodeGenerator<'ast> {
             )
     }
 
+    /// `signature_promotion::restore_stdlib_collection_key_contract` for a receiver in this unit. `qualified_name`
+    /// spells the receiver by its last segment (`Map::get`); `receiver_type`, when known, is the type as written and
+    /// decides which `Map` that is.
+    pub(crate) fn restore_std_collection_key_contract(
+        &self,
+        sig: &mut crate::analyzer::FunctionSignature,
+        qualified_name: &str,
+        receiver_type: Option<&str>,
+    ) {
+        fn leaf(path: &str) -> &str {
+            let base = path.split('<').next().unwrap_or(path);
+            base.rsplit([':', '.']).next().unwrap_or(base)
+        }
+        let declared = |owner: &str| {
+            let written = receiver_type.filter(|rt| leaf(rt) == leaf(owner));
+            self.is_unit_declared_type(written.unwrap_or(owner))
+        };
+        crate::codegen::rust::signature_promotion::restore_stdlib_collection_key_contract(
+            sig,
+            Some(qualified_name),
+            &declared,
+        );
+    }
+
     pub(crate) fn is_collection_key_lookup_at_site(
         &self,
         sig: &crate::analyzer::FunctionSignature,
@@ -376,5 +400,110 @@ impl<'ast> CodeGenerator<'ast> {
             key_receiver.as_deref(),
             binding_already_shared || text_param_already_shared,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::analyzer::{FunctionSignature, OwnershipMode};
+    use crate::CompilationTarget;
+
+    fn generator_declaring(names: &[&str]) -> CodeGenerator<'static> {
+        let mut g = CodeGenerator::new(SignatureRegistry::new(), CompilationTarget::Rust);
+        for name in names {
+            g.user_declared_struct_names.insert(name.to_string());
+        }
+        g
+    }
+
+    /// `method(self, key: Key)` as a user type declares it, or as multipass degrades the std lookup: an owned key.
+    fn owned_key_signature(name: &str) -> FunctionSignature {
+        FunctionSignature {
+            name: name.to_string(),
+            param_types: vec![
+                Type::Custom("Self".to_string()),
+                Type::Custom("Key".to_string()),
+            ],
+            param_ownership: vec![OwnershipMode::Borrowed, OwnershipMode::Owned],
+            has_self_receiver: true,
+            ..Default::default()
+        }
+    }
+
+    /// Is the key borrowed (`&K`) once the contract has been applied to an owned-key signature?
+    fn key_is_borrowed(
+        g: &CodeGenerator<'_>,
+        sig_name: &str,
+        qualified_name: &str,
+        receiver_type: Option<&str>,
+    ) -> bool {
+        let mut sig = owned_key_signature(sig_name);
+        g.restore_std_collection_key_contract(&mut sig, qualified_name, receiver_type);
+        let by_ownership = sig.param_ownership[1] == OwnershipMode::Borrowed;
+        let by_type = matches!(sig.param_types[1], Type::Reference(_));
+        assert_eq!(by_ownership, by_type, "ownership and type agree: {sig:?}");
+        by_ownership
+    }
+
+    #[test]
+    fn a_std_lookup_gets_its_borrowed_key_back() {
+        let g = generator_declaring(&[]);
+        for (name, receiver) in [
+            ("HashMap::get", "HashMap<Key, i32>"),
+            ("BTreeMap::remove", "BTreeMap<Key, i32>"),
+            ("HashSet::contains", "HashSet<Key>"),
+        ] {
+            assert!(key_is_borrowed(&g, name, name, Some(receiver)), "{name}");
+            assert!(key_is_borrowed(&g, name, name, None), "{name}, no receiver");
+        }
+    }
+
+    #[test]
+    fn a_declared_type_named_like_a_collection_keeps_its_owned_key() {
+        let g = generator_declaring(&["HashMap", "HashSet"]);
+        for (name, receiver) in [
+            ("HashMap::get", "HashMap"),
+            ("HashMap::contains_key", "HashMap"),
+            ("HashSet::contains", "HashSet"),
+        ] {
+            assert!(!key_is_borrowed(&g, name, name, Some(receiver)), "{name}");
+            assert!(
+                !key_is_borrowed(&g, name, name, None),
+                "{name}, no receiver"
+            );
+        }
+        let name = "BTreeMap::get";
+        assert!(
+            key_is_borrowed(&g, name, name, Some("BTreeMap<Key, i32>")),
+            "declaring `HashMap` leaves `BTreeMap` a std map"
+        );
+    }
+
+    #[test]
+    fn a_bare_call_name_is_decided_by_the_signatures_own_receiver() {
+        let std = generator_declaring(&[]);
+        assert!(key_is_borrowed(&std, "HashMap::get", "get", None));
+        let user = generator_declaring(&["HashMap"]);
+        assert!(!key_is_borrowed(&user, "HashMap::get", "get", None));
+    }
+
+    #[test]
+    fn a_std_path_is_the_std_map_in_a_file_that_declares_its_own_map() {
+        let g = generator_declaring(&["HashMap"]);
+        let std_map = Some("std::collections::HashMap<Key, i32>");
+        assert!(key_is_borrowed(&g, "HashMap::get", "HashMap::get", std_map));
+    }
+
+    #[test]
+    fn the_contract_itself_asks_whether_its_receiver_is_declared() {
+        use crate::codegen::rust::signature_promotion::restore_stdlib_collection_key_contract;
+        let key_after = |declared: &dyn Fn(&str) -> bool| {
+            let mut sig = owned_key_signature("HashMap::get");
+            restore_stdlib_collection_key_contract(&mut sig, Some("HashMap::get"), declared);
+            sig.param_ownership[1]
+        };
+        assert_eq!(key_after(&|_| false), OwnershipMode::Borrowed);
+        assert_eq!(key_after(&|o| o == "HashMap"), OwnershipMode::Owned);
     }
 }
