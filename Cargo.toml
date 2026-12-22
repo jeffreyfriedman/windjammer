@@ -403,8 +403,6 @@ path = "tests/rust_surface_generator.rs"
 [[test]]
 name = "cargo_audit_gate"
 path = "tests/cargo_audit_gate.rs"
-# test = false: needs the pinned cargo-audit, so workspace `cargo test`/nextest skip it; .github/workflows/audit.yml runs it by name.
-test = false
 
 # Session-shared stdlib taint/effect tables equal the per-pipeline computation: cargo test --release --test stdlib_tables
 [[test]]

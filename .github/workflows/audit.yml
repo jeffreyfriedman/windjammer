@@ -5,7 +5,8 @@ name: Dependency audit
 # (labeled `ignore` entries only; any other line fails).
 # The weekly run audits main and next/v0.50.0 (the schedule only runs the default branch's workflow file, so the
 # refs are named explicitly) and catches advisories published after the last commit. PR and push runs (main, next/**, train/**)
-# audit their own ref. tests/cargo_audit_gate.rs is `test = false` in Cargo.toml, so this workflow is where it runs.
+# audit their own ref. tests/cargo_audit_gate.rs is a module of the `all` suite (with its own [[test]] target), so it runs everywhere `all` runs,
+# where the lanes and test.yml install the same pinned cargo-audit; this workflow also runs it by name.
 on:
   push:
     branches: [ main, 'next/**', 'train/**' ]

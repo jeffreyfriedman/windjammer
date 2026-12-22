@@ -7,7 +7,6 @@
 //!   * every top-level `tests/*.rs` except `all.rs` is a module named after its file stem;
 //!   * every `.rs` file in a sub-directory that contains a `#[test]` is a module named after its
 //!     path (`sub/dir/file.rs` -> `sub__dir__file`);
-//!   * a top-level file in `EXCLUDED_FROM_ALL` is not a module (it keeps its own `[[test]]` entry in `Cargo.toml`);
 //!   * `common/` and `fixtures/` (shared helpers and data), hidden directories and
 //!     `*.expected.rs` snapshot data are never modules;
 //!   * two files that map to the same module name are an error, never a silent overwrite.
@@ -19,11 +18,6 @@ use std::path::Path;
 pub const TEST_BINARY_ENTRY: &str = "all";
 /// Directories holding helpers/data, not tests.
 pub const NON_TEST_DIRS: [&str; 2] = ["common", "fixtures"];
-
-/// Top-level files that run only through their own `[[test]]` target, never inside `all`. `cargo_audit_gate.rs` needs the
-/// pinned cargo-audit and the network, so its target is `test = false` (workspace `cargo test` / nextest skip it;
-/// `.github/workflows/audit.yml` runs it by name). As a module of `all` it would run in every workspace test run anyway.
-pub const EXCLUDED_FROM_ALL: [&str; 1] = ["cargo_audit_gate.rs"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestModule {
@@ -72,7 +66,7 @@ fn module_for_file(path: &Path, rel_path: &str, top_level: bool) -> Option<TestM
         return None;
     }
     if top_level {
-        if stem == TEST_BINARY_ENTRY || EXCLUDED_FROM_ALL.contains(&rel_path) {
+        if stem == TEST_BINARY_ENTRY {
             return None;
         }
         return Some(TestModule { name: stem.to_string(), rel_path: rel_path.to_string() });

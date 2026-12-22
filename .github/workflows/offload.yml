@@ -106,6 +106,26 @@ jobs:
             target/release/build
           key: ${{ runner.os }}-offload-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: ${{ runner.os }}-offload-${{ hashFiles('Cargo.lock') }}-
+      - name: Cache pinned cargo-audit (tests/cargo_audit_gate.rs runs in `all` and needs it)
+        if: matrix.kind != 'mutants'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-audit
+            ~/.cargo/bin/cargo-audit.exe
+          key: ${{ runner.os }}-cargo-audit-0.23.0
+      - name: Install pinned cargo-audit 0.23.0 (skipped when the cached binary already reports it)
+        if: matrix.kind != 'mutants'
+        shell: bash
+        run: |
+          set -eu
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if cargo audit --version 2>/dev/null | grep -Eq 'cargo-audit(-audit)? 0\.23\.0$'; then
+            echo "cargo-audit 0.23.0 already installed"
+          else
+            cargo install cargo-audit --locked --version 0.23.0
+          fi
+          cargo audit --version
       - name: Windows runner prep (same exclusions as test.yml)
         if: runner.os == 'Windows'
         shell: powershell

@@ -27,19 +27,6 @@ fn top_level_files_are_modules_except_the_entry_point() {
 }
 
 #[test]
-fn a_file_with_its_own_opt_in_target_is_not_a_module_of_all() {
-    let tmp = tempfile::tempdir().unwrap();
-    write(tmp.path(), "a_test.rs", "#[test] fn t() {}");
-    write(tmp.path(), "cargo_audit_gate.rs", "#[test] fn t() {}");
-    assert_eq!(names(tmp.path()), vec!["a_test".to_string()]);
-    // it must keep a `[[test]]` entry, or the file would never run
-    let cargo = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")).unwrap();
-    for f in test_modules::EXCLUDED_FROM_ALL {
-        assert!(cargo.contains(&format!("path = \"tests/{f}\"")), "{f} is excluded from `all` but has no [[test]] entry");
-    }
-}
-
-#[test]
 fn subdirectory_files_with_tests_become_path_named_modules() {
     let tmp = tempfile::tempdir().unwrap();
     write(tmp.path(), "codegen/backend/emit_test.rs", "#[test] fn t() {}");

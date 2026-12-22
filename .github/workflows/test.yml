@@ -352,6 +352,24 @@ jobs:
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       
+      - name: Cache pinned cargo-audit (tests/cargo_audit_gate.rs runs in `all` and needs it)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/cargo-audit
+            ~/.cargo/bin/cargo-audit.exe
+          key: ${{ runner.os }}-cargo-audit-0.23.0
+      - name: Install pinned cargo-audit 0.23.0 (skipped when the cached binary already reports it)
+        shell: bash
+        run: |
+          set -eu
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if cargo audit --version 2>/dev/null | grep -Eq 'cargo-audit(-audit)? 0\.23\.0$'; then
+            echo "cargo-audit 0.23.0 already installed"
+          else
+            cargo install cargo-audit --locked --version 0.23.0
+          fi
+          cargo audit --version
       - name: Install Go (for backend tests)
         uses: actions/setup-go@v5
         with:
