@@ -191,6 +191,14 @@ fn register_encoding(r: &mut Registry) {
             Err(e) => Value::err(s(&e)),
         })
     });
+    // `windjammer_runtime::encoding::utf8_decode`: the same `String::from_utf8`, so the error text is the compiled one.
+    r.func("encoding::utf8_decode", |it, a| {
+        let b = bytes_of(it, arg(&a, 0, "utf8_decode")?)?;
+        Ok(match String::from_utf8(b) {
+            Ok(t) => Value::ok(s(&t)),
+            Err(e) => Value::err(s(&e.to_string())),
+        })
+    });
     for name in ["encoding::url_encode", "encoding::url_encode_component"] {
         r.func(name, |_, a| Ok(s(&percent_encode(arg_str(&a, 0, "url_encode")?.as_str()))));
     }
@@ -231,19 +239,7 @@ fn register_misc(r: &mut Registry) {
 
     r.func("fs::read_bytes", |it, a| {
         let p = arg_str(&a, 0, "read_bytes")?;
-        let read = match it.cap_open_read(p.as_str())? {
-            Some(mut f) => {
-                use std::io::Read;
-                let mut b = Vec::new();
-                f.read_to_end(&mut b).map(|_| b)
-            }
-            None => crate::ir::effect_facts::grant::open_by_name(std::path::Path::new(p.as_str()))
-                .and_then(|mut f| {
-                    use std::io::Read;
-                    let mut b = Vec::new();
-                    f.read_to_end(&mut b).map(|_| b)
-                }),
-        };
+        let read = super::std_sys::read_file_bytes(it, &p)?;
         Ok(match read {
             Ok(b) => Value::ok(bytes_value(&b)),
             Err(e) => Value::err(s(&e.to_string())),

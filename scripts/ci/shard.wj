@@ -2,6 +2,7 @@
 //
 //   wj run --allow process --allow fs.read=./** --allow fs.write=./** --allow env.read=* scripts/ci/shard.wj \
 //       --kind suite|tests|mutants --shard K --of N --os LABEL --out shard.json [--names a,b] [--cargo CMD] [--tested-sha SHA]
+//       [--repeat N] [--nocapture 0|1]
 //
 // suite:   `cargo test --release --test all -- --list` gives the listed set L; a test's module is its first path segment,
 //          bucket = FNV-1a-32(module) mod N (the same on every OS, no plan-time build); this shard runs the filters
@@ -9,6 +10,14 @@
 //          `#NAME` (run scripts/ci/jobs/NAME.steps after the tests: ci.sh submit puts the per-PR steps on Linux shard 0);
 //          any other name is a problem. A step's `step::LABEL` is expected and executed but not counted in the listed set.
 // tests:   --names are modules (or full test names) run as one shard.
+//          --repeat N (tests only, 1..=100, default 1) runs the filtered `all` binary N times: cargo has built it already, so each
+//          later iteration only re-executes the up-to-date test binary. Every iteration's full stdout+stderr is kept as
+//          target/shard-logs/iter-NN.log (uploaded as an artifact next to shard.json) and shard.json lists, per iteration, the cargo
+//          exit and the failed test names ("iterations"); a test that failed in ANY iteration is in failed_names.
+//          --nocapture 1 (tests only) passes `--nocapture`: libtest then prints test output live instead of per-failure blocks.
+//          Both refuse any other value, an unknown option, and the @target, %lib and #steps selectors: exit 2 (fail closed).
+//          Every shard also records failed tests whose log has no `---- NAME stdout ----` block ("failed_output_missing") and
+//          prints why: libtest writes a block only when the test's captured output is non-empty.
 // mutants: `cargo mutants --shard K/N --timeout-multiplier 2`; a shard that tested 0 mutants fails.
 //
 // Writes the shard record to --out ALWAYS (the aggregate job reads it). Exit status: 0 when the shard ran what it was meant to
@@ -23,6 +32,12 @@ use std::strings
 // The copy of the run's output lives under target/ (gitignored, created by the build step), never in the checkout:
 // the suite's untracked-files gate runs inside this very output and would count a stray file at the root.
 const LOG_COPY: string = "target/shard.log"
+
+// libtest's `--logfile`: one `ok|failed|ignored NAME` line per test, written through the harness's own descriptor. The stdout
+// result lines are NOT a reliable channel: a test that points fd 1 at /dev/null for a while (cli/silenced.rs) swallows the
+// result lines of every other test that finishes in that window, while the final `test result: ... N passed` count still
+// includes them. The results file is read first; the stdout lines are merged in as a second source.
+const RESULTS_FILE: string = "target/shard.results"
 
 // FNV-1a, 32 bit (the product stays below 2^57, so int arithmetic is exact)
 fn fnv32(s: string) -> int {
@@ -89,7 +104,20 @@ struct Parsed {
     ignored: Vec<string>,
 }
 
-// per-test lines `test NAME ... ok|FAILED|ignored[, reason]`
+// `s` without a trailing libtest time token (` <0.401s>`: --report-time, or --ensure-time's time-limit failures)
+fn strip_time(s: string) -> string {
+    let t = strings.trim(s)
+    let words = strings.split_whitespace(t)
+    if words.len() >= 2 {
+        let w = words[words.len() - 1]
+        if w.starts_with("<") && w.ends_with("s>") {
+            return strings.trim(t[0..t.len() - w.len()].to_string())
+        }
+    }
+    t
+}
+
+// per-test lines `test NAME ... ok|FAILED|ignored[, reason]` (FAILED may carry `(time limit exceeded) <0.401s>`)
 fn parse_results(lines: Vec<string>) -> Parsed {
     let mut p = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
     for l in lines {
@@ -104,17 +132,132 @@ fn parse_results(lines: Vec<string>) -> Parsed {
         if parts.len() < 2 {
             continue
         }
-        let name = parts[0][5..parts[0].len()].to_string()
-        let verdict = parts[1]
+        let name = strings.replace(parts[0][5..parts[0].len()].to_string(), " - should panic", "")
+        let verdict = strip_time(parts[1])
         if verdict == "ok" {
             p.ok.push(name)
-        } else if verdict == "FAILED" {
+        } else if verdict == "FAILED" || verdict.starts_with("FAILED (") {
             p.failed.push(name)
         } else if verdict.starts_with("ignored") {
             p.ignored.push(name)
         }
     }
     p
+}
+
+// The record kind a --logfile line starts, else "" (a continuation of the previous record). libtest writes (verified against
+// real output, rustc nightly 2026-09): `ok NAME`, `failed NAME`, `ignored NAME`, `failed (time limit exceeded) NAME`, and the
+// multi-line forms `failed: MSG NAME` / `ignored: REASON NAME` where MSG spans several lines and the NAME ends the last one.
+fn log_verdict(l: string) -> string {
+    let words = strings.split_whitespace(l)
+    if words.len() == 0 || l.starts_with(" ") || l.starts_with("\t") {
+        return ""
+    }
+    let first = words[0]
+    if first == "ok" || first == "failed" || first == "ignored" {
+        return first
+    }
+    if first == "failed:" {
+        return "failed"
+    }
+    if first == "ignored:" {
+        return "ignored"
+    }
+    ""
+}
+
+// the test name of a record: the last token of its last line (names hold no spaces)
+fn log_name(last: string) -> string {
+    let words = strings.split_whitespace(strip_time(last))
+    if words.len() == 0 {
+        return ""
+    }
+    words[words.len() - 1]
+}
+
+// libtest's --logfile: records of log_verdict's forms
+fn parse_logfile(lines: Vec<string>) -> Parsed {
+    let mut p = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
+    let mut verdicts: Vec<string> = Vec::new()
+    let mut lasts: Vec<string> = Vec::new()
+    let mut cur_v = ""
+    let mut cur_last = ""
+    for l in lines {
+        if strings.trim(l).len() == 0 {
+            continue
+        }
+        let v = log_verdict(l)
+        if v != "" {
+            if cur_v != "" {
+                verdicts.push(cur_v)
+                lasts.push(cur_last)
+            }
+            cur_v = v
+        }
+        cur_last = l
+    }
+    if cur_v != "" {
+        verdicts.push(cur_v)
+        lasts.push(cur_last)
+    }
+    let mut i = 0
+    while i < verdicts.len() {
+        let name = log_name(lasts[i])
+        if name != "" {
+            if verdicts[i] == "ok" {
+                p.ok.push(name)
+            } else if verdicts[i] == "failed" {
+                p.failed.push(name)
+            } else if verdicts[i] == "ignored" {
+                p.ignored.push(name)
+            }
+        }
+        i += 1
+    }
+    p
+}
+
+// the union of two sources of one run's results; a failure beats an ok, each name once
+fn union_results(a: Parsed, b: Parsed) -> Parsed {
+    let mut u = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
+    let mut have: HashSet<string> = HashSet::new()
+    for t in a.failed {
+        if !have.contains(t) {
+            have.insert(t)
+            u.failed.push(t)
+        }
+    }
+    for t in b.failed {
+        if !have.contains(t) {
+            have.insert(t)
+            u.failed.push(t)
+        }
+    }
+    for t in a.ignored {
+        if !have.contains(t) {
+            have.insert(t)
+            u.ignored.push(t)
+        }
+    }
+    for t in b.ignored {
+        if !have.contains(t) {
+            have.insert(t)
+            u.ignored.push(t)
+        }
+    }
+    for t in a.ok {
+        if !have.contains(t) {
+            have.insert(t)
+            u.ok.push(t)
+        }
+    }
+    for t in b.ok {
+        if !have.contains(t) {
+            have.insert(t)
+            u.ok.push(t)
+        }
+    }
+    u
 }
 
 // N from cargo's "test result: ok. N passed; ..." line, else 0 (the zero-test guard reads this)
@@ -133,6 +276,109 @@ fn passed_in(line: string) -> int {
     n
 }
 
+// One binary's final `test result: ... N passed; F failed; I ignored; ...` line.
+struct Counts {
+    bins: int,
+    passed: int,
+    failed: int,
+    ignored: int,
+}
+
+// the number before `word` in a result line, else 0
+fn count_before(line: string, word: string) -> int {
+    let words = strings.split_whitespace(line)
+    let mut i = 0
+    let mut n = 0
+    while i + 1 < words.len() {
+        if words[i + 1] == word {
+            n = words[i].parse::<int>().unwrap_or(0)
+        }
+        i += 1
+    }
+    n
+}
+
+// The totals of the run's FINAL result line. Each collect() runs exactly one binary (`--test all`, `--test TARGET` or `--lib`),
+// and the failure report of a failing test replays its captured output, which can hold the result lines AND the
+// `Running`/`Doc-tests` headers of nested programs (`test result: ok. 3 passed; ...` at column 0). So neither a sum over every
+// result line nor a split at headers is right: only the last `test result` line of the run counts.
+fn final_counts(lines: Vec<string>) -> Counts {
+    let mut c = Counts { bins: 0, passed: 0, failed: 0, ignored: 0 }
+    let mut last = ""
+    for l in lines {
+        if l.starts_with("test result:") && strings.contains(l, " measured;") {
+            last = l
+        }
+    }
+    if last != "" {
+        c.bins = 1
+        c.passed = count_before(last, "passed;")
+        c.failed = count_before(last, "failed;")
+        c.ignored = count_before(last, "ignored;")
+    }
+    c
+}
+
+// the names in libtest's closing `failures:` list: the block of indented names right after the LAST `failures:` line. libtest
+// writes `failures:` twice, the first followed by a blank line and the `---- NAME stdout ----` replays (no list), the second
+// followed by the list; a replay can hold a nested program's own `failures:` list, so only the last one is this binary's (the
+// same rule as final_counts' last result line). A third source, independent of the per-test lines and of the results file.
+fn failures_list(lines: Vec<string>) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let mut start = -1
+    let mut i = 0
+    while i < lines.len() {
+        if lines[i] == "failures:" {
+            start = i
+        }
+        i += 1
+    }
+    if start < 0 {
+        return out
+    }
+    let mut j = start + 1
+    while j < lines.len() && lines[j].starts_with("    ") && strings.trim(lines[j]).len() > 0 {
+        let nm = strings.trim(lines[j])
+        if !out.contains(nm) {
+            out.push(nm)
+        }
+        j += 1
+    }
+    out
+}
+
+// the failures-list names the merged tally holds no failure for (each is a COUNT MISMATCH and is added to the record)
+fn failures_missing(lines: Vec<string>, p: Parsed) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for nm in failures_list(lines) {
+        if !p.failed.contains(nm) {
+            out.push(nm)
+        }
+    }
+    out
+}
+
+// stdout-only cross-check of a captured log (`--check-log`): cargo's final result line and its failures list against the
+// per-test tally. Any disagreement means the tally dropped or invented a test.
+fn log_problems(label: string, lines: Vec<string>, p: Parsed) -> Vec<string> {
+    let mut probs: Vec<string> = Vec::new()
+    let c = final_counts(lines)
+    let listed = failures_list(lines)
+    if c.passed != p.ok.len() {
+        probs.push("COUNT MISMATCH " + label + ": cargo says " + c.passed.to_string() + " passed, the per-test tally has " + p.ok.len().to_string() + " ok")
+    }
+    if c.failed != p.failed.len() {
+        probs.push("COUNT MISMATCH " + label + ": cargo says " + c.failed.to_string() + " failed, the per-test tally has " + p.failed.len().to_string() + " FAILED")
+    }
+    if c.failed != listed.len() {
+        probs.push("COUNT MISMATCH " + label + ": cargo says " + c.failed.to_string() + " failed, its failures list names " + listed.len().to_string())
+    }
+    for nm in failures_missing(lines, p) {
+        probs.push("COUNT MISMATCH " + label + ": failures list names " + nm + " but the per-test tally has no FAILED line for it")
+    }
+    probs
+}
+
 // N from cargo-mutants' "N mutants tested in ..." line, else 0
 fn mutants_tested_in(line: string) -> int {
     let mut n = 0
@@ -143,6 +389,41 @@ fn mutants_tested_in(line: string) -> int {
         }
     }
     n
+}
+
+// the flags this script understands; anything else is a typo and must not be ignored (fail closed)
+fn known_flag(a: string) -> bool {
+    a == "--kind" || a == "--shard" || a == "--of" || a == "--os" || a == "--out" || a == "--names" || a == "--cargo" || a == "--tested-sha" || a == "--repeat" || a == "--nocapture"
+}
+
+// the first unknown `--flag` in args, else ""
+fn unknown_flag(args: Vec<string>) -> string {
+    let mut i = 1
+    while i < args.len() {
+        if args[i].starts_with("--") && !known_flag(args[i]) {
+            return args[i]
+        }
+        i += 1
+    }
+    ""
+}
+
+// a canonical decimal in lo..=hi (so "05", "+5", "5x", "" and "5.0" are all refused), else -1
+fn bounded_int(text: string, lo: int, hi: int) -> int {
+    let v = text.parse::<int>().unwrap_or(-1)
+    if v < lo || v > hi || v.to_string() != text {
+        return -1
+    }
+    v
+}
+
+fn pad2(n: int) -> string {
+    if n < 10 { "0" + n.to_string() } else { n.to_string() }
+}
+
+// a failed test's captured output is replayed by libtest as `---- NAME stdout ----`; absent when the test wrote nothing capturable
+fn has_output_block(log: string, name: string) -> bool {
+    strings.contains(log, "---- " + name + " stdout ----")
 }
 
 fn jstr(s: string) -> string {
@@ -177,7 +458,7 @@ fn shell_quote(s: string) -> string {
 // run `CMD ARGS` through bash with stderr folded into stdout; the output reaches the Actions log as it is produced and a
 // copy lands in LOG_COPY. Returns the command's exit status (not tee's).
 fn run_tee(cmdline: string, args: Vec<string>) -> int {
-    let script = "mkdir -p target; " + cmdline + " 2>&1 | tee " + LOG_COPY + "; exit " + "$" + "{PIPESTATUS[0]}"
+    let script = "mkdir -p target; rm -f " + RESULTS_FILE + "; " + cmdline + " 2>&1 | tee " + LOG_COPY + "; exit " + "$" + "{PIPESTATUS[0]}"
     let mut argv = ["-c", script, "bash"]
     for a in args {
         argv.push(a)
@@ -201,6 +482,69 @@ fn run_tee(cmdline: string, args: Vec<string>) -> int {
     }
 }
 
+struct Collected {
+    parsed: Parsed,
+    passed: int,
+    lost: int,
+    problem: string,
+}
+
+// One cargo-test run's results: the results file and the stdout lines merged, checked against the final result line's own
+// passed / failed / ignored counts. `lost` is how many ok lines stdout dropped that the results file had; `problem` is set when
+// the merge disagrees with those counts (result lines lost with no second source), which must fail the shard, never read as
+// "not run". Failed and ignored names are ALWAYS merged from both sources: a failure the results file cannot name (or that
+// shares its name with a pass elsewhere) is still on stdout.
+fn collect(lines: Vec<string>, label: string) -> Collected {
+    let counts = final_counts(lines)
+    let passed = counts.passed
+    let mut from_stdout = parse_results(lines)
+    let from_file = parse_logfile(strings.split_lines(fs.read_to_string(RESULTS_FILE) ?? ""))
+    // stdout FAILED / ignored lines are a fallback: a child program's output can hold look-alike lines, so they are used only
+    // when the results file holds fewer failures (ignores) than the final result line reports
+    if counts.bins > 0 && from_file.failed.len() >= counts.failed {
+        from_stdout.failed = Vec::new()
+    }
+    if counts.bins > 0 && from_file.ignored.len() >= counts.ignored {
+        from_stdout.ignored = Vec::new()
+    }
+    let mut stdout_names: HashSet<string> = HashSet::new()
+    for t in from_stdout.ok {
+        stdout_names.insert(t)
+    }
+    let mut file_ok: Vec<string> = Vec::new()
+    for t in from_file.ok {
+        file_ok.push(t)
+    }
+    let n_stdout_lines = from_stdout.ok.len()
+    let n_file = file_ok.len()
+    // The results file is libtest's own record: one line per test, never swallowed. Stdout is NOT one line per test: a test
+    // that runs a nested program lets that program's `test X ... ok` lines reach fd 1, so one name can appear many times (and
+    // can be no test of this binary at all). When the file already holds all `passed` ok tests its ok list is the whole
+    // truth (merging stdout's ok lines would count the nested noise); otherwise the ok lists are unioned by name.
+    let mut merged = union_results(from_file, from_stdout)
+    if passed > 0 && n_file == passed {
+        merged.ok = file_ok
+    }
+    // recovered: ok tests the merge holds that stdout did not show (counted by membership, never by subtraction)
+    let mut lost = 0
+    for t in merged.ok {
+        if !stdout_names.contains(t) {
+            lost += 1
+        }
+    }
+    let n_merged = merged.ok.len()
+    let mut problem = ""
+    // any disagreement, in either direction, is a harness problem line carrying every number; it never panics
+    if passed > 0 && passed != n_merged {
+        problem = label + ": cargo reports " + passed.to_string() + " passed but " + n_merged.to_string() + " result lines survived (" + lost.to_string() + " recovered from " + RESULTS_FILE + "; stdout held " + n_stdout_lines.to_string() + " ok lines, " + stdout_names.len().to_string() + " distinct; results file held " + n_file.to_string() + "); result lines were lost"
+    } else if counts.bins > 0 && counts.failed != merged.failed.len() {
+        problem = label + ": cargo reports " + counts.failed.to_string() + " failed but " + merged.failed.len().to_string() + " failure lines survived; result lines were lost"
+    } else if counts.bins > 0 && counts.ignored != merged.ignored.len() {
+        problem = label + ": cargo reports " + counts.ignored.to_string() + " ignored but " + merged.ignored.len().to_string() + " ignored lines survived; result lines were lost"
+    }
+    Collected { parsed: merged, passed: passed, lost: lost, problem: problem }
+}
+
 fn capture_list(cargo: string) -> Vec<string> {
     let cmd = cargo + " test --release --test all -- --list 2>/dev/null"
     match process.run_with_output("sh", ["-c", cmd]) {
@@ -220,8 +564,64 @@ fn write_record(out: string, fields: Vec<string>) {
     fs.write(out, "{" + strings.join(fields, ",") + "}\n")
 }
 
+// the full shard record; also written after every phase with a partial-run problem so a timeout keeps the per-test record (t-a432e7)
+fn full_record(head: string, listed_total: int, expected: Vec<string>, parsed: Parsed, passed_total: int, problems: Vec<string>, extra: Vec<string>) -> Vec<string> {
+    let mut executed: Vec<string> = Vec::new()
+    for t in parsed.ok {
+        executed.push(t)
+    }
+    for t in parsed.failed {
+        executed.push(t)
+    }
+    let mut fields: Vec<string> = [
+        head,
+        "\"listed_total\":" + listed_total.to_string(),
+        "\"expected\":" + jarr(expected),
+        "\"executed\":" + jarr(executed),
+        "\"ignored_names\":" + jarr(parsed.ignored),
+        "\"ran\":{\"ok\":" + parsed.ok.len().to_string() + ",\"failed\":" + parsed.failed.len().to_string() + ",\"ignored\":" + parsed.ignored.len().to_string() + ",\"passed_lines\":" + passed_total.to_string() + "}",
+        "\"failed_names\":" + jarr(parsed.failed),
+    ]
+    for f in extra {
+        fields.push(f)
+    }
+    fields.push("\"problems\":" + jarr(problems))
+    fields
+}
+
+// the record fields the repeat / nocapture job options add (PR #54): the options, each iteration, and failures with no output block
+fn extra_fields(reps: int, nocap: int, iterations: Vec<string>, missing_output: Vec<string>) -> Vec<string> {
+    [
+        "\"options\":{\"repeat\":" + reps.to_string() + ",\"nocapture\":" + nocap.to_string() + "}",
+        "\"iterations\":[" + strings.join(iterations, ",") + "]",
+        "\"failed_output_missing\":" + jarr(missing_output),
+    ]
+}
+
+const PARTIAL: string = "INCOMPLETE(partial): the shard did not finish (a timeout or a kill); this record holds the tests recorded so far"
+
+// `--check-log FILE`: run the count cross-check on a captured cargo log; exit 1 on any disagreement (the must-fail fixture drives this)
+fn check_log(path: string) {
+    let lines = strings.split_lines(fs.read_to_string(path) ?? "")
+    let p = parse_results(lines)
+    let probs = log_problems("log", lines, p)
+    println("check-log: tally ok ${p.ok.len()} failed ${p.failed.len()}")
+    if probs.len() > 0 {
+        for x in probs {
+            println("FAIL: ${x}")
+        }
+        process.exit(1)
+    }
+    println("count check ok")
+    process.exit(0)
+}
+
 fn main() {
     let args = env.args()
+    let check = arg_value(args, "--check-log", "")
+    if check != "" {
+        check_log(check)
+    }
     let kind = arg_value(args, "--kind", "")
     let k = arg_value(args, "--shard", "-1").parse::<int>().unwrap_or(-1)
     let n = arg_value(args, "--of", "0").parse::<int>().unwrap_or(0)
@@ -233,8 +633,25 @@ fn main() {
     if tested_sha == "" {
         tested_sha = head_parent()
     }
+    let repeat_arg = arg_value(args, "--repeat", "1")
+    let nocapture_arg = arg_value(args, "--nocapture", "0")
+    let reps = bounded_int(repeat_arg, 1, 100)
+    let nocap = bounded_int(nocapture_arg, 0, 1)
     if (kind != "suite" && kind != "tests" && kind != "mutants") || k < 0 || n < 1 || k >= n {
-        println("usage: shard.wj --kind suite|tests|mutants --shard K --of N --os LABEL --out FILE [--names a,b] [--cargo CMD] [--tested-sha SHA]")
+        println("usage: shard.wj --kind suite|tests|mutants --shard K --of N --os LABEL --out FILE [--names a,b] [--cargo CMD] [--tested-sha SHA] [--repeat 1..100] [--nocapture 0|1]")
+        process.exit(2)
+    }
+    let bad_flag = unknown_flag(args)
+    if bad_flag != "" {
+        println("unknown option " + bad_flag + " (shard.wj refuses what it does not know)")
+        process.exit(2)
+    }
+    if reps < 0 || nocap < 0 {
+        println("bad value: --repeat must be a whole number 1..100 (got '" + repeat_arg + "') and --nocapture 0 or 1 (got '" + nocapture_arg + "')")
+        process.exit(2)
+    }
+    if (reps > 1 || nocap == 1) && kind != "tests" {
+        println("--repeat and --nocapture apply to --kind tests only")
         process.exit(2)
     }
     let head = "\"tested_sha\":" + jstr(tested_sha) + ",\"os\":" + jstr(os) + ",\"kind\":" + jstr(kind) + ",\"shard\":" + k.to_string() + ",\"of\":" + n.to_string()
@@ -304,6 +721,10 @@ fn main() {
             }
         }
     }
+    if (reps > 1 || nocap == 1) && (targets.len() > 0 || steps_file != "") {
+        println("--repeat and --nocapture run the filtered `all` binary only: drop the @target, %lib and #steps selectors")
+        process.exit(2)
+    }
     let mut expected = matching(listed, filters)
     let mut problems: Vec<string> = Vec::new()
     for t in suite_bad {
@@ -314,6 +735,8 @@ fn main() {
     }
     let mut parsed = Parsed { ok: Vec::new(), failed: Vec::new(), ignored: Vec::new() }
     let mut passed_total = 0
+    let mut iterations: Vec<string> = Vec::new()
+    let mut missing_output: Vec<string> = Vec::new()
     if kind == "tests" {
         // a selector that matches no listed test is a typo or a renamed module: say so, even when another selector ran tests
         for f in filters {
@@ -330,13 +753,89 @@ fn main() {
         for f in filters {
             argv.push(f)
         }
-        let code = run_tee(cargo + " test --release --test all -- --test-threads=4 \"$@\"", argv)
-        let lines = strings.split_lines(fs.read_to_string(LOG_COPY) ?? "")
-        for l in lines {
-            passed_total += passed_in(l)
+        let flag = if nocap == 1 { " --nocapture" } else { "" }
+        let mut ok_set: HashSet<string> = HashSet::new()
+        let mut failed_set: HashSet<string> = HashSet::new()
+        let mut ignored_set: HashSet<string> = HashSet::new()
+        let mut ok_order: Vec<string> = Vec::new()
+        let _ = process.run_with_output("sh", ["-c", "mkdir -p target/shard-logs"])
+        let mut it = 1
+        while it <= reps {
+            let code = run_tee(cargo + " test --release --test all -- --test-threads=4 --logfile " + RESULTS_FILE + flag + " \"$@\"", argv)
+            let text = fs.read_to_string(LOG_COPY) ?? ""
+            let log_path = "target/shard-logs/iter-" + pad2(it) + ".log"
+            // the whole iteration (stdout and stderr, as the shell merged them) stays as its own artifact file
+            fs.write(log_path, text)
+            let lines = strings.split_lines(text)
+            // results come from libtest's --logfile merged with stdout (the PR #87 collector), checked against cargo's own counts
+            let col = collect(lines, "shard iteration " + it.to_string())
+            let mut p = col.parsed
+            let it_passed = col.passed
+            for x in failures_missing(lines, p) {
+                problems.push("COUNT MISMATCH shard " + k.to_string() + "/" + n.to_string() + " iteration " + it.to_string() + ": failures list names " + x + " but no failure line for it survived")
+                p.failed.push(x)
+            }
+            if col.problem != "" {
+                problems.push(col.problem)
+            }
+            if code != 0 && p.failed.len() == 0 {
+                problems.push("iteration " + it.to_string() + ": cargo exited " + code.to_string() + " with no failed test parsed (a build or runner failure, or a failure line that could not be read)")
+            }
+            if col.lost > 0 {
+                println("NOTE: ${col.lost} ok result lines were missing from stdout and recovered from ${RESULTS_FILE}")
+            }
+            if reps == 1 {
+                passed_total += it_passed
+                parsed = p
+            } else {
+                for x in p.ok {
+                    if !ok_set.contains(x) {
+                        ok_set.insert(x)
+                        ok_order.push(x)
+                    }
+                }
+                for x in p.failed {
+                    if !failed_set.contains(x) {
+                        failed_set.insert(x)
+                        parsed.failed.push(x)
+                    }
+                }
+                for x in p.ignored {
+                    if !ignored_set.contains(x) {
+                        ignored_set.insert(x)
+                        parsed.ignored.push(x)
+                    }
+                }
+            }
+            // why a failed test may have no output in the log: said in the record and the Actions log, never silently
+            let mut no_block: Vec<string> = Vec::new()
+            if nocap == 0 {
+                for x in p.failed {
+                    if !has_output_block(text, x) {
+                        no_block.push(x)
+                    }
+                }
+            }
+            if no_block.len() > 0 {
+                println("NOTE: iteration " + it.to_string() + ": " + no_block.len().to_string() + " of " + p.failed.len().to_string() + " failed tests have no `---- NAME stdout ----` block in " + log_path + " (libtest prints one only when the test's captured output is non-empty; a process-wide panic hook swapped by another test hides panic messages). Re-run with nocapture=1. First: " + no_block[0])
+                for x in no_block {
+                    missing_output.push("iter" + it.to_string() + ":" + x)
+                }
+            }
+            iterations.push("{\"n\":" + it.to_string() + ",\"cargo_exit\":" + code.to_string() + ",\"ok\":" + p.ok.len().to_string() + ",\"failed\":" + p.failed.len().to_string() + ",\"failed_names\":" + jarr(p.failed) + ",\"log\":" + jstr(log_path) + "}")
+            println("shard ${k}/${n} iteration ${it}/${reps}: cargo exit ${code}, ok ${p.ok.len()} failed ${p.failed.len()} ignored ${p.ignored.len()}")
+            it += 1
         }
-        parsed = parse_results(lines)
-        println("shard ${k}/${n}: cargo exit ${code}, ok ${parsed.ok.len()} failed ${parsed.failed.len()} ignored ${parsed.ignored.len()}")
+        if reps > 1 {
+            // a test that failed in any iteration is failed; the rest counts once
+            for x in ok_order {
+                if !failed_set.contains(x) {
+                    parsed.ok.push(x)
+                }
+            }
+            passed_total = parsed.ok.len()
+        }
+        write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, [PARTIAL], extra_fields(reps, nocap, iterations, missing_output)))
     }
     for tspec in targets {
         let tparts = strings.split(tspec, "|")
@@ -375,15 +874,15 @@ fn main() {
             },
             Err(_) => {},
         }
-        let tcode = run_tee(cargo + " test --release " + tsel + " -- --test-threads=4 " + tfilter, Vec::new())
-        let tlines = strings.split_lines(fs.read_to_string(LOG_COPY) ?? "")
-        let mut tpassed = 0
-        for l in tlines {
-            tpassed += passed_in(l)
+        let tcode = run_tee(cargo + " test --release " + tsel + " -- --test-threads=4 --logfile " + RESULTS_FILE + " " + tfilter, Vec::new())
+        let tcol = collect(strings.split_lines(fs.read_to_string(LOG_COPY) ?? ""), "target " + tg)
+        let mut tp = tcol.parsed
+        for x in failures_missing(strings.split_lines(fs.read_to_string(LOG_COPY) ?? ""), tp) {
+            problems.push("COUNT MISMATCH target " + tg + ": failures list names " + x + " but no failure line for it survived")
+            tp.failed.push(x)
         }
-        let tp = parse_results(tlines)
-        if tpassed != tp.ok.len() {
-            problems.push("target " + tg + ": " + tpassed.to_string() + " passed per cargo, " + tp.ok.len().to_string() + " ok lines parsed")
+        if tcol.problem != "" {
+            problems.push(tcol.problem)
         }
         for x in tp.ok {
             let q = qualify(tg, x)
@@ -414,6 +913,7 @@ fn main() {
             problems.push("target " + tg + ": cargo exited " + tcode.to_string() + " with no failed test (a build or runner failure)")
         }
         println("target ${tg}: cargo exit ${tcode}, ok ${tp.ok.len()} failed ${tp.failed.len()}")
+        write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, [PARTIAL], extra_fields(reps, nocap, iterations, missing_output)))
     }
     if steps_file != "" {
         let steps_text = match fs.read_to_string(steps_file) {
@@ -475,6 +975,7 @@ fn main() {
                 parsed.failed.push(name)
             }
             println("step ${label}: exit ${scode}, tests ok ${sp.ok.len()} failed ${sp.failed.len()}")
+            write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, [PARTIAL], extra_fields(reps, nocap, iterations, missing_output)))
         }
         if step_lines == 0 {
             problems.push("steps file " + steps_file + " holds no step")
@@ -502,23 +1003,19 @@ fn main() {
     if missing.len() > 0 {
         problems.push(missing.len().to_string() + " expected tests did not run, first: " + missing[0])
     }
-    let mut executed: Vec<string> = Vec::new()
-    for t in parsed.ok {
-        executed.push(t)
-    }
+    // a name that failed in any run (a ~filter and an @target can reach one test) is a failure, never also an ok
+    let mut ok_final: Vec<string> = Vec::new()
+    let mut failed_set: HashSet<string> = HashSet::new()
     for t in parsed.failed {
-        executed.push(t)
+        failed_set.insert(t)
     }
-    write_record(out, [
-        head,
-        "\"listed_total\":" + listed.len().to_string(),
-        "\"expected\":" + jarr(expected),
-        "\"executed\":" + jarr(executed),
-        "\"ignored_names\":" + jarr(parsed.ignored),
-        "\"ran\":{\"ok\":" + parsed.ok.len().to_string() + ",\"failed\":" + parsed.failed.len().to_string() + ",\"ignored\":" + parsed.ignored.len().to_string() + ",\"passed_lines\":" + passed_total.to_string() + "}",
-        "\"failed_names\":" + jarr(parsed.failed),
-        "\"problems\":" + jarr(problems),
-    ])
+    for t in parsed.ok {
+        if !failed_set.contains(t) {
+            ok_final.push(t)
+        }
+    }
+    parsed.ok = ok_final
+    write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, problems, extra_fields(reps, nocap, iterations, missing_output)))
     if problems.len() > 0 {
         for p in problems {
             println("FAIL: ${p}")

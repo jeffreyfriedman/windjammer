@@ -233,6 +233,58 @@ pub(super) fn declared_module_output(
     Ok(out)
 }
 
+/// The generator of `file` learns its source, and the extension traits (methods added to a dependency's type) the files
+/// of this build declare with the module each is in, so they answer in every module as in a project build.
+pub(super) fn set_file(
+    codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
+    file: &Path,
+    path: &Path,
+    wj_files: &[PathBuf],
+    library: bool,
+    config: &crate::compiler_config::CompilerConfig,
+) -> anyhow::Result<()> {
+    use crate::codegen::rust::extension_trait_lowering::{
+        file_extension_traits, has_inherent_impl,
+    };
+    codegen.set_source_file(file);
+    let deps = crate::module_system::project::find_manifest_dir(path)
+        .map(|dir| crate::module_system::project::dependency_crate_names(&dir))
+        .unwrap_or_default();
+    if library || !path.is_file() || deps.is_empty() {
+        return Ok(());
+    }
+    let roots = module_roots(path);
+    let module_of = |f: &Path| -> Vec<String> {
+        if same_file(f, path) {
+            return Vec::new(); // the entry is the crate root
+        }
+        crate::analyzer::type_collector::wj_file_to_module_path(
+            Path::new(""),
+            &module_rel_path(&roots, f),
+        )
+        .unwrap_or_default()
+    };
+    let mut traits = Vec::new();
+    for f in lone_script_files(path, wj_files, library, config)? {
+        let (_parser, program) = super::parse_wj_source(&f, &std::fs::read_to_string(&f)?)?;
+        if has_inherent_impl(&program) {
+            // a file of this build is generated without a source root: its traits are named by the file's stem
+            let stem = f
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| *s != "mod")
+                .unwrap_or_default();
+            traits.extend(
+                file_extension_traits(&program, &deps, stem)
+                    .into_iter()
+                    .map(|t| (module_of(&f), t)),
+            );
+        }
+    }
+    codegen.set_package_extension_traits(Some(module_of(file)), traits);
+    Ok(())
+}
+
 /// The module files `file` declares by `mod name` without a body, and theirs, depth first.
 /// `roots` are the directories `use crate::name` paths resolve against (`module_roots`), the entry's own first. A
 /// `use crate::name` path names a module only when `name.wj` or `name/mod.wj` exists in one (otherwise it is left as

@@ -1,0 +1,396 @@
+// Stage 3 step-inline probes (docs/design/interp-soundness/inline-resume-stage3.md section 5). From the repository root:
+//
+//   wj run --allow process --allow 'fs.read=**' bench/interp/probes/measure.wj -- WJ [BARS]
+//       measure the release binary WJ (absolute path) and check it against BARS (default: base.tsv here)
+//   ... measure.wj -- WJ record --source-sha SHA
+//       print a new base.tsv: each bar is 1.03 x the measured Ir per step. Send it to a new file, then move it over
+//       base.tsv: record reads base.tsv, and `> base.tsv` would empty it first.
+//   `--probes ret,mutscalar` limits the run.
+//
+// Which binary. Both modes need a `release` build. `record` also needs
+//   - --source-sha and the commit in `wj --version` to name one commit, each 9 or more hex digits, so build with
+//     WJ_GIT_HASH=<commit> (a plain build says `commit unknown`);
+//   - the binary's source key to equal that of a clean checkout of the commit: the stamp is only a claim, and the
+//     `clean` in `--version` is fixed text. The check is `wj doctor`'s `behind` warning, run in a temporary clone.
+// Ratchet. `record` writes no rows when a bar would be higher than base.tsv's, unless `--allow-raise REASON` is
+// given; the reason is written into the new file.
+//
+// Method. All three are needed for repeatable numbers; do not simplify them away:
+//   1. Every measured run gets a fresh copy of the program. wj caches a run by path, so a second run of one path
+//      does much less work (about 134M Ir less).
+//   2. Everything runs from a temp directory with WJ_NO_STALE_WARN=1. Inside a compiler checkout, a wj built from
+//      other sources hashes them again when its cached verdict is over 60 s old (about 115M Ir).
+//   3. `record` measures twice and fails, writing no rows, unless ir_1x, ir_10x and ir_per_step of every row agree
+//      within 0.5%.
+//
+// Ir is callgrind's total, mean of two cold runs, at 20,000 and 200,000 steps (nbodyf32: 5,000 and 50,000).
+// ir_per_step is (10x - 1x) / 180000, the convention used since stage 1 (for nbodyf32 a quarter of the true cost).
+// The check fails (exit 1) when a row is over its bar or has no bar, when stepinline differs from the switch, or when
+// the program output differs between switch off and on.
+use std::env
+use std::fs
+use std::process
+use std::strings
+
+const PROBES: string = "nbody,nbodyf32,ret,mutscalar"
+const HEADER: string = "probe\tswitch\tir_1x\tir_10x\tir_per_step\tbar\tstepinline\toutputs_equal\tsource_sha\twj_sha256\tcommand"
+
+fn die(message: string) {
+    eprintln(message)
+    process::exit(1)
+}
+
+fn sh(line: string) -> string {
+    match process::run(line) {
+        Ok(out) => strings.trim(out),
+        Err(e) => {
+            die("cannot run ${line}: ${e}")
+            ""
+        },
+    }
+}
+
+fn read(path: string) -> string {
+    match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) => {
+            die("cannot read ${path}: ${e}")
+            ""
+        },
+    }
+}
+
+fn quote(s: string) -> string {
+    "'" + strings.replace(s, "'", "'\\''") + "'"
+}
+
+struct Run {
+    stdout: string,
+    stderr: string,
+}
+
+// One run of a fresh copy of `program` in a new directory under `tmp` (method points 1 and 2).
+fn run_once(
+    tmp: string,
+    wj: string,
+    program: string,
+    name: string,
+    vars: string,
+    tool: string,
+) -> Run {
+    let dir = sh("mktemp -d " + quote(tmp) + "/run.XXXXXX")
+    sh("cp " + quote(program) + " " + quote(dir + "/" + name))
+    let status = sh("cd " + quote(dir) + " && XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + vars + " " + tool + quote(wj) + " run --no-lint " + quote(name) + " >out 2>err; echo $?")
+    let stderr = read(dir + "/err")
+    if status != "0" {
+        die("run failed (status ${status}): ${wj} ${name} ${vars}\n${stderr}")
+    }
+    let stdout = read(dir + "/out")
+    sh("rm -rf " + quote(dir))
+    Run { stdout: stdout, stderr: stderr }
+}
+
+struct Count {
+    ir: int,
+    stdout: string,
+}
+
+// Mean callgrind total of two cold runs.
+fn count(tmp: string, wj: string, program: string, name: string, switch: string) -> Count {
+    let mut total = 0
+    let mut stdout = ""
+    for rep in 0..2 {
+        let r = run_once(
+            tmp,
+            wj,
+            program,
+            name,
+            "WJ_JIT_INLINE_STEP=" + switch,
+            "valgrind --tool=callgrind --callgrind-out-file=/dev/null ",
+        )
+        let mut ir = 0
+        for line in strings.split_lines(r.stderr) {
+            if line.contains("Collected :") {
+                let words = strings.split_whitespace(line)
+                ir = words[words.len() - 1].parse::<int>() ?? 0
+            }
+        }
+        if ir <= 0 {
+            die("no callgrind total for ${name}")
+        }
+        total += ir
+        stdout = r.stdout
+    }
+    Count { ir: total / 2, stdout: stdout }
+}
+
+// The last `stepinline N` of a WJ_JIT_DEBUG run, 0 when none.
+fn step_inlines(stderr: string) -> int {
+    let mut found = 0
+    for line in strings.split_lines(stderr) {
+        let words = strings.split_whitespace(line)
+        let mut i = 0
+        while i + 1 < words.len() {
+            if words[i] == "stepinline" {
+                found = words[i + 1].parse::<int>() ?? 0
+            }
+            i += 1
+        }
+    }
+    found
+}
+
+// The commit in `wj --version` of a release build (`unknown` unless the build stamped one).
+fn build_commit(wj: string) -> string {
+    let version = sh(quote(wj) + " --version")
+    if !version.contains(", release, ") {
+        die("not a release build: ${version}")
+    }
+    let words = strings.split_whitespace(version)
+    let mut i = 0
+    while i + 1 < words.len() {
+        if words[i] == "(commit" {
+            return words[i + 1]
+        }
+        i += 1
+    }
+    die("no commit field in: ${version}")
+    ""
+}
+
+fn is_commit_id(s: string) -> bool {
+    sh("printf %s " + quote(s) + " | grep -Eq '^[0-9a-f]{9,40}$' && echo yes || echo no") == "yes"
+}
+
+// `wj doctor --json` of `wj` (first on PATH) inside the clone at `src`; it must have looked at that clone. Its exit
+// status is ignored: it is 1 for any problem, such as the empty cache used here. No report fails the test below.
+fn doctor(tmp: string, wj: string, src: string) -> string {
+    let report = sh("cd " + quote(src) + " && PATH=" + quote(tmp + "/path") + ":\"$PATH\" XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(tmp + "/path/wj") + " doctor --json; true")
+    if !report.contains(src) || !report.contains(tmp + "/path/wj") {
+        die("record: wj doctor did not compare the binary with the clone:\n${report}")
+    }
+    report
+}
+
+// Dies unless `wj` was built from the sources of `commit`.
+fn check_sources(tmp: string, wj: string, root: string, commit: string) {
+    let src = tmp + "/sources"
+    sh("git clone -q --shared --no-checkout " + quote(root) + " " + quote(src) + " && git -C " + quote(src) + " checkout -q --detach " + quote(commit))
+    sh("mkdir " + quote(tmp + "/path") + " && ln -s " + quote(wj) + " " + quote(tmp + "/path/wj"))
+    let clean = doctor(tmp, wj, src)
+    if clean.contains("\"behind\"") {
+        die("record: the binary is not built from the sources of ${commit}:\n${clean}")
+    }
+    // the comparison must be able to fail: one changed source line has to be seen
+    sh("echo '// changed' >> " + quote(src + "/src/lib.rs"))
+    if !doctor(tmp, wj, src).contains("\"behind\"") {
+        die("record: wj doctor does not see a changed source file, so it cannot vouch for the binary")
+    }
+    sh("rm -rf " + quote(src) + " " + quote(tmp + "/path"))
+}
+
+// The `bar` column of the (probe, switch) row of `bars`, -1 when there is none.
+fn bar_of(bars: string, probe: string, switch: string) -> int {
+    for line in strings.split_lines(bars) {
+        let cells = strings.split(line, "\t")
+        if cells.len() > 5 && cells[0] == probe && cells[1] == switch {
+            return cells[5].parse::<int>() ?? -1
+        }
+    }
+    -1
+}
+
+struct Row {
+    probe: string,
+    switch: string,
+    ir_1x: int,
+    ir_10x: int,
+    per_step: int,
+    text: string,
+}
+
+// The ratchet: each recorded bar that is higher than base.tsv's.
+fn raised_bars(rows: Vec<Row>, old: string, failures: Vec<string>) {
+    for row in rows {
+        let before = bar_of(old, row.probe, row.switch)
+        let after = row.per_step * 103 / 100
+        if before < 0 {
+            failures.push("${row.probe} switch=${row.switch}: no bar in base.tsv to compare with")
+        } else if after > before {
+            failures.push("${row.probe} switch=${row.switch}: bar would rise from ${before} to ${after}")
+        }
+    }
+}
+
+// One pass over the probes. `bars` is empty when recording. Check failures go to `failures`.
+fn measure_all(
+    tmp: string,
+    wj: string,
+    here: string,
+    probes: string,
+    bars: string,
+    source_sha: string,
+    sha256: string,
+    failures: Vec<string>,
+) -> Vec<Row> {
+    let mut rows: Vec<Row> = Vec::new()
+    for probe in strings.split(probes, ",") {
+        let small = if probe == "nbodyf32" { 5000 } else { 20000 }
+        let one = "${tmp}/${probe}_1x.wj"
+        let ten = "${tmp}/${probe}_10x.wj"
+        let template = quote("${here}/${probe}.wj.tmpl")
+        sh("sed 's/@steps@/${small}/' " + template + " >" + quote(one))
+        sh("sed 's/@steps@/${small * 10}/' " + template + " >" + quote(ten))
+        let mut ir_1x: Vec<int> = Vec::new()
+        let mut ir_10x: Vec<int> = Vec::new()
+        let mut inlines: Vec<int> = Vec::new()
+        let mut out_1x: Vec<string> = Vec::new()
+        let mut out_10x: Vec<string> = Vec::new()
+        for switch in strings.split("0,1", ",") {
+            let debug = run_once(
+                tmp,
+                wj,
+                one,
+                "${probe}_1x.wj",
+                "WJ_JIT_DEBUG=1 WJ_JIT_INLINE_STEP=" + switch,
+                "",
+            )
+            inlines.push(step_inlines(debug.stderr))
+            let a = count(tmp, wj, one, "${probe}_1x.wj", switch)
+            ir_1x.push(a.ir)
+            out_1x.push(a.stdout)
+            let b = count(tmp, wj, ten, "${probe}_10x.wj", switch)
+            ir_10x.push(b.ir)
+            out_10x.push(b.stdout)
+        }
+        let equal = out_1x[0] != "" && out_1x[0] == out_1x[1] && out_10x[0] != "" && out_10x[0] == out_10x[1]
+        if !equal {
+            failures.push("${probe}: output differs between switch off and on, or is empty")
+        }
+        let equal_text = if equal { "yes" } else { "no" }
+        let mut s = 0
+        for switch in strings.split("0,1", ",") {
+            let per_step = (ir_10x[s] - ir_1x[s]) / 180000
+            let mut bar = per_step * 103 / 100
+            if bars != "" {
+                bar = bar_of(bars, probe, switch)
+                if bar < 0 {
+                    failures.push("${probe} switch=${switch}: no bar")
+                } else if per_step > bar {
+                    failures.push("${probe} switch=${switch}: ${per_step} Ir/step is over the bar ${bar}")
+                }
+            }
+            if inlines[s] != s {
+                failures.push("${probe} switch=${switch}: stepinline ${inlines[s]}, expected ${s}")
+            }
+            let command = "WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null wj run --no-lint ${probe}_{size}.wj"
+            let text = "${probe}\t${switch}\t${ir_1x[s]}\t${ir_10x[s]}\t${per_step}\t${bar}\t${inlines[s]}\t${equal_text}\t${source_sha}\t${sha256}\t" + command
+            rows.push(Row { probe: probe, switch: switch, ir_1x: ir_1x[s], ir_10x: ir_10x[s], per_step: per_step, text: text })
+            s += 1
+        }
+    }
+    rows
+}
+
+// Method point 3: fails when `second` is more than 0.5% from `first`.
+fn agree(what: string, first: int, second: int, failures: Vec<string>) {
+    let d = if second > first { second - first } else { first - second }
+    if d * 200 > first {
+        failures.push("${what} differs between the two passes: ${first}, ${second}")
+    }
+}
+
+fn main() {
+    let args = env.args()
+    let mut plain: Vec<string> = Vec::new()
+    let mut probes = PROBES
+    let mut source_sha = ""
+    let mut raise_reason = ""
+    let mut i = 1
+    while i < args.len() {
+        if args[i] == "--probes" && i + 1 < args.len() {
+            probes = args[i + 1]
+            i += 2
+        } else if args[i] == "--source-sha" && i + 1 < args.len() {
+            source_sha = args[i + 1]
+            i += 2
+        } else if args[i] == "--allow-raise" && i + 1 < args.len() {
+            raise_reason = args[i + 1]
+            i += 2
+        } else {
+            if args[i] != "--" {
+                plain.push(args[i])
+            }
+            i += 1
+        }
+    }
+    if plain.len() < 1 || plain.len() > 2 {
+        die("usage: measure.wj -- WJ [BARS|record] [--source-sha SHA] [--allow-raise REASON] [--probes a,b]")
+    }
+    let wj = plain[0]
+    let root = sh("pwd")
+    let here = root + "/bench/interp/probes"
+    let which = if plain.len() == 2 { plain[1] } else { here + "/base.tsv" }
+    let record = which == "record"
+    let bars = if record { "" } else { read(which) }
+    if !record && strings.trim(bars) == "" {
+        die("no bars in ${which}")
+    }
+    let commit = build_commit(wj)
+    let mut old_bars = ""
+    if record {
+        if !is_commit_id(source_sha) || !is_commit_id(commit) || !(commit.starts_with(source_sha) || source_sha.starts_with(commit)) {
+            die("record: --source-sha '${source_sha}' and the binary's commit '${commit}' must name one commit, in 9 or more hex digits")
+        }
+        old_bars = read(here + "/base.tsv")
+        if strings.trim(old_bars) == "" && raise_reason == "" {
+            die("record: base.tsv is empty, so no bar can be compared (was the output sent to base.tsv?)")
+        }
+    } else if source_sha == "" {
+        source_sha = commit
+    }
+    let words = strings.split_whitespace(sh("sha256sum " + quote(wj)))
+    let sha256 = words[0]
+    let tmp = sh("cd \"$(mktemp -d)\" && pwd -P")
+    if record {
+        check_sources(tmp, wj, root, source_sha)
+    }
+    sh("cd " + quote(tmp) + " && XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(wj) + " run --no-lint " + quote(root + "/bench/interp/startup/hello.wj") + " >/dev/null 2>&1")
+
+    let mut failures: Vec<string> = Vec::new()
+    let first = measure_all(tmp, wj, here, probes, bars, source_sha, sha256, failures)
+    if record {
+        let second = measure_all(tmp, wj, here, probes, bars, source_sha, sha256, failures)
+        let mut r = 0
+        while r < first.len() {
+            let name = "${first[r].probe} switch=${first[r].switch}:"
+            agree(name + " ir_1x", first[r].ir_1x, second[r].ir_1x, failures)
+            agree(name + " ir_10x", first[r].ir_10x, second[r].ir_10x, failures)
+            agree(name + " ir_per_step", first[r].per_step, second[r].per_step, failures)
+            r += 1
+        }
+        if raise_reason == "" {
+            raised_bars(first, old_bars, failures)
+        }
+    }
+    sh("rm -rf " + quote(tmp))
+    // a recording with any failure writes no rows
+    if !record || failures.len() == 0 {
+        if record {
+            println("# Written by measure.wj record. command: {switch} is the switch column, {size} is 1x or 10x.")
+            if raise_reason != "" {
+                println("# bars allowed to rise: " + raise_reason)
+            }
+        }
+        println(HEADER)
+        for row in first {
+            println(row.text)
+        }
+    }
+    for f in failures {
+        eprintln("FAIL ${f}")
+    }
+    if failures.len() > 0 {
+        process::exit(1)
+    }
+}

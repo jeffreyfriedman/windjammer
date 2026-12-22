@@ -64,9 +64,9 @@ pub fn finish_shadow_validation(
 ) -> Result<(), String> {
     for d in &result.discrepancies {
         if strict {
-            eprintln!("error: {}", d);
+            crate::neprintln!("error: {}", d);
         } else {
-            eprintln!("warning: {}", d);
+            crate::neprintln!("warning: {}", d);
         }
     }
 

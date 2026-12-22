@@ -28,6 +28,7 @@ pub mod compiler_database;
 pub mod compiler_config;
 pub mod config;
 pub mod debug_env;
+pub mod narration;
 pub mod doctest; // ADR-0018 fenced examples and doctests
 pub mod ejector;
 pub mod error_catalog; // Error catalog generation and documentation
@@ -51,6 +52,7 @@ pub mod intrinsics; // ADR-0014 language intrinsics registry and surface-syntax 
 pub mod ir;
 pub mod lexer;
 pub mod linter; // Windjammer-specific lints (performance, style, correctness)
+pub mod quiet_panics; // panic-probing callers: silence this thread's panic message, never the process-wide hook
 pub mod program_analysis; // one analysis of a program shared by the consumers of a `wj check` run
 pub mod mem_report; // `wj build --mem-report`: RSS per pipeline phase
 pub mod metadata; // Cross-module type inference metadata

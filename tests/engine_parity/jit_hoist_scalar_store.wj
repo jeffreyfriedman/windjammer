@@ -1,3 +1,7 @@
+// Shadow-check note (tests/interpreter_jit_inline_step_test.rs, `paramcheck`): its count is 0 today. The step call
+// inlined is `run(...)`, which takes handles only, and the stage-3 error stops the program at that call's first exit,
+// before `overrun` (a by-value `int` parameter) ever runs with the switch on. When C2 lets the program continue, `overrun`'s
+// exits add cells and the expected count in that test changes.
 // A loop with row accesses AND a store into a narrow scalar vec (`Vec<i32>`, `Vec<u8>`: not packed-viewable, so the
 // store calls the `index_set` helper) and a packed `Vec<f64>` store. That store is why such a loop is not versioned (hoisted views); either way
 // the result must equal the walker's.

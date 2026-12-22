@@ -3,6 +3,9 @@
 // expect: -2147483648 2147483647 true
 // expect: 9223372036854775807 -9223372036854775808 -9223372036854775808 true
 // expect: 4294967295 0 true
+// expect: Some(5) None None Some(-3) Some(1) None
+// expect: Some(2) Some(6) Some(4) None Some(9) None
+// expect: Some(128) None Some(1) Some(120) None None
 fn main() {
     let a: u8 = 250
     println("${a.wrapping_add(10)} ${a.saturating_add(10)} ${a.checked_add(10).is_none()} ${a.checked_add(5).unwrap_or(0)}")
@@ -12,4 +15,13 @@ fn main() {
     println("${lo.wrapping_sub(1)} ${lo.saturating_sub(1)} ${lo.wrapping_neg()} ${lo.checked_neg().is_none()}")
     let z: u32 = 0
     println("${z.wrapping_sub(1)} ${z.saturating_sub(1)} ${z.checked_sub(1).is_none()}")
+    let n: i32 = -5
+    let lo32: i32 = -2147483648
+    println("${n.checked_abs():?} ${lo32.checked_abs():?} ${lo32.checked_div_euclid(-1):?} ${n.checked_div_euclid(2):?} ${n.checked_rem_euclid(3):?} ${n.checked_div_euclid(0):?}")
+    let u: u32 = 100
+    let p: i32 = 99
+    println("${u.checked_ilog10():?} ${u.checked_ilog2():?} ${u.checked_ilog(3):?} ${z.checked_ilog2():?} ${p.checked_isqrt():?} ${n.checked_isqrt():?}")
+    let big: u32 = 4294967295
+    let b: u8 = 250
+    println("${u.checked_next_power_of_two():?} ${big.checked_next_power_of_two():?} ${z.checked_next_power_of_two():?} ${u.checked_next_multiple_of(30):?} ${u.checked_next_multiple_of(0):?} ${b.checked_next_multiple_of(100):?}")
 }

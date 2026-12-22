@@ -487,3 +487,61 @@ fn main() {
 fn moves_decide_where_destructors_run() {
     parity(MOVES_WJ, MOVES_RS);
 }
+
+#[test]
+fn checked_abs_of_i128_min_is_none() {
+    parity(
+        r#"
+fn main() {
+    let lo: i128 = i128::MIN
+    let hi: i128 = i128::MAX
+    println("${lo.checked_abs():?} ${hi.checked_abs():?} ${(lo + 1).checked_abs().is_some()}")
+}
+"#,
+        r#"
+fn main() {
+    let lo: i128 = i128::MIN;
+    let hi: i128 = i128::MAX;
+    println!("{:?} {:?} {}", lo.checked_abs(), hi.checked_abs(), (lo + 1).checked_abs().is_some());
+}
+"#,
+    );
+}
+
+#[test]
+fn checked_euclid_of_i128_min_by_minus_one_is_none() {
+    parity(
+        r#"
+fn main() {
+    let lo: i128 = i128::MIN
+    let m1: i128 = -1
+    println("${lo.checked_div_euclid(m1):?} ${lo.checked_rem_euclid(m1):?} ${lo.checked_div_euclid(0):?} ${lo.checked_rem_euclid(0):?} ${lo.checked_div_euclid(2):?}")
+}
+"#,
+        r#"
+fn main() {
+    let lo: i128 = i128::MIN;
+    let m1: i128 = -1;
+    println!("{:?} {:?} {:?} {:?} {:?}", lo.checked_div_euclid(m1), lo.checked_rem_euclid(m1), lo.checked_div_euclid(0), lo.checked_rem_euclid(0), lo.checked_div_euclid(2));
+}
+"#,
+    );
+}
+
+#[test]
+fn checked_isqrt_of_i128_max_is_exact() {
+    parity(
+        r#"
+fn main() {
+    let hi: i128 = i128::MAX
+    println("${hi.checked_isqrt():?} ${(hi - 1).checked_isqrt():?} ${(-1 as i128).checked_isqrt():?}")
+}
+"#,
+        r#"
+fn main() {
+    let hi: i128 = i128::MAX;
+    println!("{:?} {:?} {:?}", hi.checked_isqrt(), (hi - 1).checked_isqrt(), (-1i128).checked_isqrt());
+}
+"#,
+    );
+}

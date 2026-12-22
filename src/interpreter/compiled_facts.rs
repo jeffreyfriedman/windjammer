@@ -67,7 +67,7 @@ impl WidthShare {
         format!("[fast] widthshare hits {h} misses {m}")
     }
     /// The widths of `program` (`file` is the name it was parsed under), from this share or computed and kept.
-    fn get_or_compute(&self, program: &'static crate::parser::Program<'static>, file: &str) -> Option<LiteralWidths> {
+    pub(super) fn get_or_compute(&self, program: &'static crate::parser::Program<'static>, file: &str) -> Option<LiteralWidths> {
         use std::sync::atomic::Ordering::Relaxed;
         let Some(key) = parsed_key(file) else { return stored_literal_widths(program, file) };
         let found = self.entries.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
@@ -97,17 +97,7 @@ pub trait FactStore: Send + Sync {
 
 static FACT_STORE: Mutex<Option<Arc<dyn FactStore>>> = Mutex::new(None);
 
-/// The literal widths of `source` parsed as `file` with `renames`, as the store's text (`-`: no answer), through `share`
-/// when given: the staleness gate compares a shared answer with a fresh one.
-pub fn widths_text_of_source(share: Option<&WidthShare>, source: &str, file: &str, renames: &HashMap<String, String>) -> Option<String> {
-    let program = super::loader::parse_source_renaming(source, file, renames).ok()?;
-    let program: &'static crate::parser::Program<'static> = Box::leak(Box::new(program));
-    let w = match share {
-        Some(s) => s.get_or_compute(program, file),
-        None => stored_literal_widths(program, file),
-    };
-    Some(encode_widths(w.as_ref()))
-}
+pub use super::test_api::widths_text_of_source;
 
 /// Content key of each parsed file (by the name it was parsed under): its text and the renames applied.
 static PARSED: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
@@ -147,7 +137,7 @@ fn parsed_key(file: &str) -> Option<String> {
 }
 
 /// `solve_literal_widths` through the injected store: `file` is the name `program` was parsed under.
-fn stored_literal_widths(program: &'static crate::parser::Program<'static>, file: &str) -> Option<LiteralWidths> {
+pub(super) fn stored_literal_widths(program: &'static crate::parser::Program<'static>, file: &str) -> Option<LiteralWidths> {
     let store = FACT_STORE.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let key = store.as_ref().and_then(|_| parsed_key(file));
     if let (Some(store), Some(key)) = (&store, &key) {
@@ -163,7 +153,7 @@ fn stored_literal_widths(program: &'static crate::parser::Program<'static>, file
 }
 
 /// `widths` as text: `-` for no answer (the analysis failed or did not run), else `line:col:width` lines.
-fn encode_widths(widths: Option<&LiteralWidths>) -> String {
+pub(super) fn encode_widths(widths: Option<&LiteralWidths>) -> String {
     let Some(w) = widths else { return "-".to_string() };
     let mut v: Vec<(&(usize, usize), &IntTy)> = w.ints.iter().collect();
     v.sort_by_key(|(k, _)| **k);
@@ -197,10 +187,7 @@ pub(crate) type MutRefParams = HashMap<String, HashSet<String>>;
 /// Generate `program` to Rust and read each function's `&mut` parameters; `None` when generation fails
 /// (the interpreter then keeps its own answer).
 fn compute(program: &'static crate::parser::Program<'static>) -> Option<MutRefParams> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let rust = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::codegen::generate_rust_source(program).ok()));
-    std::panic::set_hook(previous);
+    let rust = crate::quiet_panics::quietly(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::codegen::generate_rust_source(program).ok())));
     let file = parse_emitted(&rust.ok()??)?;
     Some(
         file.fns
@@ -260,17 +247,14 @@ fn int_width(b: &crate::ir::safety_type::BaseType) -> Option<IntTy> {
 /// The solver's literal widths for `program` (`None`: the analysis failed). The analyzer and the IR pipeline the
 /// code generator runs (`ir::context::analyze_and_lower`), with the session's stdlib tables from the shared store.
 fn solve_literal_widths(program: &'static crate::parser::Program<'static>) -> Option<LiteralWidths> {
-    let previous = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let module = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+    let module = crate::quiet_panics::quietly(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut analyzer = crate::analyzer::Analyzer::new();
         analyzer.check_forbidden_rust_patterns(program).ok()?;
         let (analyzed, registry, _) = analyzer.analyze_program(program).ok()?;
         let tables = std::sync::Arc::new(crate::ir::stdlib_tables::StdlibTables::load_or_compute());
         let fields = crate::type_inference::struct_field_registry::local_struct_field_table(program);
         Some(crate::ir::IrPipeline::new().with_stdlib_tables(tables).lower_to_ir(&analyzed, &registry, Some(&fields)))
-    }));
-    std::panic::set_hook(previous);
+    })));
     let module = module.ok()??;
     let mut out = LiteralWidths::new();
     for f in &module.functions {

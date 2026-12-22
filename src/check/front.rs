@@ -163,7 +163,7 @@ pub fn file_checks(p: &Parsed, out: &mut Vec<Diagnostic>) {
     if let Err(msg) = crate::analyzer::forbidden_rust_patterns(&p.program) {
         // un-waited tasks are reported by `check/tasks.rs` with their own code and fix
         let task_code = ["WJ0190", "WJ0192", "WJ0193", "WJ0202"].iter().any(|c| msg.starts_with(&format!("error[{c}]")));
-        if !task_code {
+        if !task_code && !crate::analyzer::removed_decode::is_its_report(&msg) {
             out.push(forbidden(&msg, &ix));
         }
     }

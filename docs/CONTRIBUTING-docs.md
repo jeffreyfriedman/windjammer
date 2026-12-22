@@ -9,7 +9,7 @@ and `tests/docs_truth_test.rs` runs the same code under `cargo test` (so `make t
 Commands: `scripts/docs_gen.sh` (regenerate), `--check` (drift only), `--verify` (everything), `make docs-check`.
 
 ## 1. Generated files (never hand-edit)
-`docs/reference/*.md` carry a `GENERATED FILE` header. Whole-repo aggregates (`metrics.json`, `deps.md`, `deps.dot`) are *published*: `scripts/docs_gen.sh --out [DIR]` (`wj-docs gen --out`) builds them into `target/docs-gen/` when needed, and they are never committed (`.gitignore` lists them, and the `gen` check fails if one is tracked or a tracked file carries a `GENERATED` header that is not registered). Sources of truth:
+No generated file is committed: every one is built by the docs pipeline and listed in `.gitignore` (`genfiles::PUBLISHED`). `wj-docs build` (run by every `wj-docs` command, `scripts/docs_gen.sh`, `docs_truth_test` and the promise tests) writes the reference pages, the book reference pages, `llms*.txt` and the error catalog in place, and `book.yml` runs it before `mdbook build` and serves them: the site root has `/llms.txt`, `/llms-full.txt` and `/reference/`. They carry a `GENERATED FILE` header. Whole-repo aggregates (`metrics.json`, `deps.md`, `deps.dot`) are *published*: `scripts/docs_gen.sh --out [DIR]` (`wj-docs gen --out`) builds them into `target/docs-gen/` when needed, and they are never committed (`.gitignore` lists them, and the `gen` check fails if one is tracked or a tracked file carries a `GENERATED` header that is not registered). Sources of truth:
 
 | File | Source in code |
 |------|----------------|
@@ -23,8 +23,15 @@ Commands: `scripts/docs_gen.sh` (regenerate), `--check` (drift only), `--verify`
 | `target/docs-gen/deps.md`, `deps.dot` (published) | module dependency graph from `crate::` references in `src/` and `docs/MODULE_MAP.toml`, `tools/docs_truth/gen_deps.rs` |
 | `/llms.txt`, `/llms-full.txt` | `tools/docs_truth/gen_llms.rs`: index and inline bundle of the agent guide, CLI/targets/keywords references, MCP tool manifest and known gaps (a missing source fails the check) |
 
-Adding a generator: write `fn(&Ctx) -> String`, register it in `tools/docs_truth/genfiles.rs`. Anything else
-under `docs/reference/` fails the check.
+Adding a generator: write `fn(&Ctx) -> String`, register it in `genfiles::PUBLISHED` and `.gitignore`. A tracked file with a
+`GENERATED` header, a published file that is tracked, missing from `.gitignore`, unrenderable or nondeterministic, and any
+hand-written page under `docs/reference/` other than its `README.md` fails the `gen` check.
+
+The agent index is built too: `agent_index/{errors,effects_taint,stdlib,spec,changelog,lint_policy,docs_index,index_meta}.json` come from
+`wj agent-index -o agent_index`, which `publish.yml` and the release job run before packaging (`Cargo.toml` `include` ships them;
+`builtins.txt` is hand-written and committed). Tests and the MCP server render them in memory. `wj docs` does not read `docs_index.json`:
+the binary embeds the index's sources (`docs/agent/*.md`, `examples/verified/*.wj`, `builtins.txt` and std) and builds
+the same index in memory, so every build answers the same in every directory.
 
 ## 2. Regions in hand-written docs
 `<!-- wj:gen name=NAME [key=value] -->` ... `<!-- wj:end -->` is rewritten by `scripts/docs_gen.sh`.
@@ -55,7 +62,7 @@ checked against the compiler (they name things that do not exist yet) but it mus
   production) are parsed by the real parser. Known disagreements are `[ebnf] divergences`, `"production#alt" = reason`; an entry the parser now accepts fails.
 * `src/interpreter/features.rs` lists what the interpreter supports and rejects, each with a probe program that `tests/interpreter_features_test.rs` runs.
   `docs/INTERPRETER.md` is generated from it (`interpreter_supported`, `interpreter_unsupported` regions).
-* `docs/errors/errors.md` is the output of `wj docs -f markdown` and a registered generated file; its order is sorted so two runs are identical.
+* `docs/errors/errors.md` is the output of `wj docs -f markdown` and a registered published file; its order is sorted so two runs are identical.
 * `examples/EXAMPLES.toml` assigns every example and project template (`templates/`) a mode (`run`, `test`, `check`); `tests/examples_gate_test.rs` fails on an unlisted example.
 
 ## 4. Claims
@@ -87,7 +94,7 @@ The Windjammer Book is an mdBook (`docs/book/book.toml`, pages under `docs/book/
 * Every id in `docs/promises.toml` must be mentioned by a page: a command by `wj NAME`, a flag by `--flag`, a code by its number, a feature by
   a `<!-- promise: feature ID -->` comment on the page that teaches it. `wj-docs book-uncovered` lists what is missing.
 * Pages under `docs/book/src/reference/` are generated (CLI, CLI guarantees from `promises.toml`, keywords, diagnostic codes, targets,
-  standard library from `std/**/*.wj`, grammar from the parser-checked `docs/spec/grammar.ebnf`); regenerate with `scripts/docs_gen.sh`.
+  standard library from `std/**/*.wj`, grammar from the parser-checked `docs/spec/grammar.ebnf`); built by `wj-docs build` (`scripts/docs_gen.sh`).
 * Counts in prose are bounds, `<!-- wj:claim key=book.examples op=>= value=130 -->more than 130<!-- /wj:claim -->` (keys `book.pages`, `book.drafts`, `book.examples`,
   `book.examples_ignored`, `book.promises_uncovered`), never typed numbers.
 * Links to repository files use `https://github.com/jeffreyfriedman/windjammer/blob/main/<path>` and are checked against the tree.

@@ -1,1 +1,1 @@
-{"schema": 1, "generated_epoch": "@NOW@", "commit": "x", "values": {"total": 300, "failing": 0}}
+{"schema": 1, "producer": "scripts/results/interp_results.wj test", "generated_epoch": "@NOW@", "commit": "@FIRST@", "values": {"total": 300, "failing": 0}}

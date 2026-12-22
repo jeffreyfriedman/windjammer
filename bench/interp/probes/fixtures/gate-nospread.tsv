@@ -1,0 +1,2 @@
+kernel	switch	size	metric	base	spread_ppm
+fib30	0	1x	time_ns	100000000	10000

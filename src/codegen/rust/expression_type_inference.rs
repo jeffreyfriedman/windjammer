@@ -794,15 +794,17 @@ impl<'ast> CodeGenerator<'ast> {
             return None;
         };
         let recv_name = Self::type_to_name(receiver)?;
-        if !crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
-            method,
-            Some(&recv_name),
-            &self.signature_registry,
-        ) && !crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
-            method,
-            Some(&recv_name),
-            crate::analyzer::SignatureRegistry::stdlib(),
-        ) {
+        // A receiver of a type this unit declares is that type's own `get`, never the std map's.
+        if self.is_unit_declared_type(&recv_name) {
+            return None;
+        }
+        if !self.is_std_map_shared_get_call(method, Some(&recv_name), &self.signature_registry)
+            && !self.is_std_map_shared_get_call(
+                method,
+                Some(&recv_name),
+                crate::analyzer::SignatureRegistry::stdlib(),
+            )
+        {
             return None;
         }
         Some(Type::Option(Box::new(Type::Reference(inner.clone()))))

@@ -9,6 +9,7 @@ use super::type_keys::TypeKey;
 use super::value::*;
 use crate::parser::{Expression, Pattern, Type};
 use crate::source_map::Location;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 pub(crate) enum Resolved {
@@ -551,7 +552,16 @@ impl Interpreter {
             Ok(recv) => recv,
             Err(e) => return Some(Err(e)),
         };
-        let f = self.trait_method(&recv, trait_key, method).or_else(|| self.find_user_method(&recv, method))?;
+        let f = match self.trait_method(&recv, trait_key, method) {
+            Some(f) => f,
+            // a user type that does not implement the trait: no fallback to another trait's or an inherent `m` (E0277)
+            None if Self::user_type_key(&recv).is_some() && self.trait_methods.contains_key(trait_key) => {
+                let ty = Self::user_type_key(&recv).unwrap_or_default();
+                let (ty, tr) = (super::type_keys::display_type_name(&ty), super::type_keys::display_type_name(trait_key));
+                return Some(Err(semantic(format!("E0277: the trait bound `{ty}: {tr}` is not satisfied (`{tr}::{method}` has no impl for this type)"))));
+            }
+            None => self.find_user_method(&recv, method)?,
+        };
         Some(self.eval_args(rest, Some(&f), true).and_then(|args| {
             self.prepare_arg_moves(&f, rest, 0);
             self.call_user_method(&f, recv, Some(place), args)
@@ -654,7 +664,7 @@ impl Interpreter {
 
     pub(crate) fn call_callable(&mut self, c: &Rc<Callable>, mut args: Vec<Value>) -> R {
         match &**c {
-            Callable::Closure { params, body, env, module, self_ty, tparams } => {
+            Callable::Closure { params, body, env, module, self_ty, tparams, bound_trait } => {
                 if let Some(r) = self.call_compiled_closure(c, &mut args) {
                     return r;
                 }
@@ -663,6 +673,7 @@ impl Interpreter {
                 scope.vars = env.clone();
                 scope.self_ty = self_ty.clone();
                 scope.tparams = tparams.clone();
+                scope.bound_trait = bound_trait.clone();
                 scope.ret_ty = None;
                 let nenv = scope.vars.len();
                 let saved = std::mem::replace(&mut self.scope, scope);
@@ -879,6 +890,7 @@ impl Interpreter {
         let mut scope = Scope::new(f.module);
         scope.vars = self.vec_pool.pop().unwrap_or_default();
         scope.self_ty = f.self_ty.clone();
+        scope.bound_trait = f.bound_trait.clone();
         scope.ret_ty = f.ret;
         if !f.type_params.is_empty() {
             let exp = match (f.ret, &expected) {
@@ -1074,7 +1086,7 @@ impl Interpreter {
             return self.result_member_chain(recv, arguments, loc);
         }
         // which user method (if any) will run? decides argument ref-ness
-        let user = self.find_user_method(&recv, method);
+        let user = self.find_method_in_scope(whole, &recv, method)?;
         let args = self.eval_args(arguments, user.as_ref(), true)?;
         self.mark(loc);
         self.type_hint = type_args.and_then(|t| t.first().cloned());
@@ -1120,7 +1132,104 @@ impl Interpreter {
     }
 
     pub(crate) fn find_user_method(&self, recv: &Value, method: &str) -> Option<Rc<FuncDef>> {
-        self.methods.get(&(Self::user_type_key(recv)?, method.to_string())).cloned()
+        let key = (Self::user_type_key(recv)?, method.to_string());
+        if !self.extensions.keys.is_empty() && self.extensions.keys.contains(&key) {
+            return self.visible_extension(&key).ok().flatten();
+        }
+        self.methods.get(&key).cloned()
+    }
+
+    /// The method `recv.method(..)` calls: inside a trait's default method, `self.m()` for an `m` that trait or one of its
+    /// supertraits (transitively) declares is that trait's `m` (Rust: `Self: Trait` implies `Self: Super`, and no other
+    /// trait is a bound); otherwise the type's method. Two supertraits that both declare `m` make the call ambiguous
+    /// (E0034). (A call two traits in scope both answer outside a default method never gets here: the resolver's
+    /// WJ0214/E0034 stops the program at load, the same check `wj check` runs.)
+    fn find_method_in_scope(&self, whole: &'static Expression<'static>, recv: &Value, method: &str) -> Result<Option<Rc<FuncDef>>, Ctl> {
+        let ty = Self::user_type_key(recv);
+        if let (Some(ty), Some(tr)) = (&ty, &self.scope.bound_trait) {
+            if self.scope.self_ty.as_deref() == Some(ty.as_str()) {
+                match self.declaring_traits(tr, method).as_slice() {
+                    [] => {}
+                    [one] => return Ok(self.methods.get(&(ty.clone(), format!("{one}::{method}"))).cloned().or_else(|| self.find_user_method(recv, method))),
+                    many => {
+                        let names: Vec<String> = many.iter().map(|t| format!("`{}`", super::type_keys::display_type_name(t))).collect();
+                        return Err(semantic(format!(
+                            "E0034: multiple applicable items in scope: `{method}` is declared by the supertraits {} of `{}`; call the one you mean, `Trait::{method}(self)`",
+                            names.join(" and "),
+                            super::type_keys::display_type_name(tr)
+                        )));
+                    }
+                }
+            }
+        }
+        let Some(ty) = ty else { return Ok(None) };
+        if !self.open_trait_calls.is_empty() {
+            if let Some(traits) = self.open_trait_calls.get(&(whole as *const Expression<'static> as usize)) {
+                self.check_open_trait_call(&ty, traits, method)?;
+            }
+        }
+        let key = (ty, method.to_string());
+        if !self.extensions.keys.is_empty() && self.extensions.keys.contains(&key) {
+            // the load refuses every such call whose receiver's type the declarations fix; this is the rest (WJ0223)
+            let ty = super::type_keys::display_type_name(&key.0);
+            return self.visible_extension(&key).map_err(|packages| {
+                semantic(format!(
+                    "{} (WJ0223)",
+                    crate::resolve::ambiguous_extension_message(ty, method, &packages)
+                ))
+            });
+        }
+        Ok(self.find_user_method(recv, method))
+    }
+
+    /// E0034 for `x.m()` whose receiver's type only the running program knows (`open_trait_calls`): the type has no
+    /// inherent `m` and implements two or more of the traits in scope that declare it.
+    fn check_open_trait_call(&self, ty: &str, traits: &[(String, String)], method: &str) -> Result<(), Ctl> {
+        let providing: Vec<&(String, String)> = traits.iter().filter(|(t, _)| self.methods.contains_key(&(ty.to_string(), format!("{t}::{method}")))).collect();
+        if providing.len() < 2 {
+            return Ok(());
+        }
+        // an inherent `m` is registered under the plain name only; a trait's is also under its trait-qualified name
+        if let Some(plain) = self.methods.get(&(ty.to_string(), method.to_string())) {
+            let of_a_trait = self.declared_traits.iter().any(|(t, tr)| {
+                t == ty && self.methods.get(&(ty.to_string(), format!("{tr}::{method}"))).is_some_and(|q| Rc::ptr_eq(q, plain))
+            });
+            if !of_a_trait {
+                return Ok(());
+            }
+        }
+        let names: Vec<String> = providing.iter().map(|(_, path)| format!("`{path}`")).collect();
+        Err(semantic(format!(
+            "E0034: multiple applicable items in scope: `{}::{method}` is provided by the traits {} (WJ0214); call the trait you mean, `Trait::{method}(x)`",
+            super::type_keys::display_type_name(ty),
+            names.join(" and ")
+        )))
+    }
+
+    /// The traits, among `tr` and its supertraits (transitively, each keyed as its declaration is), that declare `method`:
+    /// `tr` alone when it declares it itself; otherwise every supertrait that does, nearest first (more than one is
+    /// Rust's E0034: all of a bound's supertraits are candidates).
+    fn declaring_traits(&self, tr: &str, method: &str) -> Vec<String> {
+        let declares = |key: &str| self.trait_methods.get(key).is_some_and(|(_, ms)| ms.iter().any(|m| m.name == method));
+        if declares(tr) {
+            return vec![tr.to_string()];
+        }
+        let (mut seen, mut queue, mut found) = (HashSet::from([tr.to_string()]), VecDeque::from([tr.to_string()]), Vec::new());
+        while let Some(key) = queue.pop_front() {
+            let (Some(def), Some((module, _))) = (self.traits.get(&key), self.trait_methods.get(&key)) else { continue };
+            for sup in &def.supertraits {
+                // a supertrait is written in the trait's module: its `use`s, `as` names and paths
+                let sk = self.trait_key(*module, &super::register::base_type_name(sup));
+                if !seen.insert(sk.clone()) {
+                    continue;
+                }
+                if declares(&sk) {
+                    found.push(sk.clone());
+                }
+                queue.push_back(sk);
+            }
+        }
+        found
     }
 
     /// The method `method` of trait `trait_key` that the type of `recv` has (its own or the trait's default): what

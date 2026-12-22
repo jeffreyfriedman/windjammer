@@ -199,22 +199,32 @@ pub fn register(r: &mut Registry) {
     register_uuid_log_strings(r);
 }
 
+/// The bytes of the file `p` for `fs::read` / `fs::read_bytes`, after the grant decides. `/dev/stdin` reads standard input
+/// on every OS ([`crate::ir::effect_facts::grant::is_stdin`], t-1e0d2f), checked as the console like any read of it.
+pub(super) fn read_file_bytes(it: &mut Interpreter, p: &str) -> R<std::io::Result<Vec<u8>>> {
+    use crate::ir::effect_facts::grant;
+    if grant::is_stdin(p) {
+        it.cap_decide(&crate::ir::effect_facts::EffectKind::FsRead, Some(p))?;
+        return Ok(grant::read_stdin());
+    }
+    Ok(match it.cap_open_read(p)? {
+        Some(mut f) => {
+            use std::io::Read;
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).map(|_| b)
+        }
+        None => grant::open_by_name(std::path::Path::new(p)).and_then(|mut f| {
+            use std::io::Read;
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).map(|_| b)
+        }),
+    })
+}
+
 fn register_fs(r: &mut Registry) {
     r.func("fs::read", |it, a| {
         let p = arg_str(&a, 0, "read")?;
-        let read = match it.cap_open_read(p.as_str())? {
-            Some(mut f) => {
-                use std::io::Read;
-                let mut b = Vec::new();
-                f.read_to_end(&mut b).map(|_| b)
-            }
-            None => crate::ir::effect_facts::grant::open_by_name(std::path::Path::new(p.as_str()))
-                .and_then(|mut f| {
-                    use std::io::Read;
-                    let mut b = Vec::new();
-                    f.read_to_end(&mut b).map(|_| b)
-                }),
-        };
+        let read = read_file_bytes(it, &p)?;
         Ok(match read {
             Ok(b) => Value::ok(bytes_value(&b)),
             Err(e) => Value::err(Value::str(e.to_string())),

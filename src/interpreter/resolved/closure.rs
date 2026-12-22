@@ -67,7 +67,7 @@ pub(super) fn create(cx: &mut super::compile::Cx, parameters: &'static [String],
                 env.push((n, p.slot.clone()));
             }
         }
-        Ok(Value::Func(Rc::new(Callable::Closure { params: parameters, body, env, module, self_ty: self_ty.clone(), tparams: Vec::new() })))
+        Ok(Value::Func(Rc::new(Callable::Closure { params: parameters, body, env, module, self_ty: self_ty.clone(), tparams: Vec::new(), bound_trait: None })))
     })))
 }
 
@@ -132,8 +132,8 @@ fn compile(it: &mut Interpreter, params: &'static [String], body: E, env: &[(&'s
 impl Interpreter {
     /// `call_callable` for a closure, compiled; `None` = run it in the walker.
     pub(crate) fn call_compiled_closure(&mut self, c: &Rc<Callable>, args: &mut [Value]) -> Option<R> {
-        let Callable::Closure { params, body, env, module, self_ty, tparams } = &**c else { return None };
-        if !self.engine_resolved || !tparams.is_empty() || !self.drop_types.is_empty() || self.hot.is_some() {
+        let Callable::Closure { params, body, env, module, self_ty, tparams, bound_trait } = &**c else { return None };
+        if bound_trait.is_some() || !self.engine_resolved || !tparams.is_empty() || !self.drop_types.is_empty() || self.hot.is_some() {
             return None;
         }
         let key = *body as *const _ as usize;

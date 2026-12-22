@@ -1,0 +1,10 @@
+{
+  "failed": 2,
+  "mode": "interpret",
+  "passed": 8,
+  "skipped_files": [
+    "tests/check_negative/a.wj"
+  ],
+  "success": false,
+  "tests": []
+}

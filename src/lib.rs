@@ -29,6 +29,7 @@ pub mod component_analyzer;
 pub mod compiler_config;
 pub mod config;
 pub mod debug_env;
+pub mod narration;
 pub mod doctest; // ADR-0018 fenced examples and doctests
 pub mod error;
 pub mod error_codes;
@@ -43,6 +44,7 @@ pub mod intrinsics;
 pub mod ir;
 pub mod lexer;
 pub mod linter;
+pub mod quiet_panics; // panic-probing callers: silence this thread's panic message, never the process-wide hook
 pub mod program_analysis; // one analysis of a program shared by the consumers of a `wj check` run
 pub mod mem_report; // `wj build --mem-report`: RSS per pipeline phase
 pub mod metadata;

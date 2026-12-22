@@ -185,6 +185,15 @@ impl Interpreter {
         let script_root = all[0].module_path.is_empty() && !crate::module_system::project::is_crate_root_entry(&all[0].file);
         let resolved = crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root);
         let module_ids = self.module_ids(&resolved.collected);
+        // E0034 decided when the call runs: the receiver's type is the interpreter's to know (`wj check` reports the
+        // calls whose receiver type the declarations fix, WJ0214)
+        for o in &resolved.open_trait_calls {
+            let keys = o.traits.iter().filter_map(|t| {
+                let d = resolved.collected.defs.get(*t);
+                module_ids.get(&d.module).map(|&m| (self.declared_type_key(m, &d.name), d.path.clone()))
+            });
+            self.open_trait_calls.insert(o.key.0, keys.collect());
+        }
         // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
         if let Some(bad) = crate::resolve::private_uses(&resolved).first() {
             return Err(semantic_at(format!("{} (E0603)", bad.message(&resolved)), bad.location.as_ref()));
@@ -197,6 +206,20 @@ impl Interpreter {
         // impl blocks name their type and trait through the scope just bound (`use a::Show as S; impl S for P`)
         for (m, block) in impls {
             self.register_impl(m, block);
+        }
+        // methods a package adds to another package's type: the rule `wj check` applies (WJ0223, WJ0015), at load
+        self.note_extension_imports(&resolved, &module_ids);
+        if let Some(x) = resolved.extension_calls.first() {
+            let code = if x.kind == crate::resolve::ExtensionCallKind::Ambiguous {
+                "WJ0223"
+            } else {
+                "WJ0015"
+            };
+            // no span here: `wj check`, which `wj run --interpret` runs first, reports the call's span
+            return Err(semantic_at(
+                format!("{} ({code}); {}", x.message(), x.help()),
+                None,
+            ));
         }
         let project_crates: Vec<&str> = [self.own_crate.as_deref(), self.root_crate.as_deref()].into_iter().flatten().collect();
         packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root))?;

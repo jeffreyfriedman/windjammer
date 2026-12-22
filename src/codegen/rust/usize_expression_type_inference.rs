@@ -1211,7 +1211,7 @@ pub fn json_string_field(body: string, key: string) -> string {
         let (analyzed, registry, _) = analyzer.analyze_program(program).expect("analyze");
         let mut codegen = CodeGenerator::new(registry, CompilationTarget::Rust);
         let generated = codegen.generate_program(program, &analyzed);
-        eprintln!("GENERATED:\n{generated}");
+        crate::neprintln!("GENERATED:\n{generated}");
         // The counters meet only `strings.len` (usize) and `strings.substring`'s usize formals, so the
         // numeric solver gives them one width, usize (ADR-0028): no cast is needed at the compare or the
         // call. (Earlier expectation: an i64 counter cast at both sites.)

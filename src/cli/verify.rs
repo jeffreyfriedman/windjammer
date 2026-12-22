@@ -27,7 +27,7 @@ pub fn rerun_blockers(entry: &Path) -> Result<(), Vec<String>> {
     let Some(main) = main else { return Err(vec!["no `main` found by the effect analysis".into()]) };
     let mut blockers: Vec<String> = Vec::new();
     for e in main.effects.keys() {
-        let stdin = e.kind == EffectKind::FsRead && e.resource.literal() == Some("/dev/stdin");
+        let stdin = e.kind == EffectKind::FsRead && e.resource.literal().is_some_and(crate::ir::effect_facts::grant::is_stdin);
         if e.kind != EffectKind::Console && !stdin {
             let name = e.kind.name().to_string();
             if !blockers.contains(&name) {
@@ -54,7 +54,7 @@ pub fn first_difference(a: &str, b: &str) -> Option<(usize, String, String)> {
 }
 
 fn say(msg: &str) {
-    eprintln!("wj verify: {msg}");
+    crate::neprintln!("wj verify: {msg}");
 }
 
 pub fn execute(path: Option<&Path>, bin: Option<&str>, args: &[String], no_lint: bool, out: crate::cli::run::Output) -> i32 {
@@ -62,7 +62,7 @@ pub fn execute(path: Option<&Path>, bin: Option<&str>, args: &[String], no_lint:
     let target = match crate::module_system::project::resolve_run_target(path, &cwd, bin) {
         Ok(t) => t,
         Err(m) => {
-            eprintln!("error: {m}");
+            crate::neprintln!("error: {m}");
             return 1;
         }
     };
@@ -83,7 +83,7 @@ pub fn execute(path: Option<&Path>, bin: Option<&str>, args: &[String], no_lint:
     let interp_out = match run_streaming(interp, stdin.as_deref(), &mut std::io::stdout()) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("error: cannot run the interpreter: {e}");
+            crate::neprintln!("error: cannot run the interpreter: {e}");
             return 1;
         }
     };

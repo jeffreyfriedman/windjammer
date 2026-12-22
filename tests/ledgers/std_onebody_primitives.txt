@@ -1,0 +1,91 @@
+# Irreducible leaves of the one-body gate (scripts/wj/std_onebody_gate.wj): a std function that has both a runtime body
+# and an interpreter native, where the interpreter's body is the host primitive itself (syscall, capability check,
+# host I/O, numeric/crypto primitive). Format: key | one-line reason. A key that is not a current pair fails the gate.
+fs::append_bytes | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::append | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::canonicalize | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::copy | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::create_dir_all | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::create_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::exists | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::is_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::is_file | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::metadata | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::read_bytes | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::read_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::read_to_string | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::read | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::remove_dir_all | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::remove_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::remove_file | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::rename | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::set_current_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::sync | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::write_bytes | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::write | filesystem syscall: the interpreter calls the OS under its fs capability check
+DirEntry.is_dir | filesystem metadata read: one stat field of the OS entry
+DirEntry.is_file | filesystem metadata read: one stat field of the OS entry
+DirEntry.path | filesystem metadata read: one stat field of the OS entry
+Metadata.is_dir | filesystem metadata read: one stat field of the OS entry
+Metadata.is_file | filesystem metadata read: one stat field of the OS entry
+Metadata.is_readonly | filesystem metadata read: one stat field of the OS entry
+Metadata.size | filesystem metadata read: one stat field of the OS entry
+env::current_dir | process environment syscall behind the env capability
+env::get_or | process environment syscall behind the env capability
+env::get | process environment syscall behind the env capability
+env::home_dir | process environment syscall behind the env capability
+env::remove | process environment syscall behind the env capability
+env::set | process environment syscall behind the env capability
+env::vars | process environment syscall behind the env capability
+process::exit | process control syscall behind the process capability
+process::pid | process control syscall behind the process capability
+process::run_with_args | process control syscall behind the process capability
+process::run | process control syscall behind the process capability
+subprocess::spawn | process control syscall behind the process capability
+subprocess::wait | process control syscall behind the process capability
+subprocess::kill | process control syscall behind the process capability
+subprocess::write_line | process control syscall behind the process capability
+subprocess::read_line | process control syscall behind the process capability
+subprocess::close | process control syscall behind the process capability
+TcpListener.accept | socket syscall behind the net capability
+TcpListener.bind | socket syscall behind the net capability
+TcpListener.local_addr | socket syscall behind the net capability
+TcpStream.connect_timeout | socket syscall behind the net capability
+TcpStream.connect | socket syscall behind the net capability
+UdpSocket.bind | socket syscall behind the net capability
+UdpSocket.local_addr | socket syscall behind the net capability
+UdpSocket.recv_from | socket syscall behind the net capability
+UdpSocket.send_to | socket syscall behind the net capability
+UdpSocket.set_read_timeout | socket syscall behind the net capability
+time::now_millis | clock or sleep syscall behind the time capability
+time::now_unix | clock or sleep syscall behind the time capability
+time::sleep_millis | clock or sleep syscall behind the time capability
+uuid::v4 | entropy source behind the random capability
+random::bool | entropy source behind the random capability
+random::float | entropy source behind the random capability
+Rng.range | entropy source behind the random capability
+cap::clock | capability grant check: the interpreter's grant table is the host side
+cap::env | capability grant check: the interpreter's grant table is the host side
+cap::fs | capability grant check: the interpreter's grant table is the host side
+cap::net | capability grant check: the interpreter's grant table is the host side
+cap::process | capability grant check: the interpreter's grant table is the host side
+cap::rng | capability grant check: the interpreter's grant table is the host side
+db::connect | database driver handle open/close: host I/O
+Connection.close | database driver handle open/close: host I/O
+crypto::sha1_bytes | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+crypto::sha256_bytes | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+crypto::sha512_bytes | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+crypto::sha512 | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+crypto::hmac_sha256 | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+crypto::hmac_sha256_bytes | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+crypto::constant_time_eq | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+math::abs_i64 | numeric primitive on one machine value
+math::max_f64 | numeric primitive on one machine value
+math::max_i64 | numeric primitive on one machine value
+math::min_f64 | numeric primitive on one machine value
+math::min_i64 | numeric primitive on one machine value
+sync::sync_channel | scheduler-bound channel endpoint: the interpreter's task scheduler is the host side
+sync::unbounded | scheduler-bound channel endpoint: the interpreter's task scheduler is the host side
+Sender.clone | scheduler-bound channel endpoint: the interpreter's task scheduler is the host side
+Sender.send | scheduler-bound channel endpoint: the interpreter's task scheduler is the host side
+Receiver.clone | scheduler-bound channel endpoint: the interpreter's task scheduler is the host side

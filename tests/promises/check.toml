@@ -481,3 +481,28 @@ files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "pr
 cwd = "proj"
 args = ["check", "--no-ignore"]
 output_has = ["0 error(s)"]
+
+[[case]]
+name = "check rejects a method call two traits in scope both answer (WJ0214)"
+polarity = "negative"
+files = { "m.wj" = "mod a {\n    pub trait Port { fn id(self) -> int }\n}\nmod b {\n    pub trait Port { fn id(self) -> int }\n}\nstruct T { n: int }\nmod m1 {\n    use super::T\n    use super::a::Port\n    impl Port for T {\n        fn id(self) -> int { 1 }\n    }\n}\nmod m2 {\n    use super::T\n    use super::b::Port\n    impl Port for T {\n        fn id(self) -> int { 2 }\n    }\n}\nuse a::Port as APort\nuse b::Port as BPort\n\nfn main() {\n    let t = T { n: 0 }\n    println(\"${t.id()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0214\"", "multiple applicable items"]
+
+[[case]]
+name = "check rejects a method two imported packages both add to a type (WJ0223)"
+polarity = "negative"
+files = { "xc_core/wj.toml" = "[package]\nname = \"xc_core\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n", "xc_core/src/mod.wj" = "pub mod graph\n", "xc_core/src/graph.wj" = "pub struct Graph {\n    pub total: int,\n}\n\nimpl Graph {\n    pub fn new() -> Graph {\n        Graph { total: 1000 }\n    }\n}\n", "xc_one/wj.toml" = "[package]\nname = \"xc_one\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n\n[dependencies]\nxc_core = { path = \"../xc_core\" }\n", "xc_one/src/mod.wj" = "pub mod optim\n", "xc_one/src/optim.wj" = "use xc_core::graph::Graph\n\nimpl Graph {\n    pub fn f(self) -> int {\n        self.total + 1\n    }\n}\n", "xc_two/wj.toml" = "[package]\nname = \"xc_two\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n\n[dependencies]\nxc_core = { path = \"../xc_core\" }\n", "xc_two/src/mod.wj" = "pub mod optim\n", "xc_two/src/optim.wj" = "use xc_core::graph::Graph\n\nimpl Graph {\n    pub fn f(self) -> int {\n        self.total + 2\n    }\n}\n", "app/wj.toml" = "[package]\nname = \"xc_app\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[dependencies]\nxc_core = { path = \"../xc_core\" }\nxc_one = { path = \"../xc_one\" }\nxc_two = { path = \"../xc_two\" }\n", "app/src/main.wj" = "use xc_core::graph::Graph\nuse xc_one::optim\nuse xc_two::optim as other\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.f()}\")\n}\n" }
+cwd = "app"
+args = ["check", "--json", "src/main.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0223\"", "xc_one", "xc_two"]
+
+[[case]]
+name = "check accepts a method only one imported package adds to a type"
+polarity = "positive"
+files = { "xc_core/wj.toml" = "[package]\nname = \"xc_core\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n", "xc_core/src/mod.wj" = "pub mod graph\n", "xc_core/src/graph.wj" = "pub struct Graph {\n    pub total: int,\n}\n\nimpl Graph {\n    pub fn new() -> Graph {\n        Graph { total: 1000 }\n    }\n}\n", "xc_one/wj.toml" = "[package]\nname = \"xc_one\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n\n[dependencies]\nxc_core = { path = \"../xc_core\" }\n", "xc_one/src/mod.wj" = "pub mod optim\n", "xc_one/src/optim.wj" = "use xc_core::graph::Graph\n\nimpl Graph {\n    pub fn f(self) -> int {\n        self.total + 1\n    }\n}\n", "xc_two/wj.toml" = "[package]\nname = \"xc_two\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n\n[dependencies]\nxc_core = { path = \"../xc_core\" }\n", "xc_two/src/mod.wj" = "pub mod optim\n", "xc_two/src/optim.wj" = "use xc_core::graph::Graph\n\nimpl Graph {\n    pub fn f(self) -> int {\n        self.total + 2\n    }\n}\n", "app/wj.toml" = "[package]\nname = \"xc_app\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[dependencies]\nxc_core = { path = \"../xc_core\" }\nxc_one = { path = \"../xc_one\" }\nxc_two = { path = \"../xc_two\" }\n", "app/src/main.wj" = "use xc_core::graph::Graph\nuse xc_two::optim\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.f()}\")\n}\n" }
+cwd = "app"
+args = ["check", "src/main.wj"]
+output_has = ["0 error(s)"]
