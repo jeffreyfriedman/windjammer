@@ -34,7 +34,7 @@ pub fn execute(path: Option<&Path>, json: bool, watch: bool, fix: bool, format: 
 /// The lexer reports bad characters by panicking; the checker catches that and reports a
 /// diagnostic, so the default panic message would only be noise.
 fn check_quietly(root: &Path, no_ignore: bool) -> Result<Checked> {
-    super::session::share_caches();
+    crate::test_runner::session::share_caches();
     let result = crate::quiet_panics::quietly(|| check::check_path_with(root, &CheckOptions::default(), no_ignore));
     result.map(|c| super::widths_gate::add_to(c, root)).map(with_stale_output_warnings)
 }
@@ -136,7 +136,7 @@ pub fn fix_in_place(path: &Path) -> Result<usize> {
 /// (`show_lints`; `--no-lint` hides them) and runs the program. Predictions warn, never refuse.
 pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> Result<()> {
     // installed even on a hit: the interpreter's own analyses read the stored stdlib tables through it
-    super::session::share_caches();
+    crate::test_runner::session::share_caches();
     // a program that passed this check before, with every input unchanged, is not checked again (`check/run_cache.rs`)
     let run_key = check::run_cache::key(path, show_lints, &format!("{format:?}"));
     let runs = crate::cargo_cache::entries::runs_dir();
@@ -224,7 +224,7 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
 /// Programmatic entry used by tools (MCP `check_code`): the shared-schema report for `path`.
 /// A path with no `.wj` files yields a failed report with one error.
 pub fn check_path(path: &Path) -> crate::diagnostics::Report {
-    super::session::share_caches();
+    crate::test_runner::session::share_caches();
     match check::check_path(path, &CheckOptions::new(false)) {
         Ok(c) if c.report.summary.files_checked > 0 => c.report,
         Ok(_) => crate::diagnostics::Report::new(

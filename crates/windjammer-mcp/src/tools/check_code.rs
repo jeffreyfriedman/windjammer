@@ -23,7 +23,7 @@ pub async fn handle(
     let req: CheckCodeRequest = parse_args(arguments)?;
     let scratch = Scratch::new()?;
     let file = scratch.write("main.wj", &req.code)?;
-    windjammer::cli::session::share_caches();
+    windjammer::test_runner::session::share_caches();
     let report = windjammer::cli::check::check_path(&file);
     let mut v = serde_json::to_value(&report).unwrap_or_default();
     // Spans refer to the scratch file; present them as the logical `main.wj`.

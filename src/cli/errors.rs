@@ -84,7 +84,7 @@ pub fn execute(path: &Path, code: Option<&str>, severity: Option<&str>) -> Resul
         bail!("path not found: {}", path.display());
     }
     let severity = severity.map(parse_severity).transpose()?;
-    crate::cli::session::share_caches();
+    crate::test_runner::session::share_caches();
     let report = super::check::check_path(path);
     let selected = filter(&report.diagnostics, code, severity);
     crate::nprint!("{}", render(&report.diagnostics, &selected));

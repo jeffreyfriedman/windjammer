@@ -1,5 +1,5 @@
-//! The shared stores every checking or interpreting command installs through `cli::session::share_caches`
-//! (`src/cli/session.rs`): each command goes through it, a changed build key is a cold run (never a stale answer),
+//! The shared stores every checking or interpreting command installs through `test_runner::session::share_caches`
+//! (`src/test_runner/session.rs`): each command goes through it, a changed build key is a cold run (never a stale answer),
 //! and two processes writing one cache root leave whole entries.
 //! Run: cargo test --release --test shared_caches
 
@@ -120,7 +120,7 @@ fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every function that starts a check or an interpreted run calls `session::share_caches()` itself, so no command
+/// Every function that starts a check or an interpreted run calls `test_runner::session::share_caches()` itself, so no command
 /// (`wj check`, `replay`, `repl`, `run --pair-list`, `test --interpret`, `test --json`, MCP `check_code`, ...) runs cold or
 /// with a store half installed. The list is derived: a new function that calls one of these entry points is held to it.
 #[test]
@@ -133,7 +133,7 @@ fn every_checking_command_installs_the_stores_through_the_session() {
     let entry_calls = ["check::check_path(", "::run_pair_list(", "::run_repl_with("];
     // named entry points whose body reaches the interpreter through a path the calls above do not name
     let named: [(&str, &str); 1] = [("src/bin/wj_cli_cmds.rs", "run_interpreted_tests")];
-    // the legacy driver cannot import `cli` (layering): its REPL has no stores to share
+    // the legacy driver may not import `test_runner` (docs/MODULE_MAP.toml): its REPL runs without the shared stores
     let exempt = ["src/cli_execution.rs"];
     let mut seen_named = 0;
     let mut checked = 0;
@@ -145,7 +145,7 @@ fn every_checking_command_installs_the_stores_through_the_session() {
             .replace('\\', "/");
         if rel.starts_with("src/check/")
             || rel.starts_with("src/interpreter/")
-            || rel == "src/cli/session.rs"
+            || rel == "src/test_runner/session.rs"
             || exempt.contains(&rel.as_str())
         {
             continue;
@@ -156,7 +156,7 @@ fn every_checking_command_installs_the_stores_through_the_session() {
             seen_named += named_here as usize;
             if named_here || entry_calls.iter().any(|c| body.contains(c)) {
                 checked += 1;
-                assert!(body.contains("session::share_caches()"), "{rel}: `fn {name}` checks or interprets without calling `session::share_caches()`");
+                assert!(body.contains("test_runner::session::share_caches()"), "{rel}: `fn {name}` checks or interprets without calling `test_runner::session::share_caches()`");
             }
         }
     }
@@ -179,7 +179,7 @@ fn nothing_but_the_session_installs_a_store() {
     rust_files(&manifest.join("src"), &mut files);
     rust_files(&manifest.join("crates"), &mut files);
     let definitions = [
-        "src/cli/session.rs",
+        "src/test_runner/session.rs",
         "src/analyzer/signature_registry/snapshot.rs",
         "src/interpreter/compiled_facts.rs",
         "src/check/shared_cache.rs",
@@ -201,7 +201,7 @@ fn nothing_but_the_session_installs_a_store() {
         ] {
             assert!(
                 !code.contains(call),
-                "{rel} installs a store with `{call}`: use `cli::session::share_caches()`"
+                "{rel} installs a store with `{call}`: use `test_runner::session::share_caches()`"
             );
         }
     }

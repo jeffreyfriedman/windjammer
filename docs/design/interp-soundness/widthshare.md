@@ -10,7 +10,7 @@ project plus the test file is parsed anew). The first unsuffixed integer literal
 literal widths (`Interpreter::compute_literal_widths` in `src/interpreter/compiled_facts.rs`), which runs the compiler's
 analysis (`Analyzer::analyze_program`, the IR lowering) on that file. Nothing carried the answer from one test to the
 next, so a package with N tests analyzed each of its files about N times. The `wj run` path already stores the answer by
-content (`share_run_facts`, `src/cli/session.rs`; the store is `src/check/run_cache.rs`); `wj test --interpret` neither
+content (`share_run_facts`, `src/test_runner/session.rs`; the store is `src/check/run_cache.rs`); `wj test --interpret` neither
 installed that store nor shared in memory.
 
 What the analysis reads. `solve_literal_widths` takes the parsed program of ONE file and nothing else from the project:

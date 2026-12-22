@@ -19,6 +19,8 @@ the selected test files.
   `mod`s and receiver-less `impl` functions.
 - `test_harness.rs` — pure helpers: filter selection, `#[test]` marking, harness `lib.rs`.
 - `test_execution.rs` — library compile, FFI copy, harness crate generation (IO).
+- `session.rs`: `share_caches()`, the one setup every command that checks or interprets calls first. It installs the registry layer, the per-file analysis cache and the interpreter's run facts (content- and build-keyed, atomic writes). Gate: tests/shared_caches_test.rs. It lives here, not in `cli`: `cli`, `src/bin` and
+  windjammer-mcp may import `test_runner`, and `test_runner` may not import `cli` (docs/MODULE_MAP.toml).
 - `layout_detect.rs`, `options.rs`, `test_reporting.rs`, `util.rs`.
 
 ## Invariants
@@ -35,10 +37,10 @@ Test discovery/extraction, harness crate generation, filter selection, test repo
 Ownership/codegen behavior, which cargo features a project uses.
 
 ## Allowed imports
-`lexer`, `parser`, `compiler` (build entry points), `cargo_cache`, `config`, `test_module_gate`.
+`lexer`, `parser`, `compiler` (build entry points), `cargo_cache`, `config`, `test_module_gate`; `session.rs` also `analyzer`, `check`, `interpreter`.
 
 ## Entry points
-`run_tests`, `run_tests_with_options`.
+`run_tests`, `run_tests_with_options`, `session::share_caches`.
 
 ## Test
 `cargo test --lib test_runner`, `cargo test --release --test all wj_test_`.

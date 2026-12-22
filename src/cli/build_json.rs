@@ -27,7 +27,7 @@ fn emit(mut report: Report, files: usize) -> ! {
 }
 
 pub fn run(b: JsonBuild<'_>) -> Result<()> {
-    crate::cli::session::share_caches();
+    crate::test_runner::session::share_caches();
     let checked = check::check_path(b.path, &CheckOptions::default())?;
     let files = checked.report.summary.files_checked;
     let mut diags = checked.report.diagnostics.clone();
