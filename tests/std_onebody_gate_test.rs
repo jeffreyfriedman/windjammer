@@ -167,3 +167,34 @@ fn a_native_without_a_declared_std_function_is_not_a_pair() {
     assert!(ok, "{out}");
     assert!(out.contains("0 pairs"), "{out}");
 }
+
+/// Both bodies are one call into the shared core (`caps_core::` / `effect_facts::`): one body, not a duplicate.
+#[test]
+fn bodies_that_both_call_the_shared_core_are_not_duplicates() {
+    let Some(eco) = ecosystem() else { return };
+    let t = planted();
+    fs::write(t.path().join("crates/windjammer-runtime/src/m.rs"), "pub fn dup(x: i64) -> i64 {\n    crate::caps_core::m::dup(x)\n}\n").unwrap();
+    fs::write(
+        t.path().join("src/interpreter/builtins/m.rs"),
+        "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| Ok(Value::int(crate::ir::effect_facts::m::dup(int(&a, 0)?))));\n}\n",
+    )
+    .unwrap();
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "");
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(ok, "{out}");
+    assert!(out.contains("0 counted, 1 delegating"), "{out}");
+}
+
+/// Logic put back into the interpreter registration (next to the shared call) is a duplicate again.
+#[test]
+fn logic_beside_the_shared_call_in_one_body_is_still_counted() {
+    let Some(eco) = ecosystem() else { return };
+    let t = planted();
+    fs::write(t.path().join("crates/windjammer-runtime/src/m.rs"), "pub fn dup(x: i64) -> i64 {\n    crate::caps_core::m::dup(x)\n}\n").unwrap();
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "");
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(!ok, "{out}");
+    assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
+}

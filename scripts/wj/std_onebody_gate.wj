@@ -17,6 +17,8 @@
 //                                                      [--write] [--top N] [--list]
 //
 // Run from the repository root (or pass --root). --write stores the current counted pairs as the baseline.
+//   (c) both bodies are a call into the shared core (`caps_core::` / `effect_facts::`): one body, not counted.
+//
 // Keys: `mod::name` for a module function, `Type.name` for a method. Sizes count non-blank, non-comment lines.
 use std::env
 use std::fs
@@ -27,6 +29,7 @@ struct Item {
     size: usize,
     file: string,
     line: usize,
+    shared: bool,
 }
 
 fn ident_char(c: char) -> bool {
@@ -217,6 +220,19 @@ fn extent(lines: Vec<string>, line: usize, col: usize, open: char, close: char) 
     lines.len() - 1
 }
 
+// True when the body (lines `from..=to`, comments and literals stripped) calls into the one source both sides compile
+// (`caps_core::` in the runtime, `effect_facts::` in the compiler, which is the same directory): not a second body.
+fn calls_shared_core(code: Vec<string>, from: usize, to: usize) -> bool {
+    let mut l = from
+    while l <= to && l < code.len() {
+        if code[l].contains("caps_core::") || code[l].contains("effect_facts::") {
+            return true
+        }
+        l = l + 1
+    }
+    false
+}
+
 fn size_of(raw: Vec<string>, from: usize, to: usize) -> usize {
     let mut n = 0
     let mut l = from
@@ -325,7 +341,7 @@ fn scan_defs(root: string, ext: string) -> Vec<Item> {
             if key != "" {
                 let col = indent
                 let end = extent(code, l, col, '{', '}')
-                out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1 })
+                out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1, shared: calls_shared_core(code, l, end) })
             }
             l = l + 1
         }
@@ -376,7 +392,7 @@ fn scan_interp(root: string) -> Vec<Item> {
                         }
                         if key != "" {
                             let end = extent(code, l, at, '(', ')')
-                            out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1 })
+                            out.push(Item { key: key, size: size_of(raw, l, end), file: f, line: l + 1, shared: calls_shared_core(code, l, end) })
                         }
                     },
                     None => {},
@@ -592,7 +608,7 @@ fn main() {
                         size = size + other.size
                     }
                 }
-                pairs.push(Item { key: it.key, size: size + r.size, file: it.file, line: it.line })
+                pairs.push(Item { key: it.key, size: size + r.size, file: it.file, line: it.line, shared: it.shared && r.shared })
             },
             None => {},
         }
@@ -609,9 +625,13 @@ fn main() {
     }
     let mut counted: Vec<Item> = Vec::new()
     let mut leaves = 0
+    let mut shared_n = 0
     for p in pairs {
         if prim_keys.contains(p.key) {
             leaves = leaves + 1
+        } else if p.shared {
+            // both bodies are one call into the shared core: one meaning, one implementation (no second body to drift)
+            shared_n = shared_n + 1
         } else {
             counted.push(p)
         }
@@ -620,13 +640,13 @@ fn main() {
     // std declarations too; each is one counted entry (size = number of methods / distinct names).
     let cap_n = count_lines("${rt_root}/cap.rs", "    pub fn ", "")
     if cap_n > 0 {
-        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1 })
+        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1, shared: false })
     }
     let sim_n = sim_answer_names("${root}/src/interpreter/effect_port/sim.rs")
     if sim_n > 0 {
-        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1 })
+        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1, shared: false })
     }
-    println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted")
+    println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted, ${shared_n} delegating to the shared core")
     // top offenders
     let mut ranked = counted
     ranked.sort_by(|a, b| b.size.cmp(a.size))

@@ -96,6 +96,22 @@ impl Denial {
     }
 }
 
+/// The temporary directory (`env::temp_dir`), one body for compiled and interpreted programs: the grant's private scratch
+/// directory when it carries one, else the system temp directory (the virtual `/tmp` on wasm32, where `std::env::temp_dir` panics).
+pub fn temp_dir(grant: Option<&Grant>) -> PathBuf {
+    if let Some(dir) = grant.and_then(|g| g.scratch()) {
+        return dir.to_path_buf();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::env::temp_dir()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        PathBuf::from("/tmp")
+    }
+}
+
 #[derive(Debug)]
 pub struct Grant {
     allow: BTreeMap<EffectKind, Scope>,
@@ -106,6 +122,9 @@ pub struct Grant {
     prefix_cache: std::sync::Mutex<std::collections::HashMap<String, PathBuf>>,
     /// Resources whose `fs.read` was allowed, valid while no operation that can change what a path means has run (see `ReadCache`).
     read_cache: std::sync::Mutex<ReadCache>,
+    /// Private per-run scratch directory (tests and the REPL, ADR-0021): part of the grant, granted for reading and writing,
+    /// and what [`temp_dir`] answers while it is set.
+    scratch: Option<PathBuf>,
 }
 
 /// Decisions for `fs.read` of a resource, so a loop that reads the same path does not resolve its symlinks on every call.
@@ -154,14 +173,14 @@ pub fn reset_decision_cache() {
 
 impl Clone for Grant {
     fn clone(&self) -> Grant {
-        Grant { allow: self.allow.clone(), deny: self.deny.clone(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default() }
+        Grant { allow: self.allow.clone(), deny: self.deny.clone(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default(), scratch: self.scratch.clone() }
     }
 }
 
 impl Grant {
     /// Nothing but the default-granted determinism effects.
     pub fn sandbox(root: &Path) -> Grant {
-        Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: m::lexical_abs(".", root_base(root).as_path()), prefix_cache: Default::default(), read_cache: Default::default() }
+        Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: m::lexical_abs(".", root_base(root).as_path()), prefix_cache: Default::default(), read_cache: Default::default(), scratch: None }
     }
 
     /// Everything allowed (a trusted run).
@@ -179,6 +198,19 @@ impl Grant {
         g.allow(EffectKind::FsRead, "./**");
         g.allow(EffectKind::FsWrite, "./**");
         g
+    }
+
+    /// Give the grant a private scratch directory: `<dir>/**` is granted for reading and writing, and [`temp_dir`] returns `dir`.
+    pub fn set_scratch(&mut self, dir: &Path) {
+        let pattern = format!("{}/**", dir.display());
+        self.allow(EffectKind::FsRead, &pattern);
+        self.allow(EffectKind::FsWrite, &pattern);
+        self.scratch = Some(dir.to_path_buf());
+    }
+
+    /// The private scratch directory of this grant, if it has one.
+    pub fn scratch(&self) -> Option<&Path> {
+        self.scratch.as_deref()
     }
 
     pub fn root(&self) -> &Path {
@@ -240,7 +272,7 @@ impl Grant {
     /// covers. `patterns` empty = the whole of this grant's scope for `kind` (`cap::net()`); anything this grant does
     /// not cover is refused, so narrowing can never widen.
     pub fn derive_scope(&self, kind: &EffectKind, patterns: Option<&[String]>) -> Result<Grant, Denial> {
-        let mut out = Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default() };
+        let mut out = Grant { allow: BTreeMap::new(), deny: BTreeSet::new(), root: self.root.clone(), prefix_cache: Default::default(), read_cache: Default::default(), scratch: self.scratch.clone() };
         let Some(scope) = self.allow.get(kind) else {
             return match self.check(kind, None) {
                 Err(d) => Err(d),
@@ -779,4 +811,28 @@ fn is_protected(p: &Path) -> bool {
 
 pub fn known_effect_names() -> String {
     EffectKind::BUILTIN.iter().map(|k| k.name()).collect::<Vec<_>>().join(", ")
+}
+
+#[cfg(test)]
+mod temp_dir_tests {
+    use super::*;
+
+    #[test]
+    fn without_a_scratch_dir_temp_dir_is_the_system_one() {
+        assert_eq!(temp_dir(None), std::env::temp_dir());
+        let g = Grant::local_profile(Path::new("."));
+        assert_eq!(temp_dir(Some(&g)), std::env::temp_dir());
+    }
+
+    #[test]
+    fn a_grant_with_a_scratch_dir_answers_it_and_grants_it() {
+        let scratch = std::env::temp_dir().join("wj-scratch-grant-unit");
+        let mut g = Grant::local_profile(Path::new("."));
+        g.set_scratch(&scratch);
+        assert_eq!(temp_dir(Some(&g)), scratch);
+        let inside = scratch.join("a.txt");
+        assert!(g.check(&EffectKind::FsWrite, Some(&inside.to_string_lossy())).is_ok());
+        // a copy of the grant keeps the scratch dir
+        assert_eq!(temp_dir(Some(&g.clone())), scratch);
+    }
 }
