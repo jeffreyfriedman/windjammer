@@ -1759,12 +1759,16 @@ impl<'ast> CodeGenerator<'ast> {
                     receiver_is_text,
                     &self.signature_registry,
                 );
-            let expects_collection_key =
-                crate::codegen::rust::stdlib_method_traits::method_is_map_key_qualified(
+            let receiver_is_unit_type = receiver_type_name
+                .as_deref()
+                .is_some_and(|rt| self.is_unit_declared_type(rt));
+            let expects_collection_key = (!receiver_is_unit_type
+                && crate::codegen::rust::stdlib_method_traits::method_is_map_key_qualified(
                     method,
                     receiver_type_name.as_deref(),
                     &self.signature_registry,
-                ) || resolved_signature
+                ))
+                || resolved_signature
                     .as_ref()
                     .or(method_signature.as_ref())
                     .is_some_and(|sig| {

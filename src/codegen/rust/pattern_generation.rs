@@ -474,7 +474,7 @@ impl<'ast> CodeGenerator<'ast> {
                 let receiver_type = self
                     .infer_type_name(object)
                     .or_else(|| self.infer_indexed_element_type_name(object));
-                if crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                if self.is_std_map_shared_get_call(
                     method,
                     receiver_type.as_deref(),
                     &self.signature_registry,
@@ -491,7 +491,7 @@ impl<'ast> CodeGenerator<'ast> {
                     if matches!(&**fa_obj, Expression::Identifier { name, .. } if name == "self") {
                         if let Some(ft) = self.get_struct_field_type(fa_field) {
                             if let Some(receiver_type) = Self::map_receiver_type_name(&ft) {
-                                if crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                                if self.is_std_map_shared_get_call(
                                     method,
                                     Some(&receiver_type),
                                     &self.signature_registry,
@@ -526,7 +526,7 @@ impl<'ast> CodeGenerator<'ast> {
                         let receiver_type = self
                             .infer_type_name(fa_obj)
                             .or_else(|| self.infer_indexed_element_type_name(fa_obj));
-                        if crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                        if self.is_std_map_shared_get_call(
                             field,
                             receiver_type.as_deref(),
                             &self.signature_registry,
@@ -535,7 +535,7 @@ impl<'ast> CodeGenerator<'ast> {
                         }
                         if let Some(obj_ty) = self.infer_expression_type(fa_obj) {
                             if let Some(receiver_type) = Self::map_receiver_type_name(&obj_ty) {
-                                if crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                                if self.is_std_map_shared_get_call(
                                     field,
                                     Some(&receiver_type),
                                     &self.signature_registry,

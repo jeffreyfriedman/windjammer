@@ -1992,7 +1992,7 @@ impl<'ast> CodeGenerator<'ast> {
             let receiver_type = self
                 .infer_type_name(object)
                 .or_else(|| self.infer_indexed_element_type_name(object));
-            if crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+            if self.is_std_map_shared_get_call(
                 method,
                 receiver_type.as_deref(),
                 &self.signature_registry,
@@ -2048,23 +2048,15 @@ impl<'ast> CodeGenerator<'ast> {
         // A receiver of a type this unit declares is that type's own `get`, never the std map's.
         let receiver_is_unit_type = receiver_type
             .as_deref()
-            .is_some_and(crate::type_classification::is_unit_declared_type);
-        let is_shared_get = crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+            .is_some_and(|name| self.is_unit_declared_type(name));
+        let is_shared_get = self.is_std_map_shared_get_call(
             method,
             receiver_type.as_deref(),
             &self.signature_registry,
         ) || (!receiver_is_unit_type
-            && crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
-                method,
-                receiver_type.as_deref(),
-                stdlib,
-            ))
+            && self.is_std_map_shared_get_call(method, receiver_type.as_deref(), stdlib))
             || (!receiver_is_unit_type
-                && crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
-                    method,
-                    Some("HashMap"),
-                    stdlib,
-                ));
+                && self.is_std_map_shared_get_call(method, Some("HashMap"), stdlib));
         if !is_shared_get {
             if let Expression::FieldAccess {
                 object: root,
@@ -2087,15 +2079,15 @@ impl<'ast> CodeGenerator<'ast> {
                                     if crate::codegen::rust::stdlib_method_traits::is_map_type_name(
                                         map_name,
                                     ) && args.len() >= 2
-                                        && (crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                                        && (self.is_std_map_shared_get_call(
                                             method,
                                             Some(map_name.as_str()),
                                             &self.signature_registry,
-                                        ) || crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                                        ) || self.is_std_map_shared_get_call(
                                             method,
                                             Some(map_name.as_str()),
                                             stdlib,
-                                        ) || crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                                        ) || self.is_std_map_shared_get_call(
                                             method,
                                             Some("HashMap"),
                                             stdlib,
