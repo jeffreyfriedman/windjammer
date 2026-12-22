@@ -1850,6 +1850,14 @@ fn check_provenance(scratch: string, green_dir: string, t: int, fails: Vec<strin
     let row = ms[find(ms, "eco_sweep_failing") as usize]
     f = expect(status(row) == "GREEN" && strings.contains(row.note, head.substring(0, 12)), "provenance control: eco_sweep_failing gave ${status(row)} (${row.note}), want GREEN showing the commit", f)
     f = expect(results_provenance_problems(dir, dir + "/results", t, Vec::new()).len() == 0, "provenance control: --check reports a results problem for a well-formed file", f)
+    // --check's own shape: the outputs are rendered outside the checkout, and the commits still resolve in the checkout
+    let render = scratch + "/provenance-render"
+    let _ = sh("rm -rf " + quote(render))
+    let c = fixture_ctx(dir, t, "")
+    write_outputs(render, ms, c, head)
+    let apart = check_outputs(render, dir, c.results, c.max_age, t)
+    f = expect(apart.len() == 0, "provenance control: --check on outputs rendered outside the checkout gave ${apart.len()} problems (${strings.join(apart, "; ")}), want 0", f)
+    let _ = sh("rm -rf " + quote(render))
     let _ = sh("rm -rf " + quote(dir))
     f
 }
@@ -2177,8 +2185,9 @@ fn check_problems(root: string, results: string, max_age: f64, now: int) -> Vec<
     check_outputs(root, root, results, max_age, now)
 }
 
-// check_problems on outputs under `root` whose evidence files are looked up under `evidence` (the checkout): --check renders
-// fresh outputs into a scratch directory and checks them against the checkout.
+// check_problems on outputs under `root` whose evidence files and results-file commits are looked up under `evidence` (the
+// checkout): --check renders fresh outputs into a scratch directory, which need not be inside any git work tree, and
+// checks them against the checkout.
 fn check_outputs(root: string, evidence: string, results: string, max_age: f64, now: int) -> Vec<string> {
     let mut problems: Vec<string> = Vec::new()
     let page = read(root + "/" + PAGE).unwrap_or("")
@@ -2227,7 +2236,7 @@ fn check_outputs(root: string, evidence: string, results: string, max_age: f64, 
         }
         i = i + 1
     }
-    problems = results_provenance_problems(root, results, now, problems)
+    problems = results_provenance_problems(evidence, results, now, problems)
     let run = region(page, BEGIN_RUN, END_RUN)
     let want_run = "\n" + run_md(stored, Ctx { root: root, results: results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: max_age, eco: "", siblings: Vec::new(), tasks: "", gh: "", bug_repo: "", docs_metrics: "", docs_error: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
     problems = expect(run.is_some() && run.unwrap_or("") == want_run, "${PAGE}: latest-run region differs from ${JSON_OUT} (run --write)", problems)
@@ -2481,8 +2490,9 @@ fn main() {
     }
     if has(args, "--check") {
         // The PR gate checks the generator, never the committed copy: render the page and JSON from this checkout into a
-        // scratch directory and hold that render to the same structure and evidence rules. A stale or old committed copy
-        // cannot fail a PR; the weekly routine and the merge train regenerate it (--write) and run --check-committed.
+        // scratch directory and hold that render to the same structure and evidence rules. The render starts from the
+        // committed page's hand-written text and replaces both generated regions, so a stale or old committed copy cannot
+        // fail a PR; the weekly routine and the merge train regenerate it (--write) and run --check-committed.
         // a subdirectory: the directory --scratch names belongs to the caller and is left in place
         let scratch = flag(args, "--scratch", root + "/target/wj-scorecard-check") + "/render"
         let _ = sh("rm -rf " + quote(scratch) + " && mkdir -p " + quote(scratch + "/docs/generated"))
