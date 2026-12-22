@@ -36,6 +36,7 @@ mod int_formal_scan_extra;
 mod let_statement_context;
 mod declared_type_scope;
 mod program_facts;
+mod self_field_get_call;
 mod same_crate_callee;
 mod callee_identity;
 mod binding_identity;

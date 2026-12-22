@@ -207,12 +207,9 @@ impl<'ast> CodeGenerator<'ast> {
             .filter(|elem| crate::codegen::rust::type_casting::type_is_usize(elem))
             .cloned();
         let receiver_is_map = inferred_recv.as_ref().is_some_and(|rty| match rty {
-            Type::Parameterized(name, _) | Type::Custom(name) => {
-                crate::type_classification::is_map_type_name(name)
-            }
+            Type::Parameterized(name, _) | Type::Custom(name) => self.is_std_map_receiver(name),
             _ => false,
-        }) || receiver_type_name
-            .is_some_and(crate::type_classification::is_map_type_name);
+        }) || receiver_type_name.is_some_and(|n| self.is_std_map_receiver(n));
         let map_insert_key_slot = simple == "insert"
             && arg_index == 0
             && receiver_is_map
