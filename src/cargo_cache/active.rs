@@ -32,14 +32,48 @@ pub struct BuildLock {
 /// the rlib the first one's `rustdoc --test` is about to name (`error: extern location for windjammer_runtime does
 /// not exist`). Owning the tree from the first compile to the last test step makes that impossible; the compile
 /// phase was already serialized by cargo, so only test execution loses its overlap.
-pub fn serialize_builds(tree: &Path) -> Option<BuildLock> {
-    fs::create_dir_all(tree).ok()?;
+///
+/// Fails (naming the lock path and the OS error) when the lock file cannot be opened or locked: the caller must not
+/// run cargo unserialized.
+pub fn serialize_builds(tree: &Path) -> Result<BuildLock, String> {
+    let path = tree.join(BUILD_LOCK_FILE);
+    let fail = |what: &str, e: std::io::Error| {
+        format!("cannot {what} the build lock {}: {e}", path.display())
+    };
+    fs::create_dir_all(tree).map_err(|e| fail("create the directory of", e))?;
     let file = File::options()
         .create(true)
         .append(true)
-        .open(tree.join(BUILD_LOCK_FILE))
-        .ok()?;
-    block_exclusive(&file).then_some(BuildLock { _file: file })
+        .open(&path)
+        .map_err(|e| fail("open", e))?;
+    file.lock().map_err(|e| fail("lock", e))?;
+    Ok(BuildLock { _file: file })
+}
+
+/// Both holds a `wj test` run keeps on its verify tree, taken in the one order that is safe.
+#[must_use = "the tree is owned only while this value lives"]
+pub struct OwnedTree {
+    // fields drop in order: the build lock goes first, the hold last
+    _build: BuildLock,
+    _active: TreeLock,
+}
+
+/// Own the verify tree at `tree` for a cargo run. The `.wj-active` hold comes first (and the caller's own `reclaim`
+/// after both), so no prune can delete the tree, and the build lock inside it, from under the run; [`held`] also
+/// counts a locked `.wj-build.lock`, so a prune never removes a tree whose build lock is held either.
+pub fn own_tree(tree: &Path) -> Result<OwnedTree, String> {
+    let active = hold_path(tree).ok_or_else(|| {
+        format!(
+            "cannot hold the target tree {} (lock {})",
+            tree.display(),
+            tree.join(LOCK_FILE).display()
+        )
+    })?;
+    let build = serialize_builds(tree)?;
+    Ok(OwnedTree {
+        _build: build,
+        _active: active,
+    })
 }
 
 /// A tree held by a build; released when dropped (or when the process ends).
@@ -58,12 +92,12 @@ pub fn hold_path(tree: &Path) -> Option<TreeLock> {
     fs::create_dir_all(tree).ok()?;
     let mut file = File::options().create(true).append(true).open(tree.join(LOCK_FILE)).ok()?;
     // nobody holds the tree (an exclusive probe succeeds): drop the pids of earlier, finished holders
-    if lock(&file, true) {
+    if file.try_lock().is_ok() {
         let _ = file.set_len(0);
+        let _ = file.unlock();
     }
-    if !lock(&file, false) {
-        return None;
-    }
+    // shared with every other holder; waits only for a pruner's momentary exclusive probe
+    file.lock_shared().ok()?;
     // name this holder, so a refused `wj clean --all` can say whose build it is (one `pid N` line per holder)
     use std::io::Write;
     let _ = writeln!(file, "{}", std::process::id());
@@ -118,10 +152,15 @@ pub fn held(tree: &Path) -> bool {
     if let Ok(rd) = fs::read_dir(tree) {
         trees.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
     }
+    // a tree is held by a build (`.wj-active.lock`, shared) or by a `wj test` run that owns it (`.wj-build.lock`,
+    // exclusive): an exclusive lock we can take means nobody holds the file
     trees.iter().any(|t| {
-        let Ok(file) = File::options().append(true).open(t.join(LOCK_FILE)) else { return false };
-        // an exclusive lock we can take means nobody holds the shared one; it is released when `file` closes
-        !lock(&file, true)
+        [LOCK_FILE, BUILD_LOCK_FILE].iter().any(|name| {
+            let Ok(file) = File::options().append(true).open(t.join(name)) else {
+                return false;
+            };
+            !probe_free(&file)
+        })
     })
 }
 
@@ -157,37 +196,12 @@ pub fn may_delete(tree: &Path, path: &Path) -> bool {
     !held(tree) && !is_recent(newest_mtime(path))
 }
 
-#[cfg(unix)]
-fn lock(file: &File, exclusive_probe: bool) -> bool {
-    use std::os::unix::io::AsRawFd;
-    let op = if exclusive_probe { libc::LOCK_EX | libc::LOCK_NB } else { libc::LOCK_SH };
-    // SAFETY: `flock` on a descriptor this function's caller owns for the call's duration.
-    unsafe { libc::flock(file.as_raw_fd(), op) == 0 }
-}
-
-#[cfg(unix)]
-fn block_exclusive(file: &File) -> bool {
-    use std::os::unix::io::AsRawFd;
-    loop {
-        // SAFETY: `flock` on a descriptor this function's caller owns for the call's duration.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-            return true;
-        }
-        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-            return false;
-        }
+/// Does nobody hold `file`? An exclusive lock we can take without waiting proves it; it is given back at once.
+/// Std's advisory file locks (`flock` on Unix, `LockFileEx` on Windows) behave the same on every OS.
+fn probe_free(file: &File) -> bool {
+    if file.try_lock().is_err() {
+        return false;
     }
-}
-
-#[cfg(not(unix))]
-fn block_exclusive(_file: &File) -> bool {
-    // no advisory locks on this platform: builds are not serialized
-    true
-}
-
-#[cfg(not(unix))]
-fn lock(_file: &File, exclusive_probe: bool) -> bool {
-    // no advisory locks: a probe never sees a holder, so only the recent-files rule protects running builds
-    let _ = exclusive_probe;
+    let _ = file.unlock();
     true
 }
