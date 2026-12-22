@@ -47,8 +47,8 @@ pointer to the old buffer because all views were cleared before it.
    such operation is a closure-run statement (2). Lowered code never clones a vector.
 6. Two names for one vector (reference locals): all are the same cell/Rc. A store through the other name is in place
    (unique) so the first name's read view sees it. The copy-on-write case (store when shared) cannot arise with a read
-   view alive because it requires sharing (5). Debug mutant `readviewshared` (build the view on a shared body) is killed
-   by jit_vec_view.wj's `cow` case.
+   view alive because it requires sharing (5). Debug mutant `readviewshared` (build the view on a shared body) has no
+   observable program since `edit`: a second name that can write (`let r = &mut a`) is WJ0220.
 7. Bucket collisions (`slot % 4`) between two vectors, or a bool vector and an int vector: the key contains the slot and
    the type, so a mismatch is a miss (the helper runs, as today).
 8. The unit's exit/OSR deopt: `Ctx` (and its views) die with the unit run; the closure engine then reads the real `Vec`.
@@ -67,5 +67,5 @@ per element.
 
 ## Tests (tests/engine_parity/jit_vec_view.wj, fast_paths counters `packedread`, `packed`)
 sieve; growth by push with reads between; bool+int+float vectors in one loop (bucket/kind keys); a vector mutated by a
-call in the loop; a clone taken mid-loop with stores through a reference (`cow`); i32 packing; a Vec<string> (unpacked);
-index past the end (panic last). Debug mutants on the corpus gate: `readviewshared`, `viewreadidx` (read at 0).
+call in the loop; a clone taken before a loop that stores (`cow`); i32 packing; a Vec<string> (unpacked);
+index past the end (panic last). Debug mutant on the corpus gate: `viewreadidx` (read at 0).

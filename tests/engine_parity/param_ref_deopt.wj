@@ -1,6 +1,6 @@
-// An explicit `&mut` argument reaches an unboxed parameter as a reference (a W0004 lint, so `wj run` runs it). The
-// walker iterates the parameter by reference and sees the closure's write; the resolved engine must hand the call to
-// the walker (docs/design/interp-declared-type-guards.md, guard 3).
+// A plain argument is iterated as it was when the call began: the closure's write to `w` changes `w`, not the loop.
+// (`&mut w` used to reach the parameter as a reference and show the write; it is WJ0218 now. See
+// docs/design/interp-soundness/declared-type-guards.md, guard 3.)
 fn g(v: Vec<int>, f: fn(int)) -> int {
     let mut s = 0
     for x in v {

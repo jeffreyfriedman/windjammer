@@ -95,15 +95,14 @@ fn main() {
         u += 1
     }
     let snap = a.clone()
-    let ra = &a
     let mut seen = 0
     let mut w = 0
     while w < 100 {
-        if ra[w] {
+        if a[w] {
             seen += 1
         }
         a[w] = true
-        if ra[w] {
+        if a[w] {
             seen += 1000
         }
         w += 1

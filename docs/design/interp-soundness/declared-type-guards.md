@@ -44,9 +44,9 @@ only behind a crate host.
 
 **Invariant.** An unboxed slot never holds a `Value::Ref`; `boxed_ident` (the by-reference `for` form, returns, tails
 and assignments that go to the walker) relies on it. Locals keep it by construction. A parameter is boxed when its
-body changes it (`param_mutation`); any other parameter is unboxed, and an explicit `&mut w` argument (a W0004 lint,
-so `wj run` still runs the program) used to reach it as a reference, which the walker iterates by reference and the
-closure engine read by value.
+body changes it (`param_mutation`); any other parameter is unboxed, and an explicit `&mut w` argument used to reach it
+as a reference, which the walker iterates by reference and the closure engine read by value. `&mut w`, and `edit w`
+for a parameter the callee leaves alone, are now WJ0218, so the guard is a second line of defense.
 
 **Guard.** `bind_params` (`src/interpreter/resolved/mod.rs`) returns `Ok(false)` for an unboxed parameter whose argument
 is a `Value::Ref`, and the call takes the existing deopt to the walker (`fallback.deopt`). The `bound` entry needs no
@@ -55,8 +55,8 @@ parameters already did this (`call_compiled_closure`: a reference for a plain pa
 tag test, reached only after the integer fast path did not match, so integer calls pay nothing; checked programs
 never deopt.
 
-**Pinned by.** `tests/engine_parity/param_ref_deopt.wj` (walker output is the oracle, `--test engine_parity`); mutant
-`refparamdeopt` (no deopt) in `every_f32_rounding_rule_is_load_bearing` (`--test f32_bits`, debug).
+**Pinned by.** `tests/engine_parity/param_ref_deopt.wj` pins the value the loop sees (`--test engine_parity`). Mutant
+`refparamdeopt` (no deopt) has no observable program since `edit`: no program the checker accepts reaches the guard.
 
 ## Struct identity by name (guard 1)
 
