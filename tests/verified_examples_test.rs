@@ -21,12 +21,63 @@ use std::process::{Command, Output};
 use tempfile::TempDir;
 #[path = "common/ratchet.rs"]
 mod ratchet;
-use windjammer::agent_index::verified::{load_examples, ExampleHeader, RustStatus};
+use windjammer::agent_index::docs_search::{self, IndexSources};
+use windjammer::agent_index::verified::{
+    manifest_from_sources, parse_examples, ExampleHeader, RustStatus,
+};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/verified")
+}
+
+/// The files of `dir` with extension `ext` (not recursive), as `(file name, text)`: the checkout as it is now, which
+/// the gates compare with the copy compiled into the binary.
+fn files_in(dir: &Path, ext: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for p in fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        if p.extension().and_then(|x| x.to_str()) == Some(ext) {
+            out.push((
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                fs::read_to_string(&p).unwrap(),
+            ));
+        }
+    }
+    out
+}
+
+/// The corpus in the checkout, sorted by file name, with parsed headers.
+fn load_examples(dir: &Path) -> std::io::Result<Vec<(ExampleHeader, String)>> {
+    Ok(parse_examples(&files_in(dir, "wj")))
+}
+
+/// `std/**/*.wj` under `dir`, as `(path relative to std/, text)`.
+fn std_files(std: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
+    for p in fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        if p.is_dir() {
+            std_files(std, &p, out);
+        } else if p.extension().and_then(|x| x.to_str()) == Some("wj") {
+            let rel = p
+                .strip_prefix(std)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, fs::read_to_string(&p).unwrap()));
+        }
+    }
+}
+
+/// The docs-index sources as the checkout holds them now.
+fn tree_sources(root: &Path) -> IndexSources {
+    let mut std = Vec::new();
+    std_files(&root.join("std"), &root.join("std"), &mut std);
+    IndexSources {
+        std,
+        builtins: fs::read_to_string(root.join("agent_index/builtins.txt")).unwrap(),
+        examples: files_in(&dir(), "wj"),
+        guides: files_in(&root.join("docs/agent"), "md"),
+    }
 }
 
 fn lines(o: &Output) -> Vec<String> {
@@ -261,10 +312,102 @@ fn harness_rejects_wrong_output() {
 #[test]
 fn manifest_and_docs_index_are_fresh() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest = windjammer::agent_index::verified::build_manifest(&dir()).unwrap();
-    let committed: serde_json::Value = serde_json::from_str(&fs::read_to_string(dir().join("manifest.json")).expect("manifest.json: run `wj agent-index`")).unwrap();
-    assert_eq!(manifest, committed, "examples/verified/manifest.json is stale: run `wj agent-index`");
-    let index = serde_json::to_value(windjammer::agent_index::docs_search::build_index(root).unwrap()).unwrap();
-    let committed: serde_json::Value = serde_json::from_str(&fs::read_to_string(root.join("agent_index/docs_index.json")).unwrap()).unwrap();
-    assert_eq!(index, committed, "agent_index/docs_index.json is stale: run `wj agent-index`");
+    // The manifest is build output (`wj agent-index -o DIR` writes DIR/verified_manifest.json), so the gate checks the
+    // generator: it renders identically twice and lists every example file once, in file-name order.
+    let manifest = || manifest_from_sources(&files_in(&dir(), "wj"));
+    assert_eq!(
+        manifest(),
+        manifest(),
+        "the verified-example manifest must render identically twice"
+    );
+    assert_eq!(
+        manifest_problems(&manifest(), &example_files()),
+        Vec::<String>::new()
+    );
+    // `wj agent-index` builds it from the examples compiled into the binary: the same manifest as the tree's.
+    assert_eq!(
+        manifest_from_sources(&IndexSources::embedded().examples),
+        manifest(),
+        "embedded manifest"
+    );
+    // docs_index.json is build output (gitignored): `wj docs` and `wj agent-index` build it from the embedded sources, so
+    // the gate is that the render is deterministic and equals the index of the checkout's sources.
+    let tree = docs_search::index_of(tree_sources(root));
+    assert_eq!(
+        docs_search::embedded_index(),
+        docs_search::embedded_index(),
+        "the docs index must render identically twice"
+    );
+    assert_eq!(
+        docs_search::embedded_index(),
+        tree,
+        "the binary's docs index differs from the checkout's: a source is not embedded"
+    );
+    // red: an index missing one source (the agent guides) differs from the checkout's
+    let mut partial = tree_sources(root);
+    partial.guides.clear();
+    assert_ne!(
+        docs_search::index_of(partial),
+        tree,
+        "the comparison sees a missing source"
+    );
+}
+
+/// `*.wj` file names in the corpus, sorted.
+fn example_files() -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir())
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().to_string()))
+        .filter(|n| n.ends_with(".wj"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// What is wrong with a manifest render: its `count` or its `file` list differs from the corpus.
+fn manifest_problems(manifest: &serde_json::Value, files: &[String]) -> Vec<String> {
+    let listed: Vec<String> = manifest["examples"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|e| e["file"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    if manifest["count"].as_u64() != Some(files.len() as u64) {
+        out.push(format!(
+            "count is {} but the corpus has {} files",
+            manifest["count"],
+            files.len()
+        ));
+    }
+    if listed != files {
+        out.push(format!(
+            "listed files differ from the corpus: listed {} of {}",
+            listed.len(),
+            files.len()
+        ));
+    }
+    out
+}
+
+/// Must-fail: a manifest generator that drops an example, or miscounts, is caught.
+#[test]
+fn manifest_generator_that_drops_an_example_is_caught() {
+    let files = example_files();
+    let mut dropped = manifest_from_sources(&files_in(&dir(), "wj"));
+    dropped["examples"].as_array_mut().unwrap().remove(0);
+    assert_eq!(
+        manifest_problems(&dropped, &files).len(),
+        1,
+        "a dropped example must be reported"
+    );
+    let mut miscounted = manifest_from_sources(&files_in(&dir(), "wj"));
+    miscounted["count"] = serde_json::json!(files.len() + 1);
+    assert_eq!(
+        manifest_problems(&miscounted, &files).len(),
+        1,
+        "a wrong count must be reported"
+    );
 }

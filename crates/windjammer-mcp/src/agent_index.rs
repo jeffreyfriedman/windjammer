@@ -7,16 +7,20 @@ fn agent_index_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../agent_index")
 }
 
+/// The index provenance (`index_meta.json`), rendered now (a built file only when the render fails).
 pub fn load_embedded_index() -> Result<Value, String> {
-    let path = agent_index_dir().join("index_meta.json");
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    artifact("index_meta.json")
 }
 
+/// The error catalog (`errors.json`), rendered now from the registry. The built index files are gitignored build output
+/// that nothing keeps current, so a built copy is read only when the render fails
+/// ([`windjammer::agent_index::load_artifact`]).
 pub fn load_errors_json() -> Result<Value, String> {
-    let path = agent_index_dir().join("errors.json");
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| e.to_string())
+    artifact("errors.json")
+}
+
+fn artifact(name: &str) -> Result<Value, String> {
+    windjammer::agent_index::load_artifact(&agent_index_dir(), name)
 }
 
 pub fn resource_uri_list() -> Vec<(String, String)> {
@@ -37,7 +41,6 @@ pub fn resource_uri_list() -> Vec<(String, String)> {
 }
 
 pub fn read_resource(uri: &str) -> Result<String, String> {
-    let base = agent_index_dir();
     if uri.starts_with("windjammer://errors/WJ") {
         let code = uri.trim_start_matches("windjammer://errors/");
         let catalog = load_errors_json()?;
@@ -46,11 +49,49 @@ pub fn read_resource(uri: &str) -> Result<String, String> {
         }
         return Err(format!("Unknown error code: {}", code));
     }
-    let path = match uri {
-        "windjammer://errors/catalog" => base.join("errors.json"),
-        "windjammer://stdlib/overview" => base.join("stdlib.json"),
-        "windjammer://spec/tests" => base.join("spec.json"),
+    let name = match uri {
+        "windjammer://errors/catalog" => "errors.json",
+        "windjammer://stdlib/overview" => "stdlib.json",
+        "windjammer://spec/tests" => "spec.json",
         _ => return Err(format!("Unknown resource URI: {}", uri)),
     };
-    std::fs::read_to_string(path).map_err(|e| e.to_string())
+    serde_json::to_string_pretty(&artifact(name)?).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use windjammer::agent_index::load_artifact;
+
+    /// The index files are gitignored build output: with none built, every artifact MCP reads, `index_meta.json`
+    /// included, is rendered from the compiler, and a stale built file never shadows the render (the policy's
+    /// must-fail cases are in tests/mcp_guardrails_test.rs).
+    #[test]
+    fn every_artifact_loads_without_a_built_index() {
+        let empty = tempfile::tempdir().unwrap();
+        for name in [
+            "index_meta.json",
+            "errors.json",
+            "stdlib.json",
+            "spec.json",
+            "effects_taint.json",
+        ] {
+            let v = load_artifact(empty.path(), name)
+                .unwrap_or_else(|e| panic!("{name} with no built index: {e}"));
+            assert!(!v.is_null(), "{name}");
+        }
+        std::fs::write(
+            empty.path().join("index_meta.json"),
+            r#"{"windjammer_version":"stale"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            load_artifact(empty.path(), "index_meta.json").unwrap()["windjammer_version"],
+            env!("CARGO_PKG_VERSION"),
+            "the render wins over a built file"
+        );
+        assert!(
+            load_artifact(empty.path(), "no_such.json").is_err(),
+            "an unknown artifact is an error"
+        );
+    }
 }

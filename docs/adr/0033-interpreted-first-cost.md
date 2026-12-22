@@ -303,9 +303,9 @@ predictable families, and `--verify` (or the opt-in background build) becomes th
 - Now: `cli::widths_gate::built_in_process` runs the build's own pipeline (`compiler::build_project_with_config`, the
   generator `wj build` calls; there is no parallel analysis) in this process, with the configuration `wj build` builds
   (`cli::build::with_project_facts`, shared with `wj build` itself: environment, capability install, durable steps),
-  and reads the Rust it emits from a scratch directory. The pipeline's narration is silenced around the call
-  (`cli::silenced`, unix; elsewhere, and whenever the in-process build fails, the child process is still used, so a
-  prediction is never lost to the new path; the gate below requires the corpus to take the in-process path).
+  and reads the Rust it emits from a scratch directory. The pipeline's narration is silenced for that build only
+  (`narration::quietly`, every platform; whenever the in-process build fails or panics, the child process is still
+  used, so a prediction is never lost to the new path; the gate below requires the corpus to take the in-process path).
 - The pre-steps that stop `wj build` before generating (a Rust crate call that does not match its surface, a local
   binding changed without `mut`) are not repeated: `wj check` reports them as errors and a program with an error gets
   no width prediction at all (`widths_gate::add_to`), and an interpreted run refuses it first.

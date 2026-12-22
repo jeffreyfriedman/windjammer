@@ -29,7 +29,19 @@ use promise::model::{self, Case, Registry};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// The reference pages and `llms.txt` are gitignored build output: build them once per run with `wj-docs build`,
+/// as the docs pipelines do, before any promise source is read.
 fn root() -> PathBuf {
+    static BUILT: std::sync::Once = std::sync::Once::new();
+    BUILT.call_once(|| {
+        let ok = std::process::Command::new(env!("CARGO_BIN_EXE_wj-docs"))
+            .arg("build")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "`wj-docs build` failed");
+    });
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 

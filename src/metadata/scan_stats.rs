@@ -7,7 +7,7 @@
 
 fn event(kind: &str) {
     if crate::debug_env::equals("WJ_META_SCAN_STATS", "1") {
-        eprintln!("meta-scan: {kind}");
+        crate::neprintln!("meta-scan: {kind}");
     }
 }
 

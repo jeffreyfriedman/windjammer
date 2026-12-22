@@ -84,28 +84,28 @@ pub fn compile_file_with_compiler(
 
     // DEBUG: Print ALL currently compiling files for Windows debugging
     if !module_compiler.compiling_files.is_empty() {
-        eprintln!(
+        crate::neprintln!(
             "🔍 Currently compiling {} files:",
             module_compiler.compiling_files.len()
         );
         for (idx, file) in module_compiler.compiling_files.iter().enumerate() {
-            eprintln!("   [{}] {}", idx, file);
+            crate::neprintln!("   [{}] {}", idx, file);
         }
-        eprintln!("🔍 Checking: {}", path_key);
+        crate::neprintln!("🔍 Checking: {}", path_key);
     }
 
     if module_compiler.compiling_files.contains(&path_key) {
         // Already compiling this file in the current chain - skip to prevent infinite recursion
         // This is OK and expected for circular imports that have already been handled
-        eprintln!(
+        crate::neprintln!(
             "⚠️  RECURSION GUARD TRIGGERED: Skipping {} (already in compilation chain)",
             path_key
         );
-        eprintln!(
+        crate::neprintln!(
             "   Currently compiling: {}",
             module_compiler.compiling_files.len()
         );
-        eprintln!("   🚨 WARNING: This will cause an EMPTY FILE to be written!");
+        crate::neprintln!("   🚨 WARNING: This will cause an EMPTY FILE to be written!");
         return Ok((HashSet::new(), Vec::new()));
     }
 
@@ -115,7 +115,7 @@ pub fn compile_file_with_compiler(
     }
 
     module_compiler.compiling_files.insert(path_key.clone());
-    eprintln!(
+    crate::neprintln!(
         "✅ RECURSION GUARD: Added {} to compilation set (now {} files)",
         path_key,
         module_compiler.compiling_files.len()
@@ -136,7 +136,7 @@ pub fn compile_file_with_compiler(
     // Remove path from compilation set now that we're done (success or failure)
     // This runs whether result is Ok or Err
     module_compiler.compiling_files.remove(&path_key);
-    eprintln!(
+    crate::neprintln!(
         "✅ RECURSION GUARD: Removed {} from compilation set (now {} files)",
         path_key,
         module_compiler.compiling_files.len()
@@ -156,7 +156,7 @@ fn compile_file_impl(
     store_program: bool,
     _path_key: &str,
 ) -> Result<(HashSet<String>, Vec<String>)> {
-    eprintln!(
+    crate::neprintln!(
         "🚀 ENTERED compile_file_impl for {:?}",
         input_path.file_name()
     );
@@ -184,7 +184,7 @@ fn compile_file_impl(
     let mut has_lint_errors = false;
     for w in wj_parser.warnings() {
         let level = if w.is_error { "error" } else { "warning" };
-        eprintln!(
+        crate::neprintln!(
             "{}: {} [{}:{}:{}]",
             level,
             w.message,
@@ -200,7 +200,7 @@ fn compile_file_impl(
     // Content-based shader detection: skip files with @vertex/@fragment/@compute
     // from the Rust pipeline. These should be compiled via the WJSL→WGSL path.
     if crate::compiler::is_shader_file(&program) {
-        eprintln!(
+        crate::neprintln!(
             "  Skipping shader file {:?} from Rust pipeline (use WJSL target for GPU shaders)",
             input_path.file_name()
         );
@@ -210,7 +210,7 @@ fn compile_file_impl(
     // LANGUAGE DESIGN CHECK: Prohibit Rust-specific patterns (.as_str())
     // This must happen immediately after parsing, before any other processing
     {
-        eprintln!(
+        crate::neprintln!(
             "🔍 LANGUAGE CHECK (file_impl): Scanning for .as_str() in {:?}",
             input_path.file_name()
         );
@@ -218,7 +218,7 @@ fn compile_file_impl(
         checker_analyzer
             .check_forbidden_rust_patterns(&program)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
-        eprintln!("✅ LANGUAGE CHECK (file_impl): No .as_str() found");
+        crate::neprintln!("✅ LANGUAGE CHECK (file_impl): No .as_str() found");
     }
 
     // Cross-file ownership: load peer `*.wj.meta` (from prior `wj build` runs) into the registry
@@ -243,14 +243,14 @@ fn compile_file_impl(
         let mut rust_leakage = linter::rust_leakage::RustLeakageLinter::new(&file_name).with_spans(wj_parser.span_snapshot()).with_source(&source);
         rust_leakage.lint_program(&program);
         for diag in rust_leakage.diagnostics() {
-            eprintln!("{}", diag);
+            crate::neprintln!("{}", diag);
         }
     }
 
     // DEBUG: Print Item::Mod entries in the AST
     if crate::debug_env::enabled("WJ_DEBUG_AST") {
         let file_name = input_path.file_name().unwrap().to_string_lossy();
-        eprintln!("\n=== AST for {} ===", file_name);
+        crate::neprintln!("\n=== AST for {} ===", file_name);
         for (idx, item) in program.items.iter().enumerate() {
             if let parser::Item::Mod {
                 name,
@@ -259,7 +259,7 @@ fn compile_file_impl(
                 ..
             } = item
             {
-                eprintln!(
+                crate::neprintln!(
                     "  Item #{}: {}mod {} (items.len() = {})",
                     idx,
                     if *is_public { "pub " } else { "" },
@@ -267,22 +267,22 @@ fn compile_file_impl(
                     items.len()
                 );
                 if !items.is_empty() {
-                    eprintln!("    INLINE MODULE with {} items:", items.len());
+                    crate::neprintln!("    INLINE MODULE with {} items:", items.len());
                     for (i, nested) in items.iter().enumerate() {
                         match nested {
                             parser::Item::Struct { decl, .. } => {
-                                eprintln!("      #{}: struct {}", i, decl.name)
+                                crate::neprintln!("      #{}: struct {}", i, decl.name)
                             }
                             parser::Item::Function { decl, .. } => {
-                                eprintln!("      #{}: fn {}", i, decl.name)
+                                crate::neprintln!("      #{}: fn {}", i, decl.name)
                             }
-                            _ => eprintln!("      #{}: {:?}", i, nested),
+                            _ => crate::neprintln!("      #{}: {:?}", i, nested),
                         }
                     }
                 }
             }
         }
-        eprintln!("=== End AST ===\n");
+        crate::neprintln!("=== End AST ===\n");
     }
 
     // THE WINDJAMMER WAY: Store this program for cross-file trait inference
@@ -424,11 +424,11 @@ fn compile_file_impl(
         let mut ir_pipeline = crate::ir::IrPipeline::new();
         let ir_module = ir_pipeline.lower_to_ir(&analyzed, &signatures, None);
         if let Some(_ir_output) = ir_pipeline.try_codegen_from_ir(&ir_module) {
-            eprintln!("[IR] Safety-Typed IR pipeline produced output (not yet active)");
+            crate::neprintln!("[IR] Safety-Typed IR pipeline produced output (not yet active)");
         }
         for diag in &ir_module.diagnostics {
             if matches!(diag.severity, DiagnosticSeverity::Error) {
-                eprintln!("[IR ERROR] {}", diag.message);
+                crate::neprintln!("[IR ERROR] {}", diag.message);
             }
         }
     }
@@ -442,7 +442,7 @@ fn compile_file_impl(
     let diagnostics = linter.into_diagnostics();
     for diagnostic in &diagnostics {
         if diagnostic.level != linter::LintLevel::Allow {
-            eprintln!("{}", diagnostic);
+            crate::neprintln!("{}", diagnostic);
         }
     }
 
@@ -459,21 +459,21 @@ fn compile_file_impl(
     // (which have been updated by finalize_trait_inference)
     if !store_program {
         // This is a regeneration pass - use the global inferred trait methods
-        eprintln!("DEBUG REGEN: Using global trait methods for regeneration");
-        eprintln!(
+        crate::neprintln!("DEBUG REGEN: Using global trait methods for regeneration");
+        crate::neprintln!(
             "DEBUG REGEN: Global trait methods has {} traits",
             analyzed_trait_methods.len()
         );
         for (trait_name, methods) in &analyzed_trait_methods {
-            eprintln!(
+            crate::neprintln!(
                 "DEBUG REGEN:   GLOBAL Trait {} has {} methods",
                 trait_name,
                 methods.len()
             );
             for (method_name, method_analysis) in methods {
-                eprintln!("DEBUG REGEN:     GLOBAL Method {} inferred:", method_name);
+                crate::neprintln!("DEBUG REGEN:     GLOBAL Method {} inferred:", method_name);
                 for (param_name, ownership) in &method_analysis.inferred_ownership {
-                    eprintln!(
+                    crate::neprintln!(
                         "DEBUG REGEN:       BEFORE CLONE: {} = {:?}",
                         param_name, ownership
                     );
@@ -482,13 +482,13 @@ fn compile_file_impl(
         }
         // Note: analyzed_trait_methods is already synchronized with module_compiler.analyzer
         // No need to clone - we're using the same HashMap that was returned from analyze_program
-        eprintln!(
+        crate::neprintln!(
             "DEBUG REGEN: After clone, analyzed_trait_methods has {} traits",
             analyzed_trait_methods.len()
         );
         for (trait_name, methods) in &analyzed_trait_methods {
             for (method_name, method_analysis) in methods {
-                eprintln!(
+                crate::neprintln!(
                     "DEBUG REGEN:     AFTER CLONE {}.{} self={:?}",
                     trait_name,
                     method_name,

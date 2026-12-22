@@ -1,0 +1,7 @@
+[[case]]
+name = "check accepts a method only one imported package adds to a type"
+polarity = "positive"
+files = { "xc_core/wj.toml" = "[package]\nname = \"xc_core\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n", "xc_core/src/mod.wj" = "pub mod graph\n", "xc_core/src/graph.wj" = "pub struct Graph {\n    pub total: int,\n}\n\nimpl Graph {\n    pub fn new() -> Graph {\n        Graph { total: 1000 }\n    }\n}\n", "xc_one/wj.toml" = "[package]\nname = \"xc_one\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n\n[dependencies]\nxc_core = { path = \"../xc_core\" }\n", "xc_one/src/mod.wj" = "pub mod optim\n", "xc_one/src/optim.wj" = "use xc_core::graph::Graph\n\nimpl Graph {\n    pub fn f(self) -> int {\n        self.total + 1\n    }\n}\n", "xc_two/wj.toml" = "[package]\nname = \"xc_two\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n\n[dependencies]\nxc_core = { path = \"../xc_core\" }\n", "xc_two/src/mod.wj" = "pub mod optim\n", "xc_two/src/optim.wj" = "use xc_core::graph::Graph\n\nimpl Graph {\n    pub fn f(self) -> int {\n        self.total + 2\n    }\n}\n", "app/wj.toml" = "[package]\nname = \"xc_app\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[dependencies]\nxc_core = { path = \"../xc_core\" }\nxc_one = { path = \"../xc_one\" }\nxc_two = { path = \"../xc_two\" }\n", "app/src/main.wj" = "use xc_core::graph::Graph\nuse xc_two::optim\n\nfn main() {\n    let g = Graph::new()\n    println(\"${g.f()}\")\n}\n" }
+cwd = "app"
+args = ["check", "src/main.wj"]
+output_has = ["0 error(s)"]

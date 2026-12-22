@@ -27,6 +27,12 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let ctx = Ctx { root, cli: wj_cli_args::Cli::command() };
+    if args.first().is_some_and(|a| a != "build" && a != "stamp") {
+        // Published pages are build output that other commands read (book pages, llms*.txt, links); keep them current.
+        if let Err(e) = genfiles::build_in_place(&ctx) {
+            eprintln!("{e}");
+        }
+    }
     let code = match args.first().map(|s| s.as_str()) {
         Some("gen") => gen(&ctx, args.iter().any(|a| a == "--check"), out_dir(&args)),
         Some("check") => check(&ctx, &args[1..]),
@@ -97,12 +103,28 @@ fn main() {
                 1
             }
         },
+        Some("build") => build(&ctx),
         _ => {
-            eprintln!("usage: wj-docs gen [--check] | check [gen|regions|fences|links|claims|bounds|freshness|proposal|ebnf|spec-grammar|book].. | book-extract DIR | book-regen [--wj PATH] | book-uncovered | update-baseline | stamp FILE [STATUS]");
+            eprintln!("usage: wj-docs build | gen [--check] [--out [DIR]] | check [gen|regions|fences|links|claims|bounds|freshness|proposal|ebnf|spec-grammar|book].. | book-extract DIR | book-regen [--wj PATH] | book-uncovered | update-baseline | stamp FILE [STATUS]");
             2
         }
     };
     std::process::exit(code);
+}
+
+/// `build`: write the published pages (reference pages, book reference pages, llms*.txt, the error catalog) in place.
+/// They are listed in `.gitignore`; documents link to them and other checks read them, so every pipeline runs this first.
+fn build(ctx: &Ctx) -> i32 {
+    match genfiles::build_in_place(ctx) {
+        Ok(changed) => {
+            changed.iter().for_each(|c| println!("built {c}"));
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
 }
 
 fn report(fs: &[Finding]) -> i32 {
@@ -139,6 +161,10 @@ fn gen(ctx: &Ctx, check_only: bool, out: Option<PathBuf>) -> i32 {
     }
     if check_only {
         let cfg = config::load(ctx);
+        if let Err(e) = genfiles::build_in_place(ctx) {
+            eprintln!("{e}");
+            return 1;
+        }
         let mut fs = genfiles::check(ctx);
         fs.extend(regions::check_all(ctx, &cfg));
         return report(&fs);
@@ -165,6 +191,10 @@ fn gen(ctx: &Ctx, check_only: bool, out: Option<PathBuf>) -> i32 {
 }
 
 fn check(ctx: &Ctx, which: &[String]) -> i32 {
+    if let Err(e) = genfiles::build_in_place(ctx) {
+        eprintln!("{e}");
+        return 1;
+    }
     if which.is_empty() {
         return report(&docs_truth::run_all(ctx));
     }
