@@ -23,7 +23,7 @@ Owns: signature extraction from runtime source. Never decides ownership inferenc
 Same as the parent module (`analyzer` types, `parser::Type`); submodules reach them through `super::`.
 
 ## Layout
-`generic_returns.rs` generic-struct return erasure (ADR-0025 `std::arena`).
+`generic_returns.rs` generic-struct return erasure (ADR-0025 `std::arena`). `embedded_sources.rs` the embedded runtime sources and `std/**/*.wj` texts (tooling such as `wj docs` reads the std here).
 
 ## Entry points
 `stdlib_scanner::populate_runtime_signatures(&mut SignatureRegistry)`.

@@ -47,6 +47,7 @@ impl<'ast> CodeGenerator<'ast> {
         output.push_str(&codegen_helpers::format_where_clause(&where_clause));
 
         output.push_str(" {\n");
+        output.push_str(&self.idiom.function_scope_imports);
         self.indent_level += 1;
     }
 
