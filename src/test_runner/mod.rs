@@ -144,6 +144,10 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
         println!();
     }
 
+    // Own the verify tree for the whole cargo run (compile, unit tests, doc tests): see `active::serialize_builds`.
+    let build_lock = crate::cargo_cache::active::serialize_builds(&crate::cargo_cache::target_dir(
+        crate::cargo_cache::TargetKind::Verify,
+    ));
     let _ = crate::cargo_cache::reclaim();
     let mut cmd = Command::new("cargo");
     cmd.arg("test").current_dir(&temp_dir);
@@ -171,7 +175,9 @@ pub fn run_tests_with_options(mut opts: TestRunOptions) -> Result<()> {
         cmd.arg("--nocapture");
     }
 
-    let output = cmd.output()?;
+    let output = cmd.output();
+    drop(build_lock);
+    let output = output?;
     let duration = start_time.elapsed();
 
     // Parse test output
