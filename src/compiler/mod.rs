@@ -59,9 +59,9 @@ pub(crate) fn bail_on_inference_errors(
     }
     for error in errors {
         if let Some(path) = context {
-            eprintln!("{} inference error in {}: {}", kind, path.display(), error);
+            crate::neprintln!("{} inference error in {}: {}", kind, path.display(), error);
         } else {
-            eprintln!("{} inference error: {}", kind, error);
+            crate::neprintln!("{} inference error: {}", kind, error);
         }
     }
     let ctx = context
@@ -128,12 +128,12 @@ pub(crate) fn emit_parser_warnings(parser: &crate::parser::Parser) -> Result<()>
     for w in parser.warnings() {
         // a coded syntax diagnostic with a fix (`mut self`): the same one `wj check` reports, in the same layout
         if let Some(text) = w.file.as_deref().and_then(|f| crate::error_mapper::render_syntax_warning(f, &w.message, w.line.unwrap_or(1), w.column.unwrap_or(1))) {
-            eprint!("{text}");
+            crate::neprint!("{text}");
             has_errors = true;
             continue;
         }
         let level = if w.is_error { "error" } else { "warning" };
-        eprintln!(
+        crate::neprintln!(
             "{}: {} [{}:{}:{}]",
             level,
             w.message,

@@ -54,6 +54,6 @@ pub fn execute(a: Args) -> Result<()> {
         out.push_str(&if a.json { e.to_string() } else { render::text(e) });
         out.push('\n');
     }
-    print!("{out}");
+    crate::nprint!("{out}");
     Ok(())
 }

@@ -29,13 +29,13 @@ pub fn execute(package: &str) -> anyhow::Result<()> {
     let cargo_toml_content = config.to_cargo_toml();
     std::fs::write("Cargo.toml", cargo_toml_content)?;
 
-    println!("✓ Removed {} from wj.toml", package);
-    println!("✓ Updated Cargo.toml");
+    crate::nprintln!("✓ Removed {} from wj.toml", package);
+    crate::nprintln!("✓ Updated Cargo.toml");
 
     // Run cargo update if cargo is available
     if let Ok(output) = std::process::Command::new("cargo").arg("update").output() {
         if output.status.success() {
-            println!("✓ Updated Cargo.lock");
+            crate::nprintln!("✓ Updated Cargo.lock");
         }
     }
 

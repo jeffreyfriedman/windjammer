@@ -37,7 +37,12 @@ pub fn execute(path: &Path, args: &[String], target_str: &str) -> Result<()> {
 /// banner and cargo's progress go to stderr).
 pub fn execute_status(path: &Path, args: &[String], target_str: &str, release: bool, out: Output) -> Result<i32> {
     if out.progress {
-        eprintln!("{} {} (target: {})", "Running".green().bold(), path.display(), target_str);
+        crate::neprintln!(
+            "{} {} (target: {})",
+            "Running".green().bold(),
+            path.display(),
+            target_str
+        );
     }
 
     // Create temporary build directory
@@ -287,7 +292,12 @@ fn build_windjammer_dependencies(path: &Path, out: Output) -> Result<()> {
             && gen.join("Cargo.toml").is_file()
             && links_generated_crates(&gen, &step.depends_on);
         if !fresh {
-            eprintln!("{} dependency {} ({})", "Building".green().bold(), step.node.name, src.display());
+            crate::neprintln!(
+                "{} dependency {} ({})",
+                "Building".green().bold(),
+                step.node.name,
+                src.display()
+            );
             build_quietly(&src, &gen, crate::CompilationTarget::Rust, out)?;
             // recomputed: the build wrote `metadata.json`, which dependents hash
             let _ = std::fs::write(gen.join(INPUTS_MARKER), dependency_inputs_hash(&dep_root, &src, &step.depends_on));
@@ -387,11 +397,14 @@ fn compile_or_report(output_dir: &Path, release: bool, source: &Path, format: cr
         crate::cli::verdict::record(source, crate::cli::verdict::Outcome::Rejected { errors, first }, release);
     }
     for d in &diags {
-        eprint!("{}", crate::diagnostics::render::render_as(d, &|f| std::fs::read_to_string(f).ok(), format));
+        crate::neprint!(
+            "{}",
+            crate::diagnostics::render::render_as(d, &|f| std::fs::read_to_string(f).ok(), format)
+        );
     }
     if only_unparsed {
         // Not a compile error (for example a dependency could not be fetched): cargo's own text is the diagnostic.
-        eprintln!("{}", String::from_utf8_lossy(&out.stderr));
+        crate::neprintln!("{}", String::from_utf8_lossy(&out.stderr));
     }
     Ok(Err(1))
 }

@@ -36,9 +36,9 @@ pub fn execute(file: &Path, function: Option<&str>, json: bool) -> Result<()> {
     let report = explain_source(&source, &file.display().to_string(), &opts)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     if json {
-        println!("{}", render::to_json(&report));
+        crate::nprintln!("{}", render::to_json(&report));
     } else {
-        print!("{}", render::to_text(&report));
+        crate::nprint!("{}", render::to_text(&report));
     }
     Ok(())
 }

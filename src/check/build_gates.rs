@@ -90,7 +90,7 @@ pub fn stop_tests<'f>(files: impl Iterator<Item = &'f Path>) -> Result<()> {
     files.sort();
     files.dedup();
     for program in test_programs(&files)? {
-        stop(&program, &mut |text| eprintln!("{text}"))?;
+        stop(&program, &mut |text| crate::neprintln!("{text}"))?;
     }
     Ok(())
 }

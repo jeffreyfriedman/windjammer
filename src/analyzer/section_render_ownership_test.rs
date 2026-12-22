@@ -55,7 +55,7 @@ impl SectionGroup {
             .map(|(k, s)| format!("{k}={:?}", s.param_ownership.first()))
             .collect();
         keys.sort();
-        eprintln!("stdlib ::render keys: {keys:?}");
+        crate::neprintln!("stdlib ::render keys: {keys:?}");
         assert!(
             !crate::analyzer::stdlib_method_traits::method_mutates_receiver("render"),
             "render must not be stdlib consensus mutating; keys={keys:?}"
@@ -131,7 +131,7 @@ impl Eval {
         let eval = registry
             .get_signature("Eval::evaluate")
             .expect("Eval::evaluate");
-        eprintln!(
+        crate::neprintln!(
             "Eval::evaluate ownership={:?} has_self={} emitted={:?}",
             eval.param_ownership, eval.has_self_receiver, eval.emitted_rust_ref_params
         );
@@ -178,20 +178,20 @@ pub fn add(a: Val, b: Val) -> f32 {
         let as_float = registry
             .get_signature("Val::as_float")
             .expect("Val::as_float");
-        eprintln!(
+        crate::neprintln!(
             "Val::as_float ownership={:?} has_self={}",
             as_float.param_ownership, as_float.has_self_receiver
         );
-        eprintln!(
+        crate::neprintln!(
             "bare as_float={:?}",
             registry
                 .get_signature("as_float")
                 .map(|s| &s.param_ownership)
         );
         let add = funcs.iter().find(|f| f.decl.name == "add").expect("add");
-        eprintln!("add inferred={:?}", add.inferred_ownership);
+        crate::neprintln!("add inferred={:?}", add.inferred_ownership);
         let add_sig = registry.get_signature("add").expect("add sig");
-        eprintln!("add registry ownership={:?}", add_sig.param_ownership);
+        crate::neprintln!("add registry ownership={:?}", add_sig.param_ownership);
         assert_eq!(
             add_sig.param_ownership,
             vec![OwnershipMode::Owned, OwnershipMode::Owned],
