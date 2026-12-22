@@ -6,6 +6,9 @@ mod build_key;
 mod stable_build;
 #[path = "build_support/test_modules.rs"]
 mod test_modules;
+#[allow(dead_code)] // `under_watched` is for the gates
+#[path = "build_support/watched.rs"]
+mod watched;
 
 /// Auto-generate the consolidated test module list from every test file under `tests/`.
 ///
@@ -61,7 +64,7 @@ fn generate_test_all_rs() {
         path_for_attr(&tests_dir_abs, "common/test_utils.rs")
     ));
 
-    println!("cargo:rerun-if-changed=tests/common/test_utils.rs");
+    // tests/common/test_utils.rs is watched through `watched::BUILD_SCRIPT`.
     for module in &modules {
         println!("cargo:rerun-if-changed=tests/{}", module.rel_path);
         content.push_str(&format!(
@@ -102,19 +105,10 @@ fn generate_embedded_assets() {
 
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
     let manifest = Path::new(&manifest);
-    let sets: [(&str, &str, &[&str]); 3] = [
-        ("STDLIB_META", "stdlib_meta", &[""]),
-        ("STD_WJ", "std", &[""]),
-        (
-            "RUNTIME_CRATE",
-            "crates/windjammer-runtime",
-            &["Cargo.toml", "src"],
-        ),
-    ];
     let mut code = String::new();
-    for (name, dir, roots) in sets {
+    // Watched in `main` through `watched::EMBEDDED_ASSETS`.
+    for &(name, dir, roots) in watched::EMBEDDED_ASSETS {
         let base = manifest.join(dir);
-        println!("cargo:rerun-if-changed={}", base.display());
         let mut files = Vec::new();
         for r in roots {
             let p = base.join(r);
@@ -222,15 +216,63 @@ fn link_wj_with_chained_fixups() {
     }
 }
 
+/// Emit `$OUT_DIR/docs_sources_generated.rs`: the sources of the `wj docs` index (`docs/agent/*.md`,
+/// `examples/verified/*.wj`, `agent_index/builtins.txt`; std is already in `embedded_assets`), so every build searches the
+/// same index in every directory and never reads a checkout or a generated file (`src/agent_index/docs_search.rs`).
+/// Only tracked paths are watched, and nothing gitignored or generated may live under them: cargo treats a missing
+/// rerun-if-changed path as always stale, and checks a watched directory recursively (gates:
+/// tests/build_rerun_stability_test.rs). The table is written only when it changes, so a rerun alone never recompiles
+/// the library.
+fn embed_docs_sources() {
+    use std::path::Path;
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".to_string());
+    let root = Path::new(&manifest);
+    let lit = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let mut code = String::new();
+    // Watched in `main` through `watched::DOCS_SOURCES` and `watched::DOCS_BUILTINS`.
+    for &(name, dir, ext) in watched::DOCS_SOURCES {
+        let mut files: Vec<_> = std::fs::read_dir(root.join(dir))
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == ext))
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        code.push_str(&format!("pub static {name}: &[(&str, &str)] = &[\n"));
+        for p in files {
+            let file = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            code.push_str(&format!("    ({file:?}, include_str!({:?})),\n", lit(&p)));
+        }
+        code.push_str("];\n");
+    }
+    code.push_str(&format!(
+        "pub static BUILTINS: &str = include_str!({:?});\n",
+        lit(&root.join(watched::DOCS_BUILTINS))
+    ));
+    let out = std::env::var("OUT_DIR").unwrap_or_else(|_| "target".to_string());
+    stable_build::write_if_changed(&Path::new(&out).join("docs_sources_generated.rs"), &code)
+        .expect("write embedded docs sources");
+}
+
 fn main() {
-    println!("cargo:rerun-if-changed=build.rs");
+    // Every watched path is in build_support/watched.rs (the content-key inputs are watched in
+    // `build_content_key`), so the gates can check that nothing gitignored or generated lies under one.
+    for path in watched::paths() {
+        println!("cargo:rerun-if-changed={path}");
+    }
     emit_toolchain_identity();
     generate_embedded_assets();
+    embed_docs_sources();
     // Not `tests` as a whole: cargo scans a watched directory recursively, and the test suite writes files
     // into it (tests/generated, per-project .wj-cache dirs, fixture scratch files), so every test run made
     // the next build dirty and recompiled the library. Only the discovered test modules are watched (in
     // `generate_test_all_rs`); a test file added later is caught by tests/build_rerun_stability_test.rs.
-    println!("cargo:rerun-if-changed=build_support");
     println!("cargo::rustc-check-cfg=cfg(tarpaulin)");
     link_wj_with_chained_fixups();
 

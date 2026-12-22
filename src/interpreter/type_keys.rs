@@ -44,7 +44,7 @@ pub(crate) struct TypeKeyMemo {
     /// The state the entries were computed from (`Interpreter::type_key_state`).
     state: Cell<u64>,
     /// Keys worked out rather than remembered (a test bounds it).
-    builds: Cell<u64>,
+    pub(super) builds: Cell<u64>,
 }
 
 /// What a written type name denotes: the text itself, or a key that differs from it.
@@ -272,11 +272,6 @@ impl Interpreter {
     /// mean equal versions).
     fn type_key_state(&self) -> u64 {
         self.modules.version + self.dup_types.version + self.dup_decls.version + self.dep_crates.version
-    }
-
-    /// How many type keys this interpreter has worked out (the rest were remembered).
-    pub fn type_key_builds(&self) -> u64 {
-        self.type_key_memo.builds.get()
     }
 
     fn build_type_key(&self, module: usize, written: &str) -> String {
