@@ -114,7 +114,7 @@ fn json_copy(
 }
 
 fn json_of(v: &Value) -> R<serde_json::Value> {
-    Ok(json_copy(v, Some)?.expect("the whole document is always picked"))
+    Ok(json_copy(v, |j| Some(j))?.expect("the whole document is always picked"))
 }
 
 /// Host `json::Value` objects encode as themselves inside typed values.
