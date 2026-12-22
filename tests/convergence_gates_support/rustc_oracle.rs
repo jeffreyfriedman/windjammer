@@ -255,12 +255,7 @@ pub fn check_crate(crate_dir: &Path, deps: &BTreeMap<String, Deps>) -> Result<()
     let d = deps
         .get(&m.dependencies)
         .ok_or("dependency graph was not built for this crate")?;
-    let scratch = std::env::temp_dir().join(format!(
-        "wj-gate-oracle-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+    let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut result = Ok(());
     for t in &m.targets {
         let mut cmd = Command::new(std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into()));
@@ -281,7 +276,7 @@ pub fn check_crate(crate_dir: &Path, deps: &BTreeMap<String, Deps>) -> Result<()
                 .arg(format!("{name}={}", path.display()));
         }
         cmd.arg("-o")
-            .arg(scratch.join("out.rmeta"))
+            .arg(scratch.path().join("out.rmeta"))
             .arg(crate_dir.join(&t.path));
         let o = cmd.output().map_err(|e| format!("cannot run rustc: {e}"))?;
         if !o.status.success() {
@@ -294,6 +289,5 @@ pub fn check_crate(crate_dir: &Path, deps: &BTreeMap<String, Deps>) -> Result<()
             break;
         }
     }
-    let _ = std::fs::remove_dir_all(&scratch);
     result
 }
