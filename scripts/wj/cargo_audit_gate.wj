@@ -430,7 +430,9 @@ fn main() {
     }
     for lock in locks {
         let file = repo + "/" + lock
-        let audit_args: Vec<string> = if no_fetch { ["audit", "--no-fetch", "-f", file] } else { ["audit", "-f", file] }
+        // `--color never`: CI sets CARGO_TERM_COLOR=always, and colour codes around "Scanning" hide the verdict lines
+        // from `classify`. The flag is the one mechanism; an audit without a verdict stays exit 2 with its raw output.
+        let audit_args: Vec<string> = if no_fetch { ["audit", "--color", "never", "--no-fetch", "-f", file] } else { ["audit", "--color", "never", "-f", file] }
         match process.run_with_output("cargo-audit", audit_args) {
             Ok(o) => {
                 let text = o.stdout + o.stderr

@@ -133,6 +133,11 @@ fn ensure_fresh_advisory_db() {
 
 /// `wj run scripts/wj/cargo_audit_gate.wj <args>` with `cwd` as the working directory, under the isolated CARGO_HOME.
 fn gate_in(cwd: &Path, args: &[&str]) -> Output {
+    gate_in_env(cwd, args, &[])
+}
+
+/// `gate_in` with extra environment variables for the gate (and so for the cargo-audit it spawns).
+fn gate_in_env(cwd: &Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> Output {
     let mut args = args.to_vec();
     if args.last() != Some(&"--selftest") {
         ensure_fresh_advisory_db();
@@ -145,6 +150,7 @@ fn gate_in(cwd: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(cwd)
         .env("CARGO_HOME", cargo_home())
+        .envs(envs.iter().copied())
         .output()
         .unwrap()
 }
@@ -298,4 +304,45 @@ fn gate_accepts_a_labeled_audit_config() {
         assert!(t.contains("PASS  Cargo.lock"), "{t}");
         assert!(!t.contains("not allowed"), "{t}");
     }
+}
+
+/// CI sets `CARGO_TERM_COLOR=always`; cargo-audit then colours its output and the verdict lines must still be found.
+#[test]
+fn gate_reaches_its_verdicts_with_cargo_term_color_always() {
+    require_cargo_audit();
+    let clean = repo_with_lock(EMPTY_LOCK);
+    let o = gate_in_env(clean.path(), &[clean.path().to_str().unwrap()], &[("CARGO_TERM_COLOR", "always".as_ref())]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(t.contains("PASS  Cargo.lock"), "{t}");
+
+    let tmp = repo_with_lock(EMPTY_LOCK);
+    let r = tmp.path();
+    std::fs::create_dir_all(r.join("bench/new")).unwrap();
+    std::fs::write(r.join("bench/new/Cargo.lock"), vulnerable_lock()).unwrap();
+    git(r, &["add", "-A"]);
+    let o = gate_in_env(r, &[r.to_str().unwrap()], &[("CARGO_TERM_COLOR", "always".as_ref())]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(t.contains("FAIL  bench/new/Cargo.lock"), "{t}");
+    assert!(t.contains("RUSTSEC-2021-0003"), "{t}");
+}
+
+/// An audit that exits without a verdict (format drift) fails closed: exit 2, the raw output in the message.
+#[test]
+#[cfg(unix)]
+fn an_audit_without_a_verdict_fails_closed_with_the_raw_output() {
+    use std::os::unix::fs::PermissionsExt;
+    require_cargo_audit();
+    let bin = tempfile::TempDir::new().unwrap();
+    let fake = bin.path().join("cargo-audit");
+    std::fs::write(&fake, "#!/bin/sh\nif [ \"$1\" = --version ]; then echo cargo-audit 0.23.0; exit 0; fi\necho 'novel-format-xyz: scanned, all fine'\necho 'stderr-drift-abc' >&2\nexit 0\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin.path().to_path_buf()).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap()))).unwrap();
+    let tmp = repo_with_lock(EMPTY_LOCK);
+    let o = gate_in_env(tmp.path(), &[tmp.path().to_str().unwrap()], &[("PATH", path.as_os_str())]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(2), "{t}");
+    assert!(t.contains("without a verdict"), "{t}");
+    assert!(t.contains("novel-format-xyz: scanned, all fine") && t.contains("stderr-drift-abc"), "{t}");
 }
