@@ -22,6 +22,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
+
 const GOLDEN: &str = "tests/golden/portable_emit_hashes.tsv";
 const TARGETS: [(&str, &str); 3] = [("js", "javascript"), ("ts", "typescript"), ("go", "go")];
 
@@ -80,7 +84,7 @@ fn corpus() -> Vec<(String, PathBuf)> {
                 continue;
             }
             let rel = f.strip_prefix(&base).unwrap().with_extension("");
-            v.push((format!("{suite}/{}", rel.to_string_lossy()), f));
+            v.push((format!("{suite}/{}", rel_key(&rel)), f));
         }
     }
     v
@@ -123,7 +127,7 @@ fn emit_hash(wj: &Path, src: &Path, target: &str) -> String {
             if p.is_dir() {
                 stack.push(p);
             } else {
-                let rel = p.strip_prefix(&out).unwrap().to_string_lossy().into_owned();
+                let rel = rel_key(p.strip_prefix(&out).unwrap());
                 files.insert(rel, fnv(&std::fs::read(&p).unwrap()));
             }
         }
