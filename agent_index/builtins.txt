@@ -52,6 +52,7 @@ Vec | windows | v.windows(n: int) | sliding windows of size n
 Vec | chunks | v.chunks(n: int) | non-overlapping chunks of size n
 Vec | retain | v.retain(|x| keep) | keep elements where the closure is true
 Vec | extend | v.extend(other) | append all elements of another collection
+Vec | to_f32s | v.to_f32s() -> Vec<f32> | every float element rounded to f32 (nearest, ties to even); a NaN becomes a quiet NaN keeping its sign and top payload bits; a non-float element is an error
 Iterator | map | xs.map(|x| expr) | transform each element (write `v.map(..)`, not `v.iter().map(..)`)
 Iterator | filter | xs.filter(|x| cond) | keep elements where cond is true
 Iterator | fold | xs.fold(init, |acc, x| expr) | reduce to one value

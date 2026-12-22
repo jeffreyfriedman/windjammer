@@ -76,10 +76,6 @@ fn main() {
         println("check-cost gate: not run (this machine has no instruction counter behind WJ_PHASES; macOS arm64 does)")
         return
     }
-    let scratch = match sh("mktemp -d") {
-        Ok(r) => strings.trim(r.stdout),
-        Err(_) => "/tmp/wj-check-cost",
-    }
     let nonce = match sh("date +%s%N") {
         Ok(r) => strings.trim(r.stdout),
         Err(_) => "0",
@@ -88,9 +84,10 @@ fn main() {
     let mut failed = 0
     for id in strings.split_whitespace(IDS) {
         // a copy with a nonce line: no result cache (whole-run or per-file) can answer, so every run is a cold check
-        let f = "${scratch}/${id}.wj"
-        let _ = sh("{ cat bench/agent-dx/solutions/wj/${id}/main.wj; echo '// nonce ${nonce} ${id}'; } > ${quote(f)}")
-        let out = match sh("WJ_ALLOW_TOOLCHAIN_MISMATCH=1 WJ_PHASES=1 ${wj} check ${quote(f)} 2>&1") {
+        // (one shell owns the copy's directory and removes it on any exit, `trap ... EXIT`)
+        let own = "d=$(mktemp -d) || exit 125; trap 'rm -rf \"$d\"' EXIT; "
+        let copy = "{ cat bench/agent-dx/solutions/wj/${id}/main.wj; echo '// nonce ${nonce} ${id}'; } > \"$d\"/${id}.wj; "
+        let out = match sh("${own}${copy}WJ_ALLOW_TOOLCHAIN_MISMATCH=1 WJ_PHASES=1 ${wj} check \"$d\"/${id}.wj 2>&1") {
             Ok(r) => r.stdout,
             Err(_) => "",
         }
@@ -102,7 +99,6 @@ fn main() {
             failed += 1
         }
     }
-    let _ = sh("rm -rf ${quote(scratch)}")
     println("check-cost gate: ${total} instructions over the 12 dx programs (ceiling ${ceiling("total_ceiling")})")
     if total > ceiling("total_ceiling") || total <= 0 {
         println("  FAIL  total over the ceiling")
