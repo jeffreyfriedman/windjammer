@@ -297,10 +297,6 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // A struct this unit declares (`struct Map`) is not the std type of that name: no map handling for its methods.
-        let _unit_types =
-            crate::type_classification::declare_unit_types(self.user_declared_struct_names.clone());
-
         // PRE-PASS: Module `const string` names — used for owned-String coercion at returns/match arms.
         for name in Self::stdlib_string_const_names() {
             self.module_string_consts.insert(name);

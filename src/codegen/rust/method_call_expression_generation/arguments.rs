@@ -902,22 +902,19 @@ impl<'ast> CodeGenerator<'ast> {
             let receiver_rt = receiver_rt_owned.as_deref();
             let receiver_base = receiver_rt.map(|rt| rt.split('<').next().unwrap_or(rt));
             let receiver_is_mapish = receiver_base.is_some_and(|base| {
-                crate::type_classification::is_map_type_name(base)
-                    || crate::type_classification::is_set_type_name(base)
-                    || crate::codegen::rust::stdlib_method_traits::is_map_deref_wrapper_type_name(
-                        base,
-                    )
+                !self.is_unit_declared_type(base)
+                    && (crate::type_classification::is_map_type_name(base)
+                        || crate::type_classification::is_set_type_name(base)
+                        || crate::codegen::rust::stdlib_method_traits::is_map_deref_wrapper_type_name(
+                            base,
+                        ))
             });
             // Field access with unknown type: still try collection-key finalize when
             // the resolved method signature already looks like a map-key borrow.
             let sig_looks_like_map_key = method_signature
                 .as_ref()
                 .is_some_and(|sig| self.is_collection_key_lookup_at_site(sig, 0, receiver_rt));
-            let wrapper_key_sig = crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-                method,
-                receiver_rt,
-                &self.signature_registry,
-            );
+            let wrapper_key_sig = self.std_map_key_signature_for_wrapper(method, receiver_rt);
             // P3.660: enter when wrapper consensus finds HashMap::{get,contains_key}
             // even if the receiver name is a non-mapish alias / unknown guard.
             if receiver_is_mapish
@@ -929,13 +926,7 @@ impl<'ast> CodeGenerator<'ast> {
                 let sig_for_key = method_signature
                     .clone()
                     .or(wrapper_key_sig)
-                    .or_else(|| {
-                        crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-                            method,
-                            receiver_rt,
-                            &self.signature_registry,
-                        )
-                    });
+                    .or_else(|| self.std_map_key_signature_for_wrapper(method, receiver_rt));
                 if let Some(sig_for_key) = sig_for_key {
                     for (i, arg_str) in args_vec.iter_mut().enumerate() {
                         let Some((_, arg_expr)) = arguments.get(i) else {
@@ -970,18 +961,16 @@ impl<'ast> CodeGenerator<'ast> {
                 .as_deref()
                 .map(|rt| rt.split('<').next().unwrap_or(rt));
             let receiver_is_mapish = receiver_base.is_some_and(|base| {
-                crate::type_classification::is_map_type_name(base)
-                    || crate::type_classification::is_set_type_name(base)
-                    || crate::codegen::rust::stdlib_method_traits::is_map_deref_wrapper_type_name(
-                        base,
-                    )
+                !self.is_unit_declared_type(base)
+                    && (crate::type_classification::is_map_type_name(base)
+                        || crate::type_classification::is_set_type_name(base)
+                        || crate::codegen::rust::stdlib_method_traits::is_map_deref_wrapper_type_name(
+                            base,
+                        ))
             });
-            let wrapper_keeps_key = crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-                method,
-                receiver_rt_owned.as_deref(),
-                &self.signature_registry,
-            )
-            .is_some();
+            let wrapper_keeps_key = self
+                .std_map_key_signature_for_wrapper(method, receiver_rt_owned.as_deref())
+                .is_some();
             if !receiver_is_mapish && !wrapper_keeps_key {
                 let std_for_receiver = receiver_base.and_then(|base| {
                     SignatureRegistry::stdlib()

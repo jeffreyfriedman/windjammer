@@ -183,12 +183,8 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
     // Do not treat owned Copy formals (`usize` / `i64` on Vec::get / Store::get) as
     // poisoned map keys (P3.649–651).
     let method_signature = {
-        let hashmap_bridge =
-            crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-                call_method,
-                type_name.as_deref(),
-                &gen.signature_registry,
-            )
+        let hashmap_bridge = gen
+            .std_map_key_signature_for_wrapper(call_method, type_name.as_deref())
             .map(call_signature_resolution::finalize_call_site_signature);
         match (method_signature, hashmap_bridge) {
             (Some(cur), Some(hashmap)) => {
@@ -300,11 +296,7 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
             let qualified_for_key =
                 gen.qualified_method_key(type_name.as_deref(), call_obj, call_method);
             let sig_for_key = method_signature.clone().or_else(|| {
-                crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-                    call_method,
-                    type_name.as_deref(),
-                    &gen.signature_registry,
-                )
+                gen.std_map_key_signature_for_wrapper(call_method, type_name.as_deref())
             });
             if let Some(ref sig_for_key) = sig_for_key {
                 for (i, arg_str) in args.iter_mut().enumerate() {

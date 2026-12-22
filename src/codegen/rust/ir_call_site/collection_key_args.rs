@@ -11,6 +11,10 @@ impl<'ast> CodeGenerator<'ast> {
         arg_index: usize,
         receiver_type: Option<&str>,
     ) -> bool {
+        // A receiver of a type this unit declares (`struct Map`) is never a std map: its key is passed as written.
+        if receiver_type.is_some_and(|rt| self.is_unit_declared_type(rt)) {
+            return false;
+        }
         let pidx = sig.arg_param_index(arg_index);
         let would_be_ck =
             crate::codegen::rust::stdlib_method_traits::is_collection_key_lookup_with_project(
@@ -88,11 +92,7 @@ impl<'ast> CodeGenerator<'ast> {
         // debug probe removed
         if !is_ck {
             if let Some(std_sig) =
-                crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-                    method,
-                    receiver_rt.or(key_rt.as_deref()),
-                    &self.signature_registry,
-                )
+                self.std_map_key_signature_for_wrapper(method, receiver_rt.or(key_rt.as_deref()))
             {
                 if self.is_collection_key_lookup_at_site(&std_sig, arg_index, Some("HashMap")) {
                     key_sig = std_sig;
