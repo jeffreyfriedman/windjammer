@@ -5,6 +5,9 @@
 //! Closures with identical bodies at different spans capturing different locals, closures in loops, recursion and a second
 //! file are each run from two working directories of very different path lengths under both engines.
 
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::path::Path;
 use std::process::Command;
 
@@ -30,7 +33,7 @@ fn copy_program(into: &Path) {
 
 #[test]
 fn identical_closure_bodies_keep_their_own_environments_at_any_path_length() {
-    let root = std::env::temp_dir().join(format!("wj-closure-keys-{}", std::process::id()));
+    let root = Scratch::new("closure-keys");
     let short = root.join("a");
     let long = root.join("a_very_long_directory_name_that_is_much_longer_than_the_short_one_by_dozens_of_characters");
     copy_program(&short);
@@ -40,7 +43,6 @@ fn identical_closure_bodies_keep_their_own_environments_at_any_path_length() {
             assert_eq!(run_in(dir, engine), EXPECTED, "engine {engine} in {}", dir.display());
         }
     }
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

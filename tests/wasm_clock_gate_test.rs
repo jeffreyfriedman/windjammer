@@ -31,6 +31,9 @@
 //! that cfg, or in a module only the native CLI reaches; only then may the count in the list be raised. The
 //! end-to-end check is `scripts/book/playground_check.wj` (the `Playground parity` step of book.yml).
 
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -445,15 +448,14 @@ fn a_read_behind_the_wasm_cfg_is_not_counted_and_a_bare_one_is() {
 }
 
 fn tree(tag: &str, files: &[(&str, &str)]) -> (PathBuf, BTreeMap<String, usize>) {
-    let base = std::env::temp_dir().join(format!("wasm_clock_gate_{tag}_{}", std::process::id()));
-    let _ = fs::remove_dir_all(&base);
+    let scratch = Scratch::new(&format!("wasm-clock-gate-{tag}"));
+    let base = scratch.to_path_buf();
     for (f, text) in files {
         let p = base.join("src").join(f);
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, text).unwrap();
     }
     let counted = counted_in(&base, &base.join("src"));
-    let _ = fs::remove_dir_all(&base);
     (base, counted)
 }
 

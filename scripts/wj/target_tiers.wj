@@ -640,10 +640,7 @@ fn run_mode(args: Vec<string>) -> bool {
         Ok(r) => strings.trim(r.stdout),
         Err(_) => "unknown",
     }
-    let scratch = match sh("mktemp -d") {
-        Ok(r) => strings.trim(r.stdout),
-        Err(_) => "/tmp/wj-tiers",
-    }
+    let scratch = scratch_dir()
     let mut measured: Vec<string> = Vec::new()
     for m in read_measured() {
         let mut keep = true
@@ -698,8 +695,9 @@ fn run_mode(args: Vec<string>) -> bool {
     }
     let _ = fs.write(TABLE, render(rows, ledger, read_measured()))
     // what each failure said, to write the ledger reasons from (never committed: the ledger holds the reviewed text)
-    let _ = fs.write("/tmp/wj-tiers-details.tsv", strings.join(details, "\n") + "\n")
-    println("tiers: wrote ${RESULTS} and ${TABLE}")
+    let _ = sh("mkdir -p target")
+    let _ = fs.write("target/wj-tiers-details.tsv", strings.join(details, "\n") + "\n")
+    println("tiers: wrote ${RESULTS} and ${TABLE} (failure details: target/wj-tiers-details.tsv)")
     unledgered == 0
 }
 
@@ -735,6 +733,21 @@ fn selftest() -> bool {
         ok = false
     }
     ok
+}
+
+// A scratch directory that goes away with this process: one shell makes it and leaves a watcher that removes it
+// (`trap ... EXIT`) once this process is gone, however it ends (an error, a signal, a normal exit).
+fn scratch_dir() -> string {
+    let line = "d=$(mktemp -d) || exit 125; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\""
+    let dir = match sh(line) {
+        Ok(r) => strings.trim(r.stdout),
+        Err(_) => "",
+    }
+    if dir == "" {
+        println("cannot make a scratch directory")
+        process.exit(2)
+    }
+    dir
 }
 
 fn main() {
