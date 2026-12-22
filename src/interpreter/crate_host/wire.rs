@@ -264,6 +264,7 @@ pub fn decode(inp: &mut &[u8], t: &WireTy) -> Result<Value, String> {
 }
 
 /// [`decode_with`] with an explicit block size limit (tests lower it; production uses [`MAX_BLOCK_BYTES`]).
+#[cfg(test)]
 pub fn decode_limited(inp: &mut &[u8], t: &WireTy, mk: MakeHandle<'_>, limit: usize) -> Result<Value, String> {
     decode_in(inp, t, mk, limit)
 }

@@ -380,6 +380,7 @@ impl KMap {
     }
 
     /// The kind of store, for tests ("tree", "table", "dense", "intdense").
+    #[cfg(test)]
     pub fn store_kind(&self) -> &'static str {
         match &self.store {
             Store::Tree(_) => "tree",

@@ -206,13 +206,7 @@ impl CoreSurface {
         Self::from_source(surface, ROWS, true)
     }
 
-    /// [`Self::parse`] over the texts of a `std/rust_core.wji` and a `std/enumerable.wji` (the gates parse the files on disk,
-    /// so a planted mistake in either is seen without rebuilding the compiler). The examples are kept.
-    pub fn parse_sources(surface: &str, rows: &str) -> Self {
-        Self::from_source(surface, rows, true)
-    }
-
-    fn from_source(surface: &str, rows: &str, examples: bool) -> Self {
+    pub(super) fn from_source(surface: &str, rows: &str, examples: bool) -> Self {
         let mut traits = split_traits(surface, examples, false);
         for (name, chunk) in split_traits(rows, examples, true) {
             assert!(traits.insert(name.clone(), chunk).is_none(), "{ROWS_PATH}: `trait {name}` is declared in {SURFACE_PATH} too");
