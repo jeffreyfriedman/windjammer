@@ -81,6 +81,7 @@ mod inline_module_items;
 mod int_promotion_type_inference;
 mod ir_call_site;
 mod ir_cutover_config;
+mod ir_cutover_test_api;
 mod slice_arg_to_vec;
 pub mod item_generation;
 pub mod let_statement_generation;

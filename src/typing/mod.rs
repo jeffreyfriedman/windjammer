@@ -2,5 +2,6 @@
 //! the Rust core types, read by the numeric solver for std method arguments and results.
 
 pub mod core_surface;
+mod test_api;
 
 pub mod std_types;
