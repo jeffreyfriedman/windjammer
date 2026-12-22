@@ -232,6 +232,7 @@ impl<'ast> CodeGenerator<'ast> {
             &self.signature_registry,
             self.current_struct_name.as_deref(),
             Some(&self.struct_field_types),
+            &|t| self.is_unit_declared_type(t),
         ) && self.let_binding_value_is_mutated_downstream(vn)
         {
             self.upgrade_get_to_get_mut = true;
