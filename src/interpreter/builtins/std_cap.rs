@@ -176,7 +176,7 @@ pub fn register(r: &mut Registry) {
             "process::run_with_args",
             a,
         )?;
-        Ok(run_result_value(finished))
+        run_result_value(finished)
     });
 
     // ---- Clock, Rng (no resource: the value only carries the right to read time / draw random numbers)
@@ -209,15 +209,24 @@ fn fs_call(it: &mut Interpreter, v: &Value, a: Vec<Value>, kind: EffectKind, pat
 
 /// `process::run_with_args`'s `Result<ProcessOutput, string>` as `cap::Process::run`'s `Result<string, string>`.
 /// The mapping itself is `process_core::run_result`, shared with the compiled runtime; this only unpacks and repacks values.
-fn run_result_value(finished: Value) -> Value {
+/// An `Err` (the program could not start, or its output is not UTF-8) passes through unchanged. Any other shape breaks
+/// the declared signature, so it is an explicit error, never returned as if it were the run's result.
+fn run_result_value(finished: Value) -> R {
+    let wrong_shape = || {
+        crate::interpreter::error::panic_ctl(
+            "internal error: process::run_with_args returned a value that is not Result<ProcessOutput, string>",
+        )
+    };
     let Value::Enum(e) = &finished else {
-        return finished;
+        return Err(wrong_shape());
     };
-    let (Payload::Tuple(items), true) = (&e.payload, &*e.variant == "Ok") else {
-        return finished;
+    let Payload::Tuple(items) = &e.payload else {
+        return Err(wrong_shape());
     };
-    let Some(Value::Struct(out)) = items.first() else {
-        return finished;
+    let out = match (&*e.variant, items.as_slice()) {
+        ("Ok", [Value::Struct(out)]) => out,
+        ("Err", [Value::Str(_)]) => return Ok(finished.clone()),
+        _ => return Err(wrong_shape()),
     };
     let field = |name: &str| {
         out.fields
@@ -228,14 +237,16 @@ fn run_result_value(finished: Value) -> Value {
     let (Some(Value::Int(status, _)), Some(Value::Str(stdout)), Some(Value::Str(stderr))) =
         (field("status"), field("stdout"), field("stderr"))
     else {
-        return finished;
+        return Err(wrong_shape());
     };
-    match crate::interpreter::process_core::run_result(
-        status as i32,
-        (*stdout).clone(),
-        (*stderr).clone(),
-    ) {
-        Ok(s) => Value::ok(Value::str(s)),
-        Err(s) => Value::err(Value::str(s)),
-    }
+    Ok(
+        match crate::interpreter::process_core::run_result(
+            status as i32,
+            (*stdout).clone(),
+            (*stderr).clone(),
+        ) {
+            Ok(s) => Value::ok(Value::str(s)),
+            Err(s) => Value::err(Value::str(s)),
+        },
+    )
 }

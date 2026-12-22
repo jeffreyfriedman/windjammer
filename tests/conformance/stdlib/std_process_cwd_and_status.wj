@@ -6,7 +6,7 @@
 // - a child that exits non-zero is Ok(ProcessOutput) with status, stdout and stderr
 // - a program that cannot start is an Err that says so
 // - output that is not valid UTF-8 is an Err, whatever the exit status: it names the stream (stdout before stderr) and
-//   the first bad byte, and no byte is replaced
+//   the index of the first invalid byte, and no byte is replaced
 //
 // Unix only: the children are `pwd` and `sh`. The case makes its own directory under the run's working
 // directory (the harness gives every run a fresh one), so it names no fixed path. Where there is no

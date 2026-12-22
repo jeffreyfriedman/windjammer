@@ -12,7 +12,7 @@ pub fn start_error(program: &str, why: impl std::fmt::Display) -> String {
 }
 
 /// A finished child's stdout and stderr as strings. The first stream that is not valid UTF-8 (stdout before stderr)
-/// is an `Err` naming that stream and its first bad byte.
+/// is an `Err` naming that stream and the index of its first invalid byte.
 pub fn decode_output(
     program: &str,
     stdout: Vec<u8>,
