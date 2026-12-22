@@ -138,14 +138,31 @@ fn main() {
         w = w + 1
     }
     let load_after = load_avg()
-    let worst = if load > load_after { load } else { load_after }
-    let valid = worst <= max_load
-    let report = with(with(with(with(with(with(object(), "load_avg_1m_before", from_float(load)), "load_avg_1m_after", from_float(load_after)), "max_load", from_float(max_load)), "valid", Json::Bool(valid)), "cpu_time", Json::Bool(true)), "results", results)
+    // an unreadable load is never a quiet machine (t-23a1a2): the measurement is then provisional, with the reason
+    let unread = match (load, load_after) {
+        (Ok(_), Ok(_)) => "",
+        (Err(e), _) => e,
+        (_, Err(e)) => e,
+    }
+    let before = load ?? 0.0
+    let after = load_after ?? 0.0
+    let worst = if before > after { before } else { after }
+    let valid = unread.len() == 0 && worst <= max_load
+    let mut report = with(with(with(with(with(with(object(), "load_avg_1m_before", load_json(load)), "load_avg_1m_after", load_json(load_after)), "max_load", from_float(max_load)), "valid", Json::Bool(valid)), "cpu_time", Json::Bool(true)), "results", results)
+    if unread.len() > 0 {
+        report = with(report, "load_error", from_str(unread))
+    }
     for l in lines {
         println(l)
     }
-    let verdict = if valid { "valid measurement" } else { "PROVISIONAL (load above ${fixed(max_load, 1)}); re-measure on a quiet machine" }
-    println("load average ${fixed(load, 1)} -> ${fixed(load_after, 1)}: ${verdict}")
+    let verdict = if valid {
+        "valid measurement"
+    } else if unread.len() > 0 {
+        "PROVISIONAL (the machine load could not be read: ${unread}); re-measure where it can be"
+    } else {
+        "PROVISIONAL (load above ${fixed(max_load, 1)}); re-measure on a quiet machine"
+    }
+    println("load average ${load_fixed(load)} -> ${load_fixed(load_after)}: ${verdict}")
     match json_out {
         Some(path) => {
             let _ = fs.write(path, dumps(report, 1, false))
@@ -153,4 +170,18 @@ fn main() {
         None => {},
     }
     process.exit(if valid { 0 } else { 3 })
+}
+
+fn load_json(r: Result<f64, string>) -> Json {
+    match r {
+        Ok(x) => from_float(x),
+        Err(_) => Json::Null,
+    }
+}
+
+fn load_fixed(r: Result<f64, string>) -> string {
+    match r {
+        Ok(x) => fixed(x, 1),
+        Err(_) => "unknown",
+    }
 }
