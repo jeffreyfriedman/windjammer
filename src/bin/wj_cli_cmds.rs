@@ -142,6 +142,7 @@ fn cmd_mcp_bind(server: &str, tools: Option<std::path::PathBuf>, stdio: Option<S
 
 /// `wj run --pair-list FILE`: run every listed program interpreted and exit with the batch status.
 fn run_pair_list_and_exit(list: &std::path::Path, (hash_seed, sched_seed): (u64, u64), no_jit: bool, jit_loop_hot: Option<u32>, caps: String) -> ! {
+    windjammer::cli::session::share_caches();
     let opts = windjammer::interpreter::runner::RunOptions { hash_seed, sched_seed, no_jit, jit_loop_hot, caps_mode: caps, ..Default::default() };
     std::process::exit(windjammer::interpreter::runner::run_pair_list(list, opts))
 }
@@ -674,6 +675,7 @@ fn cmd_validate_wjsl(path: &std::path::Path) -> Result<()> {
 
 /// Run the Windjammerscript REPL (state persists between inputs).
 fn run_repl() -> Result<()> {
+    windjammer::cli::session::share_caches();
     // ADR-0031: calls into the surfaced Rust crates of the project around the working directory
     let crates = windjammer::cli::crate_host_build::host_for_repl(std::path::Path::new("."), &mut |m| eprintln!("{m}")).unwrap_or_else(|e| {
         eprintln!("wj: Rust crate calls are not available in this REPL: {e}");

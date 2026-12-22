@@ -87,4 +87,3 @@ impl check::shared_cache::SharedStore for AnalysisDir {
         self.0.put(key, text)
     }
 }
-

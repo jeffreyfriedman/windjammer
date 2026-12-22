@@ -13,41 +13,196 @@ use windjammer::ir::stdlib_tables::StdlibTables;
 /// The layer store is process-wide: tests that install one take turns.
 static INSTALL: Mutex<()> = Mutex::new(());
 
-/// Every command that checks or interprets installs the stores through the one entry point, and nothing else installs them.
+/// The source with comments and the insides of string and character literals blanked, so a mention in a comment or a
+/// brace in a string neither counts as a call nor unbalances a body.
+fn code_only(src: &str) -> String {
+    let b: Vec<char> = src.chars().collect();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == '/' && b.get(i + 1) == Some(&'/') {
+            while i < b.len() && b[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && b.get(i + 1) == Some(&'*') {
+            let mut depth = 0;
+            while i < b.len() {
+                if b[i] == '/' && b.get(i + 1) == Some(&'*') {
+                    depth += 1;
+                    i += 2;
+                } else if b[i] == '*' && b.get(i + 1) == Some(&'/') {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+        } else if c == '"' {
+            out.push('"');
+            i += 1;
+            while i < b.len() && b[i] != '"' {
+                i += if b[i] == '\\' { 2 } else { 1 };
+            }
+            out.push('"');
+            i += 1;
+        } else if c == '\'' && b.get(i + 2) == Some(&'\'') {
+            out.push_str("' '");
+            i += 3;
+        } else if c == '\'' && b.get(i + 1) == Some(&'\\') && b.get(i + 3) == Some(&'\'') {
+            out.push_str("' '");
+            i += 4;
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Every `fn` in `code` (comments and literals already blanked) with its body, nested items included in the outer body.
+fn functions(code: &str) -> Vec<(String, String)> {
+    let mut found = vec![];
+    let mut from = 0;
+    while let Some(at) = code[from..].find("fn ") {
+        let start = from + at;
+        from = start + 3;
+        if code[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || c == '_')
+        {
+            continue;
+        }
+        let name: String = code[from..]
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let Some(open) = code[from..]
+            .find(|c| c == '{' || c == ';')
+            .map(|o| from + o)
+        else {
+            break;
+        };
+        if code.as_bytes()[open] == b';' {
+            continue; // a declaration with no body
+        }
+        let mut depth = 0;
+        let mut end = open;
+        for (o, c) in code[open..].char_indices() {
+            depth += (c == '{') as i32 - (c == '}') as i32;
+            if depth == 0 {
+                end = open + o;
+                break;
+            }
+        }
+        found.push((name, code[open..=end].to_string()));
+    }
+    found
+}
+
+fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if !matches!(
+                p.file_name().and_then(|n| n.to_str()),
+                Some("target" | "tests")
+            ) {
+                rust_files(&p, into);
+            }
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            into.push(p);
+        }
+    }
+}
+
+/// Every function that starts a check or an interpreted run calls `session::share_caches()` itself, so no command
+/// (`wj check`, `replay`, `repl`, `run --pair-list`, `test --interpret`, `test --json`, MCP `check_code`, ...) runs cold or
+/// with a store half installed. The list is derived: a new function that calls one of these entry points is held to it.
 #[test]
 fn every_checking_command_installs_the_stores_through_the_session() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let read = |rel: &str| std::fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
-    // the drivers that run the front end or the interpreter (`wj check`, `run`, `replay`, `test --interpret`, `verify`, ...)
-    for rel in [
-        "cli/check.rs",
-        "cli/run_dev.rs",
-        "cli/verify.rs",
-        "cli/build_caps.rs",
-        "cli/build_json.rs",
-        "cli/code_mode.rs",
-        "cli/errors.rs",
-        "bin/wj_cli_cmds.rs",
-    ] {
-        assert!(read(rel).contains("session::share_caches()"), "{rel} checks or interprets without `session::share_caches()`");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![];
+    rust_files(&manifest.join("src"), &mut files);
+    rust_files(&manifest.join("crates"), &mut files);
+    // what starts a check or an interpreted run; `src/check` and `src/interpreter` are the implementations behind them
+    let entry_calls = ["check::check_path(", "::run_pair_list(", "::run_repl_with("];
+    // named entry points whose body reaches the interpreter through a path the calls above do not name
+    let named: [(&str, &str); 1] = [("src/bin/wj_cli_cmds.rs", "run_interpreted_tests")];
+    // the legacy driver cannot import `cli` (layering): its REPL has no stores to share
+    let exempt = ["src/cli_execution.rs"];
+    let mut seen_named = 0;
+    let mut checked = 0;
+    for p in files {
+        let rel = p
+            .strip_prefix(manifest)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel.starts_with("src/check/")
+            || rel.starts_with("src/interpreter/")
+            || rel == "src/cli/session.rs"
+            || exempt.contains(&rel.as_str())
+        {
+            continue;
+        }
+        let code = code_only(&std::fs::read_to_string(&p).unwrap());
+        for (name, body) in functions(&code) {
+            let named_here = named.iter().any(|(f, n)| *f == rel && *n == name);
+            seen_named += named_here as usize;
+            if named_here || entry_calls.iter().any(|c| body.contains(c)) {
+                checked += 1;
+                assert!(body.contains("session::share_caches()"), "{rel}: `fn {name}` checks or interprets without calling `session::share_caches()`");
+            }
+        }
     }
-    // the installs themselves live in the session module only
-    let mut stack = vec![root.clone()];
-    while let Some(dir) = stack.pop() {
-        for e in std::fs::read_dir(&dir).unwrap().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-                continue;
-            }
-            let rel = p.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
-            if p.extension().is_none_or(|x| x != "rs") || rel == "cli/session.rs" || rel.starts_with("analyzer/") || rel == "check/shared_cache.rs" || rel == "interpreter/compiled_facts.rs" {
-                continue;
-            }
-            let text = std::fs::read_to_string(&p).unwrap();
-            for call in ["install_layer_store(", "install_fact_store(", "shared_cache::install("] {
-                assert!(!text.contains(call), "{rel} installs a store with `{call}`: use `cli::session::share_caches()`");
-            }
+    assert_eq!(
+        seen_named,
+        named.len(),
+        "a named entry point moved or was renamed: update the list"
+    );
+    assert!(
+        checked >= 10,
+        "the scan found only {checked} entry functions: the derivation broke"
+    );
+}
+
+/// The stores are installed in `session.rs` and in the three modules that define the installers; nowhere else.
+#[test]
+fn nothing_but_the_session_installs_a_store() {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = vec![];
+    rust_files(&manifest.join("src"), &mut files);
+    rust_files(&manifest.join("crates"), &mut files);
+    let definitions = [
+        "src/cli/session.rs",
+        "src/analyzer/signature_registry/snapshot.rs",
+        "src/interpreter/compiled_facts.rs",
+        "src/check/shared_cache.rs",
+    ];
+    for p in files {
+        let rel = p
+            .strip_prefix(manifest)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if definitions.contains(&rel.as_str()) {
+            continue;
+        }
+        let code = code_only(&std::fs::read_to_string(&p).unwrap());
+        for call in [
+            "install_layer_store(",
+            "install_fact_store(",
+            "shared_cache::install(",
+        ] {
+            assert!(
+                !code.contains(call),
+                "{rel} installs a store with `{call}`: use `cli::session::share_caches()`"
+            );
         }
     }
 }

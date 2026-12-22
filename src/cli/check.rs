@@ -224,6 +224,7 @@ pub fn require_clean(path: &Path, show_lints: bool, format: render::Format) -> R
 /// Programmatic entry used by tools (MCP `check_code`): the shared-schema report for `path`.
 /// A path with no `.wj` files yields a failed report with one error.
 pub fn check_path(path: &Path) -> crate::diagnostics::Report {
+    super::session::share_caches();
     match check::check_path(path, &CheckOptions::new(false)) {
         Ok(c) if c.report.summary.files_checked > 0 => c.report,
         Ok(_) => crate::diagnostics::Report::new(

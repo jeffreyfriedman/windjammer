@@ -406,6 +406,7 @@ fn report_no_tests(dir: &Path, allow_empty: bool, json: bool) -> Result<()> {
 /// Opening of `wj test --json`: schema version, command and the shared-schema front-end
 /// diagnostics (docs/diagnostics-schema.json) for the tested sources.
 fn print_json_envelope(test_dir: &Path) {
+    crate::cli::session::share_caches();
     let diagnostics = crate::check::check_path(test_dir, &crate::check::CheckOptions::default())
         .map(|c| c.report.diagnostics)
         .unwrap_or_default();
