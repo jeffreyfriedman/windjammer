@@ -38,10 +38,26 @@ fn ecosystem() -> Option<PathBuf> {
 
 /// Run the gate on `root` with the given ledgers; returns (success, stdout + stderr).
 fn gate(eco: &Path, root: &Path, baseline: &Path, prims: &Path) -> (bool, String) {
+    gate_with(eco, root, baseline, prims, false)
+}
+
+/// `gate`, with `--write` (and the right to write next to the baseline) when `write` is set.
+fn gate_with(
+    eco: &Path,
+    root: &Path,
+    baseline: &Path,
+    prims: &Path,
+    write: bool,
+) -> (bool, String) {
     let script = repo().join("scripts/wj/std_onebody_gate.wj");
     let grant = |p: &Path| format!("{}/**", p.canonicalize().unwrap().display());
-    let out = Command::new(WJ)
-        .args(["run", "--interpret"])
+    let mut cmd = Command::new(WJ);
+    cmd.args(["run", "--interpret"]);
+    if write {
+        let dir = grant(baseline.parent().unwrap());
+        cmd.args(["--allow", &format!("fs.write={dir}")]);
+    }
+    let out = cmd
         .args(["--allow", &format!("fs.read={}", grant(root))])
         .args([
             "--allow",
@@ -56,6 +72,7 @@ fn gate(eco: &Path, root: &Path, baseline: &Path, prims: &Path) -> (bool, String
         .arg(baseline)
         .arg("--primitives")
         .arg(prims)
+        .args(write.then_some("--write"))
         .env("WJ_ECOSYSTEM", eco)
         .current_dir(repo())
         .output()
@@ -146,6 +163,33 @@ fn a_grown_duplicate_fails() {
     let (ok, out) = gate(&eco, t.path(), &b, &p);
     assert!(!ok, "{out}");
     assert!(out.contains("GREW: m::dup"), "{out}");
+}
+
+/// An added or raised entry cites the tracker item that will remove it; the size still counts and `--write` keeps the id.
+#[test]
+fn a_baseline_entry_may_cite_one_tracker_id() {
+    let Some(eco) = ecosystem() else { return };
+    let t = planted();
+    let p = ledger(t.path(), "prims.txt", "");
+    for (entry, needle) in [
+        ("m::dup | 10 | t-1a2b3c\n", "std_onebody_gate: ok"),
+        ("m::dup | 3 | t-1a2b3c\n", "GREW: m::dup"),
+        ("m::dup | 10 | later\n", "not one tracker id"),
+    ] {
+        let b = ledger(t.path(), "baseline.txt", entry);
+        let (ok, out) = gate(&eco, t.path(), &b, &p);
+        assert_eq!(ok, needle.ends_with("ok"), "{entry}: {out}");
+        assert!(out.contains(needle), "{entry}: {out}");
+    }
+    let b = ledger(t.path(), "baseline.txt", "m::dup | 99 | t-1a2b3c\n");
+    let (ok, out) = gate_with(&eco, t.path(), &b, &p, true);
+    assert!(ok, "{out}");
+    let written = fs::read_to_string(&b).unwrap();
+    let line = written.lines().find(|l| l.starts_with("m::dup")).unwrap();
+    assert!(
+        line.ends_with(" | t-1a2b3c") && !line.contains("99"),
+        "{written}"
+    );
 }
 
 #[test]

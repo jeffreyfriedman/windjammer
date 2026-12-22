@@ -93,20 +93,22 @@ encoding::hex_decode | 13
 encoding::hex_decode_string | 15
 encoding::hex_encode | 7
 encoding::hex_encode_string | 4
+encoding::utf8_decode | 10 | t-f1c58a
+env::temp_dir | 4 | t-e58f17
 http::request | 15
 http::serve | 19
 http::serve_fn | 13
 http::server_serve | 50
 json::array | 4
-json::as_bool | 4
-json::as_f64 | 4
-json::as_i64 | 6
-json::as_str | 4
+json::as_bool | 8 | t-e24c1b
+json::as_f64 | 8 | t-e24c1b
+json::as_i64 | 8 | t-e24c1b
+json::as_str | 8 | t-e24c1b
 json::boolean | 4
-json::get | 7
-json::get_index | 7
-json::is_empty | 12
-json::keys | 10
+json::get | 10 | t-e24c1b
+json::get_index | 10 | t-e24c1b
+json::is_empty | 14 | t-e24c1b
+json::keys | 14 | t-e24c1b
 json::len | 16
 json::null | 4
 json::number_i64 | 4

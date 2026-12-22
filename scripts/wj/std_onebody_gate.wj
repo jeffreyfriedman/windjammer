@@ -40,7 +40,8 @@
 //   (c) logic beyond a leaf: counted. tests/ledgers/std_onebody_baseline.txt records every counted pair as
 //       `key | lines` (interpreter body lines + runtime body lines). The ratchet only goes down, target 0:
 //       a counted pair that is not in the baseline, or whose size grew, fails; so does a baseline or primitives entry
-//       whose pair no longer exists (lower the ledger), and a primitives entry without a reason.
+//       whose pair no longer exists (lower the ledger), and a primitives entry without a reason. An entry that was
+//       added or raised cites the tracker item that will remove it, `key | lines | t-1a2b3c`; --write keeps the ids.
 //
 //   WJ_ECOSYSTEM=DIR wj run --interpret scripts/wj/std_onebody_gate.wj [--root DIR] [--baseline FILE]
 //                    [--primitives FILE] [--conversions FILE] [--write] [--top N] [--list]
@@ -2234,6 +2235,28 @@ fn right(entry: string) -> string {
     }
 }
 
+// The tracker id `key`'s entry cites in the baseline `entries`, "" when it has none.
+fn tracker_id(entries: Vec<string>, key: string) -> string {
+    for e in entries {
+        if left(e) == key {
+            return right(right(e))
+        }
+    }
+    ""
+}
+
+fn is_tracker_id(id: string) -> bool {
+    if !id.starts_with("t-") || id.len() != 8 {
+        return false
+    }
+    for c in id[2..].chars() {
+        if !(c.is_ascii_digit() || (c >= 'a' && c <= 'f')) {
+            return false
+        }
+    }
+    true
+}
+
 // Lines of `path` that start with `lead` (exactly that indent) and, when `needle` is not empty, contain it.
 fn count_lines(path: string, lead: string, needle: string) -> usize {
     let text = match fs.read_to_string(path) {
@@ -2509,8 +2532,10 @@ fn run_gate(root: string, baseline: string, prims: string, conversions: string, 
     if write {
         let mut body = "# std_onebody_gate baseline: every std function that still has a runtime body AND an interpreter native with logic.\n"
         body += "# `key | lines` (interpreter + runtime body lines). Only goes down; target 0. Regenerate: WJ_ECOSYSTEM=DIR wj run --interpret scripts/wj/std_onebody_gate.wj --write\n"
+        let old = read_ledger(baseline)
         for c in now {
-            body += "${c.key} | ${c.size}\n"
+            let id = tracker_id(old, c.key)
+            body += if id == "" { "${c.key} | ${c.size}\n" } else { "${c.key} | ${c.size} | ${id}\n" }
         }
         match fs.write_string(baseline, body) {
             Ok(_) => lines.push("wrote ${baseline}: ${now.len()} entries"),
@@ -2522,6 +2547,10 @@ fn run_gate(root: string, baseline: string, prims: string, conversions: string, 
     let mut base_keys: Vec<string> = Vec::new()
     for b in base {
         base_keys.push(left(b))
+        let id = right(right(b))
+        if id != "" && !is_tracker_id(id) {
+            errors.push("baseline entry with a note that is not one tracker id (`t-1a2b3c`): ${b}")
+        }
     }
     for c in now {
         if !base_keys.contains(c.key) {
@@ -2530,7 +2559,7 @@ fn run_gate(root: string, baseline: string, prims: string, conversions: string, 
         } else {
             for b in base {
                 if left(b) == c.key {
-                    let was = right(b).parse::<int>().unwrap_or(0)
+                    let was = left(right(b)).parse::<int>().unwrap_or(0)
                     if (c.size as int) > was {
                         errors.push("GREW: ${c.key} is ${c.size} lines, baseline ${was}")
                     }
