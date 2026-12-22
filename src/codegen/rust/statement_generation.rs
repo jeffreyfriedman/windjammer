@@ -2045,19 +2045,26 @@ impl<'ast> CodeGenerator<'ast> {
             .infer_type_name(object)
             .or_else(|| self.infer_indexed_element_type_name(object));
         let stdlib = crate::analyzer::SignatureRegistry::stdlib();
+        // A receiver of a type this unit declares is that type's own `get`, never the std map's.
+        let receiver_is_unit_type = receiver_type
+            .as_deref()
+            .is_some_and(crate::type_classification::is_unit_declared_type);
         let is_shared_get = crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
             method,
             receiver_type.as_deref(),
             &self.signature_registry,
-        ) || crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
-            method,
-            receiver_type.as_deref(),
-            stdlib,
-        ) || crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
-            method,
-            Some("HashMap"),
-            stdlib,
-        );
+        ) || (!receiver_is_unit_type
+            && crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                method,
+                receiver_type.as_deref(),
+                stdlib,
+            ))
+            || (!receiver_is_unit_type
+                && crate::codegen::rust::stdlib_method_traits::is_map_shared_get_call(
+                    method,
+                    Some("HashMap"),
+                    stdlib,
+                ));
         if !is_shared_get {
             if let Expression::FieldAccess {
                 object: root,
