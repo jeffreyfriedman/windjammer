@@ -63,16 +63,32 @@ fn run_kernel() -> Option<(String, [u32; 4])> {
 fn metal_math_mode_probe() {
     let Some((label, lanes)) = run_kernel() else {
         // a run that expects a verdict (the verify script) or demands a device must not pass without one
-        let demanded = std::env::var_os("WJ_PROBE_EXPECT").is_some() || std::env::var("WJ_GPU_REQUIRE_DEVICE").as_deref() == Ok("1");
+        let demanded = std::env::var_os("WJ_PROBE_EXPECT").is_some()
+            || std::env::var("WJ_GPU_REQUIRE_DEVICE").as_deref() == Ok("1");
         assert!(!demanded, "W1 PROBE: no hardware GPU adapter, but WJ_PROBE_EXPECT or WJ_GPU_REQUIRE_DEVICE=1 asks for a verdict");
         eprintln!("W1 PROBE SKIPPED: no hardware GPU adapter");
         return;
     };
     let verdict = lanes[..3].iter().all(|&v| v == 1);
-    eprintln!("W1 PROBE adapter={label} lanes(nan_ne, inf_minus_inf, unordered)={:?} fma_bits=0x{:08x}", &lanes[..3], lanes[3]);
-    eprintln!("W1 PROBE MATH={} fma_contracted={}", if verdict { "precise" } else { "fast" }, lanes[3] != 0);
+    eprintln!(
+        "W1 PROBE adapter={label} lanes(nan_ne, inf_minus_inf, unordered)={:?} fma_bits=0x{:08x}",
+        &lanes[..3],
+        lanes[3]
+    );
+    eprintln!(
+        "W1 PROBE MATH={} fma_contracted={}",
+        if verdict { "precise" } else { "fast" },
+        lanes[3] != 0
+    );
     match std::env::var("WJ_PROBE_EXPECT").as_deref() {
-        Ok("fast") => assert!(!verdict, "expected fast math (unpatched wgpu-hal) but every NaN/inf lane was IEEE-precise"),
-        _ => assert!(verdict, "fast math detected: NaN/inf lanes {:?} should all be 1 under precise math", &lanes[..3]),
+        Ok("fast") => assert!(
+            !verdict,
+            "expected fast math (unpatched wgpu-hal) but every NaN/inf lane was IEEE-precise"
+        ),
+        _ => assert!(
+            verdict,
+            "fast math detected: NaN/inf lanes {:?} should all be 1 under precise math",
+            &lanes[..3]
+        ),
     }
 }
