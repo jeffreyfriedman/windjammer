@@ -7,6 +7,8 @@
 //! generated files are written only on change, build.rs does not watch the index or all of `tests/`, and a
 //! test file the build has not seen yet is reported loudly.
 
+#[path = "../build_support/content_key.rs"]
+mod content_key;
 #[path = "../build_support/stable_build.rs"]
 mod stable_build;
 #[path = "../build_support/test_modules.rs"]
