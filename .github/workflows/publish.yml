@@ -17,13 +17,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Read the pinned ecosystem commit (scripts/ci/ecosystem.ref)
+        id: eco_pin
+        run: |
+          ref=$(grep -xE '[0-9a-f]{40}' scripts/ci/ecosystem.ref)
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
       - name: Check out the ecosystem packages (the version check is a Windjammer script)
         uses: actions/checkout@v6
         with:
           repository: jeffreyfriedman/windjammer-ecosystem
-          # Pinned: the scripts under scripts/wj import wj-proc, which must call std::process::run_with_args
-          # (run_with_output was removed). Ecosystem PR #9 head; bump deliberately, together with the compiler change it needs.
-          ref: 8319912793912a7c5ea4eb1a7d5be8d25e1af701
+          ref: ${{ steps.eco_pin.outputs.ref }}
           path: windjammer-ecosystem
 
       - name: Install Rust toolchain
