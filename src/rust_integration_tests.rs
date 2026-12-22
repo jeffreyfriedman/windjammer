@@ -108,7 +108,7 @@ pub fn generate_tests_lib_rs(project_root: &Path) -> Result<Option<PathBuf>> {
     let mod_rs = tests_dir.join("mod.rs");
     if mod_rs.exists() {
         if let Ok(text) = fs::read_to_string(&mod_rs) {
-            if text.contains("Auto-generated mod.rs by Windjammer") {
+            if crate::module_system::is_generated_mod_rs(&text) {
                 let _ = fs::remove_file(&mod_rs);
             }
         }
