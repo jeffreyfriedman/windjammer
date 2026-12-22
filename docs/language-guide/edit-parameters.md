@@ -158,6 +158,22 @@ fn main() {
 Two fields of one value (`edit w.left, edit w.right`) and two literal elements (`edit v[0], edit v[1]`) are distinct
 places; `edit v[i], edit v[j]` is refused, since `i` and `j` may be equal.
 
+A plain argument may read the place an `edit` argument lends. Arguments are evaluated before the call, so the callee
+gets the value the place had then, and its writes do not change it:
+
+```wj,run
+fn add_twice(edit a: int, b: int) {
+    a += b
+    a += b
+}
+
+fn main() {
+    let mut x = 1
+    add_twice(edit x, x)
+    println("${x}") // expect: 3
+}
+```
+
 ## No `&mut` in source
 
 A place is changed by naming it, so `&mut` is never written. `let r = &mut x` followed by `*r += 1` is `WJ0220`; write

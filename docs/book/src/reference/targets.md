@@ -6,7 +6,7 @@ Generated from `tests/conformance_programs/SUPPORT.toml` and the program corpus 
 
 | Backend | Corpus programs | Passing | Known unsupported |
 |---|---|---|---|
-| `rust` | 160 | 136 | 24 |
+| `rust` | 160 | 137 | 23 |
 | `go` | 160 | 159 | 1 |
 | `js` | 160 | 160 | 0 |
 
@@ -15,7 +15,7 @@ Generated from `tests/conformance_programs/SUPPORT.toml` and the program corpus 
 | Backend | Cause | Programs |
 |---|---|---|
 | `go` | go-option-index-unsigned | 1 |
-| `rust` | mut-ref-to-int-parameters | 2 |
+| `rust` | mut-ref-to-int-parameters | 1 |
 | `rust` | rust-closure-field-move | 1 |
 | `rust` | rust-closure-if-tail | 1 |
 | `rust` | rust-int-literal-width-inference | 8 |

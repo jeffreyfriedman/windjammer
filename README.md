@@ -244,7 +244,7 @@ Windjammer is pre-1.0 and moving quickly. Every backend runs the shared conforma
 <!-- wj:gen name=targets_summary -->
 | Backend | Conformance programs passing | Known unsupported |
 |---|---|---|
-| `rust` | 136 | 24 |
+| `rust` | 137 | 23 |
 | `go` | 159 | 1 |
 | `js` | 160 | 0 |
 <!-- wj:end -->

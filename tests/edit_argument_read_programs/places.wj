@@ -1,0 +1,93 @@
+// A plain argument that reads the place an `edit` argument of the same call lends gets the value from before the call
+// (SPEC-EXPR-007): numbers, lists, strings, fields, elements and whole structs, before or after the marked argument.
+// expect: A 3
+// expect: B 11
+// expect: C 33
+// expect: E 4
+// expect: G 3
+// expect: J 99
+// expect: D 8
+// expect: F [n] 4
+// expect: H 12
+// expect: I ababab
+
+struct P {
+    x: i32,
+    name: string,
+}
+
+fn add_twice(edit a: i32, b: i32) {
+    a += b
+    a += b
+}
+
+fn rev(b: i32, edit a: i32) {
+    a += b
+    a += b
+}
+
+fn append(edit v: Vec<int>, w: Vec<int>) {
+    for i in w {
+        v.push(i)
+    }
+}
+
+fn push_n(edit v: Vec<int>, n: int) {
+    v.push(n)
+    v.push(n)
+}
+
+fn setname(edit p: P, s: string) {
+    p.name = "[${s}]"
+    p.x += 1
+}
+
+fn absorb(edit p: P, q: P) {
+    p.x += q.x
+    p.x += q.x
+}
+
+fn bumpx(edit p: P, n: i32) {
+    p.x += n
+    p.x += n
+}
+
+fn addtail(edit s: string, t: string) {
+    s += t
+    s += t
+}
+
+impl P {
+    fn grow(self, edit o: i32, n: i32) {
+        o += n
+        o += n
+    }
+}
+
+fn main() {
+    let mut x = 1
+    add_twice(edit x, x)
+    println("A ${x}")
+    add_twice(edit x, x + 1)
+    println("B ${x}")
+    rev(x, edit x)
+    println("C ${x}")
+    let mut v = [1, 2]
+    push_n(edit v, v[0])
+    println("E ${v.len()}")
+    let mut p = P { x: 1, name: "n" }
+    bumpx(edit p, p.x)
+    println("G ${p.x}")
+    let q = P { x: 0, name: "q" }
+    q.grow(edit x, x)
+    println("J ${x}")
+    append(edit v, v)
+    println("D ${v.len()}")
+    setname(edit p, p.name)
+    println("F ${p.name} ${p.x}")
+    absorb(edit p, p)
+    println("H ${p.x}")
+    let mut s = "ab"
+    addtail(edit s, s)
+    println("I ${s}")
+}

@@ -1021,7 +1021,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
     apply_owned_string_literal_coercion(gen, func_name, &signature, arguments, &mut args);
-
+    gen.evaluate_call_reads_first(func_name, signature.as_ref(), arguments, &mut args);
     let needs_format_temp = |arg_str: &str| -> bool {
         arg_str.contains("format!(")
             || arg_str.contains("write!(&mut __s,")

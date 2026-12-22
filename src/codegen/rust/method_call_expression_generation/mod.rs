@@ -33,7 +33,8 @@ impl<'ast> CodeGenerator<'ast> {
         if type_args.is_none()
             && self.calls_callable_field(object, method) {
                 let obj = self.generate_expression(object);
-                let args: Vec<String> = arguments.iter().map(|(_, a)| self.generate_expression(a)).collect();
+                let mut args: Vec<String> = arguments.iter().map(|(_, a)| self.generate_expression(a)).collect();
+                self.evaluate_lent_reads_first(arguments, &mut args, |_, _| false);
                 return format!("({obj}.{method})({})", args.join(", "));
             }
         // WJ-LANG-04: `.string()` is the idiomatic Windjammer alias for string conversion.

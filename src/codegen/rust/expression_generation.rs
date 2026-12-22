@@ -885,20 +885,22 @@ impl<'ast> CodeGenerator<'ast> {
             Expression::Identifier { name, .. } => self.generate_identifier(name, expr_to_generate),
             Expression::Binary {
                 left, op, right, ..
-            } => self.generate_binary_expression(left, op, right),
+            } => Self::starting_with_call_block(self.generate_binary_expression(left, op, right)),
             Expression::Unary { op, operand, .. } => self.generate_unary(op, operand),
             Expression::Call {
                 function,
                 arguments,
                 ..
-            } => self.generate_call_expression(function, arguments),
+            } => self.with_call_temps(|g| g.generate_call_expression(function, arguments)),
             Expression::MethodCall {
                 object,
                 method,
                 type_args,
                 arguments,
                 ..
-            } => self.generate_method_call_expression(object, method, type_args, arguments),
+            } => self.with_call_temps(|g| {
+                g.generate_method_call_expression(object, method, type_args, arguments)
+            }),
             Expression::FieldAccess { object, field, .. } => {
                 self.generate_field_access(object, field, expr_to_generate)
             }
@@ -956,7 +958,9 @@ impl<'ast> CodeGenerator<'ast> {
                     self.generate_macro_invocation(*is_repeat, name, args, delimiter)
                 }
             }
-            Expression::Cast { expr, type_, .. } => self.generate_cast(expr, type_),
+            Expression::Cast { expr, type_, .. } => {
+                Self::starting_with_call_block(self.generate_cast(expr, type_))
+            }
             Expression::Block {
                 statements: stmts,
                 is_unsafe,
