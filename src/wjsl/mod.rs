@@ -19,6 +19,7 @@ pub mod modules;
 pub mod parser;
 mod shader_type_rules;
 mod statement_type_checking;
+mod test_api;
 mod type_checker;
 pub mod wgsl_printer;
 
@@ -52,12 +53,7 @@ pub fn emit_wgsl(module: ShaderModule, source: &str) -> anyhow::Result<String> {
         .map_err(|e| ShaderDiagnostics::new(source).enrich(e))
 }
 
-/// Transpile WJSL source to WGSL: `parse` -> `check` -> `emit_wgsl`.
-pub fn transpile_wjsl(source: &str) -> Result<String, anyhow::Error> {
-    let ast = parse(source)?;
-    check(&ast, source)?;
-    emit_wgsl(ast, source)
-}
+pub use test_api::transpile_wjsl;
 
 /// Transpile WJSL source to WGSL, resolving `use "path"` / `#include` text includes and
 /// `use crate::module::item` imports relative to `base_dir` (the `crate` root).
