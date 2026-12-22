@@ -135,7 +135,9 @@ lints and source maps use the parser's span log (`Parser::enable_span_log`, `spa
 ## Release scorecard
 
 `scripts/wj/release_scorecard.wj` computes the fixed release definition ([docs/RELEASE_SCORECARD.md](../RELEASE_SCORECARD.md)).
-`-- --check` (merge gate) fails when the generated page or `docs/generated/release_scorecard.json` no longer matches the
-script; `-- --selftest` (`tests/release_scorecard_script_test.rs`) runs the fixtures in `tests/fixtures/release_scorecard/`:
+`-- --check` (merge gate) renders a fresh page and JSON into a scratch directory and fails when that render breaks the
+definition's structure or evidence rules (the generator is broken); `-- --check-committed` (weekly routine and merge train,
+`docs/ROUTINES.md`) fails when the committed page or `docs/generated/release_scorecard.json` no longer matches the script or
+is more than 14 days old; `-- --selftest` (`tests/release_scorecard_script_test.rs`) runs the fixtures in `tests/fixtures/release_scorecard/`:
 a RED tree on which every criterion must be RED, a GREEN tree on which every one is GREEN, and absent or old result files
 that must show MISSING or STALE.
