@@ -104,7 +104,7 @@ fn an_unpinned_or_separately_pinned_checkout_fails() {
         } else {
             FROM_STEP
         };
-        let own_sha = text.replace(used, "ref: 8319912793912a7c5ea4eb1a7d5be8d25e1af701");
+        let own_sha = text.replace(used, "ref: cb803808cf925a3154c9e9f03e344b4b2099ce16");
         assert!(
             findings(file, &own_sha)[0].contains("does not come from"),
             "{file}: a second pin passed"
@@ -126,9 +126,9 @@ fn an_unpinned_or_separately_pinned_checkout_fails() {
         1,
         "a step that does not read the file passed"
     );
-    let sha = "8319912793912a7c5ea4eb1a7d5be8d25e1af701";
+    let sha = "cb803808cf925a3154c9e9f03e344b4b2099ce16";
     assert_eq!(pinned(&format!("# why\n{sha}\n")).as_deref(), Ok(sha));
-    for bad in ["", "main\n", "83199127\n", &format!("{sha}\n{sha}\n")] {
+    for bad in ["", "main\n", "cb803808\n", &format!("{sha}\n{sha}\n")] {
         assert!(pinned(bad).is_err(), "{bad:?} passed as a pin");
     }
 }
