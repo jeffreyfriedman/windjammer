@@ -65,6 +65,20 @@ pub fn classify(msg: &str) -> Option<Classified> {
             )
         };
     }
+    if msg.starts_with("mismatched types: expected `") {
+        return c(
+            "WJ0003",
+            msg.to_string(),
+            "change the value or the declared type, or convert explicitly (`as`, `.to_string()`, `.parse()`)",
+        );
+    }
+    if msg.ends_with("` was removed") && msg.starts_with("cannot find function `") {
+        return c(
+            "WJ0002",
+            msg.to_string(),
+            "the one bytes-to-string decode is `encoding::utf8_decode(bytes) -> Result<string, string>` (`use std::encoding`); invalid UTF-8 is an `Err` naming the first bad byte",
+        );
+    }
     if let Some(bound) = between(msg, "the trait bound `", "` is not satisfied") {
         let (ty, tr) = bound.split_once(": ").unwrap_or((bound, "?"));
         return c(
@@ -119,6 +133,15 @@ mod tests {
         let c = classify("no method named `len` found for value of type `Result`").unwrap();
         assert_eq!(c.code, "WJ0015");
         assert!(c.help.contains("?? default"));
+    }
+
+    #[test]
+    fn type_paths() {
+        let c = classify("mismatched types: expected `String`, found `Vec`").unwrap();
+        assert_eq!((c.code, c.message.as_str()), ("WJ0003", "mismatched types: expected `String`, found `Vec`"));
+        let c = classify(&crate::stdlib_surface::removed_names::removed_decode_message("from_utf8_lossy")).unwrap();
+        assert_eq!(c.code, "WJ0002");
+        assert!(c.help.contains("encoding::utf8_decode"));
     }
 
     #[test]

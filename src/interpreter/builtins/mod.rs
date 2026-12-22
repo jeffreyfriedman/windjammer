@@ -44,6 +44,7 @@ pub(crate) mod sync;
 pub(crate) mod thread;
 pub(crate) mod time;
 mod text;
+mod type_path;
 
 pub use seq::collect_into;
 pub use std_fns::assoc_numeric;
