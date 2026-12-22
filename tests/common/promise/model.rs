@@ -111,7 +111,7 @@ impl Case {
 /// by `fragments::slug` of its id), in file order. A missing registry directory is empty.
 pub fn load_registry(root: &Path) -> Registry {
     let mut text = std::fs::read_to_string(root.join("docs/promises.toml")).expect("docs/promises.toml");
-    let frags = fragments::list(&root.join("registry/promises"), "toml").unwrap_or_else(|p| panic!("registry/promises:\n  {}", p.join("\n  ")));
+    let frags = fragments::list(root, "registry/promises", "toml").unwrap_or_else(|p| panic!("registry/promises:\n  {}", p.join("\n  ")));
     text.push('\n');
     text.push_str(&fragments::concat(&frags).unwrap_or_else(|e| panic!("{e}")));
     toml::from_str(&text).unwrap_or_else(|e| panic!("docs/promises.toml + registry/promises: {e}"))
@@ -121,12 +121,12 @@ pub fn load_registry(root: &Path) -> Registry {
 /// file order.
 pub fn load_cases(root: &Path) -> Vec<(String, Case)> {
     let mut out = Vec::new();
-    let groups = fragments::groups(&root.join("tests/promises")).unwrap_or_else(|p| panic!("tests/promises:\n  {}", p.join("\n  ")));
+    let groups = fragments::groups(root, "tests/promises").unwrap_or_else(|p| panic!("tests/promises:\n  {}", p.join("\n  ")));
     for g in groups {
-        let files = fragments::list(&g.path, "toml").unwrap_or_else(|p| panic!("{}:\n  {}", g.path.display(), p.join("\n  ")));
+        let files = fragments::list(root, &g.name, "toml").unwrap_or_else(|p| panic!("{}:\n  {}", g.name, p.join("\n  ")));
         for f in files {
             let text = std::fs::read_to_string(&f.path).unwrap();
-            let cf: CaseFile = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", f.path.display()));
+            let cf: CaseFile = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", f.name));
             let name = format!("{}/{}.toml", g.stem, f.stem);
             out.extend(cf.cases.into_iter().map(|c| (name.clone(), c)));
         }

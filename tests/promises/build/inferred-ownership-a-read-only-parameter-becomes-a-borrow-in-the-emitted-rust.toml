@@ -1,0 +1,7 @@
+[[case]]
+name = "inferred ownership: a read-only parameter becomes a borrow in the emitted Rust"
+polarity = "positive"
+covers = ["feature ownership-inferred"]
+files = { "m.wj" = "struct Big {\n    items: Vec<int>,\n}\n\nfn count(b: Big) -> int {\n    b.items.len() as int\n}\n\nfn main() {\n    let b = Big { items: [1, 2, 3] }\n    println(\"${count(b)} ${count(b)}\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "-o", "{w}/out"]
+file_has = { "out/m.rs" = "fn count(b: &Big)" }

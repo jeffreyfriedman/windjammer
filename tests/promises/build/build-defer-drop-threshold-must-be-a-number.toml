@@ -1,0 +1,7 @@
+[[case]]
+name = "build --defer-drop-threshold must be a number"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--defer-drop-threshold", "abc", "-o", "{w}/out"]
+exit = 2
+output_has = ["invalid value 'abc'"]

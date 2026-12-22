@@ -9,18 +9,37 @@
 //! * a stem is ASCII letters, digits, `_` and `-` (portable on every file system and shell);
 //! * no two stems in a directory differ only by case (they would collide on macOS and Windows);
 //! * every file has the registry's extension, apart from a `README.md` that documents the directory;
-//! * entries come back sorted by stem (byte order), so the assembled table never depends on directory order.
+//! * entries come back sorted by stem (byte order), so the assembled table never depends on directory order;
+//! * a problem names its file relative to the repository root with forward slashes ([`repo_path`]), on every OS.
 //!
 //! The registry checks that each entry's own id matches its stem ([`slug`] for free-text ids), which makes a
 //! duplicate id impossible to commit: two entries with one id would need one file name.
 
 use std::path::{Path, PathBuf};
 
-/// One entry file.
+/// One entry file (or, from [`groups`], one group directory).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fragment {
     pub stem: String,
     pub path: PathBuf,
+    /// `path` as [`repo_path`] spells it: what messages print, and what [`list`] takes for a group.
+    pub name: String,
+}
+
+/// `path` relative to the repository `root`, with forward slashes on every OS. Either side may be spelled the way
+/// Windows canonicalizes a path (`\\?\C:\repo`). A path outside `root` stays absolute.
+pub fn repo_path(root: &Path, path: &Path) -> String {
+    let plain = |p: &Path| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        match (s.strip_prefix("//?/UNC/"), s.strip_prefix("//?/")) {
+            (Some(share), _) => format!("//{share}"),
+            (None, Some(drive)) => drive.to_string(),
+            (None, None) => s,
+        }
+    };
+    let (root, path) = (plain(root), plain(path));
+    let inside = path.strip_prefix(root.trim_end_matches('/')).and_then(|p| p.strip_prefix('/'));
+    inside.map_or(path.clone(), String::from)
 }
 
 /// Longest stem [`slug`] produces (keeps paths well under the Windows path limit).
@@ -53,20 +72,22 @@ pub fn valid_stem(stem: &str) -> bool {
     !stem.is_empty() && !device && stem.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// The entry files of registry `dir` with extension `ext` (`"rs"`, `"toml"`, `"md"`, or `""` for files without
-/// one), sorted by stem. A missing directory is an empty registry. Every problem is reported, not just the first.
-pub fn list(dir: &Path, ext: &str) -> Result<Vec<Fragment>, Vec<String>> {
+/// The entry files of registry `dir` (relative to the repository `root`) with extension `ext` (`"rs"`, `"toml"`,
+/// `"md"`, or `""` for files without one), sorted by stem. A missing directory is an empty registry. Every problem is
+/// reported, not just the first.
+pub fn list(root: &Path, dir: &str, ext: &str) -> Result<Vec<Fragment>, Vec<String>> {
     let mut out = Vec::new();
     let mut problems = Vec::new();
-    let Ok(rd) = std::fs::read_dir(dir) else { return Ok(out) };
+    let Ok(rd) = std::fs::read_dir(root.join(dir)) else { return Ok(out) };
     for e in rd.flatten() {
         let path = e.path();
         let name = e.file_name().to_string_lossy().to_string();
         if name == "README.md" || name == ".DS_Store" {
             continue;
         }
+        let shown = repo_path(root, &path);
         if path.is_dir() {
-            problems.push(format!("{}: a registry holds entry files only, not directories", path.display()));
+            problems.push(format!("{shown}: a registry holds entry files only, not directories"));
             continue;
         }
         let stem = if ext.is_empty() {
@@ -75,10 +96,10 @@ pub fn list(dir: &Path, ext: &str) -> Result<Vec<Fragment>, Vec<String>> {
             name.strip_suffix(&format!(".{ext}"))
         };
         match stem {
-            Some(s) if valid_stem(s) => out.push(Fragment { stem: s.to_string(), path }),
-            Some(_) => problems.push(format!("{}: an entry name is ASCII letters, digits, `_` and `-`, and not a Windows device name", path.display())),
-            None if ext.is_empty() => problems.push(format!("{}: entries of this registry have no extension", path.display())),
-            None => problems.push(format!("{}: entries of this registry are `.{ext}` files", path.display())),
+            Some(s) if valid_stem(s) => out.push(Fragment { stem: s.to_string(), path, name: shown }),
+            Some(_) => problems.push(format!("{shown}: an entry name is ASCII letters, digits, `_` and `-`, and not a Windows device name")),
+            None if ext.is_empty() => problems.push(format!("{shown}: entries of this registry have no extension")),
+            None => problems.push(format!("{shown}: entries of this registry are `.{ext}` files")),
         }
     }
     out.sort_by(|a, b| a.stem.cmp(&b.stem));
@@ -93,22 +114,23 @@ pub fn list(dir: &Path, ext: &str) -> Result<Vec<Fragment>, Vec<String>> {
 
 /// The group subdirectories of a grouped registry (`tests/promises/<group>/`), sorted. Loose files other than
 /// `README.md` are reported: in a grouped registry every entry belongs to a group.
-pub fn groups(dir: &Path) -> Result<Vec<Fragment>, Vec<String>> {
+pub fn groups(root: &Path, dir: &str) -> Result<Vec<Fragment>, Vec<String>> {
     let mut out = Vec::new();
     let mut problems = Vec::new();
-    let Ok(rd) = std::fs::read_dir(dir) else { return Ok(out) };
+    let Ok(rd) = std::fs::read_dir(root.join(dir)) else { return Ok(out) };
     for e in rd.flatten() {
         let path = e.path();
         let name = e.file_name().to_string_lossy().to_string();
         if name == "README.md" || name == ".DS_Store" {
             continue;
         }
+        let shown = repo_path(root, &path);
         if !path.is_dir() {
-            problems.push(format!("{}: entries live in a group directory (`<group>/<entry>`), not loose here", path.display()));
+            problems.push(format!("{shown}: entries live in a group directory (`<group>/<entry>`), not loose here"));
         } else if valid_stem(&name) {
-            out.push(Fragment { stem: name, path });
+            out.push(Fragment { stem: name, path, name: shown });
         } else {
-            problems.push(format!("{}: a group name is ASCII letters, digits, `_` and `-`", path.display()));
+            problems.push(format!("{shown}: a group name is ASCII letters, digits, `_` and `-`"));
         }
     }
     out.sort_by(|a, b| a.stem.cmp(&b.stem));
@@ -126,8 +148,8 @@ fn case_collisions(sorted: &[Fragment]) -> Vec<String> {
     let mut seen = std::collections::BTreeMap::new();
     let mut out = Vec::new();
     for f in sorted {
-        if let Some(prev) = seen.insert(f.stem.to_ascii_lowercase(), f.path.clone()) {
-            out.push(format!("{} and {}: names differ only by case (one file on macOS and Windows)", prev.display(), f.path.display()));
+        if let Some(prev) = seen.insert(f.stem.to_ascii_lowercase(), &f.name) {
+            out.push(format!("{prev} and {}: names differ only by case (one file on macOS and Windows)", f.name));
         }
     }
     out
@@ -141,10 +163,10 @@ pub fn check_ids(entries: &[(String, &Fragment)], expected: impl Fn(&str) -> Str
     for (id, f) in entries {
         let want = expected(id);
         if want != f.stem {
-            out.push(format!("{}: entry {id:?} belongs in `{want}` (the file name is the entry's id)", f.path.display()));
+            out.push(format!("{}: entry {id:?} belongs in `{want}` (the file name is the entry's id)", f.name));
         }
-        if let Some(prev) = seen.insert(id.clone(), f.path.clone()) {
-            out.push(format!("{} and {}: duplicate id {id:?}", prev.display(), f.path.display()));
+        if let Some(prev) = seen.insert(id.clone(), &f.name) {
+            out.push(format!("{prev} and {}: duplicate id {id:?}", f.name));
         }
     }
     out
@@ -155,7 +177,7 @@ pub fn check_ids(entries: &[(String, &Fragment)], expected: impl Fn(&str) -> Str
 pub fn concat(frags: &[Fragment]) -> Result<String, String> {
     let mut out = String::new();
     for f in frags {
-        let t = std::fs::read_to_string(&f.path).map_err(|e| format!("{}: {e}", f.path.display()))?;
+        let t = std::fs::read_to_string(&f.path).map_err(|e| format!("{}: {e}", f.name))?;
         if !out.is_empty() {
             out.push('\n');
         }
@@ -165,19 +187,20 @@ pub fn concat(frags: &[Fragment]) -> Result<String, String> {
     Ok(out)
 }
 
-/// Write `text` as entry `stem` of registry `dir` (creating the directory). Refuses to overwrite a different entry.
-pub fn write_entry(dir: &Path, stem: &str, ext: &str, text: &str) -> Result<PathBuf, String> {
+/// Write `text` as entry `stem` of registry `dir` of the repository `root` (creating the directory). Refuses to
+/// overwrite a different entry.
+pub fn write_entry(root: &Path, dir: &str, stem: &str, ext: &str, text: &str) -> Result<PathBuf, String> {
     if !valid_stem(stem) {
         return Err(format!("{stem:?}: not a valid entry name"));
     }
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::create_dir_all(root.join(dir)).map_err(|e| format!("{dir}: {e}"))?;
     let name = if ext.is_empty() { stem.to_string() } else { format!("{stem}.{ext}") };
-    let path = dir.join(name);
+    let path = root.join(dir).join(&name);
     if let Ok(old) = std::fs::read_to_string(&path) {
         if old != text {
-            return Err(format!("{}: already holds a different entry", path.display()));
+            return Err(format!("{dir}/{name}: already holds a different entry"));
         }
     }
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    std::fs::write(&path, text).map_err(|e| format!("{dir}/{name}: {e}"))?;
     Ok(path)
 }

@@ -3047,15 +3047,6 @@
     "tags": []
   },
   {
-    "kind": "error",
-    "module": "",
-    "name": "WJ0214",
-    "signature": "Method call two traits in scope both answer",
-    "source": "",
-    "summary": "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the c",
-    "tags": []
-  },
-  {
     "kind": "example",
     "module": "",
     "name": "algo_anagram",

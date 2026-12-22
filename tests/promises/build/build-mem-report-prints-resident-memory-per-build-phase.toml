@@ -1,0 +1,7 @@
+[[case]]
+name = "build --mem-report prints resident memory per build phase"
+polarity = "positive"
+files = { "src/lib.wj" = "pub fn add(a: int, b: int) -> int {\n    a + b\n}\n", "src/util.wj" = "pub fn twice(a: int) -> int {\n    a * 2\n}\n" }
+args = ["build", "{w}/src", "--no-cargo", "--library", "--mem-report", "-o", "{w}/out"]
+creates = ["out/lib.rs"]
+output_has = ["[wj-mem] t_ms=", " rss_mib=", " peak_mib=", "phase=build start", "phase=build end"]

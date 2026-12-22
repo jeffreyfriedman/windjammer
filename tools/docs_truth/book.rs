@@ -302,7 +302,7 @@ fn links_check(ctx: &Ctx) -> Vec<Finding> {
 /// `docs/promises.toml` (the ratchet) plus every promise in `registry/promises/` (one per file). Either may be absent.
 fn promises(ctx: &Ctx) -> toml::Value {
     let mut text = ctx.read("docs/promises.toml");
-    let frags = super::fragments::list(&ctx.root.join("registry/promises"), "toml").unwrap_or_else(|p| panic!("registry/promises:\n  {}", p.join("\n  ")));
+    let frags = super::fragments::list(&ctx.root, "registry/promises", "toml").unwrap_or_else(|p| panic!("registry/promises:\n  {}", p.join("\n  ")));
     text.push('\n');
     text.push_str(&super::fragments::concat(&frags).unwrap_or_else(|e| panic!("{e}")));
     toml::from_str(&text).unwrap_or_else(|e| panic!("docs/promises.toml + registry/promises: {e}"))

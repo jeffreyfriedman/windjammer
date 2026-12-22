@@ -59,7 +59,7 @@ fn registry_lists_every_cli_flag_and_documented_code() {
         for id in &missing {
             let st = derived[*id].replace('"', "'");
             let text = format!("[[promise]]\nid = {id:?}\nstatement = {st:?}\npending = \"no acceptance cases yet\"\n");
-            promise::fragments::write_entry(&root().join("registry/promises"), &promise::fragments::slug(id), "toml", &text).unwrap();
+            promise::fragments::write_entry(&root(), "registry/promises", &promise::fragments::slug(id), "toml", &text).unwrap();
         }
         return;
     }

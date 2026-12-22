@@ -1,0 +1,7 @@
+[[case]]
+name = "build --metadata rejects a path that does not exist"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--metadata", "dep={w}/missing.json", "-o", "{w}/out"]
+exit = 1
+output_has = ["path not found"]

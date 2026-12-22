@@ -1,0 +1,6 @@
+[[case]]
+name = "build --source-maps is refused on the JS backend"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "-t", "javascript", "--source-maps", "-o", "{w}/out"]
+output_has = ["--source-maps is not supported"]

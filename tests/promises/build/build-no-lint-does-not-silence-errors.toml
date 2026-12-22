@@ -1,0 +1,6 @@
+[[case]]
+name = "build --no-lint does not silence errors"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--no-lint", "-o", "{w}/out"]
+output_has = ["Parse error"]

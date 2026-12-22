@@ -1,0 +1,6 @@
+[[case]]
+name = "build --tree-shake still rejects syntax errors"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--tree-shake", "-o", "{w}/out"]
+output_has = ["Parse error"]

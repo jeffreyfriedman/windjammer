@@ -1,0 +1,6 @@
+[[case]]
+name = "build --unchecked-arithmetic turns release overflow checks off"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"hi\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--unchecked-arithmetic", "-o", "{w}/out"]
+file_has = { "out/Cargo.toml" = "overflow-checks = false" }

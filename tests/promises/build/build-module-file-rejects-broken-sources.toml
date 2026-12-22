@@ -1,0 +1,6 @@
+[[case]]
+name = "build --module-file rejects broken sources"
+polarity = "negative"
+files = { "src/util.wj" = "pub fn twice(a: int -> int {\n" }
+args = ["build", "{w}/src", "--no-cargo", "--module-file", "-o", "{w}/out"]
+output_has = ["Parse error"]

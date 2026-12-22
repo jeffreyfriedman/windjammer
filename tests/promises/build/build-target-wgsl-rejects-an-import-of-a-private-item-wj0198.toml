@@ -1,0 +1,7 @@
+[[case]]
+name = "build --target wgsl rejects an import of a private item (WJ0198)"
+polarity = "negative"
+files = { "brdf.wjsl" = "fn helper() -> f32 {\n    return 1.0;\n}\n", "e.wjsl" = "use crate::brdf::helper\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(1.0);\n}\n" }
+args = ["build", "{w}/e.wjsl", "--target", "wgsl", "--no-cargo", "-o", "{w}/out"]
+exit = 1
+output_has = ["error[WJ0198]", "is private to `brdf`"]

@@ -1,0 +1,8 @@
+[[case]]
+name = "build rejects a syntax error with its location"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "-o", "{w}/out"]
+exit = 1
+output_has = ["Parse error", "line 1, column 10"]
+absent = ["out/m.rs"]

@@ -1,0 +1,6 @@
+[[case]]
+name = "build --tree-shake transpiles"
+polarity = "positive"
+files = { "m.wj" = "fn unused() -> int {\n    1\n}\n\nfn main() {\n    println(\"hi\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--tree-shake", "-o", "{w}/out"]
+creates = ["out/m.rs"]

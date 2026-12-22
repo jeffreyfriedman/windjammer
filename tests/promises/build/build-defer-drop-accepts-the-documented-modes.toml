@@ -1,0 +1,6 @@
+[[case]]
+name = "build --defer-drop accepts the documented modes"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--defer-drop", "always", "--defer-drop-threshold", "1024", "-o", "{w}/out"]
+creates = ["out/m.rs"]

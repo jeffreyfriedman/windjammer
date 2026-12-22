@@ -1,0 +1,6 @@
+[[case]]
+name = "build --library still rejects broken sources"
+polarity = "negative"
+files = { "src/lib.wj" = "pub fn add(a: int, b: int -> int {\n" }
+args = ["build", "{w}/src", "--no-cargo", "--library", "-o", "{w}/out"]
+output_has = ["Parse error"]

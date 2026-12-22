@@ -20,10 +20,11 @@ read in file-name (byte) order; a changelog entry may start with a number (`014-
 One loader, `build_support/fragments.rs`, reads all of them (build.rs, `wj-docs` and the tests share it). It refuses
 anything but entry files: a subdirectory or a loose file where none belongs, a name outside `A-Z a-z 0-9 _ -`, a
 Windows device name (`con`, `nul`, ...), and two names that differ only in case. `tests/registry_fragments_test.rs`
-also checks that every entry's id matches its file name, that ids are unique, and that the retired shared lists
-(the two code tables that were in `src/diagnostics/`, `[[promise]]` tables in `docs/promises.toml`,
-`tests/promises/*.toml`, bullets under `## [Unreleased]` in `CHANGELOG.md`, the method array in
-`src/stdlib_surface/known_methods.rs`) stay retired.
+also checks that every entry's id matches its file name, that ids are unique, that no `.gitignore` rule hides an entry
+(`git add` would skip it without a word), and that the retired shared lists (the two code tables that were in
+`src/diagnostics/`, `[[promise]]` tables in `docs/promises.toml`, `tests/promises/*.toml`, bullets under
+`## [Unreleased]` in `CHANGELOG.md`, the method array in `src/stdlib_surface/known_methods.rs`) stay retired. Every
+problem names its file relative to the repository root with forward slashes, on every OS.
 
 A branch started before these registries existed moves its new entries with
 `wj run scripts/wj/registry_split.wj -- --since "$(git merge-base HEAD <base>)"`, then merges the base and resolves

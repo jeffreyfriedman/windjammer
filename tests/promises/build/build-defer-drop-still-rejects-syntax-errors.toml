@@ -1,0 +1,6 @@
+[[case]]
+name = "build --defer-drop still rejects syntax errors"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--defer-drop", "never", "-o", "{w}/out"]
+output_has = ["Parse error"]

@@ -1,0 +1,7 @@
+[[case]]
+name = "build --target wgsl accepts qualified emitted names (WJ0201)"
+polarity = "positive"
+files = { "brdf.wjsl" = "pub fn fresnel_schlick(c: f32, f0: f32) -> f32 {\n    return f0 + (1.0 - f0) * c;\n}\n", "e.wjsl" = "use crate::brdf::fresnel_schlick\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(fresnel_schlick(0.5, 0.04));\n}\n" }
+args = ["build", "{w}/e.wjsl", "--target", "wgsl", "--no-cargo", "-o", "{w}/out"]
+creates = ["out/e.wgsl"]
+file_has = { "out/e.wgsl" = "brdf__fresnel_schlick" }

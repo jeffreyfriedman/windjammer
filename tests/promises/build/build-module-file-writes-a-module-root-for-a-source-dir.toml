@@ -1,0 +1,6 @@
+[[case]]
+name = "build --module-file writes a module root for a source dir"
+polarity = "positive"
+files = { "src/util.wj" = "pub fn twice(a: int) -> int {\n    a * 2\n}\n" }
+args = ["build", "{w}/src", "--no-cargo", "--module-file", "-o", "{w}/out"]
+creates = ["out/util.rs"]

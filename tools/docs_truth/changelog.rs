@@ -15,24 +15,23 @@ pub const UNRELEASED: &str = "## [Unreleased]";
 /// Every entry file, by section in release order, each section in file-name order; or every problem with the
 /// directory (an unknown section, a misnamed entry, an entry that is not one bullet).
 pub fn entries(ctx: &Ctx) -> Result<Vec<(&'static str, Vec<fragments::Fragment>)>, Vec<String>> {
-    let dir = ctx.root.join("registry/changelog");
-    let groups = fragments::groups(&dir)?;
+    let groups = fragments::groups(&ctx.root, "registry/changelog")?;
     let mut problems = Vec::new();
     for g in &groups {
         if !SECTIONS.iter().any(|(d, _)| *d == g.stem) {
-            problems.push(format!("{}: not a changelog section ({})", g.path.display(), SECTIONS.iter().map(|(d, _)| *d).collect::<Vec<_>>().join(", ")));
+            problems.push(format!("{}: not a changelog section ({})", g.name, SECTIONS.iter().map(|(d, _)| *d).collect::<Vec<_>>().join(", ")));
         }
     }
     let mut out = Vec::new();
     for (d, title) in SECTIONS {
         let Some(g) = groups.iter().find(|g| g.stem == *d) else { continue };
-        match fragments::list(&g.path, "md") {
+        match fragments::list(&ctx.root, &g.name, "md") {
             Ok(frags) => {
                 for f in &frags {
                     let text = std::fs::read_to_string(&f.path).unwrap_or_default();
                     let bullets = text.lines().filter(|l| l.starts_with("- ")).count();
                     if bullets != 1 || !text.starts_with("- ") || text.lines().any(|l| !l.is_empty() && !l.starts_with("- ") && !l.starts_with("  ")) {
-                        problems.push(format!("{}: an entry is one `- ` bullet (continuation lines indented two spaces)", f.path.display()));
+                        problems.push(format!("{}: an entry is one `- ` bullet (continuation lines indented two spaces)", f.name));
                     }
                 }
                 if !frags.is_empty() {
@@ -58,7 +57,7 @@ pub fn render(ctx: &Ctx) -> Result<String, Vec<String>> {
         }
         out.push_str(&format!("### {title}\n"));
         for f in frags {
-            let text = std::fs::read_to_string(&f.path).map_err(|e| vec![format!("{}: {e}", f.path.display())])?;
+            let text = std::fs::read_to_string(&f.path).map_err(|e| vec![format!("{}: {e}", f.name)])?;
             out.push_str(text.trim_end());
             out.push('\n');
         }
@@ -86,7 +85,7 @@ pub fn release(ctx: &Ctx, version: &str, date: &str) -> Result<usize, Vec<String
     std::fs::write(&path, new).map_err(|e| vec![format!("CHANGELOG.md: {e}")])?;
     for (_, frags) in entries(ctx)? {
         for f in frags {
-            std::fs::remove_file(&f.path).map_err(|e| vec![format!("{}: {e}", f.path.display())])?;
+            std::fs::remove_file(&f.path).map_err(|e| vec![format!("{}: {e}", f.name)])?;
         }
     }
     Ok(n)
