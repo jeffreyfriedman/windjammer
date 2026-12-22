@@ -61,9 +61,17 @@ jobs:
         run: cargo build --release --bin wj
 
       - name: Gate selftest (vulnerability fails, warning passes, no scan never passes, audit config is an allowlist)
+        env:
+          # a CARGO_HOME of the gate's own: "Build wj" ran dependency build scripts, which could have written a
+          # ~/.cargo/audit.toml that silences advisories without any diff in the repository
+          CARGO_HOME: ${{ runner.temp }}/audit-cargo-home
         run: ./target/release/wj run scripts/wj/cargo_audit_gate.wj --selftest
 
       - name: Audit every tracked Cargo.lock
+        env:
+          # a CARGO_HOME of the gate's own: "Build wj" ran dependency build scripts, which could have written a
+          # ~/.cargo/audit.toml that silences advisories without any diff in the repository
+          CARGO_HOME: ${{ runner.temp }}/audit-cargo-home
         run: ./target/release/wj run scripts/wj/cargo_audit_gate.wj .
 
       - name: Planted vulnerable lock and audit-config evasions turn the gate red (tests/cargo_audit_gate.rs)

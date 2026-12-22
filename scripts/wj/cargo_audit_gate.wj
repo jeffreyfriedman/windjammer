@@ -58,6 +58,22 @@ fn is_ws(c: char) -> bool {
     c == ' ' || c == '\t'
 }
 
+// The line without one trailing CR (a Windows autocrlf checkout turns every `\n` into `\r\n`); a second CR, or a CR
+// anywhere else, stays and is refused by the grammar.
+fn drop_one_cr(line: string) -> string {
+    let chars: Vec<char> = line.chars().collect()
+    if chars.len() == 0 || chars[chars.len() - 1] != '\r' {
+        return line
+    }
+    let mut out = ""
+    let mut i = 0
+    while i < chars.len() - 1 {
+        out = out + chars[i].to_string()
+        i = i + 1
+    }
+    out
+}
+
 // The line without leading and trailing spaces and tabs.
 fn strip_ws(line: string) -> string {
     let chars: Vec<char> = line.chars().collect()
@@ -186,8 +202,10 @@ fn config_findings(path: string, text: string) -> Vec<string> {
     let mut last_without_comma = false
     let mut open_line = 0
     let mut n = 0
-    for raw in text.split("\n") {
+    for raw0 in text.split("\n") {
         n = n + 1
+        // one trailing CR per line (a Windows autocrlf checkout); any other CR stays and is refused
+        let raw = drop_one_cr(raw0)
         let s = strip_ws(raw)
         if s.len() == 0 || s.starts_with("#") {
             continue
@@ -290,6 +308,8 @@ fn selftest() -> bool {
         ("dotted key advisories.severity_threshold", "advisories.severity_threshold = \"critical\"\n", 1),
         ("inline table severity_threshold", "advisories = { severity_threshold = \"critical\" }\n", 1),
         ("quoted key \"severity_threshold\"", "[advisories]\n\"severity_threshold\" = \"critical\"\n", 2),
+        ("a second CR at a line end (only one trailing CR is dropped)", "[advisories]\r\r\n", 1),
+        ("a CR inside a line", "[advi\rsories]\r\n", 1),
         ("[database] url at an empty fork", "[database]\nurl = \"https://example.invalid/empty-advisory-db.git\"\n", 1),
         ("[database] path at an empty local db", "[database]\npath = \"/tmp/empty-advisory-db\"\n", 1),
         ("[database] fetch = false", "[database]\nfetch = false\n", 1),
@@ -340,6 +360,7 @@ fn selftest() -> bool {
         ("an empty multi-line ignore list", "[advisories]\nignore = [\n]\n"),
         ("a labeled list", "# accepted advisories\n[advisories]\nignore = [\n" + entry + "  # the next one is tracked too\n  \"RUSTSEC-2025-0042\", # t-0a1b2c\n]\n"),
         ("whitespace variations and a comma-less last entry", "  [advisories]  \nignore=[\n\t\"RUSTSEC-2026-0001\" ,#t-abc123\n]\t\n"),
+        ("a Windows autocrlf checkout of a labeled list", "# accepted advisories\r\n[advisories]\r\nignore = [\r\n  \"RUSTSEC-2026-0001\", # t-abc123 x\r\n]\r\n"),
         ("a comma-less last entry", "[advisories]\nignore =   [\n  \"RUSTSEC-2026-0001\", # t-abc123 a\n  \"RUSTSEC-2026-0002\"   # t-def456 b\n]\n"),
     ]
     for c in accepted {
@@ -374,12 +395,12 @@ fn main() {
         process.exit(1)
     }
     let repo = if args.len() > 1 { args[1] } else { "." }
-    let version = match process.run_with_output("cargo", ["audit", "--version"]) {
+    let version = match process.run_with_output("cargo-audit", ["--version"]) {
         Ok(o) => if o.status == 0 { strings.trim(o.stdout) } else { "" },
         Err(_) => "",
     }
     if version.len() == 0 {
-        println("cargo-audit gate: `cargo audit` is not installed (cargo install cargo-audit --locked --version 0.23.0); the gate has no skip")
+        println("cargo-audit gate: `cargo-audit` is not installed (cargo install cargo-audit --locked --version 0.23.0); the gate has no skip")
         process.exit(2)
     }
     println("cargo-audit gate: ${version}")
@@ -406,7 +427,7 @@ fn main() {
     }
     for lock in locks {
         let file = repo + "/" + lock
-        match process.run_with_output("cargo", ["audit", "-f", file]) {
+        match process.run_with_output("cargo-audit", ["audit", "-f", file]) {
             Ok(o) => {
                 let text = o.stdout + o.stderr
                 let verdict = classify(o.status, text)
