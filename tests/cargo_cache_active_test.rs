@@ -140,3 +140,40 @@ fn prune_spool_body() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+/// Two `wj test` runs must not overlap in one verify tree: cargo drops its own lock once compiling is done, and a
+/// second cargo then rebuilds (deletes) the runtime rlib the first one's doc tests link. `serialize_builds` makes the
+/// second run wait for the first, from its first compile to its last test step, and lets it go once the first ends.
+#[test]
+fn a_second_build_waits_for_the_first_to_finish_with_the_tree() {
+    let scr = Scratch::new("cache-serialize");
+    let tree = scr.join("verify");
+    let first = active::serialize_builds(&tree).expect("first build owns the tree");
+    let (started, started_rx) = std::sync::mpsc::channel();
+    let (owned, owned_rx) = std::sync::mpsc::channel();
+    let waiter = {
+        let tree = tree.clone();
+        std::thread::spawn(move || {
+            started.send(()).unwrap();
+            let second =
+                active::serialize_builds(&tree).expect("second build gets the tree in the end");
+            owned.send(()).unwrap();
+            drop(second);
+        })
+    };
+    started_rx.recv().unwrap();
+    assert!(
+        owned_rx.recv_timeout(Duration::from_millis(500)).is_err(),
+        "second build ran while the first owned the tree"
+    );
+    drop(first);
+    owned_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("second build never got the tree after the first ended");
+    waiter.join().unwrap();
+    // a prune must not mistake the lock file for build output
+    assert!(
+        active::newest_mtime(&tree).is_none(),
+        "the build lock counts as recent build output"
+    );
+}

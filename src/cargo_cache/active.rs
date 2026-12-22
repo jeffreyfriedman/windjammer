@@ -15,6 +15,32 @@ use std::time::{Duration, SystemTime};
 pub const RECENT: Duration = Duration::from_secs(60 * 60);
 
 const LOCK_FILE: &str = ".wj-active.lock";
+const BUILD_LOCK_FILE: &str = ".wj-build.lock";
+
+/// One cargo run owning a target tree from its first compile to its last test; released when dropped (or when the
+/// process ends, even when killed).
+#[must_use = "the tree is serialized only while this value lives"]
+pub struct BuildLock {
+    _file: File,
+}
+
+/// Wait until no other process is running a build-and-test cycle in the tree at `tree`, then own it.
+///
+/// Cargo's own build-directory lock covers compiling only; it is released before the unit tests and the doc tests
+/// start. Those steps link against artifacts in `<tree>/debug/build/<pkg>/<hash>/out/`, and every generated test crate
+/// shares the hash of its `windjammer-runtime` copy, so a second cargo that finds the unit stale rebuilds it, deleting
+/// the rlib the first one's `rustdoc --test` is about to name (`error: extern location for windjammer_runtime does
+/// not exist`). Owning the tree from the first compile to the last test step makes that impossible; the compile
+/// phase was already serialized by cargo, so only test execution loses its overlap.
+pub fn serialize_builds(tree: &Path) -> Option<BuildLock> {
+    fs::create_dir_all(tree).ok()?;
+    let file = File::options()
+        .create(true)
+        .append(true)
+        .open(tree.join(BUILD_LOCK_FILE))
+        .ok()?;
+    block_exclusive(&file).then_some(BuildLock { _file: file })
+}
 
 /// A tree held by a build; released when dropped (or when the process ends).
 #[must_use = "the tree is held only while this value lives"]
@@ -109,7 +135,8 @@ pub fn newest_mtime(path: &Path) -> Option<SystemTime> {
     if let Ok(rd) = fs::read_dir(path) {
         for e in rd.flatten() {
             let p = e.path();
-            if e.file_name() == LOCK_FILE || e.file_name() == super::evict::MARKER {
+            let name = e.file_name();
+            if name == LOCK_FILE || name == BUILD_LOCK_FILE || name == super::evict::MARKER {
                 continue;
             }
             let t = if p.is_dir() { newest_mtime(&p) } else { e.metadata().and_then(|m| m.modified()).ok() };
@@ -136,6 +163,26 @@ fn lock(file: &File, exclusive_probe: bool) -> bool {
     let op = if exclusive_probe { libc::LOCK_EX | libc::LOCK_NB } else { libc::LOCK_SH };
     // SAFETY: `flock` on a descriptor this function's caller owns for the call's duration.
     unsafe { libc::flock(file.as_raw_fd(), op) == 0 }
+}
+
+#[cfg(unix)]
+fn block_exclusive(file: &File) -> bool {
+    use std::os::unix::io::AsRawFd;
+    loop {
+        // SAFETY: `flock` on a descriptor this function's caller owns for the call's duration.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return true;
+        }
+        if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn block_exclusive(_file: &File) -> bool {
+    // no advisory locks on this platform: builds are not serialized
+    true
 }
 
 #[cfg(not(unix))]
