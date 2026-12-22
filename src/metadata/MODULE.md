@@ -30,3 +30,6 @@ Contract: docs/MODULE_MAP.toml; enforced by tests/architecture.rs.
 ## Tests
 src/metadata/tests.rs; cross-crate behavior in tests/compiler_*.
 Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test --release --test all architecture`.
+
+## Extension traits
+`extension_traits.rs` scans a generated crate for traits tagged with the `wj-extension-trait` marker and lists them (`module::Trait`) in `CrateMetadata.extension_traits`; downstream builds record them (aliased by crate) in `SignatureRegistry::dependency_extension_traits` so callers import them.
