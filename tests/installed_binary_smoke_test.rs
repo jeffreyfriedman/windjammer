@@ -48,6 +48,19 @@ fn strip_elapsed(line: &str) -> String {
     line.to_string()
 }
 
+/// The ways a command prints `p`: as is, and as Rust's `{:?}` quotes it (`"C:\\Users\\.."` on Windows, where each
+/// `\` doubles). Escaped first: it is the longer, and the plain spelling must not eat into it.
+fn spellings(p: &Path) -> Vec<String> {
+    let plain = p.to_string_lossy().to_string();
+    let quoted = format!("{p:?}");
+    let escaped = quoted.trim_matches('"').to_string();
+    if escaped == plain {
+        vec![plain]
+    } else {
+        vec![escaped, plain]
+    }
+}
+
 fn normalize(s: &str, subs: &[(String, &str)]) -> String {
     let mut out = s.to_string();
     for (from, to) in subs {
@@ -179,12 +192,11 @@ fn run_case(sb: &Sandbox, case: &Case, cwd_label: &str, cwd: &Path) -> Outcome {
         }
     }
     let out = child.wait_with_output().unwrap();
-    let subs = vec![
-        (w.to_string_lossy().to_string(), "<W>"),
-        (cwd.to_string_lossy().to_string(), "<CWD>"),
-        (sb.home.to_string_lossy().to_string(), "<HOME>"),
-        (cwd_label.to_string(), "<LABEL>"),
-    ];
+    let mut subs = Vec::new();
+    for (p, to) in [(w.as_path(), "<W>"), (cwd, "<CWD>"), (sb.home.as_path(), "<HOME>")] {
+        subs.extend(spellings(p).into_iter().map(|s| (s, to)));
+    }
+    subs.push((cwd_label.to_string(), "<LABEL>"));
     let mut text = String::from_utf8_lossy(&out.stdout).to_string();
     text.push_str("\n--stderr--\n");
     text.push_str(&String::from_utf8_lossy(&out.stderr));
