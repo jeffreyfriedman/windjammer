@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod arena;
+mod test_api;
 pub(crate) mod channel;
 mod enumerable;
 mod iter;
@@ -153,6 +154,9 @@ struct Entry {
 pub struct Registry {
     methods: HashMap<(Kind, &'static str), MethodImpl>,
     funcs: HashMap<&'static str, Entry>,
+    /// The module root of every module-qualified function path registered (`fs` for `fs::read`), recorded by
+    /// [`Self::func`]: the std modules this interpreter provides, decided by registration, never by a name search.
+    module_roots: HashSet<&'static str>,
     consts: HashMap<String, Value>,
     types: HashSet<&'static str>,
     /// Field names of host struct types a program may construct with a struct literal (test requests).
@@ -218,6 +222,9 @@ impl Registry {
         self.mutating.insert(name);
     }
     pub fn func(&mut self, path: &'static str, f: FnImpl) {
+        if let Some((root, _)) = path.split_once("::") {
+            self.module_roots.insert(root);
+        }
         self.funcs.insert(path, Entry { f, routed: std::sync::atomic::AtomicU8::new(0) });
     }
     pub fn add_const(&mut self, path: impl Into<String>, v: Value) {
@@ -231,6 +238,19 @@ impl Registry {
     }
     pub fn type_name(&mut self, name: &'static str) {
         self.types.insert(name);
+    }
+
+    /// The registered type a std path names (`std::json::Value` is `json::Value`), found as functions are: by the longest
+    /// registered module-qualified suffix.
+    pub fn std_type(&self, path: &str) -> Option<&'static str> {
+        let mut p = path;
+        while let Some((_, rest)) = p.split_once("::") {
+            if let Some(t) = self.types.get(p) {
+                return Some(*t);
+            }
+            p = rest;
+        }
+        None
     }
 
     pub fn is_mutating_name(&self, name: &str) -> bool {
@@ -291,23 +311,6 @@ impl Registry {
         };
         Some((e.f, routed))
     }
-    /// Every method name the interpreter implements (builtin kinds and host-object methods), sorted and deduplicated.
-    /// The method-parity gate (`tests/interpreter_method_parity_test.rs`) holds each one against the surface table.
-    pub fn method_names(&self) -> Vec<&'static str> {
-        let mut v: Vec<&'static str> = self.methods.keys().map(|(_, n)| *n).collect();
-        v.extend(self.natives.values().flat_map(|m| m.keys().copied()));
-        v.sort_unstable();
-        v.dedup();
-        v
-    }
-    /// The methods registered for exactly this kind of receiver (not the ones it reaches through `Kind::Any` or the
-    /// iterator fall-through), sorted, with whether each changes its receiver. The std lowering table's interpreter
-    /// parity gate (`tests/std_lowering_table_test.rs`) holds them against the declarations.
-    pub fn methods_of(&self, k: Kind) -> Vec<(&'static str, bool)> {
-        let mut v: Vec<(&'static str, bool)> = self.methods.iter().filter(|((kind, _), _)| *kind == k).map(|((_, n), m)| (*n, !matches!(m, MethodImpl::Pure(_)))).collect();
-        v.sort_unstable();
-        v
-    }
     /// Every registered function path, sorted (audits: `caps.rs` requires each authority-module builtin to be classified).
     #[cfg(test)]
     pub fn function_paths(&self) -> Vec<&'static str> {
@@ -317,6 +320,12 @@ impl Registry {
     }
     pub fn has_function(&self, path: &str) -> bool {
         self.function(path).is_some()
+    }
+
+    /// Is `root` a std module this interpreter registers functions under (`fs` for `fs::read`)? A path whose first
+    /// segment is `root` reaches the registry; any other first segment (a dependency, an undeclared module) does not.
+    pub fn provides_module(&self, root: &str) -> bool {
+        self.module_roots.contains(root)
     }
 
     pub fn constant(&self, path: &str) -> Option<Value> {

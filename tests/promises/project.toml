@@ -87,3 +87,33 @@ polarity = "negative"
 args = ["add", "dep", "--path", "{w}/dep"]
 exit = 1
 output_has = ["wj.toml not found"]
+
+[[case]]
+name = "add records a git dependency pinned to a rev"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["add", "lib", "--git", "https://example.com/lib.git", "--rev", "abc123"]
+file_has = { "wj.toml" = "rev = \"abc123\"" }
+
+[[case]]
+name = "add records a git dependency on a branch"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["add", "lib", "--git", "https://example.com/lib.git", "--branch", "dev"]
+file_has = { "wj.toml" = "branch = \"dev\"" }
+
+[[case]]
+name = "add --rev and --branch together are refused"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["add", "lib", "--git", "https://example.com/lib.git", "--rev", "abc123", "--branch", "dev"]
+exit = 2
+output_has = ["cannot be used with"]
+
+[[case]]
+name = "add --rev without --git is refused"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["add", "lib", "--rev", "abc123"]
+exit = 2
+output_has = ["--git"]

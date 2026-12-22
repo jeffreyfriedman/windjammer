@@ -626,8 +626,20 @@ pub enum Commands {
         features: Option<String>,
 
         /// Local path dependency
-        #[arg(short, long)]
+        #[arg(short, long, conflicts_with = "git")]
         path: Option<String>,
+
+        /// Git dependency URL
+        #[arg(long, value_name = "URL")]
+        git: Option<String>,
+
+        /// Pin a git dependency to this commit (needs --git; not with --branch)
+        #[arg(long, value_name = "SHA", requires = "git", conflicts_with = "branch")]
+        rev: Option<String>,
+
+        /// Follow this branch of a git dependency (needs --git; not with --rev)
+        #[arg(long, value_name = "NAME", requires = "git", conflicts_with = "rev")]
+        branch: Option<String>,
     },
 
     /// Resolve dependencies and write or verify wj.lock (exact revisions and content hashes)

@@ -1,0 +1,185 @@
+# Section 5 kernel base, release build of 3acf96f1a with WJ_GIT_HASH=3acf96f1a (sha256 below, as in base.tsv),
+# switch off (0) and on (1). Ir: the median of three recordings of kernels.wj per cell (record/rec1-3.tsv). Time: the median of three
+# time-only recordings, 9 samples for 10x, 100x and cells of 100 ms or more (record/time1-3.tsv), on a quiet machine. command of each:
+# WJ_NO_STALE_WARN=1 <wj> run --allow process --allow 'fs.read=**' bench/interp/probes/kernels.wj -- <wj> [--time-only]
+# spread_ppm of an ir row (1x and 10x): the larger of the spread (max - min) / median over the 3 runs inside a recording (worst of
+# the three recordings) and over the 3 recorded medians. Its bar is max(usual bar, 1 + 3 x spread), never over 1.08; a spread that would
+# need more is refused (spread over cap).
+# spread_ppm of a time_ns row: the largest distance from 1.0 of the cell's ratio in 3 runs of this same binary against itself
+# (kernels.wj -- <wj> <wj> --time-only, three runs: record/aa1-3.tsv). Its bar is max(5%, 1 + 3 x spread), never over 1.15; a cell of
+# 100 ms or more whose spread would need more is refused (spread over cap). This file is not edited by hand. Reproduce it with
+# kernels.wj -- --merge-spreads record/rec1.tsv record/rec2.tsv record/rec3.tsv --time record/time1.tsv record/time2.tsv record/time3.tsv --aa record/aa1.tsv record/aa2.tsv record/aa3.tsv
+# (its output is this file; a spread above the committed one needs --allow-raise-ir or --allow-raise-time with a reason; each raised
+# cell is listed below as `spread raised (kind, reason)`).
+# The last four rows are 100x Ir of the kernels flagged as superlinear (hashmap, sieve), same binary, primed cache,
+# fresh copy in a temp directory, output equal to bench/interp/scaling/expected/100x/. They have no bar. command:
+# XDG_CACHE_HOME=<tmp> WJ_NO_STALE_WARN=1 WJ_JIT_INLINE_STEP={switch} valgrind --tool=callgrind --callgrind-out-file=/dev/null <wj> run --no-lint {kernel}.wj
+# 2cd0f36c1bfd862e35d78e8f2fc2e73d3c54102d2b9a812264452ece05a754c7  wj-3acf96f1a-stamped
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): nbody 0 1x ir: 1354 -> 1801
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): nbody 0 100x time_ns: 21000 -> 41000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): nbody 1 10x ir: 1043 -> 1213
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): nbody 1 10x time_ns: 23000 -> 66000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): nbodyf32 0 1x ir: 1234 -> 2734
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): nbodyf32 0 1x time_ns: 16000 -> 35000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): nbodyf32 0 10x ir: 718 -> 1107
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): nbodyf32 1 1x time_ns: 45000 -> 67000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): nbodyf32 1 10x ir: 1283 -> 1933
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): nbodyf32 1 10x time_ns: 11000 -> 15000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): ecsf32 1 1x ir: 2283 -> 2522
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): ecsf32 1 1x time_ns: 23000 -> 30000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): ecsf32 1 10x ir: 597 -> 1589
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): ecsf32 1 10x time_ns: 17000 -> 25000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): vecpass 0 1x ir: 198 -> 240
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): vecpass 0 1x time_ns: 12000 -> 30000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): vecpass 0 10x ir: 4 -> 25
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): vecpass 1 1x ir: 6706 -> 7145
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): vecpass 1 10x ir: 1644 -> 1966
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): closures 1 10x ir: 2410 -> 2872
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): closures 1 10x time_ns: 13000 -> 15000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): fib30 0 1x ir: 5638 -> 7169
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): fib30 0 10x time_ns: 12000 -> 30000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): fib30 1 10x ir: 1415 -> 1724
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): fib30 1 10x time_ns: 5000 -> 22000
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): hashmap 0 1x time_ns: 52000 -> 64000
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): hashmap 0 10x time_ns: 11000 -> 35000
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): hashmap 0 100x time_ns: 18000 -> 22000
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): hashmap 1 1x time_ns: 27000 -> 49000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): hashmap 1 10x ir: 1762 -> 1841
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): hashmap 1 10x time_ns: 7000 -> 15000
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): hashmap 1 100x time_ns: 30000 -> 40000
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): loop5m 0 1x time_ns: 20000 -> 63000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): loop5m 0 10x ir: 105 -> 2825
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): loop5m 0 100x time_ns: 42000 -> 95000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): loop5m 1 1x ir: 6442 -> 7239
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): loop5m 1 10x ir: 93 -> 122
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): sieve 0 1x ir: 7369 -> 10619
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): sieve 0 10x ir: 3285 -> 3882
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): sieve 0 10x time_ns: 10000 -> 16000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): sieve 1 1x ir: 1122 -> 11509
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): sieve 1 10x ir: 438 -> 3518
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): strings 0 1x ir: 6384 -> 7684
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): strings 0 1x time_ns: 28000 -> 87000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): strings 0 10x ir: 2738 -> 2876
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): strings 1 1x time_ns: 17000 -> 81000
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): strings 1 100x time_ns: 21000 -> 22000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): structs 0 1x ir: 20068 -> 23922
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): structs 0 10x ir: 6842 -> 8062
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): structs 1 1x time_ns: 28000 -> 82000
+# spread raised (ir, the c02b recordings (same binary) vary more in Ir than the first three (sieve on 1x: 172.98M, 173.09M, 171.28M against 171.27M to 171.36M), cause open, see inline-resume-stage3.md section 5): structs 1 10x ir: 293 -> 8797
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): structs 1 10x time_ns: 6000 -> 16000
+# spread raised (time_ns, A/A over three quiet time-only runs with 9 samples for the wide cells; the old spreads came from fewer samples): structs 1 100x time_ns: 7000 -> 12000
+kernel	switch	size	metric	base	spread_ppm
+nbody	0	1x	ir	357783454	1801
+nbody	0	1x	time_ns	19535400	21000
+nbody	0	10x	ir	1580928188	794
+nbody	0	10x	time_ns	132651300	29000
+nbody	0	100x	time_ns	761685703	41000
+nbody	1	1x	ir	227826170	1365
+nbody	1	1x	time_ns	6990600	18000
+nbody	1	10x	ir	447843167	1213
+nbody	1	10x	time_ns	26639800	66000
+nbody	1	100x	time_ns	132166500	20000
+nbodyf32	0	1x	ir	305369142	2734
+nbodyf32	0	1x	time_ns	15711000	35000
+nbodyf32	0	10x	ir	706427084	1107
+nbodyf32	0	10x	time_ns	62545900	11000
+nbodyf32	0	100x	time_ns	266669201	6000
+nbodyf32	1	1x	ir	234453249	1815
+nbodyf32	1	1x	time_ns	9126400	67000
+nbodyf32	1	10x	ir	363720543	1933
+nbodyf32	1	10x	time_ns	31727200	15000
+nbodyf32	1	100x	time_ns	129867702	9000
+ecsf32	0	1x	ir	234276502	863
+ecsf32	0	1x	time_ns	11199500	29000
+ecsf32	0	10x	ir	862213574	629
+ecsf32	0	10x	time_ns	62711499	32000
+ecsf32	0	100x	time_ns	169126500	32000
+ecsf32	1	1x	ir	245331891	2522
+ecsf32	1	1x	time_ns	12653900	30000
+ecsf32	1	10x	ir	840937303	1589
+ecsf32	1	10x	time_ns	61445700	25000
+ecsf32	1	100x	time_ns	166619299	20000
+vecpass	0	1x	ir	2722727808	240
+vecpass	0	1x	time_ns	239826559	30000
+vecpass	0	10x	ir	26550443590	25
+vecpass	0	10x	time_ns	2183047604	16000
+vecpass	0	100x	time_ns	21822649572	6000
+vecpass	1	1x	ir	119656693	7145
+vecpass	1	1x	time_ns	3993900	58000
+vecpass	1	10x	ir	497625598	1966
+vecpass	1	10x	time_ns	25826300	15000
+vecpass	1	100x	time_ns	246927699	17000
+closures	0	1x	ir	113578307	4691
+closures	0	1x	time_ns	3127500	27000
+closures	0	10x	ir	385387535	2684
+closures	0	10x	time_ns	23293900	10000
+closures	0	100x	time_ns	232384000	8000
+closures	1	1x	ir	113523441	3957
+closures	1	1x	time_ns	3036700	55000
+closures	1	10x	ir	385464459	2872
+closures	1	10x	time_ns	23035900	15000
+closures	1	100x	time_ns	229436799	17000
+fib30	0	1x	ir	146767454	7169
+fib30	0	1x	time_ns	5577400	41000
+fib30	0	10x	ir	706330182	74
+fib30	0	10x	time_ns	35518900	30000
+fib30	0	100x	time_ns	241249503	10000
+fib30	1	1x	ir	146745678	476
+fib30	1	1x	time_ns	5463200	46000
+fib30	1	10x	ir	706323796	1724
+fib30	1	10x	time_ns	35538000	22000
+fib30	1	100x	time_ns	240126915	21000
+hashmap	0	1x	ir	162615464	8086
+hashmap	0	1x	time_ns	6005200	64000
+hashmap	0	10x	ir	835518654	1763
+hashmap	0	10x	time_ns	62259000	35000
+hashmap	0	100x	time_ns	901859399	22000
+hashmap	1	1x	ir	162695406	8068
+hashmap	1	1x	time_ns	6224901	49000
+hashmap	1	10x	ir	835464541	1841
+hashmap	1	10x	time_ns	62662900	15000
+hashmap	1	100x	time_ns	923329000	40000
+loop5m	0	1x	ir	208948682	246
+loop5m	0	1x	time_ns	9233700	63000
+loop5m	0	10x	ir	527548177	2825
+loop5m	0	10x	time_ns	26688900	29000
+loop5m	0	100x	time_ns	87480800	95000
+loop5m	1	1x	ir	208951053	7239
+loop5m	1	1x	time_ns	9155300	10000
+loop5m	1	10x	ir	527519992	122
+loop5m	1	10x	time_ns	26499500	12000
+loop5m	1	100x	time_ns	88754499	10000
+sieve	0	1x	ir	171285805	10619
+sieve	0	1x	time_ns	8208400	46000
+sieve	0	10x	ir	462693247	3882
+sieve	0	10x	time_ns	29883701	16000
+sieve	0	100x	time_ns	136188000	15000
+sieve	1	1x	ir	172978444	11509
+sieve	1	1x	time_ns	8139800	65000
+sieve	1	10x	ir	462698288	3518
+sieve	1	10x	time_ns	30151800	22000
+sieve	1	100x	time_ns	135858700	19000
+strings	0	1x	ir	257966084	7684
+strings	0	1x	time_ns	15735400	87000
+strings	0	10x	ir	1971115512	2876
+strings	0	10x	time_ns	153842200	33000
+strings	0	100x	time_ns	1578359801	7000
+strings	1	1x	ir	257667994	6676
+strings	1	1x	time_ns	15974099	81000
+strings	1	10x	ir	1970840200	1786
+strings	1	10x	time_ns	157581299	33000
+strings	1	100x	time_ns	1564403514	22000
+structs	0	1x	ir	94476115	23922
+structs	0	1x	time_ns	2147100	25000
+structs	0	10x	ir	267283043	8062
+structs	0	10x	time_ns	12762400	6000
+structs	0	100x	time_ns	48636701	12000
+structs	1	1x	ir	94481028	1087
+structs	1	1x	time_ns	1994200	82000
+structs	1	10x	ir	267300586	8797
+structs	1	10x	time_ns	12942700	16000
+structs	1	100x	time_ns	48354400	12000
+hashmap	0	100x	ir	7475042808	0
+hashmap	1	100x	ir	7475349244	0
+sieve	0	100x	ir	1652816299	0
+sieve	1	100x	ir	1652692626	0

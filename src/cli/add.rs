@@ -7,6 +7,9 @@ pub fn execute(
     version: Option<&str>,
     features: Option<&str>,
     path: Option<&str>,
+    git: Option<&str>,
+    rev: Option<&str>,
+    branch: Option<&str>,
 ) -> anyhow::Result<()> {
     // Load wj.toml from current directory
     let wj_toml_path = Path::new("wj.toml");
@@ -24,42 +27,7 @@ pub fn execute(
     let mut config =
         WjConfig::load_from_file(wj_toml_path).map_err(|e| anyhow::anyhow!("{}", e))?;
 
-    // Create dependency spec
-    let spec = if let Some(features_str) = features {
-        let features_vec: Vec<String> = features_str
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .collect();
-
-        DependencySpec::Detailed {
-            version: version.map(String::from),
-            features: Some(features_vec),
-            path: path.map(String::from),
-            git: None,
-            branch: None,
-            package: None,
-            registry: None,
-        }
-    } else if path.is_some() {
-        DependencySpec::Detailed {
-            version: version.map(String::from),
-            features: None,
-            path: path.map(String::from),
-            git: None,
-            branch: None,
-            package: None,
-            registry: None,
-        }
-    } else {
-        match version {
-            Some(v) => DependencySpec::Simple(v.to_string()),
-            None => {
-                // Fetch latest version from crates.io (for now, use a placeholder)
-                println!("Warning: No version specified, using latest from crates.io");
-                DependencySpec::Simple("*".to_string())
-            }
-        }
-    };
+    let spec = build_spec(version, features, path, git, rev, branch)?;
 
     // Add the dependency
     config.add_dependency(package.to_string(), spec);
@@ -73,8 +41,8 @@ pub fn execute(
     let cargo_toml_content = config.to_cargo_toml();
     std::fs::write("Cargo.toml", cargo_toml_content)?;
 
-    println!("✓ Added {} to wj.toml", package);
-    println!("✓ Updated Cargo.toml");
+    crate::nprintln!("✓ Added {} to wj.toml", package);
+    crate::nprintln!("✓ Updated Cargo.toml");
 
     // Run cargo update if cargo is available
     if let Ok(output) = std::process::Command::new("cargo")
@@ -84,9 +52,51 @@ pub fn execute(
         .output()
     {
         if output.status.success() {
-            println!("✓ Updated Cargo.lock");
+            crate::nprintln!("✓ Updated Cargo.lock");
         }
     }
 
     Ok(())
+}
+
+/// The `wj.toml` entry for `wj add`. `--rev` and `--branch` need `--git` and exclude each other (clap enforces
+/// the same rules; they are repeated here so library callers get the same errors).
+pub fn build_spec(
+    version: Option<&str>,
+    features: Option<&str>,
+    path: Option<&str>,
+    git: Option<&str>,
+    rev: Option<&str>,
+    branch: Option<&str>,
+) -> anyhow::Result<DependencySpec> {
+    if git.is_none() && (rev.is_some() || branch.is_some()) {
+        anyhow::bail!("--rev and --branch need --git");
+    }
+    if rev.is_some() && branch.is_some() {
+        anyhow::bail!("--rev and --branch cannot be used together");
+    }
+    if git.is_some() && path.is_some() {
+        anyhow::bail!("--git and --path cannot be used together");
+    }
+    let features_vec = features.map(|f| f.split(',').map(|s| s.trim().to_string()).collect::<Vec<String>>());
+    if features_vec.is_some() || path.is_some() || git.is_some() {
+        return Ok(DependencySpec::Detailed {
+            version: version.map(String::from),
+            features: features_vec,
+            path: path.map(String::from),
+            git: git.map(String::from),
+            branch: branch.map(String::from),
+            package: None,
+            registry: None,
+            rev: rev.map(String::from),
+        });
+    }
+    Ok(match version {
+        Some(v) => DependencySpec::Simple(v.to_string()),
+        None => {
+            // Fetch latest version from crates.io (for now, use a placeholder)
+            crate::nprintln!("Warning: No version specified, using latest from crates.io");
+            DependencySpec::Simple("*".to_string())
+        }
+    })
 }

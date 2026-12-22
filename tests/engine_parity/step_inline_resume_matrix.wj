@@ -1,0 +1,32 @@
+// The parameter table (C1): a step call whose parameters are every kind the table holds: a narrow integer (u8), an f32,
+// an int, a scalar the callee mutates (a place), a struct local the callee mutates (its fields) and a vector handle. The
+// division traps at k == 9, inside the callee after it stored into all of them, so the exit is taken with each
+// parameter live (the debug-build shadow check compares every table cell with the exit's own value).
+struct Acc {
+    n: int,
+    sum: f32,
+}
+
+fn step(xs: Vec<int>, acc: Acc, tick: int, small: u8, scale: f32, k: int) {
+    let mut r = 0
+    while r < 2 {
+        acc.n += small as int
+        acc.sum += scale * (k as f32)
+        tick += 1
+        r += 1
+    }
+    xs[0] = xs[0] + acc.n + tick
+    xs[1] = xs[1] + 100 / (k - 9)
+}
+
+fn main() {
+    let mut xs: Vec<int> = [0, 0]
+    let mut acc = Acc { n: 0, sum: 0.0 }
+    let mut tick = 0
+    let mut i = 0
+    while i < 30 {
+        step(xs, acc, tick, (i % 200) as u8, 0.5, i)
+        println("${xs[0]} ${xs[1]} ${acc.n} ${acc.sum} ${tick}")
+        i += 1
+    }
+}

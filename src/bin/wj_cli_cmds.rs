@@ -171,8 +171,7 @@ fn cmd_docs(query: &[String], limit: usize, json: bool, (output, format): (&std:
     if query.is_empty() {
         cmd_generate_docs(output, format)
     } else {
-        windjammer::agent_index::docs_search::run_cli(&query.join(" "), limit, json);
-        Ok(())
+        windjammer::agent_index::docs_search::run_cli(&query.join(" "), limit, json)
     }
 }
 
@@ -418,12 +417,18 @@ pub fn run(cli: Cli) -> Result<()> {
             version,
             features,
             path,
+            git,
+            rev,
+            branch,
         } => {
             windjammer::cli::add::execute(
                 &package,
                 version.as_deref(),
                 features.as_deref(),
                 path.as_deref(),
+                git.as_deref(),
+                rev.as_deref(),
+                branch.as_deref(),
             )?;
         }
         Commands::Lock { command: LockCommand::Update { dir } } => windjammer::cli::lock::update(dir.as_deref())?,

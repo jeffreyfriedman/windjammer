@@ -76,10 +76,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
       
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
+      - name: Add the cross target to the pinned toolchain
+        # Builds run on the toolchain rust-toolchain.toml pins; rustup resolves it in the checkout, so the target lands there.
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
       
       - name: Install cross-compilation tools (Linux ARM)
         if: matrix.target == 'aarch64-unknown-linux-gnu'
@@ -167,8 +167,15 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       
+      # The agent index is built, not committed (gitignored), so the core is published with --allow-dirty. The check puts
+      # back an exact one: every packaged file is tracked, one of the 9 built index files, or written by cargo; all 9 are there.
+      - name: Build the agent index and check the core package against the allow-set
+        run: |
+          cargo run --release --features cli --bin wj -- agent-index -o agent_index
+          scripts/ci/check_core_package.sh
+
       - name: Publish to crates.io
-        run: cargo publish --token ${{ secrets.CARGO_TOKEN }}
+        run: cargo publish --allow-dirty --token ${{ secrets.CARGO_TOKEN }}
         continue-on-error: true  # Don't fail if already published
 
   publish-docker:

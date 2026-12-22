@@ -13,7 +13,8 @@ version = "0.50.0"
 edition = "2021"
 authors = ["Jeffrey Friedman <20387583+jeffreyfriedman@users.noreply.github.com>", "Windjammer Contributors"]
 license = "MIT OR Apache-2.0"
-rust-version = "1.90"
+# The rust-toolchain.toml channel; tests/toolchain_pin_gate.rs fails when they differ.
+rust-version = "1.100.1"
 
 [package]
 name = "windjammer"
@@ -37,6 +38,9 @@ include = [
     "std/**/*",
     "stdlib_meta/**/*",
     "agent_index/**/*",
+    # the `wj docs` index sources the build embeds (build.rs, embed_docs_sources)
+    "docs/agent/*.md",
+    "examples/verified/*.wj",
     "templates/**/*",
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src/**/*",
@@ -161,7 +165,7 @@ dhat = { version = "0.3", optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 jsonwebtoken = "9"
 # std::db in the interpreter (SQLite; the same library sqlx bundles for windjammer-runtime)
-libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+libsqlite3-sys = { version = "0.39", features = ["bundled"] }
 libloading = "0.8"
 
 # Windows equivalents of the Unix libc calls (process liveness, peak memory); already in the lock file via
@@ -363,6 +367,16 @@ path = "tests/location_dependence_ratchet_test.rs"
 [[test]]
 name = "bare_name_lookup_ratchet"
 path = "tests/bare_name_lookup_ratchet_test.rs"
+
+# One meaning, one implementation: std functions with both a runtime body and an interpreter native may only shrink: cargo test --release --test std_onebody_gate
+[[test]]
+name = "std_onebody_gate"
+path = "tests/std_onebody_gate_test.rs"
+
+# One Type formatter (parser::type_format::format_wj_type, re-exported as type_display::format_wj_type); copies elsewhere must stay at 0: cargo test --release --test type_formatter_single_source
+[[test]]
+name = "type_formatter_single_source"
+path = "tests/type_formatter_single_source_test.rs"
 
 # Convergence gates for multi-file projects (golden Rust, rustc on the crate, interpreter vs compiled): cargo test --release --test project_gates
 [[test]]
@@ -734,6 +748,11 @@ path = "tests/lint_clone_need_test.rs"
 name = "portability_checkout_layout_gate"
 path = "tests/portability_checkout_layout_gate.rs"
 
+# rust-toolchain.toml pins one exact stable release: cargo test --test toolchain_pin_gate
+[[test]]
+name = "toolchain_pin_gate"
+path = "tests/toolchain_pin_gate.rs"
+
 # Recorded corpora hold no absolute paths: cargo test --test recorded_corpus_location_free_gate
 [[test]]
 name = "recorded_corpus_location_free_gate"
@@ -763,3 +782,8 @@ path = "tests/location_cache_differential_test.rs"
 [[test]]
 name = "hoist_traps"
 path = "tests/hoist_traps_test.rs"
+
+# t-7e6a12: http::post_json and http::parse_query_string in the interpreter (cargo test --test std_http_names)
+[[test]]
+name = "std_http_names"
+path = "tests/interpreter_std_http_names_test.rs"

@@ -12,6 +12,9 @@ repository = "https://github.com/jeffreyfriedman/windjammer"
 # The real backend. Off in headless CI: `cargo test -p wj_gpu --no-default-features` runs every gate on the fake.
 default = ["wgpu-backend"]
 wgpu-backend = ["dep:wgpu", "dep:pollster"]
+# Test switch: `Device::open_allowing_software` may pick a software adapter (lavapipe, WARP) when there is no hardware
+# one, so a GPU-less CI lane runs the real wgpu path. Debug builds only: with --release it is a compile error (lib.rs).
+software-adapter-for-tests = ["wgpu-backend"]
 
 [dependencies]
 wgpu = { version = "=29.0.4", optional = true, default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }

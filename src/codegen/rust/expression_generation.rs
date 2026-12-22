@@ -568,8 +568,8 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    /// Borrow an owned `String` field when the callee's parameter is `&str` and `should_add_ref`
-    /// missed it (e.g. signature collision / edge cases).
+    /// Borrow an owned `String` field when the callee's parameter is `&str` and call-site
+    /// coercion missed it (e.g. signature collision / edge cases).
     pub(in crate::codegen::rust) fn ensure_ref_for_owned_string_field_when_callee_expects_str(
         &self,
         method_signature: &Option<crate::analyzer::FunctionSignature>,
@@ -831,7 +831,7 @@ impl<'ast> CodeGenerator<'ast> {
     pub(crate) fn generate_expression(&mut self, expr: &Expression<'ast>) -> String {
         // RECURSION GUARD: Check depth before processing expression
         if let Err(e) = self.enter_recursion("generate_expression") {
-            eprintln!("{}", e);
+            crate::neprintln!("{}", e);
             return format!("/* {} */", e);
         }
 

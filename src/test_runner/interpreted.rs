@@ -44,11 +44,7 @@ pub(crate) fn specs_for(discovery: &Discovery, filter: Option<&str>, fallback_di
         .collect()
 }
 
-/// Every test under `dir` as interpreter specs (the discovery `wj test --interpret` runs).
-pub fn discover_specs(dir: &Path) -> Result<Vec<TestSpec>> {
-    let fallback_dir = super::layout_detect::find_project_root(dir)?;
-    Ok(specs_for(&test_discovery::discover(dir)?, None, &fallback_dir))
-}
+pub use super::test_api::discover_specs;
 
 /// Entry point of `wj test --interpret`. Exits the process with the test status on failure. `crates`: the crate host
 /// for the project's Rust crate calls (ADR-0031), built by the caller (`cli::crate_host_build::host_for_path`). `switches`: the interpreter switches of `wj run`

@@ -69,7 +69,7 @@ fn is_resource(v: &Value) -> bool {
 /// moved out of the spawning scope, so their lifetime is the thread's.
 pub(crate) fn move_captures(f: Value) -> Value {
     let Value::Func(c) = &f else { return f };
-    let Callable::Closure { params, body, env, module, self_ty, tparams } = &**c else { return f };
+    let Callable::Closure { params, body, env, module, self_ty, tparams, bound_trait } = &**c else { return f };
     let text = crate::source_map::elided_debug(body);
     let mut new_env = Vec::with_capacity(env.len());
     for (name, slot) in env {
@@ -90,6 +90,7 @@ pub(crate) fn move_captures(f: Value) -> Value {
         module: *module,
         self_ty: self_ty.clone(),
         tparams: tparams.clone(),
+        bound_trait: bound_trait.clone(),
     }))
 }
 

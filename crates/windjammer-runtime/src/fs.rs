@@ -7,6 +7,10 @@ use std::path::Path;
 /// Read entire file as a string
 pub fn read_to_string<P: AsRef<Path>>(path: P) -> Result<String, String> {
     use std::io::Read;
+    if let Some(name) = stdin_name(path.as_ref()) {
+        crate::caps::fs_read(name);
+        return crate::caps_core::grant::read_stdin_string().map_err(|e| e.to_string());
+    }
     let mut file = crate::caps::open_read(path).map_err(|e| e.to_string())?;
     let mut s = String::new();
     file.read_to_string(&mut s).map_err(|e| e.to_string())?;
@@ -16,10 +20,19 @@ pub fn read_to_string<P: AsRef<Path>>(path: P) -> Result<String, String> {
 /// Read entire file as bytes
 pub fn read<P: AsRef<Path>>(path: P) -> Result<Vec<u8>, String> {
     use std::io::Read;
+    if let Some(name) = stdin_name(path.as_ref()) {
+        crate::caps::fs_read(name);
+        return crate::caps_core::grant::read_stdin().map_err(|e| e.to_string());
+    }
     let mut file = crate::caps::open_read(path).map_err(|e| e.to_string())?;
     let mut b = Vec::new();
     file.read_to_end(&mut b).map_err(|e| e.to_string())?;
     Ok(b)
+}
+
+/// `Some(path)` when `path` names standard input (`/dev/stdin`, see [`crate::caps_core::grant::is_stdin`]).
+fn stdin_name(path: &Path) -> Option<&str> {
+    path.to_str().filter(|p| crate::caps_core::grant::is_stdin(p))
 }
 
 /// Alias for read() for clarity  

@@ -1,182 +1,410 @@
-# Heuristic-surface ratchet baseline. Read by tests/heuristic_surface_test.rs.
-# Per-file counts may only go DOWN. Lower them after a deletion with
+# Heuristic-surface ratchet CEILINGS. Read by tests/heuristic_surface_test.rs: measured <= ceiling.
+# Raising a row needs `# ratchet-raise <value>: <reason>` above it. Lower them after a deletion with
 #   cargo test --test all heuristic_surface_test::regenerate_heuristic_baseline -- --ignored
 # and update the published totals in docs/spec/convergence-burndown.md.
 # [conventions]: names a literal may spell without counting; each must be documented
 # (in backticks) in the doc it points to.
 
 [conventions]
+
 "Err" = "docs/spec/errors.md"
+
 "None" = "docs/spec/errors.md"
+
 "Ok" = "docs/spec/errors.md"
+
 "Some" = "docs/spec/errors.md"
 
 [name_matches]
+
 "src/analyzer/arena_escape.rs" = 5
+
 "src/analyzer/cache_locality.rs" = 1
+
 "src/analyzer/generic_analysis.rs" = 1
+
 "src/analyzer/module_analysis.rs" = 2
+
 "src/analyzer/mutation_detection.rs" = 1
+
 "src/analyzer/optimization_detectors/const_smallvec_detection.rs" = 4
+
 "src/analyzer/optimization_detectors/defer_drop_detection.rs" = 1
+
 "src/analyzer/optimization_detectors/string_optimization_detection.rs" = 1
+
 "src/analyzer/optimization_detectors/struct_mapping_detection.rs" = 1
+
 "src/analyzer/parameter_analysis.rs" = 1
+
 "src/analyzer/passthrough_inference.rs" = 1
+
 "src/analyzer/self_dispatch_for_loops.rs" = 2
+
 "src/analyzer/signature_registry.rs" = 14
+
 "src/analyzer/spawn_capture.rs" = 4
+
 "src/analyzer/type_checking.rs" = 2
+
 "src/analyzer/usage_tracking/operation_tracking.rs" = 1
+
 "src/analyzer/usage_tracking/storage_tracking.rs" = 2
+
 "src/codegen/go/emit/items.rs" = 1
+
 "src/codegen/go/emit/names.rs" = 2
+
 "src/codegen/go/emit/stmt.rs" = 2
+
 "src/codegen/javascript/emit/fmt.rs" = 1
+
 "src/codegen/javascript/emit/items.rs" = 1
+
 "src/codegen/javascript/emit/names.rs" = 3
+
 "src/codegen/portable/lower/arena.rs" = 5
+
 "src/codegen/portable/lower/call.rs" = 7
+
 "src/codegen/portable/lower/stmt.rs" = 4
+
 "src/codegen/portable/prelude.rs" = 2
+
 "src/codegen/rust/assignment_statement_generation.rs" = 2
+
 "src/codegen/rust/block_generation.rs" = 1
+
 "src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs" = 2
+
 "src/codegen/rust/call_expression_generation/function_call_generation.rs" = 9
+
 "src/codegen/rust/call_expression_generation/stdlib_call_generation.rs" = 1
+
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs" = 4
+
 "src/codegen/rust/call_site_borrow.rs" = 1
+
 "src/codegen/rust/codegen_helpers.rs" = 2
+
 "src/codegen/rust/collection_detection.rs" = 5
+
 "src/codegen/rust/data_structure_generation.rs" = 10
+
 "src/codegen/rust/display_from_to_string.rs" = 2
+
 "src/codegen/rust/expression_generation.rs" = 4
+
 "src/codegen/rust/expression_type_inference.rs" = 4
+
 "src/codegen/rust/expression_utilities.rs" = 1
+
 "src/codegen/rust/function_extern_generation.rs" = 2
-"src/codegen/rust/function_formal_parameter_generation.rs" = 4
+
+"src/codegen/rust/function_formal_parameter_generation.rs" = 2
+
+# ratchet-raise 1: moved unchanged from function_formal_parameter_generation.rs by the helper extraction; the section total is the same
+"src/codegen/rust/function_formal_parameter_generation/emitted_formal.rs" = 1
+
+# ratchet-raise 1: moved unchanged from function_formal_parameter_generation.rs by the helper extraction; the section total is the same
+"src/codegen/rust/function_formal_parameter_generation/ownership_mode.rs" = 1
+
 "src/codegen/rust/function_generation_body.rs" = 1
-"src/codegen/rust/function_generation_prepare.rs" = 11
+
+# ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/call_site_signature_queries.rs" = 1
+
+# ratchet-raise 3: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/environment.rs" = 3
+
+# ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/owned_mut_facade.rs" = 1
+
+# ratchet-raise 5: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/runtime_forwarding.rs" = 5
+
+# ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/text_formal_callees.rs" = 1
+
 "src/codegen/rust/function_generation_signature.rs" = 1
+
 "src/codegen/rust/function_self_helpers.rs" = 1
+
 "src/codegen/rust/function_wrapping_generation.rs" = 4
-"src/codegen/rust/generator.rs" = 5
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/borrowed_to_owned.rs" = 1
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/param_ownership.rs" = 1
+
+# ratchet-raise 2: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/path_qualification.rs" = 2
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/reuse_clones.rs" = 1
+
 "src/codegen/rust/import_generation/stdlib_imports.rs" = 2
+
 "src/codegen/rust/intrinsic_lowering.rs" = 2
-"src/codegen/rust/ir_call_site.rs" = 13
-"src/codegen/rust/item_generation.rs" = 8
+
+# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/call_site_coercion.rs" = 1
+
+# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/mut_borrow_reconcile.rs" = 1
+
+# ratchet-raise 9: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/numeric_formal_casts.rs" = 9
+
+# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/registry_and_runtime_std_args.rs" = 1
+
+# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/reuse_clone.rs" = 1
+
+"src/codegen/rust/item_generation.rs" = 4
+
 "src/codegen/rust/let_statement_generation.rs" = 6
+
 "src/codegen/rust/macro_and_string_generation.rs" = 13
+
 "src/codegen/rust/macro_conversion.rs" = 7
+
 "src/codegen/rust/match_statement_generation.rs" = 1
-"src/codegen/rust/method_call_analyzer/mod.rs" = 1
+
 "src/codegen/rust/method_call_expression_generation/arguments.rs" = 4
+
 "src/codegen/rust/method_call_expression_generation/finalize.rs" = 9
+
 "src/codegen/rust/method_call_expression_generation/idiom_lowering.rs" = 2
+
 "src/codegen/rust/method_call_expression_generation/mod.rs" = 1
+
 "src/codegen/rust/method_call_expression_generation/std_idiom_fixups.rs" = 6
+
 "src/codegen/rust/pattern_generation.rs" = 4
+
 "src/codegen/rust/program_generation.rs" = 17
+
 "src/codegen/rust/recursive_struct_layout.rs" = 3
+
 "src/codegen/rust/return_statement_generation.rs" = 1
+
 "src/codegen/rust/self_analysis.rs" = 1
-"src/codegen/rust/signature_promotion.rs" = 1
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/call_site_resolution.rs" = 1
+
 "src/codegen/rust/statement_generation.rs" = 8
+
 "src/codegen/rust/stdlib_method_traits.rs" = 8
+
 "src/codegen/rust/string_analysis.rs" = 2
+
 "src/codegen/rust/string_utilities.rs" = 6
+
 "src/codegen/rust/struct_field_coercion.rs" = 1
+
 "src/codegen/rust/trait_derivation.rs" = 5
+
 "src/codegen/rust/type_classification_utilities.rs" = 2
+
 "src/codegen/rust/types.rs" = 8
+
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
+
 "src/codegen/rust/variable_analysis/iteration_borrow_dispatch.rs" = 2
+
 "src/codegen/rust/variable_analysis/mut_inference.rs" = 2
+
 "src/codegen/wasm_component_generator.rs" = 1
+
 "src/codegen/wgsl/codegen.rs" = 1
+
 "src/codegen/wgsl/shader_metadata.rs" = 5
+
 "src/ir/coercion.rs" = 1
+
 "src/ir/effect_facts/analysis.rs" = 2
+
 "src/ir/effect_facts/durable.rs" = 2
+
 "src/ir/effect_facts/manifest.rs" = 1
+
 "src/ir/effect_facts/policy.rs" = 1
+
 "src/ir/effects.rs" = 2
+
 "src/ir/explain/emitted.rs" = 5
+
 "src/ir/explain/moves.rs" = 1
+
 "src/ir/explain/params.rs" = 1
+
 "src/ir/expr_static_type.rs" = 1
+
 "src/ir/formal_predicates.rs" = 1
+
 "src/ir/node.rs" = 1
+
 "src/ir/receiver_type.rs" = 1
+
 "src/ir/shadow.rs" = 1
+
 "src/ir/taint.rs" = 2
+
 "src/type_inference/float_inference/solve_constraints.rs" = 1
+
 "src/type_inference/float_inference/type_helpers.rs" = 5
+
 "src/type_inference/int_inference/literal_inference.rs" = 4
+
 "src/type_inference/struct_field_registry.rs" = 1
+
 "src/typing/core_surface.rs" = 1
 
 [match_arm_names]
+
 "src/analyzer/arena_escape.rs" = 1
+
 "src/analyzer/optimization_detectors/const_smallvec_detection.rs" = 1
+
 "src/analyzer/parameter_analysis.rs" = 5
+
 "src/codegen/backend.rs" = 11
+
 "src/codegen/javascript/emit/refs.rs" = 2
+
 "src/codegen/portable/lower/call.rs" = 3
+
 "src/codegen/portable/lower/fmt.rs" = 6
+
 "src/codegen/portable/ty.rs" = 15
+
 "src/codegen/rust/backend.rs" = 1
+
 "src/codegen/rust/block_generation.rs" = 1
+
 "src/codegen/rust/codegen_helpers.rs" = 1
+
 "src/codegen/rust/data_structure_generation.rs" = 2
+
 "src/codegen/rust/enumerable_lowering.rs" = 4
+
 "src/codegen/rust/expression_type_inference.rs" = 10
+
 "src/codegen/rust/function_formal_parameter_generation.rs" = 2
-"src/codegen/rust/function_generation_prepare.rs" = 3
+
+# ratchet-raise 2: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/param_projection_usage.rs" = 2
+
+# ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/runtime_forwarding.rs" = 1
+
 "src/codegen/rust/item_generation.rs" = 4
+
 "src/codegen/rust/let_statement_generation.rs" = 6
+
 "src/codegen/rust/macro_conversion.rs" = 4
+
 "src/codegen/rust/method_call_expression_generation/idiom_lowering.rs" = 4
+
 "src/codegen/rust/method_call_expression_generation/receiver.rs" = 1
+
 "src/codegen/rust/program_generation.rs" = 10
+
 "src/codegen/rust/recursive_struct_layout.rs" = 1
+
 "src/codegen/rust/return_statement_generation.rs" = 1
+
 "src/codegen/rust/statement_generation.rs" = 4
+
 "src/codegen/rust/stdlib_signature_specialization.rs" = 1
+
 "src/codegen/rust/trait_derivation.rs" = 6
+
 "src/codegen/rust/type_classification_utilities.rs" = 1
+
 "src/codegen/rust/types.rs" = 1
+
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 1
+
 "src/codegen/wasm_component_generator.rs" = 3
+
 "src/codegen/wgsl/codegen.rs" = 2
+
 "src/codegen/wgsl/types.rs" = 9
+
 "src/ir/constraint_gen/numeric.rs" = 3
+
 "src/ir/effect_facts/durable.rs" = 16
+
 "src/ir/effect_facts/manifest.rs" = 2
+
 "src/ir/effects.rs" = 1
+
 "src/ir/explain/emitted.rs" = 2
+
 "src/ir/explain/moves.rs" = 11
+
 "src/ir/node.rs" = 3
+
 "src/ir/taint.rs" = 3
+
 "src/type_inference/float_inference/type_helpers.rs" = 3
+
 "src/type_inference/int_inference/literal_inference.rs" = 25
+
 "src/typing/core_surface.rs" = 1
 
 [fallback_legacy]
+
 "src/analyzer/signature_registry.rs" = 45
+
 "src/codegen/rust/call_expression_generation/argument_generation/field_access_method_args.rs" = 6
+
 "src/codegen/rust/call_expression_generation/argument_generation/mod.rs" = 1
+
 "src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs" = 1
+
 "src/codegen/rust/call_expression_generation/function_call_generation.rs" = 12
+
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs" = 1
-"src/codegen/rust/function_generation_prepare.rs" = 9
-"src/codegen/rust/ir_call_site.rs" = 16
+
+# ratchet-raise 5: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/call_site_signature_queries.rs" = 5
+
+# ratchet-raise 3: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/explicit_clone_forwarding.rs" = 3
+
+# ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
+"src/codegen/rust/function_generation_prepare/runtime_forwarding.rs" = 1
+
+# ratchet-raise 1: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/call_site_coercion.rs" = 1
+
+# ratchet-raise 2: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/cross_crate_and_text_peels.rs" = 2
+
+# ratchet-raise 13: moved unchanged from ir_call_site.rs by the module split; the section total is the same
+"src/codegen/rust/ir_call_site/numeric_formal_casts.rs" = 13
+
 "src/codegen/rust/ir_cutover_config.rs" = 1
+
 "src/codegen/rust/method_call_expression_generation/arguments.rs" = 2
+
 "src/codegen/rust/method_call_expression_generation/signature_resolution.rs" = 2
+
 "src/codegen/rust/runtime_signatures.rs" = 1
-"src/codegen/rust/signature_promotion.rs" = 17
+
+# ratchet-raise 17: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/call_site_resolution.rs" = 17
+
 "src/codegen/rust/stdlib_method_traits.rs" = 2
+
 "src/codegen/rust/variable_analysis/collection_element_inference.rs" = 4
+
 "src/ir/explain/params.rs" = 2
+
 "src/ir/signature_bridge.rs" = 2

@@ -1,0 +1,227 @@
+// Write one results file in the contract of results/README.md (schema 1), atomically.
+//
+//   wj run --interpret scripts/results/results_write.wj -- <name> [--out DIR] [--producer WHO] [--commit SHA] [--now EPOCH|ISO8601] key=number ... [top:key=text ...]
+//
+//   <name>      the file stem: suite, docs, interp-test-linux, ...  (writes DIR/<name>.json; DIR defaults to results)
+//   key=number  one entry of `values` (a finite number; anything else is refused and nothing is written)
+//   top:key=text  a top-level string such as `top:web_plan=docs/plans/web.md`
+//   --commit    the head measured: a full 40-hex sha that names a commit here (default: `git rev-parse HEAD`); anything else exits 2
+//   --now       when it was measured: Unix seconds, or ISO-8601 UTC `YYYY-MM-DDTHH:MM:SSZ` naming a real date (default: now); a date
+//               that does not exist (2026-02-31), or one more than 10 minutes after this machine's clock, exits 2
+//   --producer  the producer script and subcommand; the scorecard reads a file only when this names the registered producer of
+//               its stem (the default, this writer itself, is never read as a measurement: run the stem's producer)
+//
+// The file is written to a temp name in DIR and renamed over the old one only when every argument checked out, so a
+// failed measurement leaves the previous file in place. Run from the repository root.
+use std::env
+use std::fs
+use std::process
+use std::strings
+use std::time
+
+/// Standard library only: no ecosystem package, so this runs wherever `wj` runs (WJ_ECOSYSTEM need not be set).
+fn sh(command: string) -> Result<string, string> {
+    match process.run_with_output("sh", ["-c", command]) {
+        Ok(o) => if o.status == 0 { Ok(o.stdout) } else { Err("exit ${o.status}") },
+        Err(e) => Err(e),
+    }
+}
+
+fn die(msg: string) {
+    eprintln("results_write: ${msg}")
+    process.exit(2)
+}
+
+fn all_digits(s: string) -> bool {
+    if s.len() == 0 {
+        return false
+    }
+    for ch in s.chars() {
+        if !strings.contains("0123456789", ch.to_string()) {
+            return false
+        }
+    }
+    true
+}
+
+/// A full sha: exactly 40 lowercase hex characters.
+fn is_full_sha(s: string) -> bool {
+    if s.len() != 40 {
+        return false
+    }
+    for ch in s.chars() {
+        if !strings.contains("0123456789abcdef", ch.to_string()) {
+            return false
+        }
+    }
+    true
+}
+
+/// Unix seconds of a civil UTC date (proleptic Gregorian; Howard Hinnant's days-from-civil).
+fn epoch_of(y0: int, m: int, d: int, hh: int, mm: int, ss: int) -> int {
+    let y = if m <= 2 { y0 - 1 } else { y0 }
+    let era = y / 400
+    let yoe = y - era * 400
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    let days = era * 146097 + doe - 719468
+    days * 86400 + hh * 3600 + mm * 60 + ss
+}
+
+/// Days in month `m` of year `y` (proleptic Gregorian): February has 29 days in a leap year, otherwise 28.
+fn days_in_month(y: int, m: int) -> int {
+    if m == 2 {
+        let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+        return if leap { 29 } else { 28 }
+    }
+    if m == 4 || m == 6 || m == 9 || m == 11 { 30 } else { 31 }
+}
+
+/// Seconds a `--now` may lie ahead of this machine's clock (two machines' clocks differ by a little). The scorecard
+/// refuses a file dated later than its own clock by the same allowance (CLOCK_SKEW_S in release_scorecard.wj).
+const CLOCK_SKEW_S: int = 600
+
+/// `--now`: all digits (Unix seconds), or `YYYY-MM-DDTHH:MM:SSZ`; the answer is Unix seconds. Anything else is refused.
+fn parse_now(s: string) -> int {
+    if all_digits(s) {
+        return s.parse::<int>().unwrap_or(-1)
+    }
+    if s.len() == 20 && s.substring(4, 5) == "-" && s.substring(7, 8) == "-" && s.substring(10, 11) == "T" && s.substring(13, 14) == ":" && s.substring(16, 17) == ":" && s.substring(19, 20) == "Z" {
+        let parts = [s.substring(0, 4), s.substring(5, 7), s.substring(8, 10), s.substring(11, 13), s.substring(14, 16), s.substring(17, 19)]
+        let mut nums: Vec<int> = Vec::new()
+        for p in parts {
+            if !all_digits(p) {
+                die("--now ${s} is not ISO-8601 UTC (YYYY-MM-DDTHH:MM:SSZ) or Unix seconds")
+            }
+            nums.push(p.parse::<int>().unwrap_or(-1))
+        }
+        if nums[0] < 1970 || nums[1] < 1 || nums[1] > 12 || nums[2] < 1 || nums[2] > days_in_month(nums[0], nums[1]) || nums[3] > 23 || nums[4] > 59 || nums[5] > 59 {
+            die("--now ${s} is not a real UTC time (month 1-12, a day that exists in that month, 00:00:00-23:59:59)")
+        }
+        return epoch_of(nums[0], nums[1], nums[2], nums[3], nums[4], nums[5])
+    }
+    die("--now ${s} is not ISO-8601 UTC (YYYY-MM-DDTHH:MM:SSZ) or Unix seconds")
+    0
+}
+
+/// `--commit` (or the checkout's head): a full sha that resolves to a commit in this repository.
+fn checked_commit(want: string) -> string {
+    let head = if want == "" {
+        match sh("git rev-parse HEAD") {
+            Ok(o) => strings.trim(o),
+            Err(_) => "",
+        }
+    } else {
+        want
+    }
+    if !is_full_sha(head) {
+        die("commit `${head}` is not a full 40-hex sha (pass --commit with one, or run inside the checkout that was measured)")
+    }
+    match sh("git rev-parse --verify --quiet " + head + "^{commit}") {
+        Ok(_) => {},
+        Err(_) => die("commit ${head} is not a commit in this repository"),
+    }
+    head
+}
+
+fn flag_value(args: Vec<string>, name: string, default: string) -> string {
+    let mut i = 0
+    while i + 1 < args.len() {
+        if args[i] == name {
+            return args[i + 1]
+        }
+        i = i + 1
+    }
+    default
+}
+
+fn escape(s: string) -> string {
+    strings.replace(strings.replace(s, "\\", "\\\\"), "\"", "\\\"")
+}
+
+fn main() {
+    let args = env.args()
+    let out_dir = flag_value(args, "--out", "results")
+    let producer = flag_value(args, "--producer", "scripts/results/results_write.wj")
+    let mut name = ""
+    let mut values = ""
+    let mut tops = ""
+    let mut i = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--out" || a == "--producer" || a == "--commit" || a == "--now" {
+            i = i + 2
+            continue
+        }
+        if strings.starts_with(a, "--") {
+            eprintln("unknown flag ${a}")
+            process.exit(2)
+        }
+        if !strings.contains(a, "=") {
+            if name != "" {
+                eprintln("two names: ${name} and ${a}")
+                process.exit(2)
+            }
+            name = a
+            i = i + 1
+            continue
+        }
+        let parts = strings.split(a, "=")
+        let key = parts[0]
+        let mut val = ""
+        let mut k = 1
+        while k < parts.len() {
+            val = if k == 1 { parts[k] } else { val + "=" + parts[k] }
+            k = k + 1
+        }
+        if strings.starts_with(key, "top:") {
+            let tk = strings.replace(key, "top:", "")
+            tops = tops + ",\n  \"" + escape(tk) + "\": \"" + escape(val) + "\""
+        } else {
+            match val.parse::<f64>() {
+                Ok(x) => {
+                    if x != x || x > 1.0e300 || x < -1.0e300 {
+                        eprintln("${key}=${val} is not a finite number")
+                        process.exit(2)
+                    }
+                },
+                Err(_) => {
+                    eprintln("${key}=${val} is not a number")
+                    process.exit(2)
+                },
+            }
+            values = values + (if values == "" { "" } else { ", " }) + "\"" + escape(key) + "\": " + val
+        }
+        i = i + 1
+    }
+    if name == "" || values == "" {
+        eprintln("usage: results_write.wj <name> [--out DIR] [--producer WHO] [--commit SHA] [--now EPOCH|ISO8601] key=number ... [top:key=text ...]")
+        process.exit(2)
+    }
+    let now_text = flag_value(args, "--now", "")
+    let clock = time.now_unix()
+    let now = if now_text == "" { clock } else { parse_now(now_text) }
+    if now > clock + CLOCK_SKEW_S {
+        die("--now ${now_text} is ${now - clock} seconds after this machine's clock: a measurement cannot be dated in the future")
+    }
+    let head = checked_commit(flag_value(args, "--commit", ""))
+    let _ = fs.create_dir_all(out_dir)
+    let body = "{\n  \"schema\": 1,\n  \"producer\": \"" + escape(producer) + "\",\n  \"generated_epoch\": " + now.to_string() + ",\n  \"commit\": \"" + escape(head) + "\"" + tops + ",\n  \"values\": { " + values + " }\n}\n"
+    let tmp = out_dir + "/." + name + ".json.tmp"
+    let dest = out_dir + "/" + name + ".json"
+    match fs.write(tmp, body) {
+        Ok(_) => {},
+        Err(e) => {
+            eprintln("cannot write ${tmp}: ${e}")
+            process.exit(1)
+        },
+    }
+    match fs.rename(tmp, dest) {
+        Ok(_) => println("wrote ${dest}"),
+        Err(e) => {
+            eprintln("cannot rename ${tmp}: ${e}")
+            process.exit(1)
+        },
+    }
+}

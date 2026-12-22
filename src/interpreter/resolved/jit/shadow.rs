@@ -27,7 +27,7 @@
 //! part resumes before the call or fails loudly), so no program output can differ. Before resuming inside the callee
 //! uses the slots, each must be killed by output (docs/design/interp-soundness/inline-exit.md).
 
-use super::lower::{Exit, Lo, Plan};
+use super::lower::{Exit, Lo, ParamKind, Plan, ScopeKind};
 use cranelift_codegen::entity::EntityRef;
 use cranelift_codegen::flowgraph::ControlFlowGraph;
 use cranelift_codegen::ir::{types, Block, Function, Inst, InstBuilder, MemFlags, Value as V};
@@ -108,11 +108,19 @@ impl Lo<'_, '_> {
     /// have here, at `base + index`, and the exit's number plus one at `2 * base` (`check`).
     pub(super) fn shadow_oracle(&mut self, id: usize) {
         let base = self.shadow_base;
-        let Some(c) = &self.exits[id].callee else { return };
-        for sp in c.spills.clone() {
+        let Some(c) = self.exits[id].callee.as_ref() else { return };
+        let (spills, params) = (c.spills.clone(), c.scope_params.clone());
+        for sp in spills.iter() {
             let x = self.b.use_var(self.vars[sp.buf].var);
             let x = self.to_bits(x, sp.ty);
             self.b.ins().store(MemFlags::trusted(), x, self.buf, ((base + sp.buf) * 8) as i32);
+        }
+        // the parameter table's values the callee's variables do not cover (a mutated struct's fields are the caller's)
+        let own: Vec<(usize, super::kinds::Ty)> = params.iter().flat_map(|p| p.cells.iter().copied()).filter(|(b, _)| !spills.iter().any(|sp| sp.buf == *b)).collect();
+        for (b, t) in own {
+            let x = self.b.use_var(self.vars[b].var);
+            let x = self.to_bits(x, t);
+            self.b.ins().store(MemFlags::trusted(), x, self.buf, ((base + b) * 8) as i32);
         }
         let k = self.b.ins().iconst(types::I64, id as i64 + 1);
         self.b.ins().store(MemFlags::trusted(), k, self.buf, (2 * base * 8) as i32);
@@ -259,17 +267,62 @@ pub(super) fn prune(func: &mut Function, stores: &[Store], exits: &[(Block, usiz
 
 /// Debug builds and `WJ_JIT_SHADOW_CHECK`, in `osr::execute` before the poison check: every callee variable of the
 /// exit taken has its shadow store's value (the exit block wrote the variables' values at `plan.shadow + index`;
-/// `Lo::shadow_oracle`). True when the exit taken has a callee part (it was checked).
-pub(crate) fn check(plan: &Plan, buf: &[i64]) -> bool {
+/// `Lo::shadow_oracle`), no variable of a nested frame is listed, and the parameter table rebuilds each parameter as
+/// the exit's oracle holds it: the cell's variable and type are found again from the callee's parameter scope at the exit
+/// (`Lo::callee_exit`), not copied from the table. `None`: the exit taken has no callee part (it was not checked). `Some(n)`: it was, and
+/// `n` table cells were compared (the `paramcheck` counter adds `n`).
+pub(crate) fn check(plan: &Plan, buf: &[i64]) -> Option<usize> {
     let base = plan.shadow;
     if base == 0 || buf[2 * base] == 0 {
-        return false;
+        return None;
     }
-    let Some(c) = &plan.exits[(buf[2 * base] - 1) as usize].callee else { return false };
+    let c = plan.exits[(buf[2 * base] - 1) as usize].callee.as_ref()?;
+    // a nested frame's variable among the callee's (mutant `inlpurepath`)
+    for (nb, name) in &c.nested {
+        if c.spills.iter().any(|sp| sp.buf == *nb) {
+            panic!("internal: callee exit lists a nested frame's variable: {}", name.replace('\0', ""));
+        }
+    }
     for (sp, name) in c.spills.iter().zip(&c.names) {
         if buf[sp.buf] != buf[base + sp.buf] {
             panic!("internal: shadow store mismatch: {}", name.replace('\0', ""));
         }
     }
-    true
+    // the parameter table against the callee's parameter scope: exactly one entry per declared parameter, of the matching
+    // kind and with the same cells (field by field for a struct); an entry that matches no parameter is an error too
+    for sp in &c.scope_params {
+        if sp.kind == ScopeKind::Missing {
+            panic!("internal: callee parameter `{}` is not bound in the callee's parameter scope", sp.name);
+        }
+        let entries: Vec<_> = c.params.iter().filter(|e| e.name == sp.name).collect();
+        let [e] = entries.as_slice() else {
+            if entries.is_empty() {
+                panic!("internal: parameter table has no entry for parameter `{}`", sp.name);
+            }
+            panic!("internal: parameter table has {} entries for parameter `{}`", entries.len(), sp.name);
+        };
+        let kind_ok = match sp.kind {
+            ScopeKind::Var => matches!(e.kind, ParamKind::ByValue | ParamKind::Place),
+            ScopeKind::Struct => e.kind == ParamKind::MutStruct,
+            ScopeKind::Handle => matches!(e.kind, ParamKind::MutHandle | ParamKind::ReadHandle),
+            ScopeKind::Missing => false,
+        };
+        if !kind_ok {
+            panic!("internal: parameter table mismatch: `{}` is {:?} in the callee's scope but {:?} in the table", sp.name, sp.kind, e.kind);
+        }
+        if e.cells.len() != sp.cells.len() {
+            panic!("internal: parameter table mismatch: `{}` has {} cells in the callee's scope but {} in the table", sp.name, sp.cells.len(), e.cells.len());
+        }
+        for (k, (own, real)) in e.cells.iter().zip(&sp.cells) {
+            if k.buf != *own || k.ty != *real || buf[k.buf] != buf[base + own] {
+                panic!("internal: parameter table mismatch: {} (cell {}: table {:?}, real {:?}, exit {:#x}, oracle {:#x})", sp.name, k.buf, k.ty, real, buf[k.buf], buf[base + own]);
+            }
+        }
+    }
+    for e in &c.params {
+        if !c.scope_params.iter().any(|sp| sp.name == e.name) {
+            panic!("internal: parameter table has an entry `{}` that matches no parameter of the callee", e.name);
+        }
+    }
+    Some(c.params.iter().map(|p| p.cells.len()).sum())
 }

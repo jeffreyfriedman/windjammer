@@ -369,8 +369,9 @@ fn big_stack<F: FnOnce() + Send + 'static>(f: F) {
         .unwrap_or_else(|e| std::panic::resume_unwind(e));
 }
 
-/// Ratchet: counts of known divergences on the fixed seed set below. These numbers may only go
-/// down. When a fix lands, lower the constant (the test prints the current value).
+#[path = "common/ratchet.rs"]
+mod ratchet;
+
 const KNOWN_PARSE_FAILURES: usize = 0;
 const KNOWN_ROUNDTRIP_DIVERGENCES: usize = 0;
 const KNOWN_NOT_IDEMPOTENT: usize = 0;
@@ -403,27 +404,9 @@ fn generated_programs_parse_and_survive_formatting() {
             r.roundtrip_divergences.len(),
             r.not_idempotent.len()
         );
-        assert!(
-            r.parse_failures.len() <= KNOWN_PARSE_FAILURES,
-            "G1: {} generated programs rejected (ratchet {}):\n{}",
-            r.parse_failures.len(),
-            KNOWN_PARSE_FAILURES,
-            show(&r.parse_failures)
-        );
-        assert!(
-            r.roundtrip_divergences.len() <= KNOWN_ROUNDTRIP_DIVERGENCES,
-            "G2: {} divergences (ratchet {}):\n{}",
-            r.roundtrip_divergences.len(),
-            KNOWN_ROUNDTRIP_DIVERGENCES,
-            show(&r.roundtrip_divergences)
-        );
-        assert!(
-            r.not_idempotent.len() <= KNOWN_NOT_IDEMPOTENT,
-            "G3: {} non-idempotent (ratchet {}), e.g.\n{}",
-            r.not_idempotent.len(),
-            KNOWN_NOT_IDEMPOTENT,
-            r.not_idempotent.first().cloned().unwrap_or_default()
-        );
+        ratchet::assert_ratchet("G1 generated programs rejected", r.parse_failures.len(), KNOWN_PARSE_FAILURES, || show(&r.parse_failures));
+        ratchet::assert_ratchet("G2 round-trip divergences", r.roundtrip_divergences.len(), KNOWN_ROUNDTRIP_DIVERGENCES, || show(&r.roundtrip_divergences));
+        ratchet::assert_ratchet("G3 non-idempotent programs", r.not_idempotent.len(), KNOWN_NOT_IDEMPOTENT, || r.not_idempotent.first().cloned().unwrap_or_default());
     });
 }
 

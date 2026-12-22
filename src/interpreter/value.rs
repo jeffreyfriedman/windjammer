@@ -203,6 +203,8 @@ pub enum Callable {
         module: usize,
         self_ty: Option<Rc<str>>,
         tparams: Vec<(Rc<str>, Option<Type>)>,
+        /// The trait whose default method created the closure: `self.m()` in it names that trait's `m`.
+        bound_trait: Option<Rc<str>>,
     },
     /// A user function addressed by (module, qualified name), e.g. `Type::method`.
     Named { module: usize, name: Rc<str> },

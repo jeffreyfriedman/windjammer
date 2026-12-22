@@ -50,6 +50,10 @@ impl SpanSnapshot {
     pub fn expr(&self, e: &Expression) -> Option<NodeSpan> {
         self.spans.get(&(e as *const Expression as usize)).copied()
     }
+    /// Span of the node at `addr` (the address an arena-allocated expression has; see `resolve::ExprKey`).
+    pub fn expr_at(&self, addr: usize) -> Option<NodeSpan> {
+        self.spans.get(&addr).copied()
+    }
     pub fn stmt(&self, s: &Statement) -> Option<NodeSpan> {
         self.spans.get(&(s as *const Statement as usize)).copied()
     }

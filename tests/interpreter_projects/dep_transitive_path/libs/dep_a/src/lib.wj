@@ -1,0 +1,20 @@
+use dep_b::Inner
+
+pub struct Pair {
+    pub left: int,
+    pub right: int,
+}
+
+impl Pair {
+    pub fn of(left: int, right: int) -> Pair {
+        Pair { left: left, right: right }
+    }
+
+    pub fn total(self) -> int {
+        Inner::make(self.left).add(self.right)
+    }
+}
+
+pub fn scaled(n: int) -> int {
+    dep_b::scale(n)
+}

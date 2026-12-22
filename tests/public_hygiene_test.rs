@@ -2,6 +2,8 @@
 //! patterns in `docs/public-hygiene-patterns.txt` (this repository is public).
 //! Known exceptions live in `docs/public-hygiene-allowlist.txt` and may only shrink.
 
+#[path = "common/ratchet.rs"]
+mod ratchet;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -142,11 +144,9 @@ fn tracked_files_contain_no_private_project_names() {
         unexpected.is_empty(),
         "forbidden private-project terms found in (see docs/public-hygiene-patterns.txt): {unexpected:#?}"
     );
-    let stale: Vec<_> = allow.difference(&bad).collect();
-    assert!(
-        stale.is_empty(),
-        "stale entries in {ALLOWLIST} (file no longer matches; remove them): {stale:#?}"
-    );
+    // an entry whose file no longer matches is good news: a `can tighten` note (scripts/ratchet-tighten.sh), not a failure
+    let stale: Vec<String> = allow.difference(&bad).cloned().collect();
+    ratchet::note_entries_can_go(ALLOWLIST, &stale);
 }
 
 #[test]

@@ -291,11 +291,11 @@ impl<'ast> Analyzer<'ast> {
             }
 
             if pass_number >= MAX_PASSES {
-                eprintln!(
+                crate::neprintln!(
                     "⚠️  Warning: Ownership analysis did not converge after {} passes",
                     MAX_PASSES
                 );
-                eprintln!("    Using last known signatures (may be suboptimal)");
+                crate::neprintln!("    Using last known signatures (may be suboptimal)");
                 self.infer_trait_signatures_from_impls(program, &new_registry)?;
                 return Ok((
                     new_analyzed,

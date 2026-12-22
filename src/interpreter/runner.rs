@@ -413,6 +413,16 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             return RunOutcome::Exited(exit_code_for(&e));
         }
         crate::debug_env::phase("load");
+        // `extern fn`s nothing serves: the default `wj run` picks the compiled path (it links them) before any effect; an
+        // interpreted run proceeds, warns here, and traps at a call that executes
+        if fallback {
+            if let Some((_, e)) = it.unbridged_externs.first() {
+                return RunOutcome::NeedsCompiled(e.clone());
+            }
+        }
+        if !opts.json_errors {
+            eprint!("{}", it.unbridged_extern_warnings());
+        }
         if hot {
             it.enable_hot_reload();
         }
@@ -640,27 +650,8 @@ fn run_specs_debugged(
     results
 }
 
-/// `run_specs_with` with the literal widths shared through `share` (`None`: every test analyzes its own
-/// programs, as before). The share is the test runner's, passed to each test's interpreter (never a static).
-pub fn run_specs_shared(
-    specs: Vec<TestSpec>,
-    sim: Option<SimRun>,
-    crates: Option<super::crate_host::CrateHost>,
-    share: Option<std::sync::Arc<WidthShare>>,
-) -> Vec<TestResult> {
-    run_specs_shared_with(specs, sim, crates, share, None)
-}
-
-/// `run_specs_shared` with the parsed files shared through `parse` as well (`parse_share.rs`).
-pub fn run_specs_shared_with(
-    specs: Vec<TestSpec>,
-    sim: Option<SimRun>,
-    crates: Option<super::crate_host::CrateHost>,
-    width: Option<std::sync::Arc<WidthShare>>,
-    parse: Option<std::sync::Arc<ParseShare>>,
-) -> Vec<TestResult> {
-    run_specs_core(specs, sim, crates, width, parse, JitSwitches::default(), None).0
-}
+mod test_api;
+pub use test_api::{run_specs_shared, run_specs_shared_with};
 
 /// The one test loop: every test of `specs` in its own interpreter with `switches` applied; the results and the
 /// summed fast-path counters of the run.
@@ -767,8 +758,6 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
-    // each test is its own program: an `extern fn` nothing serves fails the tests that call it, not every test
-    it.unbridged_externs = Some(Default::default());
     let outcome = match it.load_test_program(&spec.file) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());

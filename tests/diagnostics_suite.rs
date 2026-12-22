@@ -6,6 +6,9 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::path::{Path, PathBuf};
 use windjammer::check::check_sources;
 use windjammer::diagnostics::{codes, render, Diagnostic, Report};
@@ -259,7 +262,7 @@ fn check_has_no_false_positives_on_the_build_corpus() {
     files.sort();
     let semantic = [
         "WJ0001", "WJ0002", "WJ0003", "WJ0005", "WJ0006", "WJ0008", "WJ0009", "WJ0013",
-        "WJ0014", "WJ0021", "WJ0051", "WJ0203", "WJ0210", "WJ0211", "WJ0212",
+        "WJ0014", "WJ0021", "WJ0051", "WJ0203", "WJ0210", "WJ0211", "WJ0212", "WJ0214",
     ];
     // Corpus files the build accepts although they contain a real error that only rustc reports.
     let true_positives = [
@@ -267,7 +270,7 @@ fn check_has_no_false_positives_on_the_build_corpus() {
     ];
     let mut fps = Vec::new();
     for f in &files {
-        let rel = f.strip_prefix(manifest()).unwrap().display().to_string();
+        let rel = rel_key(f.strip_prefix(manifest()).unwrap());
         if known.contains(&rel) || true_positives.iter().any(|(p, _)| *p == rel) {
             continue;
         }

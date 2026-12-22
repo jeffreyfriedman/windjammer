@@ -583,6 +583,26 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0214".to_string(),
+            title: "Method call two traits in scope both answer".to_string(),
+            explanation: "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we. Call the trait you mean, `Trait::m(x)`; the interpreter refuses the same call at run time. When only one of the traits is in scope the call is fine.".to_string(),
+            causes: vec!["`t.id()` where `T` implements both `a::Port` and `b::Port` and both are imported".to_string()],
+            solutions: vec!["Write `a::Port::id(t)` (or `Port::id(t)` under the import you mean), or leave the trait you do not need out of scope.".to_string()],
+            example: None,
+            rust_codes: vec!["E0034".to_string()],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0223".to_string(),
+            title: "Method two imported packages both add to a type".to_string(),
+            explanation: "A method call `x.m()` on a type that two packages the calling module imports both extend with an `m` (an inherent `impl` a package adds to another package's type; compiled builds lower it to an extension trait), while the type's own package declares no `m`. Neither engine picks one: `wj check`, `wj build` and the interpreter's loader stop on the call. The type's own inherent method always wins over every extension, and only the packages a module imports (`use pkg::..`) or belongs to take part; there is no qualified-call syntax that names a package's method, so import only the package whose method you mean in that module.".to_string(),
+            causes: vec!["`g.f()` where the packages `one` and `two` both add `f` to `Graph` and the module imports both".to_string()],
+            solutions: vec!["Import only the package whose method you mean in the calling module (move the other import to another module), or rename one of the methods.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).

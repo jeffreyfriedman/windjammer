@@ -7,7 +7,17 @@ use std::path::{Component, Path, PathBuf};
 /// Lexically normalize `p` against `base` (absolute result; `.` and `..` resolved without touching disk).
 pub fn lexical_abs(p: &str, base: &Path) -> PathBuf {
     let raw = Path::new(p);
-    let joined = if raw.is_absolute() { raw.to_path_buf() } else { base.join(raw) };
+    let joined = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else if drive_relative(raw) {
+        // Windows `C:x` / `C:..\x` (a drive with no root) names a path under that drive's current directory, which the
+        // OS fills in when the file is opened and which need not be `base`. Resolve it the way the OS will
+        // (`std::path::absolute`): joined to `base` it would lose its directory and its `..` would pop the bare
+        // `C:` to nothing, so `C:..\secret.txt` matched `./**` and opened a file outside it (t-ab4db9).
+        std::path::absolute(raw).unwrap_or_else(|_| raw.to_path_buf())
+    } else {
+        base.join(raw)
+    };
     let mut out = PathBuf::new();
     for c in joined.components() {
         match c {
@@ -19,6 +29,11 @@ pub fn lexical_abs(p: &str, base: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// A Windows drive-relative path: a prefix (`C:`) not followed by a root (`\`). Never true on Unix (no prefixes).
+fn drive_relative(p: &Path) -> bool {
+    matches!(p.components().next(), Some(Component::Prefix(_))) && !p.has_root()
 }
 
 /// Resolve symlinks of the deepest existing ancestor and append the rest (the target may not exist yet).
@@ -53,9 +68,13 @@ fn components(p: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Case folding for names on the case-insensitive file systems (macOS, Windows): ASCII letters only (t-49328f). Full
+/// Unicode lowering maps the Kelvin sign U+212A to `k`, so a grant for `./k/**` would reach another directory. This is
+/// stricter than NTFS and APFS, which also fold some non-ASCII letters: it can only deny more, so a non-ASCII name must
+/// be spelled the way it is granted.
 fn fold_case(s: &str) -> String {
     if cfg!(any(target_os = "macos", target_os = "windows")) {
-        s.to_lowercase()
+        s.to_ascii_lowercase()
     } else {
         s.to_string()
     }
@@ -239,8 +258,63 @@ pub fn program_name(cmd: &str) -> String {
 mod tests {
     use super::*;
 
+    /// No Unicode case mapping in caps_core: it maps U+212A to `k` (t-49328f). Use `fold_case` or `to_ascii_lowercase`;
+    /// the protected names have their own table (`protected_fold.txt`, t-8aec52).
+    #[test]
+    fn caps_core_has_no_unicode_lowercasing() {
+        let needles = [concat!("to_low", "ercase"), concat!("to_upp", "ercase")];
+        // this file is compiled into two crates: the runtime, and the compiler at the repository root
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = ["src/caps_core", "crates/windjammer-runtime/src/caps_core"]
+            .map(|d| manifest_dir.join(d))
+            .into_iter()
+            .find(|d| d.is_dir())
+            .expect("the caps_core sources");
+        let mut hits = Vec::new();
+        let mut files = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if needles.iter().any(|n| line.contains(n)) {
+                    hits.push(format!("{}:{}", path.display(), i + 1));
+                }
+            }
+        }
+        assert!(
+            files > 0,
+            "no caps_core sources found under {}",
+            dir.display()
+        );
+        assert!(
+            hits.is_empty(),
+            "Unicode case mapping in caps_core: {hits:?}"
+        );
+    }
+
     fn base() -> PathBuf {
         std::env::temp_dir().join("wj_scope_match_test_base")
+    }
+
+    /// t-49328f: only ASCII letters fold. The Kelvin sign (U+212A) is not `k`, in either the pattern or the path, on
+    /// every OS; ASCII case still folds where the file system ignores case.
+    #[test]
+    fn case_folding_is_ascii_only() {
+        let b = base();
+        let kelvin = canonical_abs("./\u{212A}/x.txt", &b);
+        assert!(!path_matches("./k/**", &kelvin, &b), "./k/** reached {}", kelvin.display());
+        assert!(!path_matches("./\u{212A}/**", &canonical_abs("./k/x.txt", &b), &b));
+        assert!(path_matches("./\u{212A}/**", &kelvin, &b));
+        let upper = path_matches("./DATA/**", &canonical_abs("./data/x.txt", &b), &b);
+        assert_eq!(upper, cfg!(any(target_os = "macos", target_os = "windows")));
+        assert_eq!(fold_case("\u{212A}"), "\u{212A}");
     }
 
     #[test]
@@ -360,5 +434,53 @@ mod tests {
         assert!(!name_matches("AWS_*", "HOME"));
         assert_eq!(program_name("/usr/bin/git status"), "git");
         assert_eq!(program_name("ls"), "ls");
+    }
+}
+
+/// t-ab4db9: a drive-relative path (`C:..\x`: a drive with no root) is resolved by Windows against that drive's
+/// current directory, so its `..` leaves the working directory. The grant check must resolve it the same way, or a
+/// `./**` grant would allow a file outside it.
+#[cfg(all(test, windows))]
+mod drive_relative_tests {
+    use super::*;
+
+    /// The working directory and its drive (`C:`), or `None` when it is a drive root (`..` cannot leave it) or not
+    /// on a lettered drive.
+    fn cwd_and_drive() -> Option<(PathBuf, String)> {
+        let cwd = std::env::current_dir().ok()?;
+        cwd.parent()?;
+        match cwd.components().next()? {
+            Component::Prefix(p) => match p.kind() {
+                std::path::Prefix::Disk(d) | std::path::Prefix::VerbatimDisk(d) => {
+                    Some((cwd.clone(), format!("{}:", d as char)))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn drive_relative_dotdot_leaves_the_scope() {
+        let Some((cwd, drive)) = cwd_and_drive() else {
+            eprintln!("skipped: working directory is a drive root or has no drive letter");
+            return;
+        };
+        let escaped = format!("{drive}..\\wj_t_ab4db9_secret.txt");
+        let p = canonical_abs(&escaped, &cwd);
+        let (shown, under) = (p.display(), cwd.display());
+        assert!(!path_matches("./**", &p, &cwd), "{escaped} resolved to {shown} and matched ./** under {under}");
+        let parent = cwd.parent().unwrap().to_string_lossy().replace('\\', "/");
+        assert!(path_matches(&format!("{parent}/*"), &p, &cwd), "{escaped} resolved to {shown}, not into {parent}");
+    }
+
+    #[test]
+    fn drive_relative_inside_stays_in_scope() {
+        let Some((cwd, drive)) = cwd_and_drive() else {
+            eprintln!("skipped: working directory is a drive root or has no drive letter");
+            return;
+        };
+        let inside = format!("{drive}sub\\x.txt");
+        assert!(path_matches("./**", &canonical_abs(&inside, &cwd), &cwd));
     }
 }

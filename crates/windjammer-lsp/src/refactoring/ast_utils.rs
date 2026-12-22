@@ -3,6 +3,7 @@
 
 use tower_lsp::lsp_types::Position;
 use tower_lsp::lsp_types::*;
+use windjammer::ide_analysis::format_wj_type;
 use windjammer::parser::{Parameter, Type};
 
 /// Convert LSP Range to line/column offsets
@@ -65,67 +66,17 @@ pub fn generate_function_signature(
         }
         sig.push_str(&param.name);
         sig.push_str(": ");
-        sig.push_str(&format_type(&param.type_));
+        sig.push_str(&format_wj_type(&param.type_));
     }
     sig.push(')');
 
     // Return type
     if let Some(ret_type) = return_type {
         sig.push_str(" -> ");
-        sig.push_str(&format_type(ret_type));
+        sig.push_str(&format_wj_type(ret_type));
     }
 
     sig
-}
-
-/// Format a type for code generation
-pub fn format_type(ty: &Type) -> String {
-    match ty {
-        Type::Int => "int".to_string(),
-        Type::Int32 => "i32".to_string(),
-        Type::Uint => "uint".to_string(),
-        Type::Float => "float".to_string(),
-        Type::Bool => "bool".to_string(),
-        Type::String => "string".to_string(),
-        Type::Custom(name) => name.clone(),
-        Type::Generic(name) => name.clone(),
-        Type::Parameterized(base, args) => {
-            let args_str = args.iter().map(format_type).collect::<Vec<_>>().join(", ");
-            format!("{}<{}>", base, args_str)
-        }
-        Type::Associated(base, assoc) => format!("{}::{}", base, assoc),
-        Type::TraitObject(name) => format!("dyn {}", name),
-        Type::ImplTrait(name) => format!("trait {}", name),
-        Type::Option(inner) => format!("Option<{}>", format_type(inner)),
-        Type::Result(ok, err) => format!("Result<{}, {}>", format_type(ok), format_type(err)),
-        Type::Vec(inner) => format!("Vec<{}>", format_type(inner)),
-        Type::Array(inner, size) => format!("[{}; {}]", format_type(inner), size),
-        Type::Reference(inner) => format!("&{}", format_type(inner)),
-        Type::MutableReference(inner) => format!("&mut {}", format_type(inner)),
-        Type::Tuple(types) => {
-            let types_str = types.iter().map(format_type).collect::<Vec<_>>().join(", ");
-            format!("({})", types_str)
-        }
-        Type::Infer => "_".to_string(),
-        Type::FunctionPointer {
-            params,
-            return_type,
-        } => {
-            let param_strs: Vec<String> = params.iter().map(format_type).collect();
-            if let Some(ret) = return_type {
-                format!("fn({}) -> {}", param_strs.join(", "), format_type(ret))
-            } else {
-                format!("fn({})", param_strs.join(", "))
-            }
-        }
-        Type::RawPointer { mutable, pointee } => {
-            if *mutable {
-                format!("*mut {}", format_type(pointee))
-            } else {
-                format!("*const {}", format_type(pointee))
-            }
-        }
-    }
 }
 
 /// Generate a complete function declaration
@@ -279,18 +230,18 @@ mod tests {
 
     #[test]
     fn test_format_simple_type() {
-        assert_eq!(format_type(&Type::Int), "int");
-        assert_eq!(format_type(&Type::String), "string");
-        assert_eq!(format_type(&Type::Custom("MyType".to_string())), "MyType");
+        assert_eq!(format_wj_type(&Type::Int), "int");
+        assert_eq!(format_wj_type(&Type::String), "string");
+        assert_eq!(format_wj_type(&Type::Custom("MyType".to_string())), "MyType");
     }
 
     #[test]
     fn test_format_generic_type() {
         let vec_int = Type::Vec(Box::new(Type::Int));
-        assert_eq!(format_type(&vec_int), "Vec<int>");
+        assert_eq!(format_wj_type(&vec_int), "Vec<int>");
 
         let option_str = Type::Option(Box::new(Type::String));
-        assert_eq!(format_type(&option_str), "Option<string>");
+        assert_eq!(format_wj_type(&option_str), "Option<string>");
     }
 
     #[test]

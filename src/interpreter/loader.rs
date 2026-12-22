@@ -103,7 +103,7 @@ impl Interpreter {
         let files = program_files(entry, None)?;
         let deps = super::deps::dependency_sources(entry, false, &files, None)?;
         self.own_crate = own_crate_of(entry);
-        self.load_sources(files, deps.windjammer, deps.rust)
+        self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)
     }
 
     /// Load the program a test file runs in (see [`test_program_files`]); returns the file's module path.
@@ -111,7 +111,7 @@ impl Interpreter {
         let (files, module_path, entry) = test_program_files(file, self.parse_share.as_deref())?;
         let deps = super::deps::dependency_sources(&entry, true, &files, self.parse_share.as_deref())?;
         self.own_crate = own_crate_of(&entry);
-        self.load_sources(files, deps.windjammer, deps.rust)?;
+        self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)?;
         Ok(module_path)
     }
 
