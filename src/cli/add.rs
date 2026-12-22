@@ -41,8 +41,8 @@ pub fn execute(
     let cargo_toml_content = config.to_cargo_toml();
     std::fs::write("Cargo.toml", cargo_toml_content)?;
 
-    println!("✓ Added {} to wj.toml", package);
-    println!("✓ Updated Cargo.toml");
+    crate::nprintln!("✓ Added {} to wj.toml", package);
+    crate::nprintln!("✓ Updated Cargo.toml");
 
     // Run cargo update if cargo is available
     if let Ok(output) = std::process::Command::new("cargo")
@@ -52,7 +52,7 @@ pub fn execute(
         .output()
     {
         if output.status.success() {
-            println!("✓ Updated Cargo.lock");
+            crate::nprintln!("✓ Updated Cargo.lock");
         }
     }
 
@@ -95,7 +95,7 @@ pub fn build_spec(
         Some(v) => DependencySpec::Simple(v.to_string()),
         None => {
             // Fetch latest version from crates.io (for now, use a placeholder)
-            println!("Warning: No version specified, using latest from crates.io");
+            crate::nprintln!("Warning: No version specified, using latest from crates.io");
             DependencySpec::Simple("*".to_string())
         }
     })

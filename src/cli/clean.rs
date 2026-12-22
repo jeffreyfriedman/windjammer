@@ -17,8 +17,8 @@ pub fn execute(all: bool, sidecars: bool, tmp: bool, generated: bool, older_than
         // `--all` deletes the shared target trees: never under a running build
         crate::cargo_cache::require_trees_free(wait).map_err(|e| anyhow::anyhow!(e))?;
     }
-    println!("{}", "Cleaning Windjammer build artifacts...".cyan().bold());
-    println!();
+    crate::nprintln!("{}", "Cleaning Windjammer build artifacts...".cyan().bold());
+    crate::nprintln!();
 
     let mut total_freed = 0u64;
 
@@ -28,7 +28,7 @@ pub fn execute(all: bool, sidecars: bool, tmp: bool, generated: bool, older_than
     let prune_report = crate::cargo_cache::reclaim();
     total_freed += prune_report.freed_bytes;
     for p in &prune_report.removed_paths {
-        println!("  {} pruned {}", "cleaned".green(), p.display());
+        crate::nprintln!("  {} pruned {}", "cleaned".green(), p.display());
     }
 
     if all {
@@ -36,15 +36,15 @@ pub fn execute(all: bool, sidecars: bool, tmp: bool, generated: bool, older_than
         total_freed += clean_shared_cache_prompt()?;
     }
 
-    println!();
+    crate::nprintln!();
     if total_freed > 0 {
-        println!(
+        crate::nprintln!(
             "  {} Freed approximately {}",
             "done".green().bold(),
             format_size(total_freed)
         );
     } else {
-        println!("  {} Nothing to clean", "ok".green());
+        crate::nprintln!("  {} Nothing to clean", "ok".green());
     }
 
     Ok(())
@@ -54,9 +54,13 @@ pub fn execute(all: bool, sidecars: bool, tmp: bool, generated: bool, older_than
 fn remove_sidecars(root: &Path) {
     let removed = crate::metadata::legacy_sidecars::remove(root);
     for p in &removed {
-        println!("  {} {}", "removed".green(), p.display());
+        crate::nprintln!("  {} {}", "removed".green(), p.display());
     }
-    println!("  {} {} legacy sidecar(s) removed", "done".green().bold(), removed.len());
+    crate::nprintln!(
+        "  {} {} legacy sidecar(s) removed",
+        "done".green().bold(),
+        removed.len()
+    );
 }
 
 /// Temp dirs younger than this are left alone (another process may be using them).
@@ -78,7 +82,7 @@ fn clean_temp_artifacts() -> Result<u64> {
     if windjammer_test.exists() && is_stale(&windjammer_test) {
         let size = dir_size(&windjammer_test);
         std::fs::remove_dir_all(&windjammer_test)?;
-        println!(
+        crate::nprintln!(
             "  {} removed {} ({})",
             "cleaned".green(),
             windjammer_test.display(),
@@ -96,14 +100,14 @@ fn clean_temp_artifacts() -> Result<u64> {
             if stale_prefixes.iter().any(|p| name_str.starts_with(p)) && entry.path().is_dir() && is_stale(&entry.path()) {
                 let size = dir_size(&entry.path());
                 if let Err(e) = std::fs::remove_dir_all(entry.path()) {
-                    eprintln!(
+                    crate::neprintln!(
                         "  {} failed to remove {}: {}",
                         "warning".yellow(),
                         entry.path().display(),
                         e
                     );
                 } else {
-                    println!(
+                    crate::nprintln!(
                         "  {} removed {} ({})",
                         "cleaned".green(),
                         entry.path().display(),
@@ -125,7 +129,7 @@ fn clean_local_target() -> Result<u64> {
     let target = cwd.join("target");
     if target.exists() {
         let size = dir_size(&target);
-        println!(
+        crate::nprintln!(
             "  {} removing {} ({})",
             "cleaning".yellow(),
             target.display(),
@@ -142,7 +146,7 @@ fn clean_local_target() -> Result<u64> {
         }
         let size = dir_size(&nested);
         if size > 0 {
-            println!(
+            crate::nprintln!(
                 "  {} removing {} ({})",
                 "cleaning".yellow(),
                 nested.display(),
@@ -164,7 +168,7 @@ fn clean_shared_cache_prompt() -> Result<u64> {
     for dir in [shared, verify] {
         if dir.exists() {
             let size = dir_size(&dir);
-            println!(
+            crate::nprintln!(
                 "  {} removing shared cache {} ({})",
                 "cleaning".yellow(),
                 dir.display(),
