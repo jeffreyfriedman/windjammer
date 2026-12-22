@@ -45,7 +45,7 @@ fn compile_wj_to_rs(source: &str) -> (bool, String, String) {
 ///
 /// Bug: callers generated `&"literal"` (&&str) instead of `"literal"` (&str).
 /// Root cause: `.to_string()` was stripped from `"literal".to_string()`, then
-/// `should_add_ref` saw the original MethodCall expression and added `&`.
+/// the argument-borrow pass saw the original MethodCall expression and added `&`.
 #[test]
 fn test_phase2_caller_no_double_ref_on_string_literal() {
     let source = r#"

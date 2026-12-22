@@ -32,6 +32,8 @@ pub struct PkgCrate {
 /// One `extern fn` declaration of a package's `.wj` code.
 pub struct DeclaredExtern {
     pub name: String,
+    /// The crate name of the package it belongs to.
+    pub krate: String,
     /// The file that declares it.
     pub file: PathBuf,
     /// Its signature, when every type can cross a C call; `None` means only a package's `ffi` can serve it.
@@ -48,7 +50,8 @@ pub struct PkgHalves {
     /// Manifest errors (WJ0221): a package's `Cargo.toml` links a Windjammer package its `wj.toml` does not declare.
     pub problems: Vec<String>,
     /// What the interpreter cannot serve, each a warning with its reason: a Rust half the host cannot build yet (W0020), an
-    /// `extern fn` nothing defines (W0021). The load goes on; a call into one traps if it runs.
+    /// `extern fn` nothing defines (W0021), a generated file where hand-written Rust belongs. The load goes on; a call into
+    /// one traps if it runs.
     pub unserved: Vec<String>,
     /// Every `extern fn` the packages' `.wj` code declares.
     pub declared: Vec<DeclaredExtern>,
@@ -56,6 +59,16 @@ pub struct PkgHalves {
     pub defined: std::collections::BTreeSet<String>,
     /// Some package has an `ffi` module (the program has a Rust half to check the declarations against).
     pub ffi_seen: bool,
+    /// The `ffi` modules that are build output and so are not mounted: what they define is not in `defined`.
+    built_ffi: Vec<BuiltFfi>,
+}
+
+/// An `ffi/mod.rs` the compiled build wrote.
+struct BuiltFfi {
+    krate: String,
+    mod_rs: PathBuf,
+    /// The C symbols the Rust files beside it define.
+    defs: BTreeSet<String>,
 }
 
 impl PkgHalves {
@@ -106,6 +119,17 @@ fn packages(
         }
     }
     out
+}
+
+/// Is `file` a `mod.rs` the compiled build wrote? The check in front of every mount of a package's Rust: such a file is not
+/// hand-written, and it can declare modules that exist only as `.wj` sources.
+fn is_build_output(file: &Path) -> bool {
+    std::fs::read_to_string(file).is_ok_and(|t| crate::module_system::is_generated_mod_rs(&t))
+}
+
+/// The warning for a build output that is not mounted. `lost` says what the run cannot call without it.
+fn build_output_note(file: &Path, lost: &str, keep: &str) -> String {
+    format!("`{}` is output of the compiled build (its header says so), not hand-written Rust, so {lost}; delete it from the sources or keep the hand-written bodies in {keep}", file.display())
 }
 
 /// Every `.rs` file under `dir` (what a mounted module directory may pull in).
@@ -256,6 +280,17 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
             continue;
         }
         let Some(parent) = file.parent() else { continue };
+        if is_build_output(&file) {
+            let lost = format!(
+                "the interpreter cannot call the functions of `crate::{module}` in `{krate}`"
+            );
+            out.unserved.push(build_output_note(
+                &file,
+                &lost,
+                &format!("a Rust module `{module}` without a generated header"),
+            ));
+            continue;
+        }
         let source = crate::package::rust_surface_gen::CrateSource {
             name: krate.to_string(),
             package: krate.to_string(),
@@ -307,13 +342,28 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         for d in externs(&[*program]) {
             out.declared.push(DeclaredExtern {
                 name: d.name.clone(),
+                krate: krate.to_string(),
                 file: file.clone(),
                 sig: ExternSig::of_decl(d),
             });
         }
     }
-    if let Some(ffi_dir) = ffi_dir {
-        out.ffi_seen = true;
+    out.ffi_seen |= ffi_dir.is_some();
+    let built = |d: &PathBuf| is_build_output(&d.join("mod.rs"));
+    if let Some(ffi_dir) = ffi_dir.as_ref().filter(|d| built(d)) {
+        // never mounted, so what its files define is not served; `undefined_externs` says so once every `ffi` is read
+        let mut paths = Vec::new();
+        rs_files(ffi_dir, &mut paths);
+        let defs = parse_all(&paths)
+            .map(|f| extern_defs(&f))
+            .unwrap_or_default();
+        out.built_ffi.push(BuiltFfi {
+            krate: krate.to_string(),
+            mod_rs: ffi_dir.join("mod.rs"),
+            defs,
+        });
+    } else if let Some(ffi_dir) = ffi_dir {
+        let mod_rs = ffi_dir.join("mod.rs");
         let programs: Vec<_> = parsed.iter().map(|(_, p)| *p).collect();
         let mut decls = Vec::new();
         let mut extern_sigs = Vec::new();
@@ -350,7 +400,10 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
             }
         }
         if !decls.is_empty() {
-            lib_rs.push_str(&format!("#[path = {:?}]\npub mod ffi;\n", ffi_dir.join("mod.rs").display().to_string()));
+            lib_rs.push_str(&format!(
+                "#[path = {:?}]\npub mod ffi;\n",
+                mod_rs.display().to_string()
+            ));
             lib_rs.push_str(&extern_shims(&decls, &extern_sigs));
             rs_files(&ffi_dir, &mut inputs);
             sigs.extend(extern_sigs);
@@ -443,16 +496,17 @@ pub fn collect(project_root: &Path, bridged: &dyn Fn(&str) -> bool) -> PkgHalves
     out
 }
 
-/// W0021 for each declared `extern fn` that nothing serves: no package's `ffi` defines it, the host bridge does not provide
+/// A warning for each declared `extern fn` that nothing serves: no mounted `ffi` defines it, the host bridge does not provide
 /// it and the C library cannot run it (the same sources as `Interpreter::extern_served`, asked before the program loads).
-/// A warning, never an error: the compiled build may link a symbol the interpreter cannot see, and a declaration nothing
-/// calls is harmless. Silent for a program without an `ffi` module, where the load preflight reports the calls.
+/// When the reason is an `ffi/mod.rs` that is build output, one warning per such file says so; the others are W0021 each.
+/// Never an error: the compiled build may link a symbol the interpreter cannot see, and a declaration nothing calls is
+/// harmless. Silent for a program without an `ffi` module, where the load preflight reports the calls.
 fn undefined_externs(halves: &PkgHalves, bridged: &dyn Fn(&str) -> bool) -> Vec<String> {
     if !halves.ffi_seen {
         return Vec::new();
     }
     let mut seen = BTreeSet::new();
-    halves
+    let unserved: Vec<&DeclaredExtern> = halves
         .declared
         .iter()
         .filter(|d| {
@@ -461,14 +515,34 @@ fn undefined_externs(halves: &PkgHalves, bridged: &dyn Fn(&str) -> bool) -> Vec<
                 || d.sig.as_ref().is_some_and(ExternSig::in_c_library);
             !served && seen.insert(d.name.as_str())
         })
-        .map(|d| {
-            format!(
-                "W0021: extern fn `{0}` is declared in {1} but no package's `ffi` defines it as `extern \"C\" fn {0}`, and the C library cannot serve it; check the spelling (a call to it fails if it runs interpreted)",
-                d.name,
-                d.file.display()
-            )
-        })
-        .collect()
+        .collect();
+    let lost_to = |b: &BuiltFfi, d: &DeclaredExtern| b.krate == d.krate || b.defs.contains(&d.name);
+    let mut out = Vec::new();
+    for b in &halves.built_ffi {
+        let n = unserved.iter().filter(|d| lost_to(b, d)).count();
+        if n > 0 {
+            let lost = format!(
+                "{n} `extern fn`(s) of `{}` have no body the interpreter can call [ffi.extern_fn]",
+                b.krate
+            );
+            out.push(build_output_note(
+                &b.mod_rs,
+                &lost,
+                "`ffi/*.rs` without a generated mod.rs",
+            ));
+        }
+    }
+    let undefined = unserved
+        .iter()
+        .filter(|d| !halves.built_ffi.iter().any(|b| lost_to(b, d)));
+    out.extend(undefined.map(|d| {
+        format!(
+            "W0021: extern fn `{0}` is declared in {1} but no package's `ffi` defines it as `extern \"C\" fn {0}`, and the C library cannot serve it; check the spelling (a call to it fails if it runs interpreted)",
+            d.name,
+            d.file.display()
+        )
+    }));
+    out
 }
 
 /// Give each crate the sibling crates its Rust half names (`sib::ffi::..` is the `wj_pkg_sib` crate under
@@ -890,6 +964,234 @@ mod tests {
         assert!(
             all.contains("`strlen`") && !all.contains("`abs`") && !all.contains("`getpid`"),
             "{all}"
+        );
+    }
+
+    /// A `mod.rs` as the compiled build writes it for a directory whose only module is `module` (the real writer).
+    fn built_mod_rs(module: &str) -> String {
+        let out = tempfile::tempdir().unwrap();
+        write(
+            &out.path().join(format!("{module}.rs")),
+            "pub fn made() {}\n",
+        );
+        crate::build_utils::generate_mod_file(out.path()).unwrap();
+        std::fs::read_to_string(out.path().join("mod.rs")).unwrap()
+    }
+
+    /// A hybrid package named `pkg` whose Cargo `lib.rs` is `lib`.
+    fn package(lib: &str) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            &tmp.path().join("wj.toml"),
+            "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\n",
+        );
+        write(
+            &tmp.path().join("Cargo.toml"),
+            "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(&tmp.path().join("src/lib.rs"), lib);
+        tmp
+    }
+
+    const VERSIONING_WJ: &str = "extern fn pkg_api_version() -> i64\n\npub fn version() -> i64 {\n    pkg_api_version()\n}\n";
+    const VERSIONING_RS: &str =
+        "#[no_mangle]\npub extern \"C\" fn pkg_api_version() -> i64 {\n    7\n}\n";
+
+    /// The package of t-64cd04: `ffi/mod.rs` is checked-in build output for a module that exists only as `.wj`.
+    fn package_with_built_ffi() -> tempfile::TempDir {
+        let tmp = package("mod ffi;\n");
+        write(&tmp.path().join("src/ffi/versioning.wj"), VERSIONING_WJ);
+        write(
+            &tmp.path().join("src/ffi/mod.rs"),
+            &built_mod_rs("versioning"),
+        );
+        tmp
+    }
+
+    /// The warnings a run prints while it prepares the host. Only for a package that needs no host, so cargo never runs.
+    fn warnings_without_a_host(root: &Path) -> Vec<String> {
+        assert!(
+            collect(root, &unbridged).crates.is_empty(),
+            "the package needs a host build"
+        );
+        let mut lines = Vec::new();
+        let host = crate::cli::crate_host_build::ensure(root, &[], &unbridged, &mut |l| {
+            lines.push(l.to_string())
+        })
+        .unwrap();
+        assert!(host.is_none());
+        lines
+    }
+
+    #[test]
+    fn a_generated_ffi_mod_rs_is_not_mounted_and_is_warned_about_once() {
+        let tmp = package_with_built_ffi();
+        let halves = collect(tmp.path(), &unbridged);
+        assert!(halves.crates.is_empty(), "{}", halves.crates[0].lib_rs);
+        assert!(halves.sigs.is_empty());
+        assert_eq!(halves.unserved.len(), 1, "{:?}", halves.unserved);
+        let file = tmp.path().join("src").join("ffi").join("mod.rs");
+        assert!(
+            halves.unserved[0].contains(&file.display().to_string()),
+            "{}",
+            halves.unserved[0]
+        );
+        // the id the load warning and the failing call carry
+        assert!(
+            halves.unserved[0].contains("1 `extern fn`(s)")
+                && halves.unserved[0].contains("[ffi.extern_fn]"),
+            "{}",
+            halves.unserved[0]
+        );
+
+        assert_eq!(
+            warnings_without_a_host(tmp.path()),
+            [format!("warning: {}", halves.unserved[0])]
+        );
+    }
+
+    /// One cause, one warning: an extern whose body is beside a sibling's generated `ffi/mod.rs` is not W0021 as well, and
+    /// an extern no file defines still is.
+    #[test]
+    fn a_siblings_generated_ffi_mod_rs_is_the_one_warning_for_what_its_files_define() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let app = app_and_sibling(tmp.path(), "sib");
+        write(&tmp.path().join("sib/ffi/mod.rs"), &built_mod_rs("helper"));
+        write(
+            &app.join("ffi/quad.rs"),
+            "#[no_mangle]\npub extern \"C\" fn app_quad_ffi(x: i64) -> i64 {\n    x * 4\n}\n",
+        );
+        write(&app.join("src/quad.wj"), "extern fn sib_twice_ffi(x: i64) -> i64\nextern fn nowhere_ffi(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n");
+        let halves = collect(&app, &unbridged);
+        assert!(halves.problems.is_empty(), "{:?}", halves.problems);
+        assert_eq!(halves.crates.len(), 1, "the app's own Rust half is served");
+        assert_eq!(halves.unserved.len(), 2, "{:?}", halves.unserved);
+        let (built, undefined) = (&halves.unserved[0], &halves.unserved[1]);
+        assert!(
+            built.contains("[ffi.extern_fn]") && built.contains("1 `extern fn`(s) of `sib`"),
+            "{built}"
+        );
+        assert!(
+            undefined.contains("W0021") && undefined.contains("nowhere_ffi"),
+            "{undefined}"
+        );
+    }
+
+    #[test]
+    fn a_hand_written_ffi_mod_rs_is_mounted() {
+        let tmp = package("mod ffi;\n");
+        write(&tmp.path().join("src/versioning.wj"), VERSIONING_WJ);
+        write(
+            &tmp.path().join("src/ffi/mod.rs"),
+            "// Module declarations\npub mod versioning;\n",
+        );
+        write(&tmp.path().join("src/ffi/versioning.rs"), VERSIONING_RS);
+        let halves = collect(tmp.path(), &unbridged);
+        assert!(halves.unserved.is_empty(), "{:?}", halves.unserved);
+        assert_eq!(halves.crates.len(), 1);
+        assert!(
+            halves.crates[0].lib_rs.contains("pub mod ffi;"),
+            "{}",
+            halves.crates[0].lib_rs
+        );
+        assert_eq!(
+            halves.crates[0].inputs.len(),
+            2,
+            "{:?}",
+            halves.crates[0].inputs
+        );
+        assert_eq!(
+            halves
+                .sigs
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["extern::pkg_api_version"]
+        );
+    }
+
+    /// `src/trace/mod.rs` declares a module of the package; the `.wj` sources call it as `crate::trace::..`.
+    fn package_with_trace(mod_rs: &str) -> tempfile::TempDir {
+        let tmp = package("mod trace;\n");
+        write(
+            &tmp.path().join("src/report.wj"),
+            "use crate::trace::frame_count\n\npub fn frames() -> i64 {\n    frame_count()\n}\n",
+        );
+        write(&tmp.path().join("src/trace/mod.rs"), mod_rs);
+        tmp
+    }
+
+    #[test]
+    fn a_generated_module_mod_rs_is_not_mounted_and_is_warned_about_once() {
+        // `trace/` holds only `frames.wj` and the checked-in build output, no `mod.wj`
+        let tmp = package_with_trace(&built_mod_rs("frames"));
+        write(
+            &tmp.path().join("src/trace/frames.wj"),
+            "pub fn frame_count() -> i64 {\n    1\n}\n",
+        );
+        let halves = collect(tmp.path(), &unbridged);
+        assert!(halves.crates.is_empty(), "{}", halves.crates[0].lib_rs);
+        assert_eq!(halves.unserved.len(), 1, "{:?}", halves.unserved);
+        let file = tmp.path().join("src").join("trace").join("mod.rs");
+        assert!(
+            halves.unserved[0].contains(&file.display().to_string())
+                && halves.unserved[0].contains("`crate::trace`"),
+            "{}",
+            halves.unserved[0]
+        );
+        assert_eq!(
+            warnings_without_a_host(tmp.path()),
+            [format!("warning: {}", halves.unserved[0])]
+        );
+
+        // hand-written Rust elsewhere in the package is still served, without the generated module
+        write(&tmp.path().join("src/lib.rs"), "mod trace;\nmod clock;\n");
+        write(
+            &tmp.path().join("src/clock.rs"),
+            "pub fn ticks() -> i64 {\n    2\n}\n",
+        );
+        write(
+            &tmp.path().join("src/timer.wj"),
+            "use crate::clock::ticks\n\npub fn now() -> i64 {\n    ticks()\n}\n",
+        );
+        let halves = collect(tmp.path(), &unbridged);
+        assert_eq!(halves.crates.len(), 1);
+        let lib_rs = &halves.crates[0].lib_rs;
+        assert!(
+            lib_rs.contains("pub mod clock;") && !lib_rs.contains("pub mod trace;"),
+            "{lib_rs}"
+        );
+        assert_eq!(halves.unserved.len(), 1, "{:?}", halves.unserved);
+    }
+
+    #[test]
+    fn a_hand_written_module_mod_rs_is_mounted() {
+        let tmp = package_with_trace("// Module declarations\nmod counter;\npub fn frame_count() -> i64 {\n    counter::COUNT\n}\n");
+        write(
+            &tmp.path().join("src/trace/counter.rs"),
+            "pub const COUNT: i64 = 3;\n",
+        );
+        let halves = collect(tmp.path(), &unbridged);
+        assert!(halves.unserved.is_empty(), "{:?}", halves.unserved);
+        assert_eq!(halves.crates.len(), 1);
+        assert!(
+            halves.crates[0].lib_rs.contains("pub mod trace;"),
+            "{}",
+            halves.crates[0].lib_rs
+        );
+        assert_eq!(
+            halves.crates[0].inputs.len(),
+            2,
+            "{:?}",
+            halves.crates[0].inputs
+        );
+        assert_eq!(
+            halves
+                .sigs
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["trace::frame_count"]
         );
     }
 }

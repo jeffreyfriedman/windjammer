@@ -1,5 +1,6 @@
 //! Discover nested Windjammer modules and emit `lib.rs` / `mod.rs` plus submodule trees.
 
+use crate::module_system::{GENERATED_LIB_RS_HEADER, GENERATED_MOD_RS_HEADER};
 use anyhow::Result;
 use std::path::Path;
 
@@ -62,13 +63,13 @@ pub fn generate_nested_module_structure(source_dir: &Path, output_dir: &Path) ->
         }
     }
 
-    let (module_file_name, module_file_path) = if is_subdirectory {
-        ("mod.rs", output_dir.join("mod.rs"))
+    let (module_file_name, module_file_path, header) = if is_subdirectory {
+        ("mod.rs", output_dir.join("mod.rs"), GENERATED_MOD_RS_HEADER)
     } else {
-        ("lib.rs", output_dir.join("lib.rs"))
+        ("lib.rs", output_dir.join("lib.rs"), GENERATED_LIB_RS_HEADER)
     };
 
-    let module_content = generate_lib_rs(&module_tree, project_root, output_dir)?;
+    let module_content = generate_lib_rs(header, &module_tree, project_root, output_dir)?;
     crate::neprintln!(
         "DEBUG generate_nested: writing {} at {:?}",
         module_file_name, module_file_path

@@ -183,12 +183,8 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
     // Do not treat owned Copy formals (`usize` / `i64` on Vec::get / Store::get) as
     // poisoned map keys (P3.649–651).
     let method_signature = {
-        let hashmap_bridge =
-            crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-                call_method,
-                type_name.as_deref(),
-                &gen.signature_registry,
-            )
+        let hashmap_bridge = gen
+            .std_map_key_signature_for_wrapper(call_method, type_name.as_deref())
             .map(call_signature_resolution::finalize_call_site_signature);
         match (method_signature, hashmap_bridge) {
             (Some(cur), Some(hashmap)) => {
@@ -203,13 +199,8 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
                 let receiver_base = type_name
                     .as_deref()
                     .map(|rt| rt.split('<').next().unwrap_or(rt));
-                let receiver_is_non_map = receiver_base.is_some_and(|base| {
-                    !crate::type_classification::is_map_type_name(base)
-                        && !crate::type_classification::is_set_type_name(base)
-                        && !crate::codegen::rust::stdlib_method_traits::is_map_deref_wrapper_type_name(
-                            base,
-                        )
-                });
+                let receiver_is_non_map =
+                    receiver_base.is_some_and(|base| !gen.is_std_map_like_receiver(base));
                 let poisoned_owned =
                     matches!(cur.param_ownership.get(pidx), Some(OwnershipMode::Owned))
                         && !matches!(
@@ -241,13 +232,8 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
                 let receiver_base = type_name
                     .as_deref()
                     .map(|rt| rt.split('<').next().unwrap_or(rt));
-                let receiver_is_non_map = receiver_base.is_some_and(|base| {
-                    !crate::type_classification::is_map_type_name(base)
-                        && !crate::type_classification::is_set_type_name(base)
-                        && !crate::codegen::rust::stdlib_method_traits::is_map_deref_wrapper_type_name(
-                            base,
-                        )
-                });
+                let receiver_is_non_map =
+                    receiver_base.is_some_and(|base| !gen.is_std_map_like_receiver(base));
                 if receiver_is_non_map {
                     None
                 } else {
@@ -291,20 +277,13 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
         let receiver_base = type_name
             .as_deref()
             .map(|rt| rt.split('<').next().unwrap_or(rt));
-        let receiver_is_mapish = receiver_base.is_some_and(|base| {
-            crate::type_classification::is_map_type_name(base)
-                || crate::type_classification::is_set_type_name(base)
-                || crate::codegen::rust::stdlib_method_traits::is_map_deref_wrapper_type_name(base)
-        });
+        let receiver_is_mapish =
+            receiver_base.is_some_and(|base| gen.is_std_map_like_receiver(base));
         if receiver_is_mapish {
             let qualified_for_key =
                 gen.qualified_method_key(type_name.as_deref(), call_obj, call_method);
             let sig_for_key = method_signature.clone().or_else(|| {
-                crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-                    call_method,
-                    type_name.as_deref(),
-                    &gen.signature_registry,
-                )
+                gen.std_map_key_signature_for_wrapper(call_method, type_name.as_deref())
             });
             if let Some(ref sig_for_key) = sig_for_key {
                 for (i, arg_str) in args.iter_mut().enumerate() {
@@ -584,12 +563,8 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
                 type_name.as_deref(),
                 arg_binding_already_shared_ref,
             );
-            let map_key_arg = i == 0
-                && crate::codegen::rust::stdlib_method_traits::method_is_map_key_qualified(
-                    call_method,
-                    type_name.as_deref(),
-                    &gen.signature_registry,
-                );
+            let map_key_arg =
+                i == 0 && gen.is_std_map_key_method(call_method, type_name.as_deref());
             if !map_key_arg || arg_emit_shared_ref {
                 gen.strip_stale_amp_on_already_ref_arg(arg_expr, arg_str);
             } else if !arg_str.starts_with('&') && !arg_str.starts_with("&mut ") {

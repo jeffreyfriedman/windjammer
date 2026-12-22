@@ -40,6 +40,9 @@ pub(crate) struct IdiomScratch {
     /// `use crate::m` / `use crate::m as n` / `use self::..` / `use super::..` of this file, by the name it binds: a path
     /// call through it (`m::f(..)`) names a same-crate definition, as the imported-name form `use crate::m::f` does.
     pub(crate) same_crate_use_paths: std::collections::HashMap<String, String>,
+    /// Names this file binds to a type declared in another module of the crate (`use crate::a::Map`), with the
+    /// declaration's qualified key; see `declared_type_scope`.
+    pub(crate) imported_crate_types: std::collections::HashMap<String, String>,
     /// Crates the project's `wj.toml` declares as dependencies: `use dep::m::T` names that crate, never a module
     /// of this one, whatever directories sit next to the build output.
     pub(crate) dependency_crates: HashSet<String>,

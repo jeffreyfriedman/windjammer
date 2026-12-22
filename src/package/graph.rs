@@ -734,7 +734,12 @@ fn resolve_table_in(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, L
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/plain_paths.rs"]
+mod plain_paths;
+
+#[cfg(test)]
 mod tests {
+    use super::plain_paths::file_url;
     use super::*;
 
     fn write(root: &Path, rel: &str, s: &str) {
@@ -833,7 +838,7 @@ mod tests {
         g(&["-c", "user.email=t@t", "-c", "user.name=t", "add", "."]);
         g(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "one"]);
         let first = g(&["rev-parse", "HEAD"]);
-        let url = format!("file://{}", r.join("lib").display());
+        let url = file_url(&r.join("lib"));
         write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\" }}\n"));
         let n = resolve(&r.join("app")).unwrap();
         assert_eq!(n[0].rev.as_deref(), Some(first.as_str()));
