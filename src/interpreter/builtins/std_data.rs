@@ -6,6 +6,7 @@ use super::*;
 use crate::interpreter::native::{downcast, Native};
 use crate::parser::Type;
 use std::any::Any;
+use std::cell::Ref;
 
 fn s(v: &str) -> Value {
     Value::str(v.to_string())
@@ -85,12 +86,15 @@ pub(super) fn jv(v: serde_json::Value) -> Value {
     )))
 }
 
-/// Borrow the document behind a `json::Value` for the length of `f`. Every read accessor goes through this: copying the whole
-/// document per call made a walk over an n-element array cost O(n^2) (the `json_roundtrip` workload).
-fn json_ref<T>(v: &Value, f: impl FnOnce(&serde_json::Value) -> T) -> R<T> {
+fn json_obj(v: &Value) -> R<&JsonObj> {
     downcast::<JsonObj>(v)
-        .map(|j| f(&j.0.borrow()))
         .ok_or_else(|| semantic(format!("expected a json::Value, found {}", v.type_name())))
+}
+
+/// Borrow the document behind a `json::Value`. Every read accessor goes through this: copying the whole document per call made
+/// a walk over an n-element array cost O(n^2) (the `json_roundtrip` workload).
+fn json_ref(v: &Value) -> R<Ref<'_, serde_json::Value>> {
+    Ok(json_obj(v)?.0.borrow())
 }
 
 #[cfg(test)]
@@ -102,23 +106,22 @@ fn json_nodes(j: &serde_json::Value) -> u64 {
     }
 }
 
-/// An owned copy of a part of the document behind `v` (`pick` chooses the part; `Some` picks all of it): the only place a
-/// document is copied.
+/// An owned copy of a part of the document behind `v` (`pick` chooses the part): the only place a document is copied. `pick`
+/// runs once `v` is known to be a document, so an accessor that reads its other argument there reports a bad document first.
 fn json_copy(
     v: &Value,
-    pick: impl FnOnce(&serde_json::Value) -> Option<&serde_json::Value>,
+    pick: impl FnOnce(&serde_json::Value) -> R<Option<&serde_json::Value>>,
 ) -> R<Option<serde_json::Value>> {
-    let j = downcast::<JsonObj>(v)
-        .ok_or_else(|| semantic(format!("expected a json::Value, found {}", v.type_name())))?;
+    let j = json_obj(v)?;
     let doc = j.0.borrow();
-    let part = pick(&doc);
+    let part = pick(&doc)?;
     #[cfg(test)]
     j.1.set(j.1.get() + part.map_or(0, json_nodes));
     Ok(part.cloned())
 }
 
 fn json_of(v: &Value) -> R<serde_json::Value> {
-    Ok(json_copy(v, |j| Some(j))?.expect("the whole document is always picked"))
+    Ok(json_copy(v, |j| Ok(Some(j)))?.expect("the whole document is always picked"))
 }
 
 /// Host `json::Value` objects encode as themselves inside typed values.
@@ -166,7 +169,7 @@ fn register_json(r: &mut Registry) {
     macro_rules! pred {
         ($path:literal, $m:ident) => {
             r.func($path, |_, a| {
-                Ok(Value::Bool(json_ref(&arg(&a, 0, $path)?, |j| j.$m())?))
+                Ok(Value::Bool(json_ref(&arg(&a, 0, $path)?)?.$m()))
             });
         };
     }
@@ -177,65 +180,68 @@ fn register_json(r: &mut Registry) {
     pred!("json::is_bool", is_boolean);
     pred!("json::is_null", is_null);
     r.func("json::get", |_, a| {
-        let doc = arg(&a, 0, "get")?;
-        json_ref(&doc, |_| ())?;
-        let key = arg_str(&a, 1, "get")?;
-        let hit = json_copy(&doc, |j| j.get(key.as_str()))?;
-        Ok(Value::option(hit.map(jv)))
+        Ok(Value::option(
+            json_copy(&arg(&a, 0, "get")?, |j| {
+                Ok(j.get(arg_str(&a, 1, "get")?.as_str()))
+            })?
+            .map(jv),
+        ))
     });
     r.func("json::get_index", |_, a| {
-        let doc = arg(&a, 0, "get_index")?;
-        json_ref(&doc, |_| ())?;
-        let i = arg_usize(&a, 1, "get_index")?;
-        let hit = json_copy(&doc, |j| j.get(i))?;
-        Ok(Value::option(hit.map(jv)))
+        Ok(Value::option(
+            json_copy(&arg(&a, 0, "get_index")?, |j| {
+                Ok(j.get(arg_usize(&a, 1, "get_index")?))
+            })?
+            .map(jv),
+        ))
     });
     r.func("json::as_str", |_, a| {
-        Ok(Value::option(json_ref(&arg(&a, 0, "as_str")?, |j| {
-            j.as_str().map(s)
-        })?))
+        Ok(Value::option(
+            json_ref(&arg(&a, 0, "as_str")?)?.as_str().map(s),
+        ))
     });
     r.func("json::as_i64", |_, a| {
-        Ok(Value::option(json_ref(&arg(&a, 0, "as_i64")?, |j| {
-            j.as_i64().map(|n| Value::Int(n as i128, IntTy::I64))
-        })?))
+        Ok(Value::option(
+            json_ref(&arg(&a, 0, "as_i64")?)?
+                .as_i64()
+                .map(|n| Value::Int(n as i128, IntTy::I64)),
+        ))
     });
     r.func("json::as_f64", |_, a| {
-        Ok(Value::option(json_ref(&arg(&a, 0, "as_f64")?, |j| {
-            j.as_f64().map(Value::float)
-        })?))
+        Ok(Value::option(
+            json_ref(&arg(&a, 0, "as_f64")?)?.as_f64().map(Value::float),
+        ))
     });
     r.func("json::as_bool", |_, a| {
-        Ok(Value::option(json_ref(&arg(&a, 0, "as_bool")?, |j| {
-            j.as_bool().map(Value::Bool)
-        })?))
+        Ok(Value::option(
+            json_ref(&arg(&a, 0, "as_bool")?)?
+                .as_bool()
+                .map(Value::Bool),
+        ))
     });
     r.func("json::len", |_, a| {
-        Ok(Value::usize(json_ref(&arg(&a, 0, "len")?, |j| match j {
+        Ok(Value::usize(match &*json_ref(&arg(&a, 0, "len")?)? {
             serde_json::Value::Array(x) => x.len(),
             serde_json::Value::Object(o) => o.len(),
             serde_json::Value::String(t) => t.len(),
             _ => 0,
-        })?))
+        }))
     });
     r.func("json::is_empty", |_, a| {
-        Ok(Value::Bool(json_ref(
-            &arg(&a, 0, "is_empty")?,
-            |j| match j {
-                serde_json::Value::Array(x) => x.is_empty(),
-                serde_json::Value::Object(o) => o.is_empty(),
-                serde_json::Value::String(t) => t.is_empty(),
-                _ => true,
-            },
-        )?))
+        Ok(Value::Bool(match &*json_ref(&arg(&a, 0, "is_empty")?)? {
+            serde_json::Value::Array(x) => x.is_empty(),
+            serde_json::Value::Object(o) => o.is_empty(),
+            serde_json::Value::String(t) => t.is_empty(),
+            _ => true,
+        }))
     });
     r.func("json::keys", |_, a| {
-        let keys = json_ref(&arg(&a, 0, "keys")?, |j| {
-            j.as_object()
+        Ok(Value::vec(
+            json_ref(&arg(&a, 0, "keys")?)?
+                .as_object()
                 .map(|o| o.keys().map(|k| s(k)).collect())
-                .unwrap_or_default()
-        })?;
-        Ok(Value::vec(keys))
+                .unwrap_or_default(),
+        ))
     });
     r.func("json::set", |_, a| {
         let target = arg(&a, 0, "set")?;
@@ -885,7 +891,7 @@ mod json_ops_tests {
             Value::Enum(e) => inner(&e),
             other => panic!("parse gave {}", other.type_name()),
         };
-        assert_eq!(json_ref(&doc, json_nodes).unwrap(), 6 * n as u64 + 1);
+        assert_eq!(json_nodes(&json_ref(&doc).unwrap()), 6 * n as u64 + 1);
         let some = |v: Value| match v {
             Value::Enum(e) => inner(&e),
             other => panic!("expected Some, found {}", other.type_name()),
