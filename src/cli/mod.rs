@@ -40,6 +40,7 @@ pub mod run_exe;
 pub mod rust_surface;
 pub mod run_dev;
 pub mod self_install;
+pub mod session;
 pub mod speculate;
 pub mod test;
 pub mod tmp_janitor;

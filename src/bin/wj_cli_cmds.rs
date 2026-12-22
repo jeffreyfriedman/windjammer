@@ -738,10 +738,8 @@ fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String
     // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
     let here = path.clone().unwrap_or_else(|| std::path::PathBuf::from("."));
     let crates = if list { None } else { windjammer::cli::crate_host_build::host_for_path(&here, &mut |m| eprintln!("{m}")).map_err(|e| anyhow::anyhow!(e))? };
-    if !list {
-        // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
-        windjammer::cli::check::share_run_facts();
-    }
+    // the stores a repeat run reuses: the std tables, per-file analysis and the literal widths of a file (`wj run` shares the same entries)
+    windjammer::cli::session::share_caches();
     windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches, timeout)
 }
 

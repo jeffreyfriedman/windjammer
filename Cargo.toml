@@ -773,3 +773,8 @@ path = "tests/location_cache_differential_test.rs"
 [[test]]
 name = "hoist_traps"
 path = "tests/hoist_traps_test.rs"
+
+# Every checking command installs the shared stores through one entry point; a changed build key is a cold run: cargo test --release --test shared_caches
+[[test]]
+name = "shared_caches"
+path = "tests/shared_caches_test.rs"
