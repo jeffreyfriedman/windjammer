@@ -38,6 +38,9 @@ include = [
     "std/**/*",
     "stdlib_meta/**/*",
     "agent_index/**/*",
+    # the `wj docs` index sources the build embeds (build.rs, embed_docs_sources)
+    "docs/agent/*.md",
+    "examples/verified/*.wj",
     "templates/**/*",
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src/**/*",
@@ -782,6 +785,11 @@ path = "tests/location_cache_differential_test.rs"
 [[test]]
 name = "hoist_traps"
 path = "tests/hoist_traps_test.rs"
+
+# t-7e6a12: http::post_json and http::parse_query_string in the interpreter (cargo test --test std_http_names)
+[[test]]
+name = "std_http_names"
+path = "tests/interpreter_std_http_names_test.rs"
 
 # Carried locally, never upstreamed (owner decision 2026-12-05): the GPU runtime's shaders must compute bit for bit
 # like the CPU. naga marks every float add/sub/mul/div NoContraction (SPIR-V) and every float value `precise` (HLSL);

@@ -204,6 +204,21 @@ impl FunctionSignature {
     }
 }
 
+/// What the dependencies declare about their own types: whether each derives `Serialize`, and the extension traits
+/// (an inherent impl on a further package's type lowers to one) a file imports `as _` so those methods resolve.
+#[derive(Clone, Debug, Default)]
+pub(super) struct DependencyFacts {
+    pub(super) serde: std::collections::BTreeMap<String, bool>,
+    pub(super) extension_traits: std::collections::BTreeSet<String>,
+}
+
+impl DependencyFacts {
+    pub(super) fn merge_from(&mut self, other: &DependencyFacts) {
+        self.serde.extend(other.serde.iter().map(|(k, v)| (k.clone(), *v)));
+        self.extension_traits.extend(other.extension_traits.iter().cloned());
+    }
+}
+
 /// Trait-key and dependency-type records (what the declarations of traits, impls and dependencies say).
 impl SignatureRegistry {
     /// Record that `key` is a `Trait::method` definition (not an inherent impl).
@@ -213,13 +228,25 @@ impl SignatureRegistry {
 
     /// Record that a dependency declares the type `name`, and whether its crate derives `Serialize` for it.
     pub fn record_dependency_type_serde(&mut self, name: String, derives_serialize: bool) {
-        let entry = self.dependency_type_serde.entry(name).or_insert(derives_serialize);
+        let entry = self.dependency.serde.entry(name).or_insert(derives_serialize);
         *entry = *entry && derives_serialize;
+    }
+
+    /// Record an extension trait a dependency declares, as the path a `use` names (`dep_crate::module::Trait`).
+    pub fn record_dependency_extension_trait(&mut self, path: String) {
+        self.dependency.extension_traits.insert(path);
+    }
+
+    /// Every dependency extension trait path (this layer and the layers below), sorted.
+    pub fn dependency_extension_traits(&self) -> Vec<String> {
+        let all: std::collections::BTreeSet<String> =
+            self.layers().flat_map(|reg| reg.dependency.extension_traits.iter().cloned()).collect();
+        all.into_iter().collect()
     }
 
     /// `Some(derives Serialize)` when a dependency declares the type `name` (this layer, then the layers below).
     pub fn dependency_type_serde(&self, name: &str) -> Option<bool> {
-        self.layers().find_map(|reg| reg.dependency_type_serde.get(name).copied())
+        self.layers().find_map(|reg| reg.dependency.serde.get(name).copied())
     }
 
     /// Record that `key` is a `Type::method` from `impl Trait for Type`, and the trait it declares it implements.

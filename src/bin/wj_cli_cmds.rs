@@ -193,8 +193,7 @@ fn cmd_docs(query: &[String], limit: usize, json: bool, (output, format): (&std:
     if query.is_empty() {
         cmd_generate_docs(output, format)
     } else {
-        windjammer::agent_index::docs_search::run_cli(&query.join(" "), limit, json);
-        Ok(())
+        windjammer::agent_index::docs_search::run_cli(&query.join(" "), limit, json)
     }
 }
 
