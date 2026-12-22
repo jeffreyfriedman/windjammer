@@ -468,7 +468,7 @@
 
 "src/build_utils/nested_module_structure.rs::generate_nested_module_structure" = 348
 
-"src/cargo_integration.rs::create_cargo_toml_with_deps" = 387
+"src/cargo_integration.rs::create_cargo_toml_with_deps" = 393
 
 "src/cli_project_build.rs::build_project_single_crate" = 456
 

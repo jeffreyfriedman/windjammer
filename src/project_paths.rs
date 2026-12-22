@@ -264,8 +264,16 @@ fn path_attr_sibling(attr: &syn::Attribute) -> Option<String> {
     if !attr.path().is_ident("path") {
         return None;
     }
-    let syn::Meta::NameValue(nv) = &attr.meta else { return None };
-    let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value else { return None };
+    let syn::Meta::NameValue(nv) = &attr.meta else {
+        return None;
+    };
+    let syn::Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(s),
+        ..
+    }) = &nv.value
+    else {
+        return None;
+    };
     let value = s.value();
     let parts: Vec<&str> = value.split(['/', '\\']).collect();
     match parts.as_slice() {

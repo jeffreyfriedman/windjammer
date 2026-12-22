@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::file_operations::{copy_project_src_tree_into_output, copy_sibling_rs_from_parent};
 use super::path_utilities::{is_submodule_output_dir, source_dir_for_output};
 
-use crate::project_paths::mod_declared_in;
+use crate::project_paths::{declared_modules, mod_declared_in};
 use crate::test_module_gate::is_test_module;
 
 /// Post-transpile steps shared by `wj build --library` and `wj test --module-file`.
@@ -63,6 +63,11 @@ fn is_reserved_cargo_layout_dir(name: &str) -> bool {
         name,
         "src" | "target" | "examples" | "benches" | "tests" | "build" | ".git"
     )
+}
+
+/// The modules `content` declares at file level; none when it is not valid Rust.
+fn declared_in(content: &str) -> std::collections::BTreeSet<String> {
+    declared_modules(content).unwrap_or_default()
 }
 
 /// `#![cfg(...)]` on the first lines of a generated/hand-written `.rs` module file.
@@ -416,7 +421,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                 }
                 let content = filtered_lines.join("\n") + "\n";
                 // Stub / hand-merged mod.rs: add sibling `foo.rs` modules and `foo/mod.rs` dirs.
-                let (mut extra_modules, declared) = (Vec::new(), crate::project_paths::declared_modules(&content).unwrap_or_default());
+                let (mut extra_modules, declared) = (Vec::new(), declared_in(&content));
                 for entry in fs::read_dir(output_dir)? {
                     let entry = entry?;
                     let path = entry.path();

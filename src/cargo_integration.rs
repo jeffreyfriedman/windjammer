@@ -479,10 +479,16 @@ pub fn create_cargo_toml_with_deps(
             let target_name = filename.strip_suffix(".rs").unwrap_or(&filename);
             match detect_rust_file_type(&output_dir.join(&filename)) {
                 RustFileType::Test => {
-                    target_sections.push(format!("[[test]]\nname = \"{}\"\npath = \"{}\"\n", target_name, filename));
+                    target_sections.push(format!(
+                        "[[test]]\nname = \"{}\"\npath = \"{}\"\n",
+                        target_name, filename
+                    ));
                 }
                 RustFileType::Binary => {
-                    target_sections.push(format!("[[bin]]\nname = \"{}\"\npath = \"{}\"\n", target_name, filename));
+                    target_sections.push(format!(
+                        "[[bin]]\nname = \"{}\"\npath = \"{}\"\n",
+                        target_name, filename
+                    ));
                 }
                 // Library code needs no target of its own (it is just a module).
                 RustFileType::Library => {}

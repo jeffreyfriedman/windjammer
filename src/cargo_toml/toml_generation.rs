@@ -228,7 +228,10 @@ pub(crate) fn resolve_wasm_lib_path(output_dir: &Path) -> Result<String> {
 
     let mut all = walk_rs_files(output_dir)?;
     all.sort();
-    let nested_lib: Vec<&PathBuf> = all.iter().filter(|p| p.file_name().and_then(|s| s.to_str()) == Some("lib.rs")).collect();
+    let nested_lib: Vec<&PathBuf> = all
+        .iter()
+        .filter(|p| p.file_name().and_then(|s| s.to_str()) == Some("lib.rs"))
+        .collect();
     let single: Option<&PathBuf> = match (all.as_slice(), nested_lib.as_slice()) {
         ([only], _) => Some(only),
         (_, [only]) => Some(*only),
