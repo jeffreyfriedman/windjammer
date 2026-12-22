@@ -1,0 +1,1 @@
+- **The minimum Rust is 1.100.1**, the release `rust-toolchain.toml` pins (it was 1.90). `cargo build` on an older toolchain now says so instead of failing in a dependency.

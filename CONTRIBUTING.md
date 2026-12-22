@@ -49,7 +49,7 @@ Use the [Feature Request template](.github/ISSUE_TEMPLATE/feature_request.yml) w
 
 ### Prerequisites
 
-- Rust 1.100.1, pinned by `rust-toolchain.toml` (install [rustup](https://rustup.rs/); it fetches the pinned toolchain, clippy, rustfmt and the wasm targets on first build). `rust-version` in `Cargo.toml` stays the minimum for library users
+- Rust 1.100.1, pinned by `rust-toolchain.toml` (install [rustup](https://rustup.rs/); it fetches the pinned toolchain, clippy, rustfmt and the wasm targets on first build). `rust-version` in `Cargo.toml` names the same release, and `tests/toolchain_pin_gate.rs` fails when the two differ
 - Git 2.25 or newer, and Python 3.8 or newer (a few test oracles shell out to `python3`; the tests are kept working on these minimums, and the repository can be cloned anywhere, into a directory with any name)
 - A code editor (VS Code with rust-analyzer recommended)
 
