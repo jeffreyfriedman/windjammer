@@ -13,9 +13,6 @@ mod stable_build;
 mod test_modules;
 #[path = "../build_support/watched.rs"]
 mod watched;
-#[allow(dead_code)]
-#[path = "../build_support/content_key.rs"]
-mod content_key;
 
 use std::path::Path;
 use std::process::Command;

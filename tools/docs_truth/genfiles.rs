@@ -104,7 +104,12 @@ pub fn region(ctx: &Ctx, name: &str, args: &BTreeMap<String, String>) -> Result<
         "interpreter_unsupported" => Ok(gen_interp::unsupported()),
         "lint_range" => Ok(gen_errors::lint_range()),
         "metric" => gen_meta::metric(ctx, args.get("key").ok_or("metric needs key=")?),
-        other if COMMITTED.iter().chain(PUBLISHED).any(|(_, g)| *g == other) && !matches!(other, "metrics" | "llms_txt" | "llms_full") => body(ctx, other),
+        other
+            if COMMITTED.iter().chain(PUBLISHED).any(|(_, g)| *g == other)
+                && !matches!(other, "metrics" | "llms_txt" | "llms_full") =>
+        {
+            body(ctx, other)
+        }
         other => Err(format!("unknown region generator `{other}`")),
     }
 }
@@ -116,7 +121,10 @@ pub fn build_in_place(ctx: &Ctx) -> Result<Vec<String>, String> {
 
 pub fn write_all(ctx: &Ctx) -> Result<Vec<String>, String> {
     let mut changed = Vec::new();
-    for (path, name) in COMMITTED.iter().chain(PUBLISHED.iter().filter(|(p, _)| in_place(p))) {
+    for (path, name) in COMMITTED
+        .iter()
+        .chain(PUBLISHED.iter().filter(|(p, _)| in_place(p)))
+    {
         let new = render_file(ctx, name)?;
         let full = ctx.root.join(path);
         if std::fs::read_to_string(&full).ok().as_deref() != Some(new.as_str()) {
@@ -237,10 +245,25 @@ pub fn check_published(ctx: &Ctx, render: &dyn Fn(&Ctx, &str) -> Result<String, 
             (Ok(a), _) if in_place(path) => {
                 let have = ctx.read(path);
                 if have.is_empty() {
-                    out.push(Finding::fail("gen", path, 0, "published file is not built: run `wj-docs build` (scripts/docs_gen.sh)"));
+                    out.push(Finding::fail(
+                        "gen",
+                        path,
+                        0,
+                        "published file is not built: run `wj-docs build` (scripts/docs_gen.sh)",
+                    ));
                 } else if have != a {
-                    let line = have.lines().zip(a.lines()).position(|(x, y)| x != y).map(|i| i + 1).unwrap_or(1);
-                    out.push(Finding::fail("gen", path, line, "published file is stale: run `wj-docs build` (scripts/docs_gen.sh)"));
+                    let line = have
+                        .lines()
+                        .zip(a.lines())
+                        .position(|(x, y)| x != y)
+                        .map(|i| i + 1)
+                        .unwrap_or(1);
+                    out.push(Finding::fail(
+                        "gen",
+                        path,
+                        line,
+                        "published file is stale: run `wj-docs build` (scripts/docs_gen.sh)",
+                    ));
                 }
             }
             _ => {}

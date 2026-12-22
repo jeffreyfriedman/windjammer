@@ -4,22 +4,25 @@
 
 #![allow(clippy::duplicate_mod)]
 
-#[path = "../tools/docs_truth/mod.rs"]
-mod docs_truth;
-#[path = "../src/bin/wj_cli_args.rs"]
-mod wj_cli_args;
-#[path = "../build_support/watched.rs"]
-mod watched;
 #[allow(dead_code)]
 #[path = "../build_support/content_key.rs"]
 mod content_key;
+#[path = "../tools/docs_truth/mod.rs"]
+mod docs_truth;
+#[path = "../build_support/watched.rs"]
+mod watched;
+#[path = "../src/bin/wj_cli_args.rs"]
+mod wj_cli_args;
 
 use clap::CommandFactory;
 use docs_truth::{bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, Ctx, Finding};
 use std::path::{Path, PathBuf};
 
 fn real() -> Ctx {
-    let ctx = Ctx { root: PathBuf::from(env!("CARGO_MANIFEST_DIR")), cli: wj_cli_args::Cli::command() };
+    let ctx = Ctx {
+        root: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        cli: wj_cli_args::Cli::command(),
+    };
     // Published pages are gitignored build output: build them once per run, as every pipeline does with `wj-docs build`.
     static BUILT: std::sync::Once = std::sync::Once::new();
     BUILT.call_once(|| {
@@ -227,7 +230,12 @@ impl Scratch {
             s.write(f, "");
         }
         // the llms.txt generators' declared inputs: link targets must exist, inlined documents must have a body
-        let generated = |f: &str| genfiles::COMMITTED.iter().chain(genfiles::PUBLISHED).any(|(p, _)| *p == f);
+        let generated = |f: &str| {
+            genfiles::COMMITTED
+                .iter()
+                .chain(genfiles::PUBLISHED)
+                .any(|(p, _)| *p == f)
+        };
         for f in docs_truth::gen_llms::link_targets().filter(|f| !generated(f)) {
             s.write(f, "");
         }
@@ -424,9 +432,21 @@ fn committed_pages_link_built_pages_through_the_site() {
 /// must be built, current, ignored and untracked; a hand-written page next to them fails, the README does not.
 #[test]
 fn pipeline_pages_are_published_built_current_and_untracked() {
-    assert!(genfiles::COMMITTED.is_empty(), "no generated file is committed");
-    for p in ["docs/reference/cli.md", "docs/book/src/reference/std.md", "llms.txt", "llms-full.txt", "docs/errors/errors.md"] {
-        assert!(genfiles::PUBLISHED.iter().any(|(q, _)| *q == p), "{p} must be published");
+    assert!(
+        genfiles::COMMITTED.is_empty(),
+        "no generated file is committed"
+    );
+    for p in [
+        "docs/reference/cli.md",
+        "docs/book/src/reference/std.md",
+        "llms.txt",
+        "llms-full.txt",
+        "docs/errors/errors.md",
+    ] {
+        assert!(
+            genfiles::PUBLISHED.iter().any(|(q, _)| *q == p),
+            "{p} must be published"
+        );
     }
     let s = Scratch::new();
     assert_eq!(failures(&s.all()), 0);

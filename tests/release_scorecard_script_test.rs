@@ -76,8 +76,14 @@ fn generator_renders_a_page_that_passes_its_own_check() {
     let Some(eco) = ecosystem() else { return };
     let scratch = Scratch::new("scorecard-check");
     let (ok, text) = run(&eco, &["--check"], Some(scratch.path()));
-    assert!(ok, "the scorecard generator is broken (a fresh render fails its own check):\n{text}");
-    assert!(text.contains("release scorecard generator check: 0 problems"), "{text}");
+    assert!(
+        ok,
+        "the scorecard generator is broken (a fresh render fails its own check):\n{text}"
+    );
+    assert!(
+        text.contains("release scorecard generator check: 0 problems"),
+        "{text}"
+    );
 }
 
 /// The book rows are measured on a clean checkout: the script generates its own metrics.json instead of reading a

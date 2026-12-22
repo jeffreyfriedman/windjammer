@@ -56,15 +56,35 @@ fn git_files(root: &Path, with_built: bool) -> Option<Vec<String>> {
     }
     let prefix = String::from_utf8_lossy(&top.stdout).trim().to_string();
     // Built-in-place published files are ignored by git on purpose; list them (and only them) next to the tracked files.
-    let mut paths: Vec<String> = if with_built { super::genfiles::PUBLISHED.iter().filter(|(p, _)| super::genfiles::in_place(p)).map(|(p, _)| format!(":(top){p}")).collect() } else { Vec::new() };
-    let built = (!paths.is_empty()).then(|| std::process::Command::new("git")
-        .arg("--no-optional-locks")
-        .arg("-C")
-        .arg(root)
-        .args(["ls-files", "-z", "--full-name", "--others", "--ignored", "--exclude-standard", "--"])
-        .args(paths.drain(..))
-        .output()
-        .ok()).flatten();
+    let mut paths: Vec<String> = if with_built {
+        super::genfiles::PUBLISHED
+            .iter()
+            .filter(|(p, _)| super::genfiles::in_place(p))
+            .map(|(p, _)| format!(":(top){p}"))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let built = (!paths.is_empty())
+        .then(|| {
+            std::process::Command::new("git")
+                .arg("--no-optional-locks")
+                .arg("-C")
+                .arg(root)
+                .args([
+                    "ls-files",
+                    "-z",
+                    "--full-name",
+                    "--others",
+                    "--ignored",
+                    "--exclude-standard",
+                    "--",
+                ])
+                .args(paths.drain(..))
+                .output()
+                .ok()
+        })
+        .flatten();
     let mut listing = out.stdout.clone();
     if let Some(b) = built.filter(|b| b.status.success()) {
         listing.extend(b.stdout);
