@@ -89,8 +89,6 @@
 
 "src/inference.rs" = 1
 
-"src/interpreter/builtins/mod.rs" = 1
-
 "src/interpreter/caps.rs" = 1
 
 "src/interpreter/eval_expr.rs" = 1
