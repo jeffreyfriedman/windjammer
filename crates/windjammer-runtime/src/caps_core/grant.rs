@@ -102,14 +102,7 @@ pub fn temp_dir(grant: Option<&Grant>) -> PathBuf {
     if let Some(dir) = grant.and_then(|g| g.scratch()) {
         return dir.to_path_buf();
     }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        std::env::temp_dir()
-    }
-    #[cfg(target_arch = "wasm32")]
-    {
-        PathBuf::from("/tmp")
-    }
+    super::platform_temp::system_temp_dir()
 }
 
 #[derive(Debug)]
