@@ -206,6 +206,30 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
     format!("pub mod __wj_extern {{\n    mod raw {{\n        #[allow(improper_ctypes, clashing_extern_declarations)]\n        extern \"C\" {{\n{raw}        }}\n    }}\n{wrap}}}\n")
 }
 
+/// Modules a Rust `mod.rs` declares (`pub mod x;`) that have neither `x.rs` nor `x/mod.rs` beside it, or `None` when
+/// every declared module resolves. A `mod.rs` with `#[path]` attributes is left alone.
+fn unresolved_modules(dir: &Path) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(dir.join("mod.rs")).ok()?;
+    unresolved_in(&text, |name| dir.join(format!("{name}.rs")).is_file() || dir.join(name).join("mod.rs").is_file())
+}
+
+fn unresolved_in(text: &str, exists: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    if text.contains("#[path") {
+        return None;
+    }
+    let mut missing = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let rest = ["pub mod ", "pub(crate) mod ", "pub(super) mod ", "mod "].iter().find_map(|p| line.strip_prefix(p));
+        let Some(name) = rest.and_then(|r| r.strip_suffix(';')) else { continue };
+        let name = name.trim();
+        if !exists(name) {
+            missing.push(format!("`{name}`"));
+        }
+    }
+    (!missing.is_empty()).then_some(missing)
+}
+
 fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     let Ok(cargo_text) = std::fs::read_to_string(dir.join("Cargo.toml")) else { return };
     let Ok(cargo) = cargo_text.parse::<toml::Value>() else { return };
@@ -284,7 +308,10 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
                 Err(why) => out.skipped.push(format!("extern {why}")),
             }
         }
-        if !decls.is_empty() {
+        if let Some(missing) = unresolved_modules(&ffi_dir) {
+            // a checked-in `mod.rs` that the compiled build generated: it names Windjammer modules that have no Rust file
+            out.skipped.push(format!("`ffi` of `{krate}`: its mod.rs declares {} with no Rust file, so the package's externs cannot cross to the host", missing.join(", ")));
+        } else if !decls.is_empty() {
             lib_rs.push_str(&format!("#[path = {:?}]\npub mod ffi;\n", ffi_dir.join("mod.rs").display().to_string()));
             lib_rs.push_str(&extern_shims(&decls, &extern_sigs));
             rs_files(&ffi_dir, &mut inputs);
@@ -324,6 +351,14 @@ mod tests {
         assert!(names_module(&t, "trace_ffi"));
         assert!(!names_module(&t, "trace"));
         assert!(!names_module(&["use mycrate::trace_ffi::x".to_string()], "trace_ffi"));
+    }
+
+    #[test]
+    fn a_generated_mod_rs_naming_wj_only_modules_is_not_mountable() {
+        let text = "// Auto-generated mod.rs\npub mod api;\npub mod versioning;\npub use self::api::*;\n";
+        assert_eq!(unresolved_in(text, |n| n == "api"), Some(vec!["`versioning`".to_string()]));
+        assert_eq!(unresolved_in(text, |_| true), None);
+        assert_eq!(unresolved_in("#[path = \"x.rs\"]\npub mod x;\n", |_| false), None);
     }
 
     #[test]
