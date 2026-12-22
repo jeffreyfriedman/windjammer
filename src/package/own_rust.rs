@@ -65,19 +65,35 @@ pub(crate) fn names_module(texts: &[String], module: &str) -> bool {
     })
 }
 
+/// The Cargo library root of the package at `dir` (`[lib] path`, else `src/lib.rs`), if it has a `Cargo.toml`.
+fn cargo_lib(dir: &Path) -> Option<PathBuf> {
+    let cargo: toml::Value = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse().ok()?;
+    Some(dir.join(cargo.get("lib").and_then(|l| l.get("path")).and_then(|p| p.as_str()).unwrap_or("src/lib.rs")))
+}
+
+/// Does the package at `dir` have a Windjammer module `module` at its source root? It wins over a Rust module of that name.
+fn is_wj_module(dir: &Path, module: &str) -> bool {
+    let src_root = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
+    src_root.join(format!("{module}.wj")).is_file() || src_root.join(module).join("mod.wj").is_file()
+}
+
+/// Is `crate::<module>` of the package at `dir` hand-written Rust: a file module its Cargo library root declares, or its `ffi` directory?
+pub(crate) fn is_rust_module(dir: &Path, module: &str) -> bool {
+    let declared = || cargo_lib(dir).is_some_and(|lib| rust_modules(&lib).iter().any(|(name, _)| name == module));
+    let ffi_dir = || module == "ffi" && [dir.join("ffi"), dir.join("src").join("ffi")].iter().any(|d| d.join("mod.rs").is_file());
+    !is_wj_module(dir, module) && (declared() || ffi_dir())
+}
+
 /// The Rust half of one package, if it has one the program reaches.
 /// The surfaces of the Rust modules (`crate::<module>`) of the package at `dir`, by module name: what the compiled
 /// build needs to type the `.wj` call sites. Modules that cannot be generated are left out.
 pub(crate) fn own_rust_surfaces(dir: &Path) -> Vec<(String, crate::package::rust_surface::Surface)> {
-    let Ok(cargo) = std::fs::read_to_string(dir.join("Cargo.toml")).map_err(|_| ()).and_then(|t| t.parse::<toml::Value>().map_err(|_| ())) else { return Vec::new() };
-    let lib_rel = cargo.get("lib").and_then(|l| l.get("path")).and_then(|p| p.as_str()).unwrap_or("src/lib.rs").to_string();
-    let src_root = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
+    let Some(lib) = cargo_lib(dir) else { return Vec::new() };
     let texts: Vec<String> = wj_files(dir).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
     let mut out = Vec::new();
-    for (module, file) in rust_modules(&dir.join(lib_rel)) {
-        let wj_module = src_root.join(format!("{module}.wj")).is_file() || src_root.join(&module).join("mod.wj").is_file();
+    for (module, file) in rust_modules(&lib) {
         let Some(parent) = file.parent() else { continue };
-        if module == "ffi" || wj_module || !names_module(&texts, &module) {
+        if module == "ffi" || is_wj_module(dir, &module) || !names_module(&texts, &module) {
             continue;
         }
         let source = crate::package::rust_surface_gen::CrateSource {

@@ -4,7 +4,8 @@
 //! looked up next to the importing file, then in the project root (and its `src/`).
 
 use super::engine::*;
-use super::error::{ErrorKind, RuntimeError};
+use super::error::{semantic, Ctl, ErrorKind, RuntimeError};
+use crate::module_system::project;
 use crate::parser::Program;
 use std::path::{Path, PathBuf};
 
@@ -42,7 +43,6 @@ pub fn parse_source_renaming(
 
 /// The files of the program whose entry is `entry` (entry first), with their module paths.
 pub fn program_files(entry: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<Vec<super::project::LoadedFile>, RuntimeError> {
-    use crate::module_system::project;
     let project_root = project::find_manifest_dir(entry);
     if !project::is_crate_root_entry(entry) {
         return super::project::script_sources(entry, share);
@@ -88,7 +88,7 @@ pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseS
 
 /// The library name the package of `entry` is imported by (`module_system::project::own_lib_name`).
 fn own_crate_of(entry: &Path) -> Option<String> {
-    crate::module_system::project::find_manifest_dir(entry).and_then(|root| crate::module_system::project::own_lib_name(&root))
+    project::find_manifest_dir(entry).and_then(|root| project::own_lib_name(&root))
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
@@ -113,6 +113,30 @@ impl Interpreter {
         self.own_crate = own_crate_of(&entry);
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)?;
         Ok(module_path)
+    }
+
+    /// The error for a call by a path into the caller's own package (`crate::a::f`, or `app::a::f` in package `app`) that
+    /// nothing declares. It is a name that does not exist (WJ0006, as in the compiled build), not a feature the interpreter
+    /// lacks. The manifest decides the text: a file with no `wj.toml` above it is a loose script and needs one, a file in a
+    /// package has one. `None`: the path is not one of these, or it names hand-written Rust of the package, which exists.
+    pub(crate) fn unresolved_own_path(&self, path: &str) -> Option<Ctl> {
+        let module = self.scope.module;
+        let (head, item) = path.split_once("::")?;
+        let own_name = self.crate_name_of(module);
+        if head != "crate" && own_name.as_deref() != Some(head) {
+            return None;
+        }
+        let Some(package) = project::find_manifest_dir(&self.modules[self.crate_root_module(module)].file) else {
+            return Some(semantic(format!(
+                "`crate::{item}` cannot be resolved (WJ0006): this file is not in a package (no wj.toml in or above its directory), so `crate::` names only this script and the files beside it; add a wj.toml at the package root"
+            )));
+        };
+        let first = item.split("::").next().unwrap_or(item);
+        if crate::package::own_rust::is_rust_module(&package, first) {
+            return None;
+        }
+        let owner = own_name.map_or_else(|| "this package".to_string(), |n| format!("package `{n}`"));
+        Some(semantic(format!("`crate::{item}` cannot be resolved (WJ0006): {owner} has no item by that path")))
     }
 
     fn module_search_dirs(&self, from: usize) -> Vec<PathBuf> {

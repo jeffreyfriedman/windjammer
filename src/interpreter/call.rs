@@ -520,6 +520,11 @@ impl Interpreter {
                         // `@derive(Default)` (or a field-wise default) for a user type
                         return self.default_for(&Type::Custom(ty.to_string()));
                     }
+                    // `T::f` of a declared type or trait may be an item only the compiled program has (a derive, a blanket impl)
+                    let declared = trait_key.is_some() || self.structs.contains_key(ty) || self.enums.contains_key(ty);
+                    if let Some(e) = (!declared).then(|| self.unresolved_own_path(name)).flatten() {
+                        return Err(e);
+                    }
                     return Err(unsupported(format!(
                         "cannot resolve `{}`: unknown type or unimplemented std item",
                         name
@@ -635,11 +640,9 @@ impl Interpreter {
         let f = found.or_else(|| self.builtins.function(path));
         match f {
             Some(f) => f(self, args),
-            None if path.starts_with("crate::") => Err(semantic(format!(
-                "`{}` cannot be resolved: `crate::` names the package this file belongs to, and either no function by that path exists in it or the file is not in a package (no wj.toml in or above its directory, so it runs as a loose script); check the path, or add a wj.toml at the package root",
-                path
-            ))),
-            None => Err(unsupported(format!("`{}` is not implemented by the interpreter", path))),
+            None => Err(self
+                .unresolved_own_path(path)
+                .unwrap_or_else(|| unsupported(format!("`{}` is not implemented by the interpreter", path)))),
         }
     }
 
