@@ -5,7 +5,7 @@ use std::path::Path;
 
 pub fn generate_nested_module_structure(source_dir: &Path, output_dir: &Path) -> Result<()> {
     use crate::module_system::{
-        discover_nested_modules, generate_lib_rs, generate_mod_rs_for_submodule,
+        discover_nested_modules, generate_lib_rs, generate_mod_rs_for_submodule, GENERATED_LIB_RS_HEADER, GENERATED_MOD_RS_HEADER,
     };
     use anyhow::Context;
     use colored::*;
@@ -62,13 +62,13 @@ pub fn generate_nested_module_structure(source_dir: &Path, output_dir: &Path) ->
         }
     }
 
-    let (module_file_name, module_file_path) = if is_subdirectory {
-        ("mod.rs", output_dir.join("mod.rs"))
+    let (module_file_name, module_file_path, header) = if is_subdirectory {
+        ("mod.rs", output_dir.join("mod.rs"), GENERATED_MOD_RS_HEADER)
     } else {
-        ("lib.rs", output_dir.join("lib.rs"))
+        ("lib.rs", output_dir.join("lib.rs"), GENERATED_LIB_RS_HEADER)
     };
 
-    let module_content = generate_lib_rs(&module_tree, project_root, output_dir)?;
+    let module_content = generate_lib_rs(header, &module_tree, project_root, output_dir)?;
     crate::neprintln!(
         "DEBUG generate_nested: writing {} at {:?}",
         module_file_name, module_file_path
