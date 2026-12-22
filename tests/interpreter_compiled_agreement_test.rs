@@ -155,6 +155,46 @@ fn json_decodes_a_field_as_the_type_its_declaring_module_names() {
     assert_eq!((code, out.as_str()), (0, want), "{err}");
 }
 
+/// The same for an enum decoded directly from another module: its payloads are names of the module that declares it.
+#[test]
+fn json_decodes_an_enum_payload_as_the_type_its_declaring_module_names() {
+    let models = r#"use std::json
+
+pub struct Inner { pub x: int }
+
+pub enum Kind { Raw(json::Value), Of(Inner), Named { v: Inner } }
+
+pub fn text(k: Kind) -> string {
+    json.to_string(k) ?? "not encodable"
+}
+"#;
+    let main = r#"mod models
+use std::json::parse_string
+
+struct Inner { y: string }
+
+enum Kind { Off }
+
+fn main() {
+    for t in ["{\"Raw\":[1]}", "{\"Of\":{\"x\":5}}", "{\"Named\":{\"v\":{\"x\":6}}}"] {
+        let r: Result<models::Kind, string> = parse_string(t)
+        match r {
+            Ok(k) => println(models::text(k)),
+            Err(e) => println("err ${e}"),
+        }
+    }
+}
+"#;
+    let dir = project(
+        "enum-payload-scope",
+        &[("main.wj", main), ("models.wj", models)],
+    );
+    let (code, out, err) = wj_in(&dir, &["run", "--interpret", "--no-lint", "main.wj"]);
+    let _ = std::fs::remove_dir_all(&dir);
+    let want = "{\"Raw\":[1]}\n{\"Of\":{\"x\":5}}\n{\"Named\":{\"v\":{\"x\":6}}}\n";
+    assert_eq!((code, out.as_str()), (0, want), "{err}");
+}
+
 /// Every way a `use` brings `json::Value` in names the same type.
 #[test]
 fn json_value_is_found_through_each_spelling_of_its_import() {
