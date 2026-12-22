@@ -189,7 +189,8 @@
 
 "src/codegen/rust/self_analysis.rs" = 1
 
-"src/codegen/rust/signature_promotion.rs" = 1
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/call_site_resolution.rs" = 1
 
 "src/codegen/rust/statement_generation.rs" = 8
 
@@ -393,7 +394,8 @@
 
 "src/codegen/rust/runtime_signatures.rs" = 1
 
-"src/codegen/rust/signature_promotion.rs" = 17
+# ratchet-raise 17: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/call_site_resolution.rs" = 17
 
 "src/codegen/rust/stdlib_method_traits.rs" = 2
 
