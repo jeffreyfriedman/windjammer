@@ -77,6 +77,13 @@ impl Interpreter {
             .then_some((ty, method))
     }
 
+    /// [`Self::builtin_type_path`] for a path that names an imported type (`HashMap::len(m)`): the types whose receiver a
+    /// compiled build borrows by itself. It refuses `Duration::as_secs(d)` without `&`, so that stays unimplemented here.
+    pub(crate) fn imported_type_path<'p>(&self, path: &'p str) -> Option<(&'p str, &'p str)> {
+        self.builtin_type_path(path)
+            .filter(|(ty, _)| !matches!(kind_of_type(ty), None | Some(Kind::Cell)))
+    }
+
     /// Call `ty::method(arguments)`, both from [`Self::builtin_type_path`], with at least one argument.
     pub(crate) fn call_type_path(
         &mut self,

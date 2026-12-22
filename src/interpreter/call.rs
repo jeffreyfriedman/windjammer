@@ -467,7 +467,7 @@ impl Interpreter {
                     return self.call_crate_fn(&p, args); // ADR-0031
                 }
                 // `HashMap::len(m)` with `HashMap` imported
-                if let Some(at) = (!arguments.is_empty()).then(|| self.builtin_type_path(&p)).flatten() {
+                if let Some(at) = (!arguments.is_empty()).then(|| self.imported_type_path(&p)).flatten() {
                     return self.call_type_path(&p, at, arguments);
                 }
                 let args = self.eval_args(arguments, None, false)?;
