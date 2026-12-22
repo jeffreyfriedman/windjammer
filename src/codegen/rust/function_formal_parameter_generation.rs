@@ -3200,7 +3200,10 @@ impl<'ast> CodeGenerator<'ast> {
         if param.name == "self"
             || param.pattern.is_some()
             || matches!(&param.type_, Type::Reference(_) | Type::MutableReference(_))
-            || (self.is_type_copy(&param.type_) && !crate::codegen::rust::string_utilities::param_is_owned_string_type(&param.type_))
+            || (self.is_type_copy(&param.type_)
+                && !crate::codegen::rust::string_utilities::param_is_owned_string_type(
+                    &param.type_,
+                ))
             || self.ir_param_ownership_definitive(&param.name) != Some(OwnershipMode::Owned)
         {
             return None;
@@ -3211,8 +3214,11 @@ impl<'ast> CodeGenerator<'ast> {
         if crate::codegen::rust::string_utilities::param_is_owned_string_type(&param.type_)
             && (!self.ir_param_owned_by_solver(&param.name)
                 || (func.is_pub
-                && func.parent_type.is_none()
-                && !crate::analyzer::Analyzer::param_is_branch_value_of_let(&param.name, &func.body))
+                    && func.parent_type.is_none()
+                    && !crate::analyzer::Analyzer::param_is_branch_value_of_let(
+                        &param.name,
+                        &func.body,
+                    ))
                 || self.param_should_emit_into_string_formal(func, param, true)
                 || self.param_should_emit_into_string_formal(func, param, false))
         {
@@ -3228,10 +3234,22 @@ impl<'ast> CodeGenerator<'ast> {
             .filter(|p| p.name != "self")
             .position(|p| p.name == param.name)
             .unwrap_or(param_idx);
-        self.current_fn_emitted_mut_arg_indices.remove(&user_arg_idx);
-        let mut_prefix = if param.is_mutable || self.variable_needs_mut(&param.name) { "mut " } else { "" };
-        let name = if unused_params.contains(&param.name) && !func.is_pub { format!("_{}", param.name) } else { param.name.clone() };
-        Some(format!("{mut_prefix}{name}: {}", self.type_to_rust(&param.type_)))
+        self.current_fn_emitted_mut_arg_indices
+            .remove(&user_arg_idx);
+        let mut_prefix = if param.is_mutable || self.variable_needs_mut(&param.name) {
+            "mut "
+        } else {
+            ""
+        };
+        let name = if unused_params.contains(&param.name) && !func.is_pub {
+            format!("_{}", param.name)
+        } else {
+            param.name.clone()
+        };
+        Some(format!(
+            "{mut_prefix}{name}: {}",
+            self.type_to_rust(&param.type_)
+        ))
     }
 
     /// Pub builder/setter formals that store owned WJ `string` into a custom return payload.
@@ -3405,7 +3423,10 @@ impl<'ast> CodeGenerator<'ast> {
                             .sum::<usize>()
                 }
                 Statement::Loop { body, .. } => {
-                    2 * body.iter().map(|s| count_stmt(s, param_name)).sum::<usize>()
+                    2 * body
+                        .iter()
+                        .map(|s| count_stmt(s, param_name))
+                        .sum::<usize>()
                 }
                 Statement::Match { value, arms, .. } => {
                     count_expr(value, param_name)
@@ -3765,7 +3786,8 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 Expression::Scope { body, .. } => expr_compares(param, body),
                 Expression::Select { arms, .. } => arms.iter().any(|a| {
-                    a.source.is_some_and(|s| expr_compares(param, s)) || expr_compares(param, a.body)
+                    a.source.is_some_and(|s| expr_compares(param, s))
+                        || expr_compares(param, a.body)
                 }),
                 Expression::Literal { .. } | Expression::Identifier { .. } => false,
             }
