@@ -78,8 +78,7 @@ docs/book/playground/*.wasm
 docs/book/playground/tests/node_modules/
 crates/windjammer-playground/target/
 
-# release scorecard inputs written by the verification flow (contract: results/README.md)
-/results/*.json
+# release scorecard inputs (results/*.json) are tracked: produced by the committed producers (contract: results/README.md)
 /~/
 
 # Published documentation artifacts: built by `wj-docs gen --out` (default target/docs-gen/), never committed
