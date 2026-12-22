@@ -1,4 +1,8 @@
+use windjammer_runtime::env;
 use windjammer_runtime::fs;
+use windjammer_runtime::path;
+use windjammer_runtime::path::Path;
+use windjammer_runtime::path::PathBuf;
 #[inline]
 fn roundtrip(path: String) -> Result<String, String> {
     fs::write(&path, "line1\nline2\n")?;
@@ -8,8 +12,8 @@ fn roundtrip(path: String) -> Result<String, String> {
 }
 
 fn main() {
-    let path: String = String::from("/tmp/wj_verified_fs_roundtrip.txt");
-    match roundtrip(path.to_string()) {
+    let path = path::join(&env::temp_dir(), "wj_verified_fs_roundtrip.txt");
+    match roundtrip(path.clone()) {
         Ok(text) => {
             windjammer_runtime::io::println(&format!("wrote {} lines", text.lines().count()));
             for l in text.lines() {

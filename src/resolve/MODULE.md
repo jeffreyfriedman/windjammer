@@ -26,6 +26,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 ## Invariants
 - A free name resolves through scope only; methods live in impls and never compete with free fns.
 - Inherent assoc items beat trait items; two trait impls providing the same name are `Ambiguous`.
+- Extension methods (an inherent impl a package adds to another package's type, `ExtensionCall`): the type's own inherent method wins; only the calling module's own package and the packages it imports (`use pkg::..`) are candidates; two is WJ0223, none (with nothing else answering) WJ0015. `wj check`, `wj build`'s gate and the interpreter's loader all read it.
 - Unknown-receiver method calls are filtered by name and arity only (no name heuristics beyond that).
 - `Unresolved(External)` = provided outside the program (std/runtime/other crate); `NotFound` is a bug or user error.
 

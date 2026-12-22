@@ -455,6 +455,10 @@ impl Index {
                 }
                 Item::Enum { decl, .. } => {
                     self.types.insert(decl.name.clone());
+                    // `@derive(PartialOrd)` on an enum: the traits it lists are declared, as for a struct
+                    for tr in &decl.derives {
+                        self.declared_traits.entry(decl.name.clone()).or_default().insert(trait_base(tr).to_string());
+                    }
                     if !self.enums.insert(decl.name.clone()) {
                         self.variants.remove(&decl.name);
                     } else {

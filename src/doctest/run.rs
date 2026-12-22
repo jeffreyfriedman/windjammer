@@ -224,11 +224,11 @@ pub fn report(results: &[DocResult]) -> usize {
     let mut failed = 0;
     for r in results {
         match &r.outcome {
-            None => println!("doctest {} ... ignored", r.test.name()),
-            Some(Ok(())) => println!("doctest {} ... ok", r.test.name()),
+            None => crate::nprintln!("doctest {} ... ignored", r.test.name()),
+            Some(Ok(())) => crate::nprintln!("doctest {} ... ok", r.test.name()),
             Some(Err(e)) => {
                 failed += 1;
-                println!(
+                crate::nprintln!(
                     "doctest {} ... FAILED\n    {}",
                     r.test.name(),
                     e.replace('\n', "\n    ")
@@ -237,7 +237,7 @@ pub fn report(results: &[DocResult]) -> usize {
         }
     }
     let ran = results.iter().filter(|r| r.outcome.is_some()).count();
-    println!(
+    crate::nprintln!(
         "doctests: {} passed, {} failed, {} ignored",
         ran - failed,
         failed,

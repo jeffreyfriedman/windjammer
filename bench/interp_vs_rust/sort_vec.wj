@@ -1,0 +1,19 @@
+// Library-heavy: fill a vector from an LCG, sort it with std, fold a checksum over it.
+fn main() {
+    let mut v: Vec<int> = Vec::new()
+    let mut x = 12345
+    let mut i = 0
+    while i < 300000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        v.push(x % 1000003)
+        i += 1
+    }
+    v.sort()
+    let mut sum = 0
+    let mut k = 0
+    while k < v.len() {
+        sum = (sum + v[k] * (k % 7 + 1)) % 1000000007
+        k += 1
+    }
+    println("${v[0]} ${v[v.len() - 1]} ${sum}")
+}

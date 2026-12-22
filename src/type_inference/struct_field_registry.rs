@@ -11,7 +11,7 @@ pub(crate) fn debug_struct_import_trace() -> bool {
 
 fn trace_import(msg: impl AsRef<str>) {
     if debug_struct_import_trace() {
-        eprintln!("{}", msg.as_ref());
+        crate::neprintln!("{}", msg.as_ref());
     }
 }
 
@@ -58,18 +58,43 @@ pub fn local_struct_field_table(
     let mut fields = std::collections::HashMap::new();
     let mut paths = std::collections::HashMap::new();
     merge_struct_fields_from_items(&program.items, &[], &mut fields, &mut paths);
-    // Tuple-variant payloads (`Val::Int(i64)`) are positional fields of `Val::Int` (NUM-FIELD-DECLARED).
-    for item in &program.items {
-        if let crate::parser::Item::Enum { decl, .. } = item {
-            for v in &decl.variants {
-                if let crate::parser::EnumVariantData::Tuple(tys) = &v.data {
-                    let payload = tys.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect();
-                    fields.insert(format!("{}::{}", decl.name, v.name), payload);
+    merge_variant_payloads_from_items(&program.items, &[], &mut fields);
+    fields
+}
+
+/// Tuple-variant payloads (`Val::Int(i64)`) are positional fields of `Val::Int` (NUM-FIELD-DECLARED). An enum in a
+/// nested `mod shapes { .. }` block is keyed by its module path (`shapes::Token::Num`), as its structs are.
+fn merge_variant_payloads_from_items(
+    items: &[Item<'_>],
+    module_prefix: &[String],
+    fields: &mut HashMap<String, HashMap<String, Type>>,
+) {
+    for item in items {
+        match item {
+            Item::Enum { decl, .. } => {
+                for v in &decl.variants {
+                    if let crate::parser::EnumVariantData::Tuple(tys) = &v.data {
+                        let payload = tys
+                            .iter()
+                            .enumerate()
+                            .map(|(i, t)| (i.to_string(), t.clone()))
+                            .collect();
+                        let key = qualify_struct_key(
+                            module_prefix,
+                            &format!("{}::{}", decl.name, v.name),
+                        );
+                        fields.insert(key, payload);
+                    }
                 }
             }
+            Item::Mod { name, items, .. } => {
+                let mut next = module_prefix.to_vec();
+                next.push(name.clone());
+                merge_variant_payloads_from_items(items, &next, fields);
+            }
+            _ => {}
         }
     }
-    fields
 }
 
 /// Build registry key: `a::b::StructName` from file/nested-mod prefix and struct name.

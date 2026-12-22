@@ -6,6 +6,9 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::path::{Path, PathBuf};
 use windjammer::check::check_sources;
 use windjammer::diagnostics::{codes, render, Diagnostic, Report};
@@ -56,17 +59,29 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A code literal anywhere in `src/` (outside the registry itself and tests) must be registered.
 /// One table per severity: a `WJxxxx` code is an error; a warning is a `Wxxxx` code of the lints table.
 #[test]
 fn a_warning_lives_in_the_warnings_table_not_the_error_table() {
     use windjammer::diagnostics::model::Severity;
-    let misplaced: Vec<&str> = codes::all().filter(|c| c.code.starts_with("WJ") && matches!(c.severity, Severity::Warning)).map(|c| c.code).collect();
-    assert!(misplaced.is_empty(), "warnings with a WJ code (give them a W code in codes_lints.rs): {misplaced:?}");
-    assert!(matches!(codes::lookup("W0020").map(|c| c.severity), Some(Severity::Warning)));
-    assert!(codes::lookup("WJ0222").is_none(), "WJ0222 moved to W0020; a code is never reused");
+    let misplaced: Vec<&str> = codes::all()
+        .filter(|c| c.code.starts_with("WJ") && matches!(c.severity, Severity::Warning))
+        .map(|c| c.code)
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "warnings with a WJ code (give them a W code in codes_lints.rs): {misplaced:?}"
+    );
+    assert!(matches!(
+        codes::lookup("W0020").map(|c| c.severity),
+        Some(Severity::Warning)
+    ));
+    assert!(
+        codes::lookup("WJ0222").is_none(),
+        "WJ0222 moved to W0020; a code is never reused"
+    );
 }
 
+/// A code literal anywhere in `src/` (outside the registry itself and tests) must be registered.
 #[test]
 fn no_unregistered_code_literals_in_source() {
     let mut files = Vec::new();
@@ -277,7 +292,7 @@ fn check_has_no_false_positives_on_the_build_corpus() {
     ];
     let mut fps = Vec::new();
     for f in &files {
-        let rel = f.strip_prefix(manifest()).unwrap().display().to_string();
+        let rel = rel_key(f.strip_prefix(manifest()).unwrap());
         if known.contains(&rel) || true_positives.iter().any(|(p, _)| *p == rel) {
             continue;
         }

@@ -26,6 +26,15 @@ pub fn walk_fs(root: &Path) -> Vec<String> {
 
 /// Tracked files under `root` (paths relative to `root`), or `None` when `root` is not in a git work tree.
 pub fn tracked_files(root: &Path) -> Option<Vec<String>> {
+    git_files(root, true)
+}
+
+/// Strictly what git tracks (no built-in-place published files); the gate that forbids tracking a published file uses this.
+pub fn git_tracked_only(root: &Path) -> Option<Vec<String>> {
+    git_files(root, false)
+}
+
+fn git_files(root: &Path, with_built: bool) -> Option<Vec<String>> {
     let out = std::process::Command::new("git")
         .arg("--no-optional-locks")
         .arg("-C")
@@ -46,7 +55,41 @@ pub fn tracked_files(root: &Path) -> Option<Vec<String>> {
         return None;
     }
     let prefix = String::from_utf8_lossy(&top.stdout).trim().to_string();
-    let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
+    // Built-in-place published files are ignored by git on purpose; list them (and only them) next to the tracked files.
+    let mut paths: Vec<String> = if with_built {
+        super::genfiles::PUBLISHED
+            .iter()
+            .filter(|(p, _)| super::genfiles::in_place(p))
+            .map(|(p, _)| format!(":(top){p}"))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let built = (!paths.is_empty())
+        .then(|| {
+            std::process::Command::new("git")
+                .arg("--no-optional-locks")
+                .arg("-C")
+                .arg(root)
+                .args([
+                    "ls-files",
+                    "-z",
+                    "--full-name",
+                    "--others",
+                    "--ignored",
+                    "--exclude-standard",
+                    "--",
+                ])
+                .args(paths.drain(..))
+                .output()
+                .ok()
+        })
+        .flatten();
+    let mut listing = out.stdout.clone();
+    if let Some(b) = built.filter(|b| b.status.success()) {
+        listing.extend(b.stdout);
+    }
+    let mut files: Vec<String> = String::from_utf8_lossy(&listing)
         .split('\0')
         .filter(|f| !f.is_empty())
         .filter_map(|f| f.strip_prefix(prefix.as_str()))

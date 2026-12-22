@@ -1,8 +1,8 @@
 # Process-global state in tests: `std::env::set_current_dir`, `std::env::set_var`, `std::env::remove_var`.
 # They change the whole test process, so a concurrent test sees them (a chdir into a temp dir that is deleted a moment
 # later gave "Current directory is invalid" to 118 unrelated cases). Tests use `Command::current_dir` / `.env(..)` on a
-# child instead. This list only ever SHRINKS (tests/test_isolation_gate_test.rs): `max` is the exact number of
-# remaining calls in the file; a file that reaches 0 is removed from the list.
+# child instead. `max` is a CEILING (tests/test_isolation_gate_test.rs): the file may not hold more calls; fewer is a note, and
+# scripts/ratchet-tighten.sh lowers it and removes a file that reaches 0. Raising `max` needs `# ratchet-raise <value>: <reason>`.
 
 [[allow]]
 file = "src/cargo_cache/mod.rs"

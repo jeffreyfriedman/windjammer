@@ -58,7 +58,7 @@ fn format_paths(roots: &[PathBuf], check: bool) -> Result<()> {
             Ok(true) => changed.push(file.clone()),
             Ok(false) => {}
             Err(e) => {
-                eprintln!("{} {}: {:#}", "error".red().bold(), file.display(), e);
+                crate::neprintln!("{} {}: {:#}", "error".red().bold(), file.display(), e);
                 failed += 1;
             }
         }
@@ -69,7 +69,7 @@ fn format_paths(roots: &[PathBuf], check: bool) -> Result<()> {
 fn report(check: bool, total: usize, changed: &[PathBuf], failed: usize) -> Result<()> {
     for f in changed {
         let verb = if check { "Would reformat" } else { "Formatted" };
-        println!("{} {}", verb.yellow().bold(), f.display());
+        crate::nprintln!("{} {}", verb.yellow().bold(), f.display());
     }
     if failed > 0 {
         bail!("{failed} file(s) could not be formatted");
@@ -77,7 +77,7 @@ fn report(check: bool, total: usize, changed: &[PathBuf], failed: usize) -> Resu
     if check && !changed.is_empty() {
         bail!("{} file(s) need formatting", changed.len());
     }
-    println!("{} {} file(s) checked", "✓".green().bold(), total);
+    crate::nprintln!("{} {} file(s) checked", "✓".green().bold(), total);
     Ok(())
 }
 

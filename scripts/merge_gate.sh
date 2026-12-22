@@ -3,16 +3,27 @@
 #
 #   scripts/merge_gate.sh            fast gates (~10-20 min on an idle machine)
 #   scripts/merge_gate.sh --full     + cargo-backed promise cases, all backends, 6x determinism, whole suite
+#   scripts/merge_gate.sh --train    + the committed release scorecard is current (the merge train's head, after --write;
+#                                      a PR never regenerates it, so this step is not in the PR gate). Combines with --full.
 #
 # Gates (docs/testing/INVARIANTS.md): build, fmt, architecture, docs-truth, promise registry, dead
 # capabilities + single driver, differential/metamorphic oracles (check-vs-build, interpreter-vs-Rust,
 # codegen determinism, fmt/fix semantics, spec conformance, eject), installed-binary smoke, orphan tests.
 # Targeted tests only: a merge that passes "the tests I touched" is how promises broke unnoticed.
 set -uo pipefail
+tmpd=$(mktemp -d "${TMPDIR:-/tmp}/merge-gate.XXXXXX")
+trap 'rm -rf "$tmpd"' EXIT
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 full=0
-[ "${1:-}" = "--full" ] && full=1
+train=0
+for arg in "$@"; do
+  case "$arg" in
+    --full) full=1 ;;
+    --train) train=1 ;;
+    *) echo "merge_gate.sh: unknown argument \`$arg\` (expected --full and/or --train)" >&2; exit 2 ;;
+  esac
+done
 if [ $full = 1 ]; then
   export WJ_PROMISES_CARGO=1 WJ_DETERMINISM_FULL=1 WJ_SPEC_FULL=1
 fi
@@ -24,10 +35,12 @@ step() {
   if "$@"; then echo "    ok: $name"; else echo "    FAILED: $name"; failed+=("$name"); fi
 }
 . "$(cd "$(dirname "$0")" && pwd)/lib/test-count.sh"
+# WJ_RATCHET_BASE = the merge-base: ceilings may not rise above it (tests/ratchet_guard_test.rs)
+. "$(cd "$(dirname "$0")" && pwd)/lib/ratchet-base.sh"
 # a filter that matches 0 tests is a failure, not a pass (lib/test-count.sh)
 t() {
   local log rc
-  log=$(mktemp "${TMPDIR:-/tmp}/merge-gate.XXXXXX") || return 2
+  log=$(mktemp "$tmpd/merge-gate.XXXXXX") || return 2
   cargo test --release --test all -q -- "$@" >"$log" 2>&1; rc=$?
   cat "$log"
   [ $rc -eq 0 ] && { tc_require "$log"; rc=$?; }
@@ -46,6 +59,7 @@ step "library builds without default features (plugins depend on it this way)" c
 step "rustfmt" cargo fmt --all -- --check
 step "test binary" cargo test --release --test all --no-run -q
 step "architecture" t architecture::
+step "ratchets only lower (ceilings vs the merge-base; raise needs a marker)" t ratchet_guard_test::
 step "docs-truth" t docs_truth
 step "promise registry (acceptance through the installed binary)" t promise_registry_test::
 step "untrusted data into sinks (WJ0173 oracle cases)" t taint_flow_test::
@@ -77,8 +91,11 @@ step "eject == build" t eject_equivalence_test::
 step "installed-binary smoke" t installed_binary_smoke_test::
 WJ="${WJ:-target/release/wj}"
 step "orphan tests" "$WJ" run scripts/wj/check_orphan_tests.wj
-step "release scorecard (page and JSON match the definition)" "$WJ" run scripts/wj/release_scorecard.wj -- --check
+step "release scorecard generator (a fresh render passes the definition's checks; the committed copy is the train's)" "$WJ" run scripts/wj/release_scorecard.wj -- --check
 step "drift gate (walker == resolved == compiled; shrink-only ledger)" "$WJ" run scripts/wj/drift_gate.wj --wj "$WJ"
+if [ $train = 1 ]; then
+  step "release scorecard committed copy (matches the script, under 14 days old; the train runs --write first)" "$WJ" run scripts/wj/release_scorecard.wj -- --check-committed
+fi
 if [ $full = 1 ]; then
   step "drift gate, compiled side re-run now (the default step compares with the recorded baseline)" "$WJ" run scripts/wj/drift_gate.wj --wj "$WJ" --fast --compiled live
   step "backend conformance" t backend_conformance_test::

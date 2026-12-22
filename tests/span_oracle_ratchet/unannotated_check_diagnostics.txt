@@ -577,7 +577,7 @@ examples/syntax_tests/07_stdlib_test/main.wj WJ0002
 examples/syntax_tests/41_json/main.wj WJ0002
 examples/syntax_tests/51_cli_parsing/main.wj WJ0002
 std/enumerable.wj W0016
-std/process.wj W0004,WJ0002
+std/process.wj WJ0002
 tests/check_negative/mutants/modules_trait_static__unknown_field.wj W0016,WJ0014
 tests/check_negative/mutants/trait_default_and_override__unknown_field.wj W0016,WJ0014
 tests/codegen_correctness_corpus/impl_trait_for_primitive.wj W0016
