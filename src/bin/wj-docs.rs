@@ -112,7 +112,7 @@ fn main() {
     std::process::exit(code);
 }
 
-/// `build`: write the published pages (reference pages, book reference pages, llms*.txt, the error catalog) in place.
+/// `build`: write the published pages (reference pages, book reference pages, llms*.txt, the error-code page) in place.
 /// They are listed in `.gitignore`; documents link to them and other checks read them, so every pipeline runs this first.
 fn build(ctx: &Ctx) -> i32 {
     match genfiles::build_in_place(ctx) {

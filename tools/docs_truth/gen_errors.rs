@@ -1,19 +1,13 @@
-//! `docs/reference/errors.md`: WJ codes, catalog (E) codes and lint (W) codes.
+//! `docs/reference/errors.md`: WJ codes and lint (W) codes.
 
 use super::fragments;
 use super::util::table;
 use super::Ctx;
-use windjammer::error_catalog::ErrorCatalog;
 use windjammer::diagnostics::codes::{self, CodeInfo};
 
 /// Every code the compiler can emit or document (used by the link checker too).
 pub fn known_codes() -> Vec<String> {
-    // The diagnostics registry (`wj check` / `wj explain` / `wj docs`): every WJ#### code and its W#### lints.
-    let mut v: Vec<String> = codes::all().map(|c| c.code.to_string()).collect();
-    v.extend(ErrorCatalog::new().errors.keys().cloned());
-    v.sort();
-    v.dedup();
-    v
+    codes::all().map(|c| c.code.to_string()).collect()
 }
 
 fn first_sentence(s: &str) -> String {
@@ -40,22 +34,14 @@ pub fn errors(ctx: &Ctx) -> String {
         .map(|c| vec![format!("`{}`", c.code), c.title.to_string(), c.maturity_name(), c.rust_codes.join(", "), first_sentence(c.explanation)])
         .collect();
     wj_rows.sort();
-    let cat = ErrorCatalog::new();
-    let mut entries: Vec<_> = cat.errors.values().collect();
-    entries.sort_by(|a, b| a.code.cmp(&b.code));
-    let cat_rows: Vec<Vec<String>> = entries
-        .iter()
-        .map(|e| vec![format!("`{}`", e.code), e.title.clone(), e.category.clone(), e.severity.clone()])
-        .collect();
     let mut lint_rows: Vec<Vec<String>> = lints()
         .filter(|c| promised(c.code))
         .map(|c| vec![format!("`{}`", c.code), c.title.to_string(), format!("{:?}", c.severity).to_lowercase(), first_sentence(c.explanation)])
         .collect();
     lint_rows.sort();
     format!(
-        "# Error and lint codes\n\nGenerated from `registry/diagnostics/` and `src/error_catalog.rs`. Long-form text: `wj explain <CODE>`.\n\n## WJ codes\n\n{}\n## Error catalog (translated rustc and intrinsic codes)\n\n{}\n## Lint codes (W)\n\n{}",
+        "# Error and lint codes\n\nGenerated from `registry/diagnostics/`. Long-form text: `wj explain <CODE>`.\n\n## WJ codes\n\n{}\n## Lint codes (W)\n\n{}",
         table(&["Code", "Title", "Maturity", "Rust codes", "Summary"], &wj_rows),
-        table(&["Code", "Title", "Category", "Severity"], &cat_rows),
         table(&["Code", "Title", "Default level", "Summary"], &lint_rows)
     )
 }

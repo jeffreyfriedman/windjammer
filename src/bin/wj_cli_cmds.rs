@@ -491,79 +491,49 @@ fn cmd_plugin(plugin_args: &[String]) -> Result<()> {
 }
 
 fn cmd_generate_docs(output: &std::path::Path, format: &str) -> Result<()> {
-    use std::fs;
+    use windjammer::diagnostics::{codes, pages};
 
-    println!("Generating error documentation...");
-
-    let catalog = windjammer::error_catalog::ErrorCatalog::new();
-
-    fs::create_dir_all(output)?;
-
-    match format {
+    std::fs::create_dir_all(output)?;
+    let path = match format {
         "html" => {
-            let html = catalog.generate_html();
             let path = output.join("index.html");
-            fs::write(&path, html)?;
-            println!("✓ Generated HTML documentation: {}", path.display());
+            std::fs::write(&path, pages::html())?;
+            path
         }
         "markdown" | "md" => {
-            let md = catalog.generate_markdown();
             let path = output.join("errors.md");
-            fs::write(&path, md)?;
-            println!("✓ Generated Markdown documentation: {}", path.display());
+            std::fs::write(&path, pages::markdown())?;
+            path
         }
-        "json" => {
-            let path = output.join("errors.json");
-            catalog.save_json(&path)?;
-            println!("✓ Generated JSON catalog: {}", path.display());
-        }
-        _ => {
-            anyhow::bail!(
-                "Unknown format: {}. Use 'html', 'markdown', or 'json'",
-                format
-            );
-        }
-    }
-
-    println!("\n📚 Error documentation generated successfully!");
-    println!("   {} errors documented", catalog.errors.len());
-    println!("   {} categories", catalog.categories.len());
-
+        "json" => windjammer::agent_index::write_errors_json(output)?,
+        _ => anyhow::bail!("Unknown format: {format}. Use 'html', 'markdown', or 'json'"),
+    };
+    println!(
+        "✓ {} error codes documented in {}",
+        codes::all().count(),
+        path.display()
+    );
     Ok(())
 }
 
 fn cmd_explain(code: &str) -> Result<()> {
-    if let Some(text) = windjammer::diagnostics::codes::explain(&code.to_uppercase()) {
+    use colored::*;
+    use windjammer::diagnostics::codes;
+
+    if let Some(text) = codes::explain(&code.to_uppercase()) {
         println!("{text}");
         return Ok(());
     }
-    let catalog = windjammer::error_catalog::ErrorCatalog::new();
-
-    if let Some(e) = catalog.get_error(code) {
-        println!("{} - {}\n\n{}", e.code, e.title, e.explanation);
-        for s in &e.solutions {
-            println!("  - {s}");
-        }
-        for ex in &e.examples {
-            println!("\n  bad:  {}\n  good: {}", ex.bad_code, ex.good_code);
-        }
-    } else {
-        use colored::*;
-        eprintln!("{}", format!("Error code '{}' not found", code).red());
-        eprintln!("\n{}", "Available codes:".yellow());
-
-        for c in windjammer::diagnostics::codes::all() {
-            eprintln!("  {} - {}", c.code.cyan(), c.title);
-        }
-
-        eprintln!("\n{}", "Usage:".yellow());
-        eprintln!("  wj explain WJ0001");
-        eprintln!("  wj explain W0002   (lint code)");
-        eprintln!("  wj explain E0425   (Rust error code)");
-        anyhow::bail!("unknown error code '{code}'");
+    eprintln!("{}", format!("Error code '{}' not found", code).red());
+    eprintln!("\n{}", "Available codes:".yellow());
+    for c in codes::all() {
+        eprintln!("  {} - {}", c.code.cyan(), c.title);
     }
-
-    Ok(())
+    eprintln!("\n{}", "Usage:".yellow());
+    eprintln!("  wj explain WJ0001");
+    eprintln!("  wj explain W0002   (lint code)");
+    eprintln!("  wj explain E0425   (Rust error code)");
+    anyhow::bail!("unknown error code '{code}'");
 }
 
 fn cmd_shader_compile(input: &std::path::Path, output: Option<&std::path::Path>) -> Result<()> {

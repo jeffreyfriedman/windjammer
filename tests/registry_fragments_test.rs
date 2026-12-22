@@ -1,6 +1,6 @@
 //! One-file-per-entry registries (registry/README.md): every entry is well formed and named by its id, ids are unique,
 //! the compiled tables hold exactly the entries, no `.gitignore` rule hides an entry, the retired shared lists stay
-//! retired, and the legacy error catalog only shrinks. Each check is also planted in a scratch tree and must fail there
+//! retired. Each check is also planted in a scratch tree and must fail there
 //! (`*_is_refused` tests).
 
 #[allow(dead_code)]
@@ -19,10 +19,6 @@ fn root() -> PathBuf {
 
 /// The changelog section directories (tools/docs_truth/changelog.rs `SECTIONS`).
 const SECTIONS: &[&str] = &["added", "changed", "deprecated", "removed", "fixed", "security"];
-
-/// The legacy catalog behind `wj errors` takes no new codes (every new code is a `registry/diagnostics/` entry) and only
-/// shrinks.
-const LEGACY_ERROR_CATALOG_MAX: usize = 5;
 
 fn read(p: &Path) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
@@ -111,7 +107,13 @@ fn registry_problems(root: &Path) -> Vec<String> {
 /// Every retired shared list that came back (empty: all stay retired).
 fn retired_list_problems(root: &Path) -> Vec<String> {
     let mut problems = Vec::new();
-    for f in ["src/diagnostics/codes_errors.rs", "src/diagnostics/codes_lints.rs", "src/error_codes.rs", "src/linter/codes.rs"] {
+    for f in [
+        "src/diagnostics/codes_errors.rs",
+        "src/diagnostics/codes_lints.rs",
+        "src/error_codes.rs",
+        "src/error_catalog.rs",
+        "src/linter/codes.rs",
+    ] {
         if root.join(f).exists() {
             problems.push(format!("{f}: retired; a diagnostic code is one file in registry/diagnostics/"));
         }
@@ -182,14 +184,6 @@ fn the_compiled_tables_hold_exactly_the_entries() {
     assert_eq!(compiled, codes, "diagnostics::codes::CODES is registry/diagnostics/ in file-name order");
     let methods: Vec<String> = fragments::list(&root(), "registry/std_methods", "").unwrap().into_iter().map(|f| f.stem).collect();
     assert_eq!(windjammer::stdlib_surface::known_methods::KNOWN_METHODS, methods.as_slice(), "KNOWN_METHODS is registry/std_methods/ in byte order");
-}
-
-#[test]
-fn the_legacy_error_catalog_only_shrinks() {
-    let n = windjammer::error_catalog::ErrorCatalog::new().errors.len();
-    let max = LEGACY_ERROR_CATALOG_MAX;
-    assert!(n <= max, "src/error_catalog.rs: {n} codes, more than {max}: a new code is one file in registry/diagnostics/ (registry/README.md)");
-    assert!(n == max, "src/error_catalog.rs: {n} codes; lower its maximum in tests/registry_fragments_test.rs to {n}");
 }
 
 // ---- must-fail plants: each check refuses its planted fault ----
@@ -290,6 +284,7 @@ fn an_edit_to_a_retired_list_is_refused() {
             ("src/diagnostics/codes_errors.rs", "pub static ERRORS: &[CodeInfo] = &[];\n"),
             ("src/diagnostics/codes_lints.rs", "pub static LINTS: &[CodeInfo] = &[];\n"),
             ("src/error_codes.rs", "pub fn get_registry() {}\n"),
+            ("src/error_catalog.rs", "pub struct ErrorCatalog {}\n"),
             ("src/linter/codes.rs", "pub const LINT_CODES: &[LintCode] = &[];\n"),
             ("docs/promises.toml", "max_pending = 0\n\n[[promise]]\nid = \"wj frob\"\n"),
             ("tests/promises/run.toml", CASE_A),
@@ -299,7 +294,17 @@ fn an_edit_to_a_retired_list_is_refused() {
     );
     assert_refused(
         retired_list_problems(s.path()),
-        &["codes_errors.rs", "codes_lints.rs", "src/error_codes.rs", "src/linter/codes.rs", "docs/promises.toml", "tests/promises/run.toml", "CHANGELOG.md", "known_methods.rs"],
+        &[
+            "codes_errors.rs",
+            "codes_lints.rs",
+            "src/error_codes.rs",
+            "src/error_catalog.rs",
+            "src/linter/codes.rs",
+            "docs/promises.toml",
+            "tests/promises/run.toml",
+            "CHANGELOG.md",
+            "known_methods.rs",
+        ],
     );
 }
 

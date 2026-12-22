@@ -36,8 +36,8 @@ Change in `src/diagnostics/rustc_text.rs`, `Some("E0308")` arm (around line 66):
   `` `len()`, `count()` and indices are `usize` when compiled but `int` is 64-bit: convert with `as int` (for example `let n: int = v.len() as int`), or compare `i < v.len() as int` ``.
 - If the pair is `i32`/`i64`: help `` give the variable an explicit type: `let x: int = ...` ``.
 Same hint for the E0277 `can't compare` / `cannot add` forms (`Some("E0277")` arm, around line 124, currently WJ0017 "trait bound not satisfied"):
-match `msg` containing `can't compare` or `cannot add` with a `usize`/`i32`/`i64` pair and use the same help. Also wire `wj explain WJ0003` (`src/error_catalog.rs`
-E0308 entry, around line 125, whose solutions list is about string/int conversion) to include the `as int` example.
+match `msg` containing `can't compare` or `cannot add` with a `usize`/`i32`/`i64` pair and use the same help. Also wire `wj explain WJ0003` (`registry/diagnostics/WJ0003.rs`,
+whose fix is about string/int conversion) to include the `as int` example.
 Tests: extend `rustc_text.rs` unit tests (`type_spellings_are_translated` style): `translate(Some("E0308"), "mismatched types", Some("expected `i64`, found `usize`")).help` contains `as int`; E0277 `can't compare `usize` with `i32``.
 Pilot evidence: 6 trials show it in recorded output (pilot 2 stored only message heads), 9/12 re-built interpreted-first failures in pilot 2 (`docs/known-issues/agent-dx-compiled-len-to-int-binding.md`).
 Better still: lower `len()` into an `int` binding with the cast in codegen so the error never fires; the hint is the fallback.

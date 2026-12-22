@@ -565,8 +565,6 @@
 
 "lib_only:auto_fix" = 1
 
-"lib_only:error_catalog" = 1
-
 "lib_only:error_statistics" = 1
 
 "lib_only:ffi" = 1

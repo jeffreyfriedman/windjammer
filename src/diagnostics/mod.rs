@@ -7,6 +7,7 @@ pub mod codes;
 pub mod convert;
 pub mod hints;
 pub mod model;
+pub mod pages;
 pub mod render;
 pub mod rustc_map;
 pub use crate::error::runtime_text;

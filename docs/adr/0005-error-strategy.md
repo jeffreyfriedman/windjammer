@@ -6,7 +6,7 @@ last_verified: 3406ef05bb35
 
 - **Status:** Proposed
 - **Date:** 2026-10-10
-- **Related:** [design/error-mapping.md](../design/error-mapping.md), `src/error_mapper.rs`, `src/source_map.rs`, `src/error_catalog.rs`, `src/cli/check.rs`
+- **Related:** [design/error-mapping.md](../design/error-mapping.md), `src/error_mapper.rs`, `src/source_map.rs`, `registry/diagnostics/`, `src/cli/check.rs`
 
 ## Context
 Windjammer diagnoses mistakes in two ways. The parser, the linter (`W0001-W0004` Rust-leakage rules) and some IR
@@ -36,7 +36,7 @@ Option C, aiming at A over time. Treat each `compile_error!` and each rustc-leak
 ## Consequences
 - Name resolution (`DefId`, plan WP 6-7) becomes a prerequisite for most front-end checks.
 - `compile_error!` emission in codegen is reclassified as "internal error" with a stable code.
-- Error catalog (`src/error_catalog.rs`, `docs/errors/`) gains a "front-end | rustc-mapped" tag per code.
+- Error codes (`registry/diagnostics/`, `docs/errors/`) gains a "front-end | rustc-mapped" tag per code.
 
 ## Decision needed from: project owner
 Confirm C, and the invariant that user programs should never need to read a rustc message.

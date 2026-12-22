@@ -89,7 +89,6 @@ pub mod cli_execution; // CLI execution (run, interpret, REPL)
 #[cfg(feature = "cli")]
 mod compilation_error_handling;
 #[cfg(feature = "cli")]
-pub mod error_catalog;
 #[cfg(feature = "cli")]
 pub mod error_handling; // Error handling and linting
 #[cfg(feature = "cli")]

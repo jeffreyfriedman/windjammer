@@ -280,10 +280,13 @@ fn plain_forms_produce_no_deprecation_warnings() {
 }
 
 #[test]
-fn error_catalog_documents_codes() {
-    let catalog = windjammer::error_catalog::ErrorCatalog::new();
-    assert!(catalog.get_error("W0007").is_some());
-    assert!(catalog.get_error("W0008").is_some());
+fn the_registry_documents_codes() {
+    for code in ["W0007", "W0008"] {
+        assert!(
+            windjammer::diagnostics::codes::lookup(code).is_some(),
+            "{code}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

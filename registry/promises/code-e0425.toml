@@ -1,3 +1,0 @@
-[[promise]]
-id = "code E0425"
-pending = "only `wj build --check` (cargo) translates rustc errors into this code; no cargo-free command emits it (see check_vs_build_known.toml)"

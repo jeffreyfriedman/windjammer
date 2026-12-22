@@ -28,7 +28,7 @@ A language specification is being written; until it lands the grammar reference 
 Until then: [windjammer.ebnf](windjammer.ebnf) (grammar, reconciled with the parser), [MODULE_SYSTEM.md](MODULE_SYSTEM.md),
 [language-design/ownership-inference.md](language-design/ownership-inference.md), [language-guide/self-parameter.md](language-guide/self-parameter.md),
 [design/surface-syntax.md](design/surface-syntax.md) (ADR-0014 phase 1), [design/pipe-operator.md](design/pipe-operator.md) (implemented),
-[formatter.md](formatter.md) (`wj fmt`), [errors/errors.md](https://jeffreyfriedman.github.io/windjammer/errors/errors.md) (error catalog; v0.1.0, not re-verified).
+[formatter.md](formatter.md) (`wj fmt`), [errors/errors.md](https://jeffreyfriedman.github.io/windjammer/errors/errors.md) (every error code, from `registry/diagnostics/`).
 
 ## Design documents
 | Document | Truth status |
