@@ -741,13 +741,33 @@ fn root_base(root: &Path) -> PathBuf {
     }
 }
 
+/// The program's standard input spelled as a file: `fs::read_to_string("/dev/stdin")` is the documented way to read it.
+/// The one place that decides it. The grant checks it as the console ([`device_effect`]), `wj verify` lets a program
+/// read it on both runs, and the fs reads of both backends read `std::io::stdin` for it on every OS, so it does not
+/// depend on a device file (Windows has none; t-1e0d2f).
+pub fn is_stdin(res: &str) -> bool {
+    res == "/dev/stdin"
+}
+
+/// All of standard input as bytes, for an fs read of [`is_stdin`].
+pub fn read_stdin() -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut b = Vec::new();
+    std::io::stdin().lock().read_to_end(&mut b).map(|_| b)
+}
+
+/// All of standard input as text (UTF-8, the error of `read_to_string` otherwise), for an fs read of [`is_stdin`].
+pub fn read_stdin_string() -> std::io::Result<String> {
+    std::io::read_to_string(std::io::stdin().lock())
+}
+
 /// `/dev/stdin` (read) and `/dev/stdout`, `/dev/stderr` (write) are the console; `/dev/urandom`, `/dev/random` (read) are
 /// randomness; `/dev/null` is nothing. `Some(None)` = always allowed, `Some(Some(e))` = checked as effect `e`.
 fn device_effect(kind: &EffectKind, res: &str) -> Option<Option<EffectKind>> {
     let reading = *kind == EffectKind::FsRead;
     match res {
         "/dev/null" => Some(None),
-        "/dev/stdin" if reading => Some(Some(EffectKind::Console)),
+        r if reading && is_stdin(r) => Some(Some(EffectKind::Console)),
         "/dev/stdout" | "/dev/stderr" if !reading => Some(Some(EffectKind::Console)),
         "/dev/urandom" | "/dev/random" if reading => Some(Some(EffectKind::Random)),
         _ => None,
@@ -758,9 +778,9 @@ fn device_effect(kind: &EffectKind, res: &str) -> Option<Option<EffectKind>> {
 /// `*.wj` for a program source, `wj.toml` for a manifest, `.wj-capabilities.lock` for a lock file. The grant says
 /// what it reaches out loud.
 fn names_protected_suffix(pat: &str, p: &Path) -> bool {
-    // names compare case-insensitively: case-insensitive file systems resolve `WJ.TOML` to the manifest
+    // ASCII folding only on the grant's side: a glob reaches a protected file by spelling its suffix, never by a look-alike
     let last = pat.rsplit('/').next().unwrap_or(pat).to_ascii_lowercase();
-    let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let name = protected_name(p);
     let suffix = if name.ends_with(".wj-capabilities.lock") {
         ".wj-capabilities.lock"
     } else if name == "wj.toml" {
@@ -771,12 +791,89 @@ fn names_protected_suffix(pat: &str, p: &Path) -> bool {
     last.ends_with(suffix) && !last.contains("**")
 }
 
+/// The characters that stand for a letter of a protected name: `protected_fold.txt`, the table the Go and JavaScript
+/// runtimes carry too.
+fn protected_fold() -> &'static [(char, char)] {
+    static TABLE: std::sync::OnceLock<Vec<(char, char)>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        include_str!("protected_fold.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .map(|l| {
+                let (code, letter) = l.split_once(' ').expect("protected_fold.txt: `HEX letter`");
+                let code =
+                    u32::from_str_radix(code, 16).expect("protected_fold.txt: a hex code point");
+                (
+                    char::from_u32(code).expect("protected_fold.txt: a code point"),
+                    letter.parse().expect("protected_fold.txt: one letter"),
+                )
+            })
+            .collect()
+    })
+}
+
+/// The file name of `p` as the protected names are compared: every case-equivalent spelling is one name, on every OS
+/// (t-e0d28f, t-8aec52). A case-insensitive file system may resolve `WJ.TOML` to the manifest, and APFS folds Unicode
+/// too: the Kelvin sign U+212A is a `k`, the long s U+017F an `s`. Scope matching (`fold_case`) folds ASCII only, because
+/// there a wider fold would allow more; here it can only deny more.
+fn protected_name(p: &Path) -> String {
+    let name = p
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let table = protected_fold();
+    name.chars()
+        .map(|c| {
+            table
+                .iter()
+                .find(|(from, _)| *from == c)
+                .map_or(c, |(_, letter)| *letter)
+        })
+        .collect()
+}
+
 /// Files that define what a program may do or is: never reachable through a glob grant.
 fn is_protected(p: &Path) -> bool {
-    let name = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let name = protected_name(p);
     name == "wj.toml" || name.ends_with(".wj-capabilities.lock") || name.ends_with(".wj")
 }
 
 pub fn known_effect_names() -> String {
     EffectKind::BUILTIN.iter().map(|k| k.name()).collect::<Vec<_>>().join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row the parser drops or misreads would let a spelling through: every row folds, and other characters stay.
+    #[test]
+    fn every_row_of_the_fold_table_is_applied() {
+        let rows = include_str!("protected_fold.txt")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .count();
+        assert_eq!(protected_fold().len(), rows);
+        for (from, letter) in protected_fold() {
+            assert_eq!(
+                protected_name(Path::new(&from.to_string())),
+                letter.to_string(),
+                "{from:?}"
+            );
+        }
+        assert_eq!(
+            protected_name(Path::new("G\u{e9}\u{df}-1.wj")),
+            "G\u{e9}\u{df}-1.wj"
+        );
+    }
+
+    /// A glob reaches a lock file only by spelling its suffix in ASCII; an exact grant names any file.
+    #[test]
+    fn a_look_alike_lock_file_needs_a_grant_that_names_it() {
+        let lock = Path::new("/proj/x.wj-capabilities.loc\u{212a}");
+        assert!(is_protected(lock));
+        assert!(!names_protected_suffix("./*.loc\u{212a}", lock));
+        assert!(!names_protected_suffix("./**", lock));
+        assert!(names_protected_suffix("./*.WJ-CAPABILITIES.LOCK", lock));
+    }
 }
