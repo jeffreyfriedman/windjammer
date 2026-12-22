@@ -130,6 +130,16 @@ fn is_canceled(e: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// The reason at the end of an error's source chain ("Connection refused (os error 111)"). reqwest's own text stops at
+/// "error sending request for url (...)", which names the request and not what went wrong.
+fn root_cause(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut last = e;
+    while let Some(source) = last.source() {
+        last = source;
+    }
+    last.to_string()
+}
+
 impl From<reqwest::Error> for HttpError {
     fn from(e: reqwest::Error) -> Self {
         if e.is_timeout() {
@@ -139,9 +149,9 @@ impl From<reqwest::Error> for HttpError {
             return HttpError::Canceled;
         }
         if e.is_connect() {
-            return HttpError::Connect(e.to_string());
+            return HttpError::Connect(root_cause(&e));
         }
-        HttpError::Other(e.to_string())
+        HttpError::Other(root_cause(&e))
     }
 }
 
@@ -973,6 +983,16 @@ mod tests {
         );
         assert!(!is_canceled(&err));
         assert!(matches!(HttpError::from(err), HttpError::Connect(_)));
+    }
+
+    #[test]
+    fn a_refused_connection_says_why() {
+        // the text a plain socket gives for the same port, so the test holds on every OS
+        let refused = std::net::TcpStream::connect("127.0.0.1:1").unwrap_err();
+        assert_eq!(
+            get("http://127.0.0.1:1/x").unwrap_err(),
+            HttpError::Connect(refused.to_string())
+        );
     }
 
     #[test]

@@ -254,7 +254,7 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
         "process::run_with_args" => {
             err_str(&crate::interpreter::process_core::start_error(&a0, ENOENT))
         }
-        "process::command" | "process::run_inherit" => err_str(ENOENT),
+        "process::run_inherit" => err_str(ENOENT),
         "io::read_line" | "io::read_to_string" => Value::ok(Value::str("")),
         "log::init" | "log::init_with_level" => Value::Unit,
         "crypto::hash_password" | "crypto::hash_password_with_cost" => {

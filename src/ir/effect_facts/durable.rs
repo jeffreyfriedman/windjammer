@@ -291,7 +291,10 @@ impl Pass<'_, '_> {
                 self.out.read_sites.insert((l.file.clone(), l.line, l.column));
             }
         }
-        let handle = sinks::HANDLE_SINKS.contains(&sinks::canonical(&c.callee).as_str());
+        // a socket or a described child is a handle too, whichever way the effect port logs its use
+        let handle = [sinks::HANDLE_SINKS, sinks::PORTED_HANDLE_SINKS]
+            .iter()
+            .any(|list| list.contains(&sinks::canonical(&c.callee).as_str()));
         let ret = match &c.res {
             Res::Def(id) => self.r.collected.decls.get(id).and_then(|d| d.return_type.clone()),
             _ => None,

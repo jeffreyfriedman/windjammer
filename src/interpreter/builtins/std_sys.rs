@@ -388,8 +388,7 @@ fn register_process_and_random(r: &mut Registry) {
         })))
     });
     r.native("ProcessCommand", "run", |it, v, _| {
-        let c = pcmd(v)?;
-        Ok(run_command(it, &c.program, &c.args, c.cwd.as_deref()))
+        run_described(it, pcmd(v)?)
     });
 
     r.func("random::range", |it, a| {
@@ -725,6 +724,29 @@ fn run_command(it: &mut Interpreter, program: &str, args: &[String], cwd: Option
         }))),
         Err(e) => Value::err(Value::str(e)),
     }
+}
+
+/// `ProcessCommand::run`: the child itself, or its one event under the effect port (`process::command` starts nothing, so
+/// it is not an event). A simulated world has no programs: it answers as it does for `process::run_with_args`.
+fn run_described(it: &mut Interpreter, c: &ProcessCommandObj) -> R {
+    use crate::interpreter::effect_port::{sim, Kind};
+    let Some(kind) = it.port_kind() else {
+        return Ok(run_command(it, &c.program, &c.args, c.cwd.as_deref()));
+    };
+    let mut asked = vec![
+        s(&c.program),
+        Value::vec(c.args.iter().map(|a| s(a)).collect()),
+    ];
+    if kind == Kind::Simulate {
+        return sim::answer(it, "process::run_with_args", asked);
+    }
+    asked.push(Value::option(c.cwd.as_deref().map(s)));
+    it.port_call_with(
+        "process",
+        "process::ProcessCommand::run",
+        &asked,
+        &mut |it, _| Ok(run_command(it, &c.program, &c.args, c.cwd.as_deref())),
+    )
 }
 
 impl Interpreter {

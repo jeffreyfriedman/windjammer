@@ -169,8 +169,9 @@ pub static HANDLE_SINKS: &[&str] = &["subprocess::spawn", "http::serve", "http::
 
 /// Sinks that return a socket handle and log their own events through the effect port (ADR-0032): the handle is an id in
 /// the log, every later operation on it is one event, and `--simulate` answers them from the virtual network. The generic
-/// port call skips them (`effect_port::routed`).
-pub static PORTED_HANDLE_SINKS: &[&str] = &["TcpStream::connect", "TcpStream::connect_timeout", "TcpListener::bind", "UdpSocket::bind"];
+/// port call skips them (`effect_port::routed`). `process::command` only describes a child: the grant is decided there, and
+/// the one event is `ProcessCommand::run`.
+pub static PORTED_HANDLE_SINKS: &[&str] = &["TcpStream::connect", "TcpStream::connect_timeout", "TcpListener::bind", "UdpSocket::bind", "process::command"];
 
 /// Connects that resolve the name once, check the grant on the name, and connect only to the addresses of that resolution
 /// (`net_core::resolve_once` + `connect_resolved`): the answer cannot change between the decision and the use (ADR-0032).
