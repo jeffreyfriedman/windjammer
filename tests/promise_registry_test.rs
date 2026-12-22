@@ -338,6 +338,23 @@ fn promise(id: &str, pending: bool) -> model::Promise {
     model::Promise { id: id.into(), statement: String::new(), source: None, quote: None, pending: pending.then(|| "x".into()) }
 }
 
+/// t-8b08a4: a `{ path = ... }` needle matches a path printed with either separator, as one ordered fragment; a
+/// plain string still matches byte for byte; a misspelled key is a parse error, not a silently different needle.
+#[test]
+fn selftest_path_needle_matches_either_separator_and_keeps_its_meaning() {
+    let parsed: Case = toml::from_str("name = \"t\"\npolarity = \"positive\"\nargs = []\nstdout_has = [\"plain\", { path = \".wj/bin\" }]\n").unwrap();
+    let [plain, path] = &parsed.stdout_has[..] else { panic!("{:?}", parsed.stdout_has) };
+    assert!(matches!(plain, model::Needle::Text(_)) && matches!(path, model::Needle::Path(_)));
+    let found = |n: &model::Needle, hay: &str| n.found_in(hay, n.text());
+    assert!(found(path, r"installed wj -> C:\Users\u\.wj\bin\wj.exe"), "Windows separators");
+    assert!(found(path, "installed wj -> /home/u/.wj/bin/wj"), "Unix separators");
+    assert!(!found(path, r"C:\Users\u\.wj\other\bin"), "the fragment must appear whole and in order");
+    assert!(!found(&model::Needle::Text(".wj/bin".into()), r"C:\Users\u\.wj\bin"), "a plain string is not path-aware");
+    assert_eq!(parsed.expected_texts().collect::<Vec<_>>(), ["plain", ".wj/bin"]);
+    let typo = toml::from_str::<Case>("name = \"t\"\npolarity = \"positive\"\nargs = []\nstdout_has = [{ pth = \".wj/bin\" }]\n");
+    assert!(typo.is_err(), "a misspelled needle key must not parse");
+}
+
 #[test]
 fn selftest_audit_rejects_missing_negative_and_loose_ratchet() {
     let reg = Registry { max_pending: 0, promises: vec![promise("wj check", false), promise("wj check --json", false)] };

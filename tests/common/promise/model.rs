@@ -61,13 +61,14 @@ pub struct Case {
     /// Expected exit code. Default: 0 for positive; any non-zero for negative.
     #[serde(default)]
     pub exit: Option<i32>,
+    /// Texts stdout must contain; each is a plain string or a `{ path = "..." }` path needle (see [`Needle`]).
     #[serde(default)]
-    pub stdout_has: Vec<String>,
+    pub stdout_has: Vec<Needle>,
     #[serde(default)]
-    pub stderr_has: Vec<String>,
+    pub stderr_has: Vec<Needle>,
     /// stdout or stderr.
     #[serde(default)]
-    pub output_has: Vec<String>,
+    pub output_has: Vec<Needle>,
     #[serde(default)]
     pub output_lacks: Vec<String>,
     /// Paths (relative to `{w}`) that must exist afterwards / must not exist.
@@ -99,8 +100,8 @@ impl Case {
         self.polarity == "negative"
     }
     /// Every text the case expects to see, used to derive which error codes it proves.
-    pub fn expected_texts(&self) -> impl Iterator<Item = &String> {
-        self.stdout_has.iter().chain(&self.stderr_has).chain(&self.output_has)
+    pub fn expected_texts(&self) -> impl Iterator<Item = &str> {
+        self.stdout_has.iter().chain(&self.stderr_has).chain(&self.output_has).map(Needle::text)
     }
 }
 
@@ -225,4 +226,41 @@ pub fn covered_codes(case: &Case, codes: &BTreeSet<String>) -> BTreeSet<String> 
         }
     }
     out
+}
+
+/// One expected text in `stdout_has` / `stderr_has` / `output_has`.
+///
+/// A plain string matches byte for byte. `{ path = "a/b" }` names a filesystem path fragment written with `/`: the
+/// output and the needle are compared with every `\` read as `/`, so the same case holds where the platform prints
+/// `a\b` (Windows) and `a/b` (Unix). The whole fragment must still appear in order, so it keeps its meaning (`.wj/bin`
+/// is not satisfied by `.wj` and `bin` appearing apart).
+#[derive(Deserialize, Debug, Clone)]
+#[serde(untagged)]
+pub enum Needle {
+    Text(String),
+    Path(PathNeedle),
+}
+
+/// `{ path = "..." }`; any other key is an error rather than a silently ignored typo.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct PathNeedle {
+    pub path: String,
+}
+
+impl Needle {
+    /// The needle as written (placeholders not yet substituted).
+    pub fn text(&self) -> &str {
+        match self {
+            Needle::Text(s) | Needle::Path(PathNeedle { path: s }) => s,
+        }
+    }
+
+    /// Whether `hay` contains this needle, after the caller substituted placeholders into it (`expanded`).
+    pub fn found_in(&self, hay: &str, expanded: &str) -> bool {
+        match self {
+            Needle::Text(_) => hay.contains(expanded),
+            Needle::Path(_) => hay.replace('\\', "/").contains(&expanded.replace('\\', "/")),
+        }
+    }
 }
