@@ -102,6 +102,10 @@ pub fn execute(
         if !path.exists() {
             anyhow::bail!("path not found: {}", path.display());
         }
+        // WJ0221: a Cargo link the wj.toml does not declare is refused here as in `wj check` and the interpreter
+        if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
+            crate::package::cargo_edges::check(&root).map_err(|e| anyhow::anyhow!(e))?;
+        }
         // ADR-0026: Rust crates without a hand-written surface get a generated one in .wj-cache (one note line each)
         if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
             for note in crate::package::rust_surface_gen::cache::ensure(&root, Some(output_dir), crate::toolchain::install::cargo_home().as_deref()) {
@@ -109,10 +113,6 @@ pub fn execute(
                     crate::neprintln!("note: {note}");
                 }
             }
-        }
-        // WJ0221: a Cargo link the wj.toml does not declare is refused here as in `wj check` and the interpreter
-        if let Some(root) = crate::module_system::project::find_manifest_dir(path) {
-            crate::package::cargo_edges::check(&root).map_err(|e| anyhow::anyhow!(e))?;
         }
         // the error checks of every file of the program, the list `wj test` stops on too
         crate::check::build_gates::stop(&crate::check::Program::at(path)?, &mut |text| {
