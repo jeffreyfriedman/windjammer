@@ -49,7 +49,7 @@ fn agent_index_generator_that_drops_a_code_is_caught() {
     assert_eq!(codes_missing_from(&fresh), vec![dropped]);
 }
 
-/// The script every job runs before it publishes the core with `--allow-dirty`: it compares `cargo package --list` with
+/// The script the publish job runs before it publishes the core with `--allow-dirty`: it compares `cargo package --list` with
 /// `git ls-files` plus an exact allow-set (the 9 built index files and cargo's own files), checks that all 9 are there and
 /// fails closed. Its planted cases run in test.yml (`--selftest`).
 const CORE_PACKAGE_CHECK: &str = "scripts/ci/check_core_package.sh";
@@ -137,25 +137,102 @@ fn every_core_publish_job_builds_the_agent_index_first() {
         root.join(CORE_PACKAGE_CHECK).is_file(),
         "{CORE_PACKAGE_CHECK} is missing"
     );
-    let mut publishing = 0;
-    let mut problems = Vec::new();
-    for e in fs::read_dir(root.join(".github/workflows")).expect("read .github/workflows") {
-        let path = e.unwrap().path();
-        let text = fs::read_to_string(&path).unwrap();
-        publishing += text
-            .lines()
-            .filter(|l| {
-                let code = l.trim();
-                !code.starts_with('#') && publishes_core(code) && !code.contains("--dry-run")
-            })
-            .count();
-        problems.extend(core_publish_problems(
-            &path.file_name().unwrap().to_string_lossy(),
-            &text,
+    let problems: Vec<String> = workflows()
+        .iter()
+        .flat_map(|(name, text)| core_publish_problems(name, text))
+        .collect();
+    assert!(problems.is_empty(), "{problems:#?}");
+}
+
+/// The workflows by file name.
+fn workflows() -> Vec<(String, String)> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let mut out: Vec<(String, String)> = fs::read_dir(dir)
+        .expect("read .github/workflows")
+        .map(|e| e.unwrap().path())
+        .map(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read_to_string(&p).unwrap())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The one workflow that publishes crates. A second one races it on the same tag: whichever uploads the core first makes
+/// the other fail with "already exists", and in this workflow that stops the crates that come after the core.
+const PUBLISHER: &str = "publish.yml";
+
+/// Every way `workflows` break "one workflow publishes": a real `cargo publish` of any crate outside [`PUBLISHER`], or a
+/// core that `PUBLISHER` does not publish exactly once.
+fn second_publisher_problems(workflows: &[(String, String)]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut core = 0;
+    for (name, text) in workflows {
+        for (i, line) in text.lines().enumerate() {
+            let code = line.trim();
+            if code.starts_with('#')
+                || !code.contains("cargo publish")
+                || code.contains("--dry-run")
+            {
+                continue;
+            }
+            if name != PUBLISHER {
+                out.push(format!(
+                    "{name}:{}: only {PUBLISHER} publishes crates: {code}",
+                    i + 1
+                ));
+            } else if publishes_core(code) {
+                core += 1;
+            }
+        }
+    }
+    if core != 1 {
+        out.push(format!(
+            "{PUBLISHER} publishes the core crate {core} times, not once"
         ));
     }
-    assert!(problems.is_empty(), "{problems:#?}");
-    assert!(publishing > 0, "no workflow publishes the core crate");
+    out
+}
+
+#[test]
+fn one_workflow_publishes_the_crates() {
+    assert_eq!(
+        second_publisher_problems(&workflows()),
+        Vec::<String>::new()
+    );
+}
+
+/// Must-fail: a second workflow that publishes any crate, a second core publish, and a core nobody publishes.
+#[test]
+fn a_second_publishing_workflow_is_caught() {
+    let file = |name: &str, code: &str| (name.to_string(), format!("        run: {code}\n"));
+    let publisher = || file(PUBLISHER, "cargo publish --allow-dirty");
+    let dry = file("test.yml", "cargo publish --dry-run -p windjammer-runtime");
+    let comment = file("release.yml", "true\n        # cargo publish --allow-dirty");
+    assert_eq!(
+        second_publisher_problems(&[publisher(), dry, comment]),
+        Vec::<String>::new()
+    );
+    for bad in [
+        vec![
+            publisher(),
+            file("release.yml", "cargo publish --allow-dirty --token x"),
+        ],
+        vec![
+            publisher(),
+            file("release.yml", "cargo publish -p windjammer-runtime"),
+        ],
+        vec![publisher(), publisher()],
+        vec![file(PUBLISHER, "cargo publish -p windjammer-runtime")],
+        vec![],
+    ] {
+        assert_eq!(
+            second_publisher_problems(&bad).len(),
+            1,
+            "must be refused: {bad:?}"
+        );
+    }
 }
 
 /// Must-fail: each step taken out of a good job turns the gate red, a check in another job, behind `||` or only as a

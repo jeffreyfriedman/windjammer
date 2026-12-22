@@ -643,7 +643,7 @@ jobs:
             ${{ runner.os }}-cargo-publish-
             ${{ runner.os }}-cargo-registry-
       
-      # The check publish.yml and release.yml run before they publish the core: its planted cases must fail and the clean one pass.
+      # The check publish.yml runs before it publishes the core: its planted cases must fail and the clean one pass.
       - name: Self-test the core package check
         run: scripts/ci/check_core_package.sh --selftest
 
