@@ -63,7 +63,7 @@ fn spawn(args: &[String]) -> Option<Child> {
     match Command::new(exe).args(args).spawn() {
         Ok(c) => Some(c),
         Err(e) => {
-            eprintln!("wj watch: cannot start: {e}");
+            crate::neprintln!("wj watch: cannot start: {e}");
             None
         }
     }
@@ -75,7 +75,11 @@ pub fn watch(root: &Path, args: Vec<String>, max_runs: Option<usize>) -> i32 {
     let mut snap = snapshot(root);
     let mut child = spawn(&args);
     let mut runs = 1;
-    eprintln!("[wj watch] watching {} ({} files); Ctrl-C to stop", root.display(), snap.len());
+    crate::neprintln!(
+        "[wj watch] watching {} ({} files); Ctrl-C to stop",
+        root.display(),
+        snap.len()
+    );
     loop {
         std::thread::sleep(POLL);
         let now = snapshot(root);
@@ -83,7 +87,10 @@ pub fn watch(root: &Path, args: Vec<String>, max_runs: Option<usize>) -> i32 {
         if diff.is_empty() {
             if let Some(c) = child.as_mut() {
                 if let Ok(Some(status)) = c.try_wait() {
-                    eprintln!("[wj watch] exited with {}; waiting for changes", status.code().unwrap_or(-1));
+                    crate::neprintln!(
+                        "[wj watch] exited with {}; waiting for changes",
+                        status.code().unwrap_or(-1)
+                    );
                     child = None;
                     if max_runs.is_some_and(|m| runs >= m) {
                         return status.code().unwrap_or(1);
@@ -99,11 +106,14 @@ pub fn watch(root: &Path, args: Vec<String>, max_runs: Option<usize>) -> i32 {
             let _ = c.wait();
         }
         let shown: Vec<String> = diff.iter().take(3).map(|p| p.strip_prefix(root).unwrap_or(p).display().to_string()).collect();
-        eprintln!("[wj watch] changed: {}; re-running", shown.join(", "));
+        crate::neprintln!("[wj watch] changed: {}; re-running", shown.join(", "));
         child = spawn(&args);
         runs += 1;
         if crate::debug_env::enabled("WJ_WATCH_TIMING") {
-            eprintln!("[wj watch] restart issued {:?} after detection", t0.elapsed());
+            crate::neprintln!(
+                "[wj watch] restart issued {:?} after detection",
+                t0.elapsed()
+            );
         }
     }
 }

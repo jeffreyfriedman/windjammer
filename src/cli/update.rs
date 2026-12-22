@@ -21,21 +21,21 @@ struct GithubRelease {
 }
 
 pub fn execute(check_only: bool, force: bool) -> Result<()> {
-    println!("{}", "Checking for updates...".cyan());
+    crate::nprintln!("{}", "Checking for updates...".cyan());
 
     // Get current version
     let current_version = env!("CARGO_PKG_VERSION");
-    println!("Current version: {}", current_version.green());
+    crate::nprintln!("Current version: {}", current_version.green());
 
     // Check latest release from GitHub
     let latest_release = get_latest_release()?;
     let latest_version = latest_release.tag_name.trim_start_matches('v');
 
-    println!("Latest version:  {}", latest_version.green());
+    crate::nprintln!("Latest version:  {}", latest_version.green());
 
     // Compare versions
     if is_newer_version(latest_version, current_version) {
-        println!(
+        crate::nprintln!(
             "\n{}",
             format!(
                 "📦 New version available: {} → {}",
@@ -46,23 +46,23 @@ pub fn execute(check_only: bool, force: bool) -> Result<()> {
         );
 
         if let Some(body) = &latest_release.body {
-            println!("\n{}", "Release notes:".cyan());
+            crate::nprintln!("\n{}", "Release notes:".cyan());
             // Print first 5 lines of release notes
             for line in body.lines().take(5) {
-                println!("  {}", line);
+                crate::nprintln!("  {}", line);
             }
             if body.lines().count() > 5 {
-                println!("  ...");
+                crate::nprintln!("  ...");
             }
         }
 
-        println!(
+        crate::nprintln!(
             "\n{}",
             format!("View full release: {}", latest_release.html_url).cyan()
         );
 
         if check_only {
-            println!(
+            crate::nprintln!(
                 "\n{}",
                 "Run 'wj update' to install the latest version.".yellow()
             );
@@ -70,21 +70,21 @@ pub fn execute(check_only: bool, force: bool) -> Result<()> {
         }
 
         // Perform update
-        println!("\n{}", "Installing update...".cyan());
+        crate::nprintln!("\n{}", "Installing update...".cyan());
         install_update()?;
 
-        println!(
+        crate::nprintln!(
             "\n{}",
             format!("✅ Successfully updated to version {}", latest_version)
                 .green()
                 .bold()
         );
     } else if force {
-        println!("\n{}", "Already up to date. Forcing reinstall...".yellow());
+        crate::nprintln!("\n{}", "Already up to date. Forcing reinstall...".yellow());
         install_update()?;
-        println!("\n{}", "✅ Successfully reinstalled".green().bold());
+        crate::nprintln!("\n{}", "✅ Successfully reinstalled".green().bold());
     } else {
-        println!("\n{}", "✅ Already up to date!".green().bold());
+        crate::nprintln!("\n{}", "✅ Already up to date!".green().bold());
     }
 
     Ok(())
@@ -133,7 +133,7 @@ fn is_newer_version(latest: &str, current: &str) -> bool {
 }
 
 fn install_update() -> Result<()> {
-    println!("Running: cargo install {} --force", CRATE_NAME);
+    crate::nprintln!("Running: cargo install {} --force", CRATE_NAME);
 
     let status = Command::new("cargo")
         .args(["install", CRATE_NAME, "--force"])

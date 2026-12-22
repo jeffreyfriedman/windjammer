@@ -69,11 +69,11 @@ pub fn generate_nested_module_structure(source_dir: &Path, output_dir: &Path) ->
     };
 
     let module_content = generate_lib_rs(&module_tree, project_root, output_dir)?;
-    eprintln!(
+    crate::neprintln!(
         "DEBUG generate_nested: writing {} at {:?}",
         module_file_name, module_file_path
     );
-    eprintln!(
+    crate::neprintln!(
         "DEBUG generate_nested: project_root={:?}, output_dir={:?}, source_dir={:?}",
         project_root, output_dir, source_dir
     );
@@ -189,10 +189,10 @@ pub fn generate_nested_module_structure(source_dir: &Path, output_dir: &Path) ->
                                 // Only copy hand-written .rs files (like ffi.rs)
                                 let dest = output_dir.join(name);
                                 if let Err(e) = std::fs::copy(&path, &dest) {
-                                    eprintln!("Warning: Failed to copy {}: {}", name_str, e);
+                                    crate::neprintln!("Warning: Failed to copy {name_str}: {e}");
                                 }
                             } else {
-                                eprintln!(
+                                crate::neprintln!(
                                     "⏭️  Skipping out-of-scope file: {} (not within output tree)",
                                     path.display()
                                 );
@@ -298,13 +298,13 @@ pub fn generate_nested_module_structure(source_dir: &Path, output_dir: &Path) ->
                                     if let Err(e) =
                                         crate::build_utils::copy_dir_recursive(&path, &dest_dir)
                                     {
-                                        eprintln!(
+                                        crate::neprintln!(
                                             "Warning: Failed to copy directory {}: {}",
                                             dir_name_str, e
                                         );
                                     }
                                 } else {
-                                    eprintln!(
+                                    crate::neprintln!(
                                         "⏭️  Skipping out-of-scope module: {} (not within output tree)",
                                         path.display()
                                     );
@@ -317,7 +317,7 @@ pub fn generate_nested_module_structure(source_dir: &Path, output_dir: &Path) ->
         }
     }
 
-    println!(
+    crate::nprintln!(
         "{} Generated {} with {} top-level modules",
         "✓".green(),
         module_file_name,

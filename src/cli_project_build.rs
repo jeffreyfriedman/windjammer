@@ -92,22 +92,22 @@ fn build_project_single_crate(
     enable_lint: bool,
     config: &CompilerConfig,
 ) -> Result<()> {
-    println!(
+    crate::nprintln!(
         "{} Windjammer files in: {:?}",
         "Building".green().bold(),
         path
     );
-    println!("Target: {:?}", target);
+    crate::nprintln!("Target: {:?}", target);
 
     // Find all .wj files
     let wj_files = find_wj_files(path)?;
 
     if wj_files.is_empty() {
-        println!("{} No .wj files found", "Warning:".yellow().bold());
+        crate::nprintln!("{} No .wj files found", "Warning:".yellow().bold());
         return Ok(());
     }
 
-    println!("Found {} file(s)", wj_files.len());
+    crate::nprintln!("Found {} file(s)", wj_files.len());
 
     // Create output directory
     std::fs::create_dir_all(output)?;
@@ -140,7 +140,7 @@ fn build_project_single_crate(
                             if root_path.exists() && root_path.is_dir() {
                                 module_compiler.add_source_root(root_path);
                             } else {
-                                eprintln!(
+                                crate::neprintln!(
                                     "Warning: Source root not found: {}",
                                     root_path.display()
                                 );
@@ -151,7 +151,7 @@ fn build_project_single_crate(
                     break;
                 }
                 Err(e) => {
-                    eprintln!("Warning: Failed to load {}: {}", config_path.display(), e);
+                    crate::neprintln!("Warning: Failed to load {}: {}", config_path.display(), e);
                 }
             }
         }
@@ -165,7 +165,7 @@ fn build_project_single_crate(
     }
 
     if !config_loaded {
-        eprintln!("Note: No windjammer.toml found. Module imports will only work with relative paths (./module) or std:: prefix.");
+        crate::neprintln!("Note: No windjammer.toml found. Module imports will only work with relative paths (./module) or std:: prefix.");
     }
 
     // Add the project's own source directory to source_roots
@@ -316,7 +316,7 @@ fn build_project_single_crate(
             // Check immediately after parsing, before trait registration
             let checker_analyzer = analyzer::Analyzer::new();
             if let Err(e) = checker_analyzer.check_forbidden_rust_patterns(&program) {
-                eprintln!("{}", e);
+                crate::neprintln!("{}", e);
                 anyhow::bail!("{}", e);
             }
 
@@ -349,11 +349,11 @@ fn build_project_single_crate(
 
     // PASS 2: Full compilation with all traits available
     let is_multi_file = wj_files.len() > 1;
-    println!("DEBUG: Starting PASS 2 with {} files", wj_files.len());
+    crate::nprintln!("DEBUG: Starting PASS 2 with {} files", wj_files.len());
     for file in &wj_files {
         let file_name = file.file_name().unwrap().to_str().unwrap();
 
-        print!("  Compiling {:?}... ", file_name);
+        crate::nprint!("  Compiling {:?}... ", file_name);
 
         match file_compiler::compile_file_with_compiler(
             source_root,
@@ -364,13 +364,13 @@ fn build_project_single_crate(
             true,
         ) {
             Ok((stdlib_modules, external_crates)) => {
-                println!("{}", "✓".green());
+                crate::nprintln!("{}", "✓".green());
                 all_stdlib_modules.extend(stdlib_modules);
                 all_external_crates.extend(external_crates);
             }
             Err(e) => {
-                println!("{}", "✗".red());
-                println!("    Error: {}", e);
+                crate::nprintln!("{}", "✗".red());
+                crate::nprintln!("    Error: {}", e);
                 has_errors = true;
             }
         }
@@ -379,32 +379,32 @@ fn build_project_single_crate(
     if !has_errors {
         // THE WINDJAMMER WAY: Finalize trait inference across ALL files
         // This ensures trait signatures are inferred from ALL implementations in the project
-        println!(
+        crate::nprintln!(
             "{}",
             "Analyzing trait signatures across all files...".cyan()
         );
-        println!(
+        crate::nprintln!(
             "  Total programs collected: {}",
             module_compiler.all_programs.len()
         );
         if let Err(e) = module_compiler.finalize_trait_inference() {
-            println!("{}", "✗ Trait inference failed".red());
-            println!("    Error: {}", e);
+            crate::nprintln!("{}", "✗ Trait inference failed".red());
+            crate::nprintln!("    Error: {}", e);
             anyhow::bail!("Trait inference failed: {}", e);
         }
-        println!("{}", "✓ Trait inference complete".green());
+        crate::nprintln!("{}", "✓ Trait inference complete".green());
 
         // THE WINDJAMMER WAY: Regenerate ALL files with inferred trait signatures
         // Both trait definitions AND implementations need to be regenerated
         // with the updated cross-file inferred signatures
-        println!(
+        crate::nprintln!(
             "{}",
             "Regenerating with inferred trait signatures...".cyan()
         );
         for file in &wj_files {
             let file_name = file.file_name().unwrap().to_str().unwrap();
 
-            print!("  Updating {:?}... ", file_name);
+            crate::nprint!("  Updating {:?}... ", file_name);
             match file_compiler::compile_file_with_compiler(
                 source_root,
                 file,
@@ -413,17 +413,17 @@ fn build_project_single_crate(
                 is_multi_file,
                 false,
             ) {
-                Ok(_) => println!("{}", "✓".green()),
+                Ok(_) => crate::nprintln!("{}", "✓".green()),
                 Err(e) => {
-                    println!("{}", "✗".red());
-                    println!("    Error: {}", e);
+                    crate::nprintln!("{}", "✗".red());
+                    crate::nprintln!("    Error: {}", e);
                     has_errors = true;
                 }
             }
         }
 
         if has_errors {
-            println!("\n{} Trait regeneration failed", "Error:".red().bold());
+            crate::nprintln!("\n{} Trait regeneration failed", "Error:".red().bold());
             anyhow::bail!("Trait regeneration failed");
         }
 
@@ -529,15 +529,15 @@ fn build_project_single_crate(
             )?;
         }
 
-        println!("\n{} Transpilation complete!", "Success!".green().bold());
-        println!("Output directory: {:?}", output);
-        println!("\nTo run the generated code:");
-        println!("  cd {:?}", output);
-        println!("  cargo run");
-        println!("\nOr use 'windjammer check' to see any Rust compilation errors");
+        crate::nprintln!("\n{} Transpilation complete!", "Success!".green().bold());
+        crate::nprintln!("Output directory: {:?}", output);
+        crate::nprintln!("\nTo run the generated code:");
+        crate::nprintln!("  cd {:?}", output);
+        crate::nprintln!("  cargo run");
+        crate::nprintln!("\nOr use 'windjammer check' to see any Rust compilation errors");
         Ok(())
     } else {
-        println!("\n{} Compilation failed with errors", "Error:".red().bold());
+        crate::nprintln!("\n{} Compilation failed with errors", "Error:".red().bold());
         anyhow::bail!("Compilation failed")
     }
 }

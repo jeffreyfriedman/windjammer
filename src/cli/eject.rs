@@ -26,16 +26,16 @@ pub fn execute(
     let config = crate::compiler_config::CompilerConfig::from_env();
     let report = crate::ejector::eject(path, output, &opts, &config)?;
 
-    println!("{} {}", "Ejected".green().bold(), report.output.display());
+    crate::nprintln!("{} {}", "Ejected".green().bold(), report.output.display());
     for f in &report.rust_files {
         let rel = f.strip_prefix(&report.output).unwrap_or(f);
-        println!("  {}", rel.display());
+        crate::nprintln!("  {}", rel.display());
     }
     for (name, dir) in &report.vendored {
-        println!("  vendored {name} -> {}", dir.display());
+        crate::nprintln!("  vendored {name} -> {}", dir.display());
     }
-    println!();
-    println!(
+    crate::nprintln!();
+    crate::nprintln!(
         "Standalone Cargo project. Next: cd {} && cargo build",
         output.display()
     );

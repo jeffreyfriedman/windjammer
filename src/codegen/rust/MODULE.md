@@ -7,8 +7,9 @@ The Rust backend: expression, statement, item, type and call-site generation spl
 In: `Program` + analyzer output + registry. Out: a Rust source string.
 
 ## Invariants
-- Largest and most heuristic part of the compiler: `generator.rs` and `ir_call_site/call_site_coercion.rs` (one 3,767-line function) exceed the 2,000-line limit (ratcheted in docs/architecture-allowlist.toml).
+- Largest and most heuristic part of the compiler: `ir_call_site/call_site_coercion.rs` (one 3,767-line function) exceeds the 2,000-line limit (ratcheted in docs/architecture-allowlist.toml). `generator.rs` keeps the `CodeGenerator` struct and its constructors; its other methods are in `generator/`, one module per concern.
 - `function_generation_prepare/` (function setup: parameter-use queries, borrow promotion, registry registration and refresh) and `ir_call_site/` (IR call-site argument coercion) hold one module per concern; every file stays at or below 1,500 lines (`tests/codegen_split_module_size_test.rs`, which lists the one oversize exception and its shrink-only cap).
+- `signature_promotion/` (which of several signatures a call site uses: converged, refreshed, stub or stdlib homonym) holds one module per concern.
 - Functions over 300 lines are allow-listed and may not grow.
 - New code must not add ownership/clone/width decisions here; put them in the IR solvers.
 - Definitions are found by identity, never by name (C3): an item inside an inline module takes its analysis by `AnalyzedFunction::is_analysis_of`, its IR function by name plus `module_path`, and refreshes only its module-qualified registry key (`current_module_path`).
@@ -36,3 +37,4 @@ Run: `cargo test --release --test all <filter>`; architecture rules: `cargo test
 ## Source maps
 `source_map_align.rs` builds the `.wj` -> `.rs` line map by aligning the two texts (functions by name, statements level by level when the shapes agree); written as `<file>.rs.map` when `CompilerConfig::emit_source_maps` (`wj build --source-maps` / `--check`). The generator itself no longer tracks lines.
 `durable_lowering`: wraps a `durable fn` body in `durable::run` and each step-site call in `durable::step` (sites come from `CompilerConfig::durable_steps`).
+`extension_trait_lowering`: an inherent `impl T` on a type imported from a dependency package (Rust E0116) is emitted as `pub trait <T>Ext_<module>` plus `impl <trait> for T`. Methods drop `mut` on parameters and `pub`; the trait is `pub` if any method is. Every other module of the package imports it by name, `super::`-relative (`set_package_scope` lists the package's traits, `lone_script_modules::set_file` those of an entry-file build); a dependent file imports it from `metadata.json` `extension_traits` only when it imports from that dependency (`extension_trait_imports`, called by `program_generation.rs`; a file with child modules imports it inside each function body instead, `function_scope_trait_imports`, because the children's `use super::*` would see it). Inherent beats extension and two imported packages' methods is WJ0223, the rule the interpreter applies too (`resolve::ExtensionCall`).

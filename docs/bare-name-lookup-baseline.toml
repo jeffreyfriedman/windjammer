@@ -45,7 +45,11 @@
 # ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
 "src/codegen/rust/function_generation_prepare/text_formal_callees.rs" = 1
 
-"src/codegen/rust/generator.rs" = 6
+# ratchet-raise 2: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/caller_formals.rs" = 2
+
+# ratchet-raise 4: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/if_condition_coercion.rs" = 4
 
 # ratchet-raise 12: moved unchanged from ir_call_site.rs by the module split; the section total is the same
 "src/codegen/rust/ir_call_site/call_site_coercion.rs" = 12
@@ -75,7 +79,11 @@
 
 "src/codegen/rust/self_analysis.rs" = 1
 
-"src/codegen/rust/signature_promotion.rs" = 10
+# ratchet-raise 9: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/call_site_resolution.rs" = 9
+
+# ratchet-raise 1: moved unchanged from signature_promotion.rs by the module split; the section total is the same
+"src/codegen/rust/signature_promotion/refresh_merge.rs" = 1
 
 "src/codegen/rust/stdlib_method_traits.rs" = 1
 

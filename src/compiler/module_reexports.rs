@@ -31,7 +31,7 @@ pub(super) fn collect_module_reexports(
         if crate::type_inference::struct_field_registry::debug_struct_import_trace()
             && file.to_string_lossy().contains("dialogue")
         {
-            eprintln!(
+            crate::neprintln!(
                 "=== WJ_DEBUG: file={} file_module_path={:?}",
                 file.display(),
                 file_module
@@ -47,7 +47,7 @@ pub(super) fn collect_module_reexports(
     );
 
     if crate::type_inference::struct_field_registry::debug_struct_import_trace() {
-        eprintln!("=== GLOBAL MODULE_RE_EXPORTS (post pre-pass) ===");
+        crate::neprintln!("=== GLOBAL MODULE_RE_EXPORTS (post pre-pass) ===");
         let mut mods: Vec<_> = module_re_exports.keys().cloned().collect();
         mods.sort();
         for m in &mods {
@@ -55,10 +55,10 @@ pub(super) fn collect_module_reexports(
                 continue;
             }
             let exports = &module_re_exports[m];
-            eprintln!("  module {:?}: {} exports", m, exports.len());
+            crate::neprintln!("  module {:?}: {} exports", m, exports.len());
             for (name, key) in exports {
                 if name.contains("Dialogue") {
-                    eprintln!("    {} → {}", name, key);
+                    crate::neprintln!("    {} → {}", name, key);
                 }
             }
         }

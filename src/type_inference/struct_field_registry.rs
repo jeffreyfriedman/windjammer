@@ -11,7 +11,7 @@ pub(crate) fn debug_struct_import_trace() -> bool {
 
 fn trace_import(msg: impl AsRef<str>) {
     if debug_struct_import_trace() {
-        eprintln!("{}", msg.as_ref());
+        crate::neprintln!("{}", msg.as_ref());
     }
 }
 
