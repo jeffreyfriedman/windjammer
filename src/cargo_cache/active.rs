@@ -17,6 +17,13 @@ pub const RECENT: Duration = Duration::from_secs(60 * 60);
 const LOCK_FILE: &str = ".wj-active.lock";
 const BUILD_LOCK_FILE: &str = ".wj-build.lock";
 
+/// Open a lock file the way every OS can lock it. Windows `LockFileEx` needs read or write access on the handle, and
+/// an append-only handle has neither (`Access is denied`, os error 5, t-0f10f1); `flock` on Unix takes any handle.
+/// Read plus append works on both and never truncates.
+fn lock_file(path: &Path, create: bool) -> std::io::Result<File> {
+    File::options().read(true).append(true).create(create).open(path)
+}
+
 /// One cargo run owning a target tree from its first compile to its last test; released when dropped (or when the
 /// process ends, even when killed).
 #[must_use = "the tree is serialized only while this value lives"]
@@ -41,11 +48,7 @@ pub fn serialize_builds(tree: &Path) -> Result<BuildLock, String> {
         format!("cannot {what} the build lock {}: {e}", path.display())
     };
     fs::create_dir_all(tree).map_err(|e| fail("create the directory of", e))?;
-    let file = File::options()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|e| fail("open", e))?;
+    let file = lock_file(&path, true).map_err(|e| fail("open", e))?;
     file.lock().map_err(|e| fail("lock", e))?;
     Ok(BuildLock { _file: file })
 }
@@ -90,17 +93,25 @@ pub fn hold(kind: TargetKind) -> Option<TreeLock> {
 /// Hold the target tree at `tree` for a build.
 pub fn hold_path(tree: &Path) -> Option<TreeLock> {
     fs::create_dir_all(tree).ok()?;
-    let mut file = File::options().create(true).append(true).open(tree.join(LOCK_FILE)).ok()?;
-    // nobody holds the tree (an exclusive probe succeeds): drop the pids of earlier, finished holders
+    use std::io::Write;
+    let mut file = lock_file(&tree.join(LOCK_FILE), true).ok()?;
+    // name this holder, so a refused `wj clean --all` can say whose build it is (one pid line per holder)
+    let mut named = false;
+    // nobody holds the tree (an exclusive probe succeeds): drop the pids of earlier, finished holders, and name this
+    // one while the lock is still exclusive: Windows locks are mandatory, so nobody, this holder included, can write
+    // the file under a shared lock (t-bdc43d)
     if file.try_lock().is_ok() {
         let _ = file.set_len(0);
+        named = writeln!(file, "{}", std::process::id()).is_ok();
         let _ = file.unlock();
     }
     // shared with every other holder; waits only for a pruner's momentary exclusive probe
     file.lock_shared().ok()?;
-    // name this holder, so a refused `wj clean --all` can say whose build it is (one `pid N` line per holder)
-    use std::io::Write;
-    let _ = writeln!(file, "{}", std::process::id());
+    if !named {
+        // other holders share the tree: Unix writes the line; Windows refuses (lock violation), and `holder` then
+        // names an earlier holder that still shares it
+        let _ = writeln!(file, "{}", std::process::id());
+    }
     Some(TreeLock { _file: file })
 }
 
@@ -156,7 +167,7 @@ pub fn held(tree: &Path) -> bool {
     // exclusive): an exclusive lock we can take means nobody holds the file
     trees.iter().any(|t| {
         [LOCK_FILE, BUILD_LOCK_FILE].iter().any(|name| {
-            let Ok(file) = File::options().append(true).open(t.join(name)) else {
+            let Ok(file) = lock_file(&t.join(name), false) else {
                 return false;
             };
             !probe_free(&file)
