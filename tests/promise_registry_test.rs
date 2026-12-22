@@ -176,15 +176,25 @@ fn every_promise_has_positive_and_negative_acceptance_cases() {
     assert!(problems.is_empty(), "promise registry:\n{}", problems.join("\n"));
 }
 
-fn run_all(sb: &Sandbox, cases: &[(String, Case)]) -> Vec<String> {
+/// What [`run_all`] found: the broken promises, and the cases it did not run because they are built from another
+/// platform's files or tools (`os = ...`). The skipped names are printed too, so a Windows run never passes for a full
+/// run.
+struct RunReport {
+    fails: Vec<String>,
+    skipped_on_this_os: Vec<String>,
+}
+
+fn run_all(sb: &Sandbox, cases: &[(String, Case)]) -> RunReport {
     let cargo = std::env::var("WJ_PROMISES_CARGO").is_ok();
-    let runnable: Vec<&(String, Case)> = cases
-        .iter()
-        .filter(|(_, c)| (cargo || c.needs.as_deref() != Some("cargo")) && c.runs_on_this_os())
-        .collect();
+    let (here, elsewhere): (Vec<&(String, Case)>, Vec<&(String, Case)>) = cases.iter().partition(|(_, c)| c.runs_on_this_os());
+    let skipped_on_this_os: Vec<String> = elsewhere.iter().map(|(file, c)| format!("{file}: {}", c.name)).collect();
+    if !skipped_on_this_os.is_empty() {
+        eprintln!("{} cases skipped on this OS:\n  {}", skipped_on_this_os.len(), skipped_on_this_os.join("\n  "));
+    }
+    let runnable: Vec<&(String, Case)> = here.into_iter().filter(|(_, c)| cargo || c.needs.as_deref() != Some("cargo")).collect();
     if runnable.iter().any(|(_, c)| c.needs.is_some()) {
         if let Err(msg) = promise::runner::require_toolchain() {
-            return vec![msg];
+            return RunReport { fails: vec![msg], skipped_on_this_os };
         }
     }
     let fails = std::sync::Mutex::new(Vec::new());
@@ -210,7 +220,7 @@ fn run_all(sb: &Sandbox, cases: &[(String, Case)]) -> Vec<String> {
             });
         }
     });
-    fails.into_inner().unwrap()
+    RunReport { fails: fails.into_inner().unwrap(), skipped_on_this_os }
 }
 
 #[test]
@@ -218,8 +228,10 @@ fn acceptance_cases_hold_for_the_installed_binary() {
     let sb = Sandbox::new(&real_wj());
     let cases = model::load_cases(&root());
     assert!(cases.len() > 50, "only {} acceptance cases", cases.len());
-    let fails = run_all(&sb, &cases);
+    let RunReport { fails, skipped_on_this_os } = run_all(&sb, &cases);
     assert!(fails.is_empty(), "{} broken promises:\n\n{}", fails.len(), fails.join("\n\n"));
+    let gated_elsewhere = cases.iter().filter(|(_, c)| c.os.is_some() && !c.runs_on_this_os()).count();
+    assert_eq!(skipped_on_this_os.len(), gated_elsewhere, "every OS-gated case for another platform is reported as skipped");
 }
 
 #[test]
@@ -329,7 +341,7 @@ fn selftest_mutant_that_never_fails_is_caught_by_negative_cases() {
     let sb = Sandbox::new(&always_succeeds_mutant(tmp.path()));
     let cases: Vec<(String, Case)> = model::load_cases(&root()).into_iter().filter(|(_, c)| c.is_negative() && c.needs.is_none() && c.xfail.is_none() && c.exit != Some(0)).take(12).collect();
     assert!(cases.len() >= 10, "need negative cases to run the self-test");
-    let fails = run_all(&sb, &cases);
+    let fails = run_all(&sb, &cases).fails;
     assert_eq!(fails.len(), cases.len(), "every negative case must reject the always-exit-0 mutant");
 }
 
@@ -337,25 +349,44 @@ fn selftest_mutant_that_never_fails_is_caught_by_negative_cases() {
 /// pass on Windows however correct `wj` is. `/dev/stdin`, `/dev/stdout` and `/dev/stderr` are not on the list: they are
 /// Windjammer's documented portable console paths, so a case that fails on them on Windows is a real bug (an `xfail`),
 /// not Unix data.
+///
+/// A `cmd '...'` oracle (`wj reduce --oracle`) that starts with a bare Unix tool (`grep`, `test`, `sh`) counts too: the
+/// oracle runs through the platform shell, where those are not commands. The list is the tools the cases use or are
+/// likely to; a tool missing from it is a gap of this lint, not a pass.
 fn unix_system_path(c: &Case) -> Option<String> {
-    const ROOTS: &[&str] = &["/etc/", "/bin/", "/sbin/", "/usr/", "/dev/", "/proc/", "/tmp/", "/var/", "/opt/", "/home/"];
+    const ROOTS: &[&str] = &[
+        "/etc/", "/bin/", "/sbin/", "/usr/", "/lib/", "/dev/", "/proc/", "/sys/", "/tmp/", "/var/", "/opt/", "/home/", "/root/",
+        "/mnt/", "/private/", "/Library/", "/System/",
+    ];
     const PORTABLE: &[&str] = &["/dev/stdin", "/dev/stdout", "/dev/stderr"];
+    const UNIX_TOOLS: &[&str] = &["grep", "egrep", "test", "[", "sh", "bash", "sed", "awk", "cat", "true", "false", "ls", "find", "head", "tail", "wc"];
     let texts = c
         .args
         .iter()
         .chain(c.setup.iter().flatten())
+        .chain(c.cwd.iter())
+        .chain(c.files.keys())
         .chain(c.files.values())
         .chain(c.stdin.iter())
         .chain(c.env.values())
         .chain(c.expected_texts())
         .chain(&c.output_lacks)
+        .chain(&c.creates)
+        .chain(&c.absent)
+        .chain(c.file_has.keys())
         .chain(c.file_has.values());
     for t in texts {
         for (i, _) in t.char_indices().filter(|(_, ch)| *ch == '/') {
-            let starts_token = i == 0 || matches!(t.as_bytes()[i - 1], b' ' | b'"' | b'\'' | b'=' | b'(' | b'\n' | b'\t');
+            let starts_token = i == 0 || matches!(t.as_bytes()[i - 1], b' ' | b'"' | b'\'' | b'=' | b'(' | b'[' | b':' | b',' | b'`' | b'\n' | b'\t');
             let rest = &t[i..];
             if starts_token && ROOTS.iter().any(|r| rest.starts_with(r)) && !PORTABLE.iter().any(|p| rest.starts_with(p)) {
-                return Some(rest.split(|ch: char| ch.is_whitespace() || "\"'),".contains(ch)).next().unwrap_or(rest).to_string());
+                return Some(rest.split(|ch: char| ch.is_whitespace() || "\"'),:`]".contains(ch)).next().unwrap_or(rest).to_string());
+            }
+        }
+        for (i, _) in t.match_indices("cmd '") {
+            let tool = t[i + 5..].split_whitespace().next().unwrap_or("").trim_end_matches('\'');
+            if UNIX_TOOLS.contains(&tool) {
+                return Some(tool.to_string());
             }
         }
     }
@@ -396,6 +427,31 @@ fn selftest_os_gate_and_unix_path_scan() {
     // the documented console paths, project-relative paths and URLs are not Unix data
     c.files.insert("m.wj".into(), "fs::read_to_string(\"/dev/stdin\") {w}/usr/x https://h/etc/x a/bin/b".into());
     assert_eq!(unix_system_path(&c), None);
+    // roots after `:`, `,`, `[` and a backquote; `cwd`, `creates` and `absent`; bare tools in a `cmd` oracle
+    c.files.clear();
+    for (field, text, found) in [
+        ("env", "PATH=bin:/sbin/ip", "/sbin/ip"),
+        ("env", "[/lib/x.so,/sys/y]", "/lib/x.so"),
+        ("env", "see `/root/.profile`", "/root/.profile"),
+        ("cwd", "/mnt/c", "/mnt/c"),
+        ("creates", "/private/tmp/x", "/private/tmp/x"),
+        ("absent", "/Library/Caches", "/Library/Caches"),
+        ("args", "cmd 'grep -rq x .'", "grep"),
+        ("args", "cmd 'test \"$WJ\" = x'", "test"),
+    ] {
+        let mut c = case(&["reduce", "{w}/p"], "positive").1;
+        match field {
+            "env" => drop(c.env.insert("V".into(), text.into())),
+            "cwd" => c.cwd = Some(text.into()),
+            "creates" => c.creates.push(text.into()),
+            "absent" => c.absent.push(text.into()),
+            _ => c.args.push(text.into()),
+        }
+        assert_eq!(unix_system_path(&c).as_deref(), Some(found), "{field} = {text:?}");
+    }
+    let c = case(&["reduce", "{w}/p", "--oracle", "cmd 'wj check .'"], "positive").1;
+    assert_eq!(unix_system_path(&c), None, "a `cmd` oracle that runs wj is portable");
+    let mut c = case(&["run", "{w}/m.wj"], "positive").1;
     c.os = Some("macos".into());
     assert!(std::panic::catch_unwind(|| c.runs_on_this_os()).is_err(), "an unknown os must be refused");
 }
