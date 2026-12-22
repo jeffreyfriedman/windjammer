@@ -5,7 +5,7 @@
 //! The other tests are must-fail fixtures on a throwaway tree: a planted duplicate with logic is counted, a removed
 //! baseline entry whose duplicate still exists fails, a grown or stale entry fails, a primitive needs a reason.
 //! `the_gate_selftest_plants_go_red` runs the script's own `--selftest`: the shared-core plants (logic in either
-//! adapter, an interpreter-local copy of a `_core` module, and the rest) must each fail, and the clean shape must pass.
+//! adapter, an interpreter-local copy of a `_core` module, logic in a listed conversion, and the rest) must each fail, and the clean shape must pass.
 //! The script resolves packages from windjammer-ecosystem (`WJ_ECOSYSTEM`, or a checkout at the repository root);
 //! without it the ledger fixtures skip and say so, and `the_gate_selftest_plants_go_red` fails (set WJ_ECOSYSTEM).
 #![cfg(unix)]
@@ -212,21 +212,28 @@ fn shared(runtime: &str, native: &str) -> tempfile::TempDir {
     fs::write(t.path().join("src/lib.rs"), "pub mod interpreter;\n").unwrap();
     fs::write(
         t.path().join("src/interpreter/mod.rs"),
-        "#[path = \"../../crates/windjammer-runtime/src/m_core/mod.rs\"]\npub(crate) mod m_core;\n",
+        "pub mod builtins;\npub mod value;\n#[path = \"../../crates/windjammer-runtime/src/m_core/mod.rs\"]\npub(crate) mod m_core;\n",
     )
     .unwrap();
+    fs::write(
+        t.path().join("src/interpreter/value.rs"),
+        "pub enum Value {\n    Int(i64),\n}\n",
+    )
+    .unwrap();
+    fs::write(t.path().join("src/interpreter/builtins/mod.rs"), HELPERS).unwrap();
     fs::create_dir_all(t.path().join("tests/ledgers")).unwrap();
     fs::write(
         t.path().join("tests/ledgers/std_onebody_conversions.txt"),
-        "Ok | the native's result\nValue::int | an int as a value\nint | argument 0 as an int\n",
+        "crate::interpreter::builtins::int | argument N as an int\nstd::option::Option::ok_or | None as an error\n<[_]>::get | argument N of the list\n",
     )
     .unwrap();
     t
 }
 
 const RUNTIME_CALLS_CORE: &str = "    crate::m_core::dup(x)\n";
-const NATIVE_CALLS_CORE: &str =
-    "        Ok(Value::int(crate::interpreter::m_core::dup(int(&a, 0)?)))\n";
+const NATIVE_CALLS_CORE: &str = "        Ok(crate::interpreter::value::Value::Int(crate::interpreter::m_core::dup(crate::interpreter::builtins::int(&a, 0)?)))\n";
+/// `builtins/mod.rs`: the one listed helper the native uses, a pure conversion.
+const HELPERS: &str = "pub mod m;\n\npub(crate) fn int(args: &[i64], i: usize) -> R<&i64> {\n    std::option::Option::ok_or(<[_]>::get(args, i), i)\n}\n";
 
 fn gate_with_empty_ledgers(t: &tempfile::TempDir) -> Option<(bool, String)> {
     let eco = ecosystem()?;
@@ -254,7 +261,7 @@ fn a_body_that_does_not_call_the_shared_core_is_still_a_duplicate() {
     let own_logic = "        let b = (int(&a, 0)? + 1) * 2;\n        Ok(Value::int(b - 2))\n";
     let only_a_comment = "        // m_core::dup(x)\n        let b = (int(&a, 0)? + 1) * 2;\n        Ok(Value::int(b - 2))\n";
     let another_function =
-        "        Ok(Value::int(crate::interpreter::m_core::other(int(&a, 0)?)))\n";
+        "        Ok(crate::interpreter::value::Value::Int(crate::interpreter::m_core::other(crate::interpreter::builtins::int(&a, 0)?)))\n";
     // two lines, far under any size limit: logic is judged by shape, not by size
     let branch =
         format!("        if int(&a, 0)? == 7 {{ return Ok(Value::int(0)); }}\n{NATIVE_CALLS_CORE}");
@@ -283,6 +290,45 @@ fn a_body_that_does_not_call_the_shared_core_is_still_a_duplicate() {
         !ok && out.contains("NEW duplicate with logic: m::dup"),
         "no such core: {out}"
     );
+}
+
+/// A listed helper is judged by its declaration and its body: logic inside it, and a local function that takes its name,
+/// are both findings although the two adapters still call the one core.
+#[test]
+fn a_listed_helper_with_logic_or_a_local_double_fails() {
+    let logic = HELPERS.replace(
+        "    std::option",
+        "    if i == 0 { return Ok(&7); }\n    std::option",
+    );
+    let double = format!(
+        "fn int(args: &[i64], i: usize) -> R<i64> {{\n    Ok(7)\n}}\npub fn register(r: &mut Registry) {{\n    r.func(\"m::dup\", |_, a| {{\n{}    }});\n}}\n",
+        NATIVE_CALLS_CORE.replace("crate::interpreter::builtins::int(", "int(")
+    );
+    for (file, body, needles) in [
+        (
+            "mod.rs",
+            logic,
+            ["is not a pure conversion: `if`", "int: its body"],
+        ),
+        (
+            "m.rs",
+            double,
+            [
+                "ITEM named after a listed conversion",
+                "a call of `int` by a short name",
+            ],
+        ),
+    ] {
+        let t = shared(RUNTIME_CALLS_CORE, NATIVE_CALLS_CORE);
+        fs::write(t.path().join("src/interpreter/builtins").join(file), body).unwrap();
+        let Some((ok, out)) = gate_with_empty_ledgers(&t) else {
+            return;
+        };
+        assert!(!ok, "{file}: {out}");
+        for n in needles {
+            assert!(out.contains(n), "{file}: {out}");
+        }
+    }
 }
 
 /// The gate's built-in fixtures: every plant must go red and the clean shared-core tree green.

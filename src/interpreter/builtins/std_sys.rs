@@ -2,16 +2,13 @@
 //! remaining `std::strings` helpers. Semantics mirror `crates/windjammer-runtime` (same results,
 //! same error strings: they are the host's `io::Error` texts).
 
+use super::std_data::s;
 use super::*;
 use crate::interpreter::native::{downcast, Native};
 use crate::interpreter::process_core;
 use rand::{Rng as _, SeedableRng};
 use std::any::Any;
 use std::path::Path;
-
-fn s(v: &str) -> Value {
-    Value::str(v.to_string())
-}
 
 /// Write `data` to `path` (create and truncate, or append) under the capability gate: the decision is made on the parent
 /// directory's descriptor and the file is opened relative to it (`Grant::open_write`); without a gate the write is by name.

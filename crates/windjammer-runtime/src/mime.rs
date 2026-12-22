@@ -16,12 +16,14 @@ pub use crate::mime_core::{
 
 /// MIME type from a file path: the shared table, else `application/octet-stream`
 pub fn from_path<P: AsRef<Path>>(path: P) -> String {
-    crate::mime_core::from_path(path.as_ref()).to_string()
+    std::string::String::from(crate::mime_core::from_path(std::convert::AsRef::as_ref(
+        &path,
+    )))
 }
 
 /// MIME type from a file extension: the shared table, else `application/octet-stream`
 pub fn from_extension(ext: &str) -> String {
-    crate::mime_core::from_extension(ext).to_string()
+    std::string::String::from(crate::mime_core::from_extension(ext))
 }
 
 /// Check if MIME type is text-based (mirrors `std/mime.wj`)

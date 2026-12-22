@@ -181,7 +181,7 @@ impl Response {
 
     /// `Ok(self)` for a 2xx status, `Err(HttpError::Status(code))` otherwise
     pub fn error_for_status(self) -> Result<Response, HttpError> {
-        crate::http_core::error_for_status(self.status).map(|()| self)
+        std::result::Result::map(crate::http_core::error_for_status(self.status), |()| self)
     }
 
     /// Get status code

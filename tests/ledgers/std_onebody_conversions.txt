@@ -1,21 +1,60 @@
-# std_onebody_gate conversions ledger: the only calls a shared-core adapter may make besides its one core call.
-# `callee | reason`; a method is `.name`. Each entry converts a value between an engine's types and the core's
-# types and has no behavior of its own. Unused entries are STALE. Add one only with a reason a reviewer accepts.
-Ok | wraps an interpreter native's result in the native's Result
-Value::Bool | a bool as an interpreter value
-Value::ok | an Ok(...) interpreter value
-Value::err | an Err(...) interpreter value
-s | a string as an interpreter value
-arg | argument N as an interpreter value
-arg_str | argument N as a string
-resp | the receiver as the interpreter's Response object
-http_error | the receiver as the shared core's HttpError (inverse of error_value)
-error_value | the shared core's HttpError as an interpreter value
-url_value | the shared core's Url as an interpreter value
-url_of | an interpreter value as the shared core's Url
+# std_onebody_gate conversions ledger: the only functions a shared-core adapter may use besides its one core call, and the
+# only ones a listed helper may use in turn. One entry per declaring item, by its full path; adapters and helpers write
+# the same full path, so no import, local item or trait method can stand in for it. Unused entries are STALE.
+#   `crate::... | reason`  a helper: the gate finds its declaration and its body must be a pure conversion (the adapter
+#                          shape without a core call: no `if`, loop, `let`, operator, macro, method call or value test).
+#   `crate::... | engine FINGERPRINT | reason`  the interpreter's own value model, outside src/interpreter/builtins: any
+#                          change of its body is a finding until the new fingerprint is recorded here.
+#   `std::... | reason`    a standard-library function.
+# Enum variants and tuple structs only hold a value and need no entry. Add an entry only with a reason a reviewer accepts.
+crate::interpreter::builtins::arg | argument N as an interpreter value, references followed
+crate::interpreter::builtins::arg_val | argument N with references and Rc handles followed
+crate::interpreter::builtins::arg_int | argument N as an integer
+crate::interpreter::builtins::arg_str | argument N as a string
+crate::interpreter::builtins::text_of | a string value's text
+crate::interpreter::builtins::u16_of | an integer value as a u16
+crate::interpreter::builtins::std_data::s | a string as an interpreter value
+crate::interpreter::builtins::std_data::opt_text | an optional text as an Option<string> value
+crate::interpreter::builtins::std_data::url_value | the shared core's Url as an interpreter value
+crate::interpreter::builtins::std_data::url_of | an interpreter value as the shared core's Url (inverse of url_value)
+crate::interpreter::builtins::std_data::some_field | field NAME of a struct value
+crate::interpreter::builtins::std_data::text_field | the text in field NAME of a struct value
+crate::interpreter::builtins::std_data::option_field | the Option in field NAME of a struct value
+crate::interpreter::builtins::std_http::resp | the receiver as the interpreter's Response object
+crate::interpreter::builtins::std_http::error_value | the shared core's HttpError as an interpreter value
+crate::interpreter::builtins::std_http::error_of | a variant name and payload as the shared core's HttpError (inverse of error_value)
+crate::interpreter::builtins::std_http::http_error | the receiver as the shared core's HttpError
+crate::interpreter::value::Value::str | engine 0f5bbf50daa8e35f | builds a string value
+crate::interpreter::value::Value::ok | engine 1850b2c2876519d2 | builds an Ok(...) value
+crate::interpreter::value::Value::err | engine fa7566f4d0069153 | builds an Err(...) value
+crate::interpreter::value::Value::option | engine 28cd7cfbee6f097e | builds an Option value from a Rust Option
+crate::interpreter::value::Value::std_enum | engine 09c1773b7dee75b4 | builds a standard-library enum value
+crate::interpreter::value::Value::std_struct | engine e787e68520e0fbd0 | builds a standard-library struct value
+crate::interpreter::value::Value::std_variant | engine 9e3ac72459268e19 | takes a standard-library enum value apart: variant name and payload
+crate::interpreter::value::Value::struct_field | engine 732f3b0a4dd253c9 | reads a struct value's field by name
+crate::interpreter::value::Value::as_option | engine a5df164df70dd7aa | reads an Option value as a Rust Option
+crate::interpreter::value::Value::type_name | engine 059a5cba0cf0e035 | names a value's type in an error message
+crate::interpreter::place::strip_refs | engine 5f14479e62e7dbf4 | follows a value's references to the value they name
+crate::interpreter::place::deref_value | engine 0642a820fbc5d4fd | follows a value's references and Rc handles
+crate::interpreter::native::downcast | engine b7f1e7a91ff9ad1c | a host object as its Rust type
+crate::interpreter::error::semantic | engine 26dcc4180d01502c | builds a semantic error
+crate::interpreter::error::missing_argument | engine b07464569f46960f | builds the missing-argument error
+crate::interpreter::error::wrong_kind | engine 0d136847be85402d | builds the wrong-type error
+std::clone::Clone::clone | an owned copy of a borrowed value
+std::convert::AsRef::as_ref | a borrowed view of the argument, the core's argument type
+std::option::Option::as_deref | an Option<String> as an Option<&str>
+std::option::Option::map | the Some value converted, None kept
+std::option::Option::ok_or_else | None as the interpreter's error
+std::option::Option::transpose | an Option of a Result as a Result of an Option
+<[_]>::get | argument N of the argument list
 std::path::Path::new | a string as a &Path, the core's argument type
-.as_str | a String as a &str
-.as_ref | a borrowed view of the argument, the core's argument type
-.clone | an owned copy of a borrowed value
-.to_string | a &str as an owned String
-.map | the Ok value of the core's Result converted to the adapter's type
+std::primitive::i128::from | an integer widened to the interpreter's integer
+std::primitive::u16::try_from | the interpreter's integer as a u16, or an error
+std::rc::Rc::new | a String as the interpreter's shared string
+std::result::Result::map | the Ok value of the core's Result converted to the adapter's type
+std::result::Result::map_err | a failed conversion as the interpreter's error
+std::slice::from_ref | one value as an argument list
+std::string::String::clone | an owned copy of a String
+std::string::String::from | a &str or a char as an owned String
+std::string::ToString::to_string | the text of a failed integer conversion
+std::vec::Vec::from | a fixed list of fields as a Vec

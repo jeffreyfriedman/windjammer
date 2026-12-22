@@ -6,12 +6,9 @@
 //! Semantics follow the runtime functions of the same name (same crates, same error texts).
 //! The agreement gate `tests/std_interpreter_agreement_test.rs` keeps this surface from drifting.
 
+use super::std_data::s;
 use super::*;
 use base64::{engine::general_purpose, Engine as _};
-
-fn s(v: &str) -> Value {
-    Value::str(v.to_string())
-}
 
 fn bytes_of(it: &mut Interpreter, v: Value) -> R<Vec<u8>> {
     Ok(it.to_items(v)?.into_iter().map(|x| if let Value::Int(n, _) = x { n as u8 } else { 0 }).collect())

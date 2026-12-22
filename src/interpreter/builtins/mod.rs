@@ -349,21 +349,32 @@ impl Registry {
 // Argument helpers
 // ---------------------------------------------------------------------------
 
+// The one-body gate (scripts/wj/std_onebody_gate.wj) checks that the helpers listed in
+// tests/ledgers/std_onebody_conversions.txt only convert: `arg`, `arg_val`, `arg_int`, `arg_str`, `text_of` and `u16_of`
+// here, the rest in `std_data.rs` and `std_http.rs`. Their bodies, and the adapters that call them, name every function by
+// its full path, so no import, local item or trait method can stand in for one.
+
 /// Argument `i` with `&`/`&mut` references followed. An `Rc` handle is kept (so storing it keeps
 /// the sharing); the typed helpers below look through it.
 pub(crate) fn arg(args: &[Value], i: usize, what: &str) -> R<Value> {
-    let v = args.get(i).cloned().ok_or_else(|| semantic(format!("`{}` is missing argument {}", what, i + 1)))?;
-    super::place::strip_refs(v)
+    crate::interpreter::place::strip_refs(std::option::Option::ok_or_else(
+        std::option::Option::map(<[_]>::get(args, i), std::clone::Clone::clone),
+        || crate::interpreter::error::missing_argument(what, i),
+    )?)
 }
 
 fn arg_val(args: &[Value], i: usize, what: &str) -> R<Value> {
-    super::place::deref_value(arg(args, i, what)?)
+    crate::interpreter::place::deref_value(crate::interpreter::builtins::arg(args, i, what)?)
 }
 
 pub(crate) fn arg_int(args: &[Value], i: usize, what: &str) -> R<i128> {
-    match arg_val(args, i, what)? {
-        Value::Int(n, _) => Ok(n),
-        other => Err(semantic(format!("`{}` expects an integer, found {}", what, other.type_name()))),
+    match crate::interpreter::builtins::arg_val(args, i, what)? {
+        crate::interpreter::value::Value::Int(n, _) => Ok(n),
+        other => Err(crate::interpreter::error::wrong_kind(
+            what,
+            "an integer",
+            &crate::interpreter::value::Value::type_name(&other),
+        )),
     }
 }
 
@@ -373,11 +384,42 @@ pub(crate) fn arg_usize(args: &[Value], i: usize, what: &str) -> R<usize> {
 }
 
 pub(crate) fn arg_str(args: &[Value], i: usize, what: &str) -> R<Rc<String>> {
-    match arg_val(args, i, what)? {
-        Value::Str(s) => Ok(s),
-        Value::Char(c) => Ok(Rc::new(c.to_string())),
-        other => Err(semantic(format!("`{}` expects a string, found {}", what, other.type_name()))),
+    match crate::interpreter::builtins::arg_val(args, i, what)? {
+        crate::interpreter::value::Value::Str(text) => Ok(text),
+        crate::interpreter::value::Value::Char(c) => {
+            Ok(std::rc::Rc::new(std::string::String::from(c)))
+        }
+        other => Err(crate::interpreter::error::wrong_kind(
+            what,
+            "a string",
+            &crate::interpreter::value::Value::type_name(&other),
+        )),
     }
+}
+
+/// The text of a string value; `what` names it in the error.
+fn text_of(v: &Value, what: &str) -> R<String> {
+    Ok(std::string::String::clone(
+        &*crate::interpreter::builtins::arg_str(std::slice::from_ref(v), 0, what)?,
+    ))
+}
+
+/// The number in an integer value as a `u16` (a port, a status code); `what` names it in the error.
+fn u16_of(v: &Value, what: &str) -> R<u16> {
+    std::result::Result::map_err(
+        std::primitive::u16::try_from(crate::interpreter::builtins::arg_int(
+            std::slice::from_ref(v),
+            0,
+            what,
+        )?),
+        |e| {
+            crate::interpreter::error::wrong_kind(
+                what,
+                "0 to 65535",
+                &std::string::ToString::to_string(&e),
+            )
+        },
+    )
 }
 
 pub(crate) fn arg_f64(args: &[Value], i: usize, what: &str) -> R<f64> {

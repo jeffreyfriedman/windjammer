@@ -100,48 +100,102 @@ struct ReqOpts {
     timeout_secs: Option<u64>,
 }
 
-/// The variants of `HttpError`, in declaration order (index = the `idx` of the enum value).
-const HTTP_ERROR_VARIANTS: [&str; 5] = ["Timeout", "Canceled", "Connect", "Status", "Other"];
-
-/// The `HttpError` value a program sees.
+/// The `HttpError` value a program sees; the numbers are the variants' places in the declaration.
 fn error_value(e: &HttpError) -> Value {
-    let text = |why: &str| Payload::Tuple(vec![Value::str(why.to_string())]);
-    let (idx, payload) = match e {
-        HttpError::Timeout => (0, Payload::Unit),
-        HttpError::Canceled => (1, Payload::Unit),
-        HttpError::Connect(why) => (2, text(why)),
-        HttpError::Status(code) => (
-            3,
-            Payload::Tuple(vec![Value::Int(*code as i128, IntTy::U16)]),
-        ),
-        HttpError::Other(why) => (4, text(why)),
-    };
-    Value::std_enum("HttpError", HTTP_ERROR_VARIANTS[idx as usize], idx, payload)
+    match e {
+        crate::interpreter::http_core::HttpError::Timeout => {
+            crate::interpreter::value::Value::std_enum(
+                "HttpError",
+                "Timeout",
+                0,
+                crate::interpreter::value::Payload::Unit,
+            )
+        }
+        crate::interpreter::http_core::HttpError::Canceled => {
+            crate::interpreter::value::Value::std_enum(
+                "HttpError",
+                "Canceled",
+                1,
+                crate::interpreter::value::Payload::Unit,
+            )
+        }
+        crate::interpreter::http_core::HttpError::Connect(why) => {
+            crate::interpreter::value::Value::std_enum(
+                "HttpError",
+                "Connect",
+                2,
+                crate::interpreter::value::Payload::Tuple(std::vec::Vec::from([
+                    crate::interpreter::builtins::std_data::s(why),
+                ])),
+            )
+        }
+        crate::interpreter::http_core::HttpError::Status(code) => {
+            crate::interpreter::value::Value::std_enum(
+                "HttpError",
+                "Status",
+                3,
+                crate::interpreter::value::Payload::Tuple(std::vec::Vec::from([
+                    crate::interpreter::value::Value::Int(
+                        std::primitive::i128::from(*code),
+                        crate::interpreter::int::IntTy::U16,
+                    ),
+                ])),
+            )
+        }
+        crate::interpreter::http_core::HttpError::Other(why) => {
+            crate::interpreter::value::Value::std_enum(
+                "HttpError",
+                "Other",
+                4,
+                crate::interpreter::value::Payload::Tuple(std::vec::Vec::from([
+                    crate::interpreter::builtins::std_data::s(why),
+                ])),
+            )
+        }
+    }
 }
 
-/// The shared core's error behind an `HttpError` value; `None` for any other enum.
-fn error_of(e: &EnumVal) -> Option<HttpError> {
-    // the builtin's identity is its static name: a program's own `enum HttpError` is a different type
-    if !e.ty.is_builtin() || &*e.ty != "HttpError" {
-        return None;
+/// The shared core's error with this variant name and payload (the inverse of `error_value`).
+fn error_of(parts: (&str, &Payload)) -> R<HttpError> {
+    match parts {
+        ("Timeout", crate::interpreter::value::Payload::Unit) => {
+            Ok(crate::interpreter::http_core::HttpError::Timeout)
+        }
+        ("Canceled", crate::interpreter::value::Payload::Unit) => {
+            Ok(crate::interpreter::http_core::HttpError::Canceled)
+        }
+        ("Connect", crate::interpreter::value::Payload::Tuple(why)) => {
+            Ok(crate::interpreter::http_core::HttpError::Connect(
+                crate::interpreter::builtins::text_of(
+                    &crate::interpreter::builtins::arg(why, 0, "HttpError")?,
+                    "HttpError",
+                )?,
+            ))
+        }
+        ("Status", crate::interpreter::value::Payload::Tuple(code)) => Ok(
+            crate::interpreter::http_core::HttpError::Status(crate::interpreter::builtins::u16_of(
+                &crate::interpreter::builtins::arg(code, 0, "HttpError")?,
+                "HttpError",
+            )?),
+        ),
+        ("Other", crate::interpreter::value::Payload::Tuple(why)) => Ok(
+            crate::interpreter::http_core::HttpError::Other(crate::interpreter::builtins::text_of(
+                &crate::interpreter::builtins::arg(why, 0, "HttpError")?,
+                "HttpError",
+            )?),
+        ),
+        other => Err(crate::interpreter::error::wrong_kind(
+            "HttpError",
+            "one of its own variants",
+            other.0,
+        )),
     }
-    let first = match &e.payload {
-        Payload::Tuple(v) => v.first(),
-        _ => None,
-    };
-    Some(match (&*e.variant, first) {
-        ("Timeout", _) => HttpError::Timeout,
-        ("Canceled", _) => HttpError::Canceled,
-        ("Connect", Some(Value::Str(why))) => HttpError::Connect((**why).clone()),
-        ("Status", Some(Value::Int(code, _))) => HttpError::Status(u16::try_from(*code).ok()?),
-        ("Other", Some(Value::Str(why))) => HttpError::Other((**why).clone()),
-        _ => return None,
-    })
 }
 
 /// `{}` of an `HttpError` value, the compiled runtime's `Display`; `None` for any other enum.
 pub(crate) fn http_error_display(e: &EnumVal) -> Option<String> {
-    error_of(e).map(|e| e.to_string())
+    let parts = e.std_variant("HttpError")?;
+    error_of(parts).ok().map(|e| e.to_string())
 }
 
 fn send(
@@ -346,16 +400,17 @@ fn derived(v: &Value, f: impl FnOnce(&mut ClientRequestObj)) -> R {
 }
 
 fn resp(v: &Value) -> R<&ResponseObj> {
-    downcast::<ResponseObj>(v).ok_or_else(|| semantic("expected an http Response"))
+    std::option::Option::ok_or_else(crate::interpreter::native::downcast(v), || {
+        crate::interpreter::error::semantic("expected an http Response")
+    })
 }
 
 /// The shared core's error behind an `HttpError` receiver (the inverse of `error_value`).
 fn http_error(v: &Value) -> R<HttpError> {
-    match v {
-        Value::Enum(e) => error_of(e),
-        _ => None,
-    }
-    .ok_or_else(|| semantic("expected an HttpError"))
+    crate::interpreter::builtins::std_http::error_of(std::option::Option::ok_or_else(
+        crate::interpreter::value::Value::std_variant(v, "HttpError"),
+        || crate::interpreter::error::semantic("expected an HttpError"),
+    )?)
 }
 
 pub fn register(r: &mut Registry) {
@@ -390,9 +445,11 @@ pub fn register(r: &mut Registry) {
         )))
     });
     r.native("HttpError", "is_retryable", |_, v, _| {
-        Ok(Value::Bool(crate::interpreter::http_core::is_retryable(
-            &http_error(v)?,
-        )))
+        Ok(crate::interpreter::value::Value::Bool(
+            crate::interpreter::http_core::is_retryable(
+                &crate::interpreter::builtins::std_http::http_error(v)?,
+            ),
+        ))
     });
     // `request` is a sink (net.connect on the url, argument 1); `send` asks the gate again, as the compiled runtime does
     r.func("http::request", |_, a| {
@@ -484,16 +541,22 @@ pub fn register(r: &mut Registry) {
     }
     r.native("Response", "error_for_status", |_, v, _| {
         Ok(
-            match crate::interpreter::http_core::error_for_status(resp(v)?.status) {
-                Ok(()) => Value::ok(v.clone()),
-                Err(e) => Value::err(error_value(&e)),
+            match crate::interpreter::http_core::error_for_status(
+                crate::interpreter::builtins::std_http::resp(v)?.status,
+            ) {
+                Ok(()) => crate::interpreter::value::Value::ok(std::clone::Clone::clone(v)),
+                Err(e) => crate::interpreter::value::Value::err(
+                    crate::interpreter::builtins::std_http::error_value(&e),
+                ),
             },
         )
     });
     r.native("Response", "is_success", |_, v, _| {
-        Ok(Value::Bool(crate::interpreter::http_core::is_success(
-            resp(v)?.status,
-        )))
+        Ok(crate::interpreter::value::Value::Bool(
+            crate::interpreter::http_core::is_success(
+                crate::interpreter::builtins::std_http::resp(v)?.status,
+            ),
+        ))
     });
     r.native("Response", "headers", |_, v, _| Ok(Value::Native(Rc::new(HeadersObj(resp(v)?.headers.clone())))));
     r.native("Headers", "get", |_, v, a| {

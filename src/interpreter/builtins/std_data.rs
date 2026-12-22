@@ -8,8 +8,9 @@ use crate::interpreter::{mime_core, url_core};
 use crate::parser::Type;
 use std::any::Any;
 
-fn s(v: &str) -> Value {
-    Value::str(v.to_string())
+/// A string value.
+pub(super) fn s(v: &str) -> Value {
+    crate::interpreter::value::Value::str(v)
 }
 
 macro_rules! native {
@@ -25,20 +26,8 @@ macro_rules! native {
     };
 }
 
-fn struct_val(name: &str, fields: Vec<(&str, Value)>) -> Value {
-    Value::Struct(Rc::new(StructVal {
-        name: Rc::from(name),
-        fields: fields.into_iter().map(|(n, v)| (Rc::from(n), v)).collect(),
-        copy: false,
-        uid: 0,
-    }))
-}
-
 fn field(v: &Value, name: &str) -> Option<Value> {
-    match v {
-        Value::Struct(sv) => sv.fields.iter().find(|(n, _)| &**n == name).map(|(_, x)| x.clone()),
-        _ => None,
-    }
+    v.struct_field(name).cloned()
 }
 
 fn strings_of(it: &mut Interpreter, v: Value) -> R<Vec<String>> {
@@ -215,7 +204,14 @@ fn re_of(v: &Value) -> R<&regex::Regex> {
 }
 
 fn match_val(m: regex::Match) -> Value {
-    struct_val("Match", vec![("text", s(m.as_str())), ("start", Value::Int(m.start() as i128, IntTy::I64)), ("end", Value::Int(m.end() as i128, IntTy::I64))])
+    Value::std_struct(
+        "Match",
+        vec![
+            ("text", s(m.as_str())),
+            ("start", Value::Int(m.start() as i128, IntTy::I64)),
+            ("end", Value::Int(m.end() as i128, IntTy::I64)),
+        ],
+    )
 }
 
 fn captures_val(re: &regex::Regex, c: &regex::Captures) -> Value {
@@ -226,7 +222,13 @@ fn captures_val(re: &regex::Regex, c: &regex::Captures) -> Value {
             named.insert(Key(s(n)), s(m.as_str()));
         }
     }
-    struct_val("Captures", vec![("groups", Value::vec(groups)), ("named", Value::btree_map(named))])
+    Value::std_struct(
+        "Captures",
+        vec![
+            ("groups", Value::vec(groups)),
+            ("named", Value::btree_map(named)),
+        ],
+    )
 }
 
 fn build(pattern: &str, ci: bool) -> Value {
@@ -365,16 +367,24 @@ fn register_csv_url_mime(r: &mut Registry) {
 
     r.func("url::parse", |_, a| {
         Ok(
-            match crate::interpreter::url_core::parse(arg_str(&a, 0, "parse")?.as_str()) {
-                Ok(u) => Value::ok(url_value(&u)),
-                Err(e) => Value::err(s(&e)),
+            match crate::interpreter::url_core::parse(&crate::interpreter::builtins::arg_str(
+                &a, 0, "parse",
+            )?) {
+                Ok(u) => crate::interpreter::value::Value::ok(
+                    crate::interpreter::builtins::std_data::url_value(&u),
+                ),
+                Err(e) => crate::interpreter::value::Value::err(
+                    crate::interpreter::builtins::std_data::s(&e),
+                ),
             },
         )
     });
     r.func("url::format", |_, a| {
-        Ok(s(&crate::interpreter::url_core::format(&url_of(&arg(
-            &a, 0, "format",
-        )?))))
+        Ok(crate::interpreter::builtins::std_data::s(
+            &crate::interpreter::url_core::format(&crate::interpreter::builtins::std_data::url_of(
+                &crate::interpreter::builtins::arg(&a, 0, "format")?,
+            )?),
+        ))
     });
     r.func("url::join", |_, a| {
         let rel = arg_str(&a, 1, "join")?;
@@ -388,16 +398,20 @@ fn register_csv_url_mime(r: &mut Registry) {
         r.add_const(format!("mime::{}", n), s(v));
     }
     r.func("mime::from_extension", |_, a| {
-        Ok(s(crate::interpreter::mime_core::from_extension(&arg_str(
-            &a,
-            0,
-            "from_extension",
-        )?)))
+        Ok(crate::interpreter::builtins::std_data::s(
+            crate::interpreter::mime_core::from_extension(&crate::interpreter::builtins::arg_str(
+                &a,
+                0,
+                "from_extension",
+            )?),
+        ))
     });
     r.func("mime::from_path", |_, a| {
-        Ok(s(crate::interpreter::mime_core::from_path(
-            std::path::Path::new(arg_str(&a, 0, "from_path")?.as_str()),
-        )))
+        Ok(crate::interpreter::builtins::std_data::s(
+            crate::interpreter::mime_core::from_path(std::path::Path::new(
+                &*crate::interpreter::builtins::arg_str(&a, 0, "from_path")?,
+            )),
+        ))
     });
     r.func("mime::is_text", |_, a| {
         let m = arg_str(&a, 0, "is_text")?;
@@ -410,46 +424,100 @@ fn register_csv_url_mime(r: &mut Registry) {
 
 /// A `Url` value from the shared core's parts, in the field order of `std/url.wj`.
 fn url_value(u: &url_core::Url) -> Value {
-    let text = |t: &Option<String>| Value::option(t.as_deref().map(s));
-    struct_val(
+    crate::interpreter::value::Value::std_struct(
         "Url",
-        vec![
-            ("scheme", s(&u.scheme)),
-            ("host", s(&u.host)),
+        std::vec::Vec::from([
+            (
+                "scheme",
+                crate::interpreter::builtins::std_data::s(&u.scheme),
+            ),
+            ("host", crate::interpreter::builtins::std_data::s(&u.host)),
             (
                 "port",
-                Value::option(u.port.map(|p| Value::Int(p as i128, IntTy::U16))),
+                crate::interpreter::value::Value::option(std::option::Option::map(u.port, |p| {
+                    crate::interpreter::value::Value::Int(
+                        std::primitive::i128::from(p),
+                        crate::interpreter::int::IntTy::U16,
+                    )
+                })),
             ),
-            ("path", s(&u.path)),
-            ("query", text(&u.query)),
-            ("fragment", text(&u.fragment)),
-        ],
+            ("path", crate::interpreter::builtins::std_data::s(&u.path)),
+            (
+                "query",
+                crate::interpreter::builtins::std_data::opt_text(&u.query),
+            ),
+            (
+                "fragment",
+                crate::interpreter::builtins::std_data::opt_text(&u.fragment),
+            ),
+        ]),
     )
 }
 
+/// An optional text as an `Option<string>` value.
+fn opt_text(t: &Option<String>) -> Value {
+    crate::interpreter::value::Value::option(std::option::Option::map(
+        std::option::Option::as_deref(t),
+        crate::interpreter::builtins::std_data::s,
+    ))
+}
+
 /// The shared core's parts of a `Url` value (the inverse of `url_value`).
-fn url_of(v: &Value) -> url_core::Url {
-    let text = |n: &str| match field(v, n) {
-        Some(Value::Str(t)) => (*t).clone(),
-        _ => String::new(),
-    };
-    let inner = |n: &str| field(v, n).and_then(|x| x.as_option().and_then(|o| o.cloned()));
-    let opt = |n: &str| match inner(n) {
-        Some(Value::Str(t)) => Some((*t).clone()),
-        _ => None,
-    };
-    let port = match inner("port") {
-        Some(Value::Int(p, _)) => u16::try_from(p).ok(),
-        _ => None,
-    };
-    url_core::Url {
-        scheme: text("scheme"),
-        host: text("host"),
-        port,
-        path: text("path"),
-        query: opt("query"),
-        fragment: opt("fragment"),
-    }
+fn url_of(v: &Value) -> R<url_core::Url> {
+    Ok(crate::interpreter::url_core::Url {
+        scheme: crate::interpreter::builtins::std_data::text_field(v, "scheme")?,
+        host: crate::interpreter::builtins::std_data::text_field(v, "host")?,
+        port: std::option::Option::transpose(std::option::Option::map(
+            crate::interpreter::builtins::std_data::option_field(v, "port")?,
+            |p| crate::interpreter::builtins::u16_of(&p, "port"),
+        ))?,
+        path: crate::interpreter::builtins::std_data::text_field(v, "path")?,
+        query: std::option::Option::transpose(std::option::Option::map(
+            crate::interpreter::builtins::std_data::option_field(v, "query")?,
+            |t| crate::interpreter::builtins::text_of(&t, "query"),
+        ))?,
+        fragment: std::option::Option::transpose(std::option::Option::map(
+            crate::interpreter::builtins::std_data::option_field(v, "fragment")?,
+            |t| crate::interpreter::builtins::text_of(&t, "fragment"),
+        ))?,
+    })
+}
+
+/// Field `name` of a struct value, with references followed.
+fn some_field(v: &Value, name: &str) -> R<Value> {
+    crate::interpreter::place::deref_value(std::clone::Clone::clone(
+        std::option::Option::ok_or_else(
+            crate::interpreter::value::Value::struct_field(v, name),
+            || {
+                crate::interpreter::error::wrong_kind(
+                    name,
+                    "a struct with that field",
+                    &crate::interpreter::value::Value::type_name(v),
+                )
+            },
+        )?,
+    ))
+}
+
+/// The text in field `name` of a struct value.
+fn text_field(v: &Value, name: &str) -> R<String> {
+    crate::interpreter::builtins::text_of(
+        &crate::interpreter::builtins::std_data::some_field(v, name)?,
+        name,
+    )
+}
+
+/// The `Option` in field `name` of a struct value.
+fn option_field(v: &Value, name: &str) -> R<Option<Value>> {
+    std::option::Option::ok_or_else(
+        std::option::Option::map(
+            crate::interpreter::value::Value::as_option(
+                &crate::interpreter::builtins::std_data::some_field(v, name)?,
+            ),
+            |o| std::option::Option::map(o, std::clone::Clone::clone),
+        ),
+        || crate::interpreter::error::wrong_kind(name, "an Option", "another type"),
+    )
 }
 
 fn rows_of(it: &mut Interpreter, v: Value) -> R<Vec<Vec<String>>> {
