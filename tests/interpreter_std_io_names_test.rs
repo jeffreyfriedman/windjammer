@@ -12,6 +12,11 @@ use std::process::{Command, Stdio};
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
 fn run(name: &str, body: &str, stdin: &str) -> (i32, String, String) {
+    let (code, out, err) = run_bytes(name, body, stdin);
+    (code, String::from_utf8(out).unwrap(), err)
+}
+
+fn run_bytes(name: &str, body: &str, stdin: &str) -> (i32, Vec<u8>, String) {
     let scratch = Scratch::new(&format!("io-names-{name}"));
     let p = scratch.join("main.wj");
     std::fs::write(&p, format!("use std::io\n\nfn main() {{\n{body}\n}}\n")).unwrap();
@@ -27,7 +32,7 @@ fn run(name: &str, body: &str, stdin: &str) -> (i32, String, String) {
     let o = c.wait_with_output().unwrap();
     (
         o.status.code().unwrap_or(-1),
-        String::from_utf8_lossy(&o.stdout).into(),
+        o.stdout,
         String::from_utf8_lossy(&o.stderr).into(),
     )
 }
@@ -40,16 +45,24 @@ fn print_functions_split_stdout_and_stderr() {
 
 #[test]
 fn write_functions_take_the_stream_handles() {
-    let body = "    let o = io::stdout()\n    io::write_str(o, \"hi \")\n    io::write_all(o, [111, 107, 10])\n    io::flush(o)\n    io::write_str(io::stderr(), \"warn\\n\")\n    io::flush(io::stderr())";
+    // each call takes the handle by value and `Stdout` has no clone, so a compiled program asks for it each time
+    let body = "    io::write_str(io::stdout(), \"hi \")\n    io::write_all(io::stdout(), [111, 107, 10])\n    io::flush(io::stdout())\n    io::write_str(io::stderr(), \"warn\\n\")\n    io::flush(io::stderr())";
     let (code, out, err) = run("write", body, "");
     assert_eq!((code, out.as_str(), err.as_str()), (0, "hi ok\n", "warn\n"));
+}
+
+#[test]
+fn write_all_writes_bytes_that_are_not_text_unchanged() {
+    let body = "    io::write_all(io::stdout(), [255, 254, 10])";
+    let (code, out, err) = run_bytes("bytes", body, "");
+    assert_eq!((code, out), (0, vec![255, 254, 10]), "{err}");
 }
 
 #[test]
 fn read_functions_read_standard_input() {
     let (code, out, err) = run(
         "lines",
-        "    let ls = io::read_lines(io::stdin())\n    println(\"${ls.len()} ${ls[0]} ${ls[1]}\")",
+        "    let ls = io::read_lines(io::stdin().lock())\n    println(\"${ls.len()} ${ls[0]} ${ls[1]}\")",
         "x\ny\nz\n",
     );
     assert_eq!((code, out.as_str()), (0, "3 x y\n"), "{err}");
@@ -65,4 +78,15 @@ fn read_functions_read_standard_input() {
 fn is_terminal_is_false_when_piped() {
     let (code, out, err) = run("tty", "    println(\"${io::is_terminal()}\")", "");
     assert_eq!((code, out.as_str()), (0, "false\n"), "{err}");
+}
+
+#[test]
+fn read_lines_needs_a_buffered_reader_as_the_compiled_build_does() {
+    let (code, out, err) = run(
+        "unbuffered",
+        "    println(\"${io::read_lines(io::stdin()).len()}\")",
+        "x\n",
+    );
+    assert_ne!(code, 0, "{out}");
+    assert!(err.contains("io::stdin().lock()"), "{err}");
 }

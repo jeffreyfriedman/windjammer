@@ -160,7 +160,14 @@ fn sample_workflows_survive_a_crash_at_every_step_boundary() {
 #[test]
 fn the_replay_corpus_survives_crashes_when_wrapped_in_a_durable_fn() {
     // nondeterministic by nature of the host (process id, password salts) or fed from standard input
-    let skip = ["process_pid", "crypto_password_hash", "stdin_read_line", "stdin_struct_read_line"];
+    let skip = [
+        "process_pid",
+        "crypto_password_hash",
+        "stdin_read_line",
+        "stdin_struct_read_line",
+        "stdin_bytes_and_lines",
+        "stdin_lines",
+    ];
     let mut failures = Vec::new();
     let (mut run, mut rejected, mut points) = (0, 0, 0);
     for prog in list("tests/effects/replay") {

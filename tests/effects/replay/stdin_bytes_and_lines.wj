@@ -1,0 +1,10 @@
+// stdin: first\nsecond\nthird\n
+// Every free function that reads standard input is answered from the log.
+use std::io
+
+fn main() {
+    println(io::read_line() ?? "none")
+    let rest = io::read_all(io::stdin()) ?? []
+    println("${rest.len()}")
+    println("${io::read_lines(io::stdin().lock()).len()}")
+}

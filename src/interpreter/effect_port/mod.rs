@@ -34,6 +34,14 @@ pub static OBSERVED: &[&str] = &[
     "crypto::hash_password", "crypto::hash_password_with_cost", "crypto::hash_password_argon2id",
 ];
 
+/// The free functions that read standard input: console sinks whose result differs between runs, so they are events.
+const STDIN_READS: &[&str] = &[
+    "io::read_line",
+    "io::read_to_string",
+    "io::read_all",
+    "io::read_lines",
+];
+
 /// Sinks that are not events: time is read through the clock sources, sleeping is virtual, random is seeded,
 /// console output is the program's own product, and `cap::*` minting returns a value the grant already decided
 /// (the use of that value reaches the real sink, which is an event).
@@ -43,7 +51,7 @@ fn not_an_event(path: &str, uses: &[sinks::SinkUse]) -> bool {
     if module == "cap" || path.ends_with("io::stdin") {
         return true;
     }
-    if path.ends_with("io::read_line") || path.ends_with("io::read_to_string") {
+    if STDIN_READS.iter().any(|r| path.ends_with(r)) {
         return false;
     }
     uses.iter().any(|u| matches!(u.effect, Time | Random | Console))
@@ -402,7 +410,7 @@ mod tests {
         ("builtins/std_cap.rs", "env::current_dir", "absolutizing a grant scope; the result is a check, never a program value"),
         ("builtins/std_fns.rs", concat!("env::", "var("), "host_var, reached only through env:: sinks (routed)"),
         ("builtins/std_fns.rs", "env::current_dir", "OBSERVED env::current_dir"),
-        ("builtins/std_fns.rs", "io::stdin()", "io::read_line / io::read_to_string are routed sinks; Stdin.read_line is stdin_line()"),
+        ("builtins/std_fns.rs", "io::stdin()", "the free read functions are routed sinks (STDIN_READS); Stdin.read_line is stdin_line()"),
         ("builtins/std_fns.rs", "SystemTime::now()", "dead helper `now`, unused"),
         ("builtins/std_extra.rs", "OsRng", "OBSERVED crypto::hash_password_argon2id (salt)"),
         ("builtins/std_extra.rs", "bcrypt::hash(", "OBSERVED crypto::hash_password, hash_password_with_cost (salt)"),

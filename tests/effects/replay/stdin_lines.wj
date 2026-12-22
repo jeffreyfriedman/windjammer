@@ -1,0 +1,6 @@
+// stdin: first\nsecond\n
+use std::io
+
+fn main() {
+    println(io::read_lines(io::stdin().lock()).join("|"))
+}

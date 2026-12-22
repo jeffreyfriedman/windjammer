@@ -253,6 +253,8 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
         "env::home_dir" => Value::option(w.env.get("HOME").map(|v| Value::str(v.clone()))),
         "process::run" | "process::run_with_args" | "process::run_with_output" | "process::run_inherit" => err_str(ENOENT),
         "io::read_line" | "io::read_to_string" => Value::ok(Value::str("")),
+        "io::read_all" => Value::ok(Value::vec(vec![])),
+        "io::read_lines" => Value::vec(vec![]),
         "log::init" | "log::init_with_level" => Value::Unit,
         "crypto::hash_password" | "crypto::hash_password_with_cost" => {
             let mut salt = [0u8; 16];
