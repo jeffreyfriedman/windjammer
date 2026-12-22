@@ -31,4 +31,5 @@ fs.read = ["./**", "../../**", "/tmp/**", "$TMP/**"]
 
 [capabilities.dependencies.wj_proc]
 # `env` and `sh` stand in for the program a script is told to drive (a path cannot be named in a grant)
-process = ["git", "sh", "python3", "env", "/usr/bin/time", "rustc"]
+# `powershell` reads the machine load on Windows (load_avg)
+process = ["git", "sh", "python3", "env", "/usr/bin/time", "rustc", "powershell"]

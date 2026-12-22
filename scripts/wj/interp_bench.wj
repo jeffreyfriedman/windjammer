@@ -20,6 +20,7 @@ use wj_json_doc::as_f64
 use wj_json_doc::object
 use wj_json_doc::with
 use wj_json_doc::from_int
+use wj_json_doc::from_str
 use wj_json_doc::from_float
 use wj_json_doc::dumps
 use wj_json_doc::float_repr
@@ -96,9 +97,22 @@ fn main() {
         }
         programs = with(programs, f, entry)
     }
-    let res = with(with(with(object(), "load_avg_1m", from_float(round_to(load_avg(), 1))), "runs", from_int(RUNS as i64)), "programs", programs)
+    // an unreadable load is recorded as null with the reason, and such a run never becomes the baseline (t-23a1a2)
+    let load = load_avg()
+    let mut res = with(with(with(object(), "load_avg_1m", match load { Ok(x) => from_float(round_to(x, 1)), Err(_) => Json::Null }), "runs", from_int(RUNS as i64)), "programs", programs)
+    match load {
+        Ok(_) => {},
+        Err(e) => res = with(res, "load_error", from_str(e)),
+    }
     println(dumps(res, 1, false))
     if args.contains("--write") {
+        match load {
+            Ok(_) => {},
+            Err(e) => {
+                eprintln("interp_bench: not writing ${BASELINE}: the machine load could not be read, so the run cannot be shown to be quiet: ${e}")
+                process.exit(1)
+            },
+        }
         let _ = fs.write(BASELINE, dumps(speedups, 1, false) + "\n")
     }
     if args.contains("--check") {
