@@ -475,36 +475,17 @@ pub fn create_cargo_toml_with_deps(
         // TDD FIX (Bug #2): Detect test files and generate appropriate targets
         // Multiple standalone files - detect file type and generate [[bin]] or [[test]]
         let mut target_sections = Vec::new();
-        if let Ok(entries) = fs::read_dir(output_dir) {
-            for entry in entries.flatten() {
-                if let Some(filename) = entry.file_name().to_str() {
-                    if filename.ends_with(".rs") {
-                        let file_path = entry.path();
-                        let file_type = detect_rust_file_type(&file_path);
-
-                        let target_name = filename.strip_suffix(".rs").unwrap_or(filename);
-
-                        match file_type {
-                            RustFileType::Test => {
-                                // Test file: generate [[test]] target
-                                target_sections.push(format!(
-                                    "[[test]]\nname = \"{}\"\npath = \"{}\"\n",
-                                    target_name, filename
-                                ));
-                            }
-                            RustFileType::Binary => {
-                                // Executable: generate [[bin]] target
-                                target_sections.push(format!(
-                                    "[[bin]]\nname = \"{}\"\npath = \"{}\"\n",
-                                    target_name, filename
-                                ));
-                            }
-                            RustFileType::Library => {
-                                // Library code: no target needed (just a module)
-                            }
-                        }
-                    }
+        for filename in crate::cargo_toml::sorted_rs_files(output_dir) {
+            let target_name = filename.strip_suffix(".rs").unwrap_or(&filename);
+            match detect_rust_file_type(&output_dir.join(&filename)) {
+                RustFileType::Test => {
+                    target_sections.push(format!("[[test]]\nname = \"{}\"\npath = \"{}\"\n", target_name, filename));
                 }
+                RustFileType::Binary => {
+                    target_sections.push(format!("[[bin]]\nname = \"{}\"\npath = \"{}\"\n", target_name, filename));
+                }
+                // Library code needs no target of its own (it is just a module).
+                RustFileType::Library => {}
             }
         }
 
@@ -567,21 +548,8 @@ pub fn create_wasm_cargo_toml(
     // Find windjammer-runtime path
     let windjammer_runtime_path = find_windjammer_runtime_path_with(config.runtime_path.as_deref());
 
-    // Find the first .rs file in the output directory to use as lib.rs
-    let lib_file = fs::read_dir(output_dir)?
-        .filter_map(|entry| entry.ok())
-        .find(|entry| {
-            entry.path().extension().and_then(|s| s.to_str()) == Some("rs")
-                && entry.path().file_name().and_then(|s| s.to_str()) != Some("main.rs")
-        })
-        .and_then(|entry| {
-            entry
-                .path()
-                .file_name()
-                .and_then(|s| s.to_str())
-                .map(String::from)
-        })
-        .unwrap_or_else(|| "lib.rs".to_string());
+    // The crate root, from the one WASM root picker `generate_wasm_cargo_toml` uses too (decided by declaration).
+    let lib_file = crate::cargo_toml::resolve_wasm_lib_path(output_dir)?;
 
     let cargo_toml = format!(
         r#"[package]

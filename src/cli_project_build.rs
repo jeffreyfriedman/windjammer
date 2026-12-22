@@ -495,7 +495,7 @@ fn build_project_single_crate(
             // THE WINDJAMMER WAY: Scan generated Rust code for external crate usage
             // This catches dependencies like windjammer_app:: that are passed through
             // without being marked as external during compilation
-            let mut rust_code_deps = HashSet::new();
+            let mut rust_code_deps = std::collections::BTreeSet::new(); // sorted: dep order never follows read_dir order
             if let Ok(entries) = std::fs::read_dir(output) {
                 for entry in entries.flatten() {
                     if let Some(filename) = entry.file_name().to_str() {

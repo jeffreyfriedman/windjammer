@@ -217,53 +217,33 @@ unconditional_panic = "allow"
     Ok(())
 }
 
-/// Relative path to the crate root Rust file for a `cdylib` WASM build.
+/// Relative path to the crate root Rust file for a `cdylib` WASM build, shared by both WASM manifest writers
+/// (`generate_wasm_cargo_toml_with_config` and `cargo_integration::create_wasm_cargo_toml`): `cargo_toml::lib_root_file`
+/// (decided by declaration), else the one `.rs` file or the one `lib.rs` in the tree. Several candidates are an error,
+/// never a pick by name or directory order.
 pub(crate) fn resolve_wasm_lib_path(output_dir: &Path) -> Result<String> {
-    if output_dir.join("lib.rs").exists() {
-        return Ok("lib.rs".to_string());
-    }
-    if output_dir.join("mod.rs").exists() {
-        return Ok("mod.rs".to_string());
+    if let Some(root) = super::lib_root_file(output_dir) {
+        return Ok(root);
     }
 
-    let mut top_level: Vec<PathBuf> = Vec::new();
-    if let Ok(entries) = fs::read_dir(output_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("rs") {
-                let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                if name != "main.rs" {
-                    top_level.push(p);
-                }
-            }
-        }
-    }
-    top_level.sort();
-    if let Some(p) = top_level.first() {
-        return Ok(p
-            .file_name()
-            .expect("wasm lib path")
-            .to_string_lossy()
-            .into_owned());
-    }
-
-    let all = walk_rs_files(output_dir)?;
-    if all.len() == 1 {
-        let rel = all[0].strip_prefix(output_dir)?;
+    let mut all = walk_rs_files(output_dir)?;
+    all.sort();
+    let nested_lib: Vec<&PathBuf> = all.iter().filter(|p| p.file_name().and_then(|s| s.to_str()) == Some("lib.rs")).collect();
+    let single: Option<&PathBuf> = match (all.as_slice(), nested_lib.as_slice()) {
+        ([only], _) => Some(only),
+        (_, [only]) => Some(*only),
+        _ => None,
+    };
+    if let Some(root) = single {
+        let rel = root.strip_prefix(output_dir)?;
         return Ok(rel.to_string_lossy().replace('\\', "/"));
-    }
-    for p in &all {
-        if p.file_name().and_then(|s| s.to_str()) == Some("lib.rs") {
-            let rel = p.strip_prefix(output_dir)?;
-            return Ok(rel.to_string_lossy().replace('\\', "/"));
-        }
     }
 
     if all.is_empty() {
         anyhow::bail!("No Rust sources found under output dir for WASM Cargo.toml");
     }
     anyhow::bail!(
-        "Cannot pick a single WASM library entry point among {} Rust files",
+        "Cannot pick a single WASM library entry point among {} Rust files: no single file is left undeclared by the others",
         all.len()
     )
 }

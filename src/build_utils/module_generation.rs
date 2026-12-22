@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use super::file_operations::{copy_project_src_tree_into_output, copy_sibling_rs_from_parent};
 use super::path_utilities::{is_submodule_output_dir, source_dir_for_output};
 
+use crate::project_paths::mod_declared_in;
 use crate::test_module_gate::is_test_module;
 
 /// Post-transpile steps shared by `wj build --library` and `wj test --module-file`.
@@ -62,14 +63,6 @@ fn is_reserved_cargo_layout_dir(name: &str) -> bool {
         name,
         "src" | "target" | "examples" | "benches" | "tests" | "build" | ".git"
     )
-}
-
-fn mod_declared_in(content: &str, name: &str) -> bool {
-    let pub_mod = format!("pub mod {};", name);
-    let plain = format!("mod {};", name);
-    content.contains(&pub_mod)
-        || content.contains(&plain)
-        || content.contains(&format!("pub mod {} {{", name))
 }
 
 /// `#![cfg(...)]` on the first lines of a generated/hand-written `.rs` module file.
@@ -423,7 +416,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                 }
                 let content = filtered_lines.join("\n") + "\n";
                 // Stub / hand-merged mod.rs: add sibling `foo.rs` modules and `foo/mod.rs` dirs.
-                let mut extra_modules = Vec::new();
+                let (mut extra_modules, declared) = (Vec::new(), crate::project_paths::declared_modules(&content).unwrap_or_default());
                 for entry in fs::read_dir(output_dir)? {
                     let entry = entry?;
                     let path = entry.path();
@@ -431,7 +424,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                         if let Some(dir_name) = path.file_name().and_then(|n| n.to_str()) {
                             if !is_reserved_cargo_layout_dir(dir_name)
                                 && path.join("mod.rs").exists()
-                                && !mod_declared_in(&content, dir_name)
+                                && !declared.contains(dir_name)
                                 && should_merge_extra_module(
                                     dir_name,
                                     sibling_src.as_deref(),
@@ -458,7 +451,7 @@ fn generate_mod_file_recursive(output_dir: &Path, layout: Option<(&Path, &Path)>
                                     if is_crate_binary_rs(&path) {
                                         continue;
                                     }
-                                    if !mod_declared_in(&content, module_name)
+                                    if !declared.contains(module_name)
                                         && should_merge_extra_module(
                                             module_name,
                                             sibling_src.as_deref(),

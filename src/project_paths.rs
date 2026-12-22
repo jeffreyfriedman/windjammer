@@ -239,6 +239,49 @@ pub fn manifest_dependency_names(root: &Path) -> std::collections::HashSet<Strin
     out
 }
 
+/// The sibling modules a Rust source file declares at file level, read with `syn` (no text matching): the name of every
+/// `mod x;` and inline `mod x { .. }` item, whatever its visibility (`pub`, `pub(crate)`, private) or `#[cfg]`, plus,
+/// for `#[path = "y.rs"]` (or `"y/mod.rs"`), the sibling `y` that it loads. A `mod x;` inside a comment, a string or a
+/// nested inline module is not a file-level declaration and does not count. `None` when `content` is not valid Rust,
+/// so no caller decides anything from a file it could not read. This is the one declaration test for module generation
+/// and for the Cargo manifest's choice of crate root (`cargo_toml::lib_root_file`).
+pub(crate) fn declared_modules(content: &str) -> Option<std::collections::BTreeSet<String>> {
+    let file = syn::parse_file(content).ok()?;
+    let mut names = std::collections::BTreeSet::new();
+    for item in &file.items {
+        let syn::Item::Mod(m) = item else { continue };
+        names.insert(m.ident.to_string());
+        if let Some(sibling) = m.attrs.iter().find_map(path_attr_sibling) {
+            names.insert(sibling);
+        }
+    }
+    Some(names)
+}
+
+/// The sibling module that a `#[path = ".."]` attribute loads: `y` for `"y.rs"` or `"y/mod.rs"`, `None` for any other
+/// path (deeper, absolute, or `..`), which loads no sibling of the declaring file.
+fn path_attr_sibling(attr: &syn::Attribute) -> Option<String> {
+    if !attr.path().is_ident("path") {
+        return None;
+    }
+    let syn::Meta::NameValue(nv) = &attr.meta else { return None };
+    let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value else { return None };
+    let value = s.value();
+    let parts: Vec<&str> = value.split(['/', '\\']).collect();
+    match parts.as_slice() {
+        [file] => file.strip_suffix(".rs").map(str::to_string),
+        [dir, "mod.rs"] => Some((*dir).to_string()),
+        _ => None,
+    }
+    .filter(|stem| !stem.is_empty() && *stem != "." && *stem != "..")
+}
+
+/// Whether `content` declares the module `name` at file level (see [`declared_modules`]). `false` when `content` is
+/// not valid Rust. Callers that test many names against one file read [`declared_modules`] once instead.
+pub(crate) fn mod_declared_in(content: &str, name: &str) -> bool {
+    declared_modules(content).is_some_and(|names| names.contains(name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
