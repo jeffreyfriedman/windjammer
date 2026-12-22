@@ -34,7 +34,12 @@ use std::path::{Path, PathBuf};
 fn root() -> PathBuf {
     static BUILT: std::sync::Once = std::sync::Once::new();
     BUILT.call_once(|| {
-        let ok = std::process::Command::new(env!("CARGO_BIN_EXE_wj-docs")).arg("build").current_dir(env!("CARGO_MANIFEST_DIR")).status().map(|s| s.success()).unwrap_or(false);
+        let ok = std::process::Command::new(env!("CARGO_BIN_EXE_wj-docs"))
+            .arg("build")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
         assert!(ok, "`wj-docs build` failed");
     });
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
