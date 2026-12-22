@@ -68,9 +68,13 @@ fn components(p: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Case folding for names on the case-insensitive file systems (macOS, Windows): ASCII letters only (t-49328f). Full
+/// Unicode lowering maps the Kelvin sign U+212A to `k`, which NTFS keeps as a different name, so a grant for `./k/**`
+/// reached a different directory. Folding less can only make a grant match fewer paths: a non-ASCII name must be
+/// spelled the way it is granted.
 fn fold_case(s: &str) -> String {
     if cfg!(any(target_os = "macos", target_os = "windows")) {
-        s.to_lowercase()
+        s.to_ascii_lowercase()
     } else {
         s.to_string()
     }
@@ -256,6 +260,20 @@ mod tests {
 
     fn base() -> PathBuf {
         std::env::temp_dir().join("wj_scope_match_test_base")
+    }
+
+    /// t-49328f: only ASCII letters fold. The Kelvin sign (U+212A) is not `k`, in either the pattern or the path, on
+    /// every OS; ASCII case still folds where the file system ignores case.
+    #[test]
+    fn case_folding_is_ascii_only() {
+        let b = base();
+        let kelvin = canonical_abs("./\u{212A}/x.txt", &b);
+        assert!(!path_matches("./k/**", &kelvin, &b), "./k/** reached {}", kelvin.display());
+        assert!(!path_matches("./\u{212A}/**", &canonical_abs("./k/x.txt", &b), &b));
+        assert!(path_matches("./\u{212A}/**", &kelvin, &b));
+        let upper = path_matches("./DATA/**", &canonical_abs("./data/x.txt", &b), &b);
+        assert_eq!(upper, cfg!(any(target_os = "macos", target_os = "windows")));
+        assert_eq!(fold_case("\u{212A}"), "\u{212A}");
     }
 
     #[test]
