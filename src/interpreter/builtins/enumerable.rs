@@ -14,8 +14,9 @@ fn count(n: i128) -> Value {
     Value::typed(n, IntTy::I64)
 }
 
+/// A `Map` result is a `HashMap`, as in the runtime: key order by default, permuted by `--hash-seed`.
 fn map_of(m: BTreeMap<Key, Value>) -> Value {
-    Value::btree_map(m)
+    Value::hash_map(m)
 }
 
 /// Calls the key closure on every item, in order.
@@ -191,6 +192,13 @@ pub fn register(r: &mut Registry) {
     });
     r.pure(Kind::Iter, "to_list", |it, v, _| {
         Ok(Value::vec(items(it, v)?))
+    });
+    // the shared surface lists `to_f32s` for every enumerable; a Vec has its packed fast path in `seq`
+    r.pure(Kind::Iter, "to_f32s", |it, v, _| {
+        match Value::vec(items(it, v)?) {
+            Value::Vec(body) => super::seq::to_f32s(&body),
+            _ => unreachable!("Value::vec builds a vector"),
+        }
     });
     r.mutating(Kind::Vec, "sort_by_key_desc", |it, v, a| {
         let f = arg(&a, 0, "sort_by_key_desc")?;

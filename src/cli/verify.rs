@@ -27,7 +27,7 @@ pub fn rerun_blockers(entry: &Path) -> Result<(), Vec<String>> {
     let Some(main) = main else { return Err(vec!["no `main` found by the effect analysis".into()]) };
     let mut blockers: Vec<String> = Vec::new();
     for e in main.effects.keys() {
-        let stdin = e.kind == EffectKind::FsRead && e.resource.literal() == Some("/dev/stdin");
+        let stdin = e.kind == EffectKind::FsRead && e.resource.literal().is_some_and(crate::ir::effect_facts::grant::is_stdin);
         if e.kind != EffectKind::Console && !stdin {
             let name = e.kind.name().to_string();
             if !blockers.contains(&name) {

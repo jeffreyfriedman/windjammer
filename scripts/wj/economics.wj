@@ -1129,7 +1129,9 @@ fn main() {
     let suite = long_flag_value_or(args, "suite", "")
     let shipped = !has_long_flag(args, "no-shipped")
     let label = long_flag_value_or(args, "label", "latest")
-    let scratch = strings.trim(run_sh("mktemp -d /tmp/wj-econ.XXXXXX")).to_string()
+    // one shell makes the directory and leaves a watcher that removes it (`trap ... EXIT`) once this process is gone,
+    // however it ends; the explicit `rm -rf` at the end of a normal run stays
+    let scratch = strings.trim(run_sh("d=$(mktemp -d) || exit 125; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\"")).to_string()
     let meter = choose_meter(long_flag_value_or(args, "meter", "auto"), scratch)
     // callgrind is opt-in: it multiplies the run time of every measured command (the interpreter kernels by ~50)
     let callgrind = long_flag_value_or(args, "instr", "none") == "callgrind"

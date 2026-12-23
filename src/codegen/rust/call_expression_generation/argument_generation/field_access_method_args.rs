@@ -313,11 +313,7 @@ pub(in crate::codegen::rust) fn field_access_method_args_fallback<'ast>(
                             i,
                             type_name.as_deref(),
                         );
-                    } else if let Some(std_sig) = crate::codegen::rust::stdlib_method_traits::hashmap_key_method_signature_for_wrapper(
-                        call_method,
-                        type_name.as_deref(),
-                        &gen.signature_registry,
-                    ) {
+                    } else if let Some(std_sig) = gen.std_map_key_signature_for_wrapper(call_method, type_name.as_deref()) {
                         gen.finalize_post_ir_collection_key_arg(
                             &mut coerced,
                             arg_to_generate,
