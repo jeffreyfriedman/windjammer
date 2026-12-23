@@ -261,11 +261,28 @@ fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> 
     lines
 }
 
-/// The features the host crate has on: the closure of `default` over the allowlisted feature table.
+/// The features the host crate has on: the closure of `default` over the allowlisted feature table. `x/f` on an
+/// optional dependency `x` also enables `x` (its implicit feature), unless some feature names `dep:x` (then `x` is no
+/// feature) or the entry is the weak `x?/f`.
 fn enabled_features(cargo: &toml::Value, written: &BTreeMap<String, bool>) -> BTreeSet<String> {
     let table = feature_table(cargo, written);
+    let explicit: BTreeSet<&str> = table
+        .values()
+        .flatten()
+        .filter_map(|e| e.strip_prefix("dep:"))
+        .collect();
     crate::package::rust_surface_gen::locate::feature_closure(vec!["default".to_string()], |f| {
-        table.get(f).cloned().unwrap_or_default()
+        table
+            .get(f)
+            .into_iter()
+            .flatten()
+            .map(|e| match e.split_once('/') {
+                Some((dep, _)) if written.get(dep) == Some(&true) && !explicit.contains(dep) => {
+                    dep.to_string()
+                }
+                _ => e.clone(),
+            })
+            .collect()
     })
 }
 
