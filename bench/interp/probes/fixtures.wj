@@ -35,11 +35,12 @@ fn quoted(s: string) -> string {
 
 /// wj-taint: sanitizer
 /// The line a header prints as its reproduce command: no backtick, dollar, backslash, double quote, pipe, ampersand,
-/// redirection or newline, no `;` outside single quotes, and its single quotes balanced.
+/// redirection or newline, no `;` `(` `)` `*` `?` `~` outside single quotes (subshell, glob, home), and its single
+/// quotes balanced.
 fn checked_command(s: string) -> string {
     let mut inq = false
     for ch in s.chars() {
-        let bad = ch == '`' || ch == '$' || ch == '\\' || ch == '"' || ch == '|' || ch == '&' || ch == '<' || ch == '>' || (ch == ';' && !inq)
+        let bad = ch == '`' || ch == '$' || ch == '\\' || ch == '"' || ch == '|' || ch == '&' || ch == '<' || ch == '>' || (!inq && (ch == ';' || ch == '(' || ch == ')' || ch == '*' || ch == '?' || ch == '~'))
         if bad {
             eprintln("the header's reproduce command holds ${ch}")
             process::exit(2)
@@ -115,6 +116,12 @@ fn main() {
     }
     let wj = args[args.len() - 1]
     let dir = "bench/interp/probes"
+    // `-- --header FILE`: print the reproduce command of that header (or exit 2 saying why not): how the manifest's
+    // `header` rows run `header_command` on a header file of their own
+    if args.len() >= 3 && args[args.len() - 2] == "--header" {
+        println(header_command(wj))
+        return
+    }
     let text = match fs::read_to_string("${dir}/fixtures/manifest.tsv") {
         Ok(t) => t,
         Err(e) => {
@@ -133,7 +140,14 @@ fn main() {
         ran += 1
         let mut shown = "--compare ${c[3]} ${c[4]}"
         let mut cmd = ""
-        if c[3] == "merge" || c[3] == "reproduce" {
+        let mut script = "kernels.wj"
+        if c[3] == "header" {
+            // header_command and checked_command on a header file under fixtures/: the command it prints, or rc=2 and why
+            let file = path_of("${dir}/fixtures/${c[4]}")
+            script = "fixtures.wj"
+            shown = "--header ${file}"
+            cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/fixtures.wj -- --header ${file} 2>&1; echo \"rc=$?\""
+        } else if c[3] == "merge" || c[3] == "reproduce" {
             // --merge-spreads with the words of the NEW column; `reproduce` also needs the output to equal kernels-base.tsv byte for byte
             if c[3] == "merge" {
                 let words = words_of(c[4], dir)
@@ -165,7 +179,7 @@ fn main() {
         let want = "rc=${c[1]}"
         println("")
         println("== ${c[5]}")
-        println("$ wj run ... bench/interp/probes/kernels.wj -- ${shown}")
+        println("$ wj run ... bench/interp/probes/${script} -- ${shown}")
         for l in lines {
             if l.contains("FAIL ") || l.contains("A/A FAILED") || l.contains("OVER CAP") || l.contains("\t") && l.starts_with(strings.split(
                 c[2],
