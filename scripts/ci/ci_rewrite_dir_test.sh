@@ -8,6 +8,15 @@
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 wj=${WJ:-wj}
+# ci.wj imports the ecosystem packages (scripts/wj/wj.toml): without them `wj check` reports one WJ0044 per call and the interpreter refuses
+# to run it. Find them the way scripts/wj/ci.sh does (WJ_ECOSYSTEM, a checkout-root sibling dir, or beside the git common dir), else fail by name.
+if [ -z "${WJ_ECOSYSTEM:-}" ] && [ ! -d "$root/windjammer-ecosystem" ]; then
+    common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
+    [ -n "$common" ] && [ -d "$(dirname "$(dirname "$common")")/windjammer-ecosystem" ] && WJ_ECOSYSTEM=$(dirname "$(dirname "$common")")/windjammer-ecosystem && export WJ_ECOSYSTEM
+fi
+if [ -z "${WJ_ECOSYSTEM:-}" ] && [ ! -d "$root/windjammer-ecosystem" ]; then
+    echo "FAIL no windjammer-ecosystem checkout: set WJ_ECOSYSTEM=<path> (scripts/wj/ci.wj depends on its packages)"; exit 2
+fi
 command -v "$wj" >/dev/null 2>&1 || { echo "FAIL no wj at '$wj' (set WJ=<path>)"; exit 2; }
 d=$(mktemp -d "${TMPDIR:-/tmp}/ci-rewrite-dir.XXXXXX") || exit 2
 trap 'rm -rf "$d"' EXIT
