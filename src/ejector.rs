@@ -215,7 +215,7 @@ fn strip_workspace_section(manifest: &Path) -> Result<()> {
 
 /// An ejected manifest is the user's: the compiler's structured provenance table goes with its header comment.
 fn strip_generated_marker(text: &str) -> String {
-    let table = format!("[{}]", crate::cargo_toml::GENERATED_MARKER_TABLE);
+    let table = format!("[{}]", crate::project_paths::GENERATED_MARKER_TABLE);
     let mut skipping = false;
     let mut out = String::new();
     for line in text.lines() {
@@ -235,7 +235,7 @@ fn strip_generated_marker(text: &str) -> String {
 
 fn stamp_manifest_header(manifest: &Path) -> Result<()> {
     let text = fs::read_to_string(manifest)?;
-    let line = format!("{}\n", crate::cargo_toml::GENERATED_HEADER_LINE);
+    let line = format!("{}\n", crate::project_paths::GENERATED_HEADER_LINE);
     let body = strip_generated_marker(text.strip_prefix(&line).unwrap_or(&text));
     let header = format!(
         "# Ejected from Windjammer {} with `wj eject`. Standalone Cargo project: edit freely.\n",
