@@ -134,28 +134,6 @@ pub fn package_crate_root(file: &Path) -> Option<(PathBuf, PathBuf)> {
     (canon(&entry) != canon(file)).then_some((root, entry))
 }
 
-/// The crate a test file runs in when no `wj.toml` is above it: the topmost directory of the unbroken chain of
-/// `mod.wj` files that holds the file's own directory (`src/mod.wj`, `src/m/mod.wj`, a test in `src/m/`), and its
-/// `mod.wj`. `None` when a manifest decides (`package_crate_root`), when the file's directory has no `mod.wj`, or when
-/// that directory is itself the top (a lone folder is a script).
-pub fn tree_crate_root(file: &Path) -> Option<(PathBuf, PathBuf)> {
-    if super::project::find_manifest_dir(file).is_some() {
-        return None;
-    }
-    let file = canon(file);
-    let dir = file.parent()?;
-    let mut top = dir;
-    while top.join("mod.wj").is_file() {
-        match top.parent() {
-            Some(p) if p.join("mod.wj").is_file() => top = p,
-            _ => break,
-        }
-    }
-    let entry = top.join("mod.wj");
-    (top != dir && dir.join("mod.wj").is_file() && entry.is_file() && canon(&entry) != file)
-        .then(|| (top.to_path_buf(), entry))
-}
-
 fn canon(p: &Path) -> PathBuf {
     p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
 }
