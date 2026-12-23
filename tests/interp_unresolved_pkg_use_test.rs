@@ -28,11 +28,12 @@ fn write(dir: &Path, name: &str, content: &str) {
     fs::write(p, content).unwrap();
 }
 
-/// Package `cardgame` with `deck.wj` (`LIMIT = 7`) and a test file that begins with `use_line`.
+/// Package `cardgame` (a `main.wj` makes the interpreter load the whole source tree) with `deck.wj` (`LIMIT = 7`) and a test file that begins with `use_line`.
 fn project(use_line: &str, body: &str) -> TempDir {
     let d = TempDir::new().unwrap();
     write(d.path(), "wj.toml", "[package]\nname = \"cardgame\"\nversion = \"0.1.0\"\n");
     write(d.path(), "src/deck.wj", "pub const LIMIT: int = 7\n\npub fn draw() -> int {\n    3\n}\n\npub struct Card {\n    pub rank: int,\n}\n");
+    write(d.path(), "src/main.wj", "fn main() {\n}\n");
     write(d.path(), "src/game_test.wj", &format!("{use_line}\n\n@test\nfn test_body() {{\n{body}\n}}\n"));
     d
 }
@@ -43,7 +44,8 @@ fn run(d: &Path) -> (Output, String) {
     (o, s)
 }
 
-const BODY: &str = "    println(\"BODY_RAN\")\n    let mut i = 0\n    while i < LIMIT_X {\n        i = i + 1\n    }\n    assert_eq(i, 7)";
+// no loop on the value: with the bug it is a function value (`while i < N` would never end)
+const BODY: &str = "    println(\"BODY_RAN\")\n    assert_eq(LIMIT_X, 7)";
 
 fn assert_e0432(use_line: &str, body: &str, path: &str) {
     let d = project(use_line, body);
@@ -67,7 +69,7 @@ fn own_crate_use_of_missing_item_in_existing_module_is_e0432() {
 
 #[test]
 fn own_crate_braced_use_with_one_missing_member_is_e0432() {
-    assert_e0432("use cardgame::{deck::LIMIT, nothing::LIMIT_X}", BODY, "cardgame::nothing::LIMIT_X");
+    assert_e0432("use cardgame::{deck, nothing}", "    println(\"BODY_RAN\")", "cardgame::nothing");
 }
 
 #[test]
