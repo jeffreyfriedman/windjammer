@@ -51,7 +51,7 @@ The Windjammer compiler generates Rust code that calls `windjammer_runtime::http
 - **`testing`** - Test assertions
 - **`csv_mod`** - CSV parsing (csv)
 - **`strings`** - String utilities
-- **`mime`** - MIME type handling (mime_guess)
+- **`mime`** - MIME type handling (extension table of `std/mime.wj`)
 
 ## Usage
 

@@ -68,9 +68,13 @@ fn components(p: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Case folding for names on the case-insensitive file systems (macOS, Windows): ASCII letters only (t-49328f). Full
+/// Unicode lowering maps the Kelvin sign U+212A to `k`, so a grant for `./k/**` would reach another directory. This is
+/// stricter than NTFS and APFS, which also fold some non-ASCII letters: it can only deny more, so a non-ASCII name must
+/// be spelled the way it is granted.
 fn fold_case(s: &str) -> String {
     if cfg!(any(target_os = "macos", target_os = "windows")) {
-        s.to_lowercase()
+        s.to_ascii_lowercase()
     } else {
         s.to_string()
     }
@@ -227,7 +231,7 @@ pub fn name_matches(pat: &str, name: &str) -> bool {
     }
 }
 
-/// How `process::run("...")` executes a command line: (program, args). A plain command (`ls -l /tmp`) runs
+/// How the interpreter resolves the program of a command line (the `process` grant and the effect sinks): (program, args). A plain command (`ls -l /tmp`) runs
 /// directly; anything with shell syntax (`;`, `|`, `&`, `$`, quotes, redirects, globs, ...) runs through `sh -c`,
 /// so its program is `sh`. The capability check and the execution use this one function: a grant for `echo`
 /// must not cover `echo hi; rm -rf x`.
@@ -254,8 +258,63 @@ pub fn program_name(cmd: &str) -> String {
 mod tests {
     use super::*;
 
+    /// No Unicode case mapping in caps_core: it maps U+212A to `k` (t-49328f). Use `fold_case` or `to_ascii_lowercase`;
+    /// the protected names have their own table (`protected_fold.txt`, t-8aec52).
+    #[test]
+    fn caps_core_has_no_unicode_lowercasing() {
+        let needles = [concat!("to_low", "ercase"), concat!("to_upp", "ercase")];
+        // this file is compiled into two crates: the runtime, and the compiler at the repository root
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let dir = ["src/caps_core", "crates/windjammer-runtime/src/caps_core"]
+            .map(|d| manifest_dir.join(d))
+            .into_iter()
+            .find(|d| d.is_dir())
+            .expect("the caps_core sources");
+        let mut hits = Vec::new();
+        let mut files = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            files += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if needles.iter().any(|n| line.contains(n)) {
+                    hits.push(format!("{}:{}", path.display(), i + 1));
+                }
+            }
+        }
+        assert!(
+            files > 0,
+            "no caps_core sources found under {}",
+            dir.display()
+        );
+        assert!(
+            hits.is_empty(),
+            "Unicode case mapping in caps_core: {hits:?}"
+        );
+    }
+
     fn base() -> PathBuf {
         std::env::temp_dir().join("wj_scope_match_test_base")
+    }
+
+    /// t-49328f: only ASCII letters fold. The Kelvin sign (U+212A) is not `k`, in either the pattern or the path, on
+    /// every OS; ASCII case still folds where the file system ignores case.
+    #[test]
+    fn case_folding_is_ascii_only() {
+        let b = base();
+        let kelvin = canonical_abs("./\u{212A}/x.txt", &b);
+        assert!(!path_matches("./k/**", &kelvin, &b), "./k/** reached {}", kelvin.display());
+        assert!(!path_matches("./\u{212A}/**", &canonical_abs("./k/x.txt", &b), &b));
+        assert!(path_matches("./\u{212A}/**", &kelvin, &b));
+        let upper = path_matches("./DATA/**", &canonical_abs("./data/x.txt", &b), &b);
+        assert_eq!(upper, cfg!(any(target_os = "macos", target_os = "windows")));
+        assert_eq!(fold_case("\u{212A}"), "\u{212A}");
     }
 
     #[test]

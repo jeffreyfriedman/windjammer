@@ -199,17 +199,28 @@ pub fn register(r: &mut Registry) {
     register_uuid_log_strings(r);
 }
 
+/// The bytes of the file `p` for `fs::read` / `fs::read_bytes`, after the grant decides. `/dev/stdin` reads standard input
+/// on every OS ([`crate::ir::effect_facts::grant::is_stdin`], t-1e0d2f), checked as the console like any read of it.
+pub(super) fn read_file_bytes(it: &mut Interpreter, p: &str) -> R<std::io::Result<Vec<u8>>> {
+    use crate::ir::effect_facts::grant;
+    if grant::is_stdin(p) {
+        it.cap_decide(&crate::ir::effect_facts::EffectKind::FsRead, Some(p))?;
+        return Ok(grant::read_stdin());
+    }
+    Ok(match it.cap_open_read(p)? {
+        Some(mut f) => {
+            use std::io::Read;
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).map(|_| b)
+        }
+        None => std::fs::read(p),
+    })
+}
+
 fn register_fs(r: &mut Registry) {
     r.func("fs::read", |it, a| {
         let p = arg_str(&a, 0, "read")?;
-        let read = match it.cap_open_read(p.as_str())? {
-            Some(mut f) => {
-                use std::io::Read;
-                let mut b = Vec::new();
-                f.read_to_end(&mut b).map(|_| b)
-            }
-            None => std::fs::read(p.as_str()),
-        };
+        let read = read_file_bytes(it, &p)?;
         Ok(match read {
             Ok(b) => Value::ok(bytes_value(&b)),
             Err(e) => Value::err(Value::str(e.to_string())),
@@ -350,14 +361,24 @@ fn register_fs(r: &mut Registry) {
 
 fn register_process_and_random(r: &mut Registry) {
     r.func("process::pid", |_, _| Ok(Value::Int(std::process::id() as i128, IntTy::I64)));
-    r.func("process::run", |_, a| run_command(arg_str(&a, 0, "run")?.as_str(), &[]));
+    r.type_name("ProcessCommand");
     r.func("process::run_with_args", |it, a| {
-        let args: Vec<String> = it
-            .to_items(arg(&a, 1, "run_with_args")?)?
-            .iter()
-            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
-            .collect();
-        run_command(arg_str(&a, 0, "run_with_args")?.as_str(), &args)
+        let args = string_items(it, arg(&a, 1, "run_with_args")?)?;
+        Ok(run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args, None))
+    });
+    r.func("process::command", |it, a| {
+        let program = arg_str(&a, 0, "command")?.to_string();
+        let args = string_items(it, arg(&a, 1, "command")?)?;
+        Ok(Value::Native(Rc::new(ProcessCommandObj { program, args, cwd: None })))
+    });
+    r.native("ProcessCommand", "cwd", |_, v, a| {
+        let c = pcmd(v)?;
+        let dir = arg_str(&a, 0, "cwd")?.to_string();
+        Ok(Value::Native(Rc::new(ProcessCommandObj { program: c.program.clone(), args: c.args.clone(), cwd: Some(dir) })))
+    });
+    r.native("ProcessCommand", "run", |it, v, _| {
+        let c = pcmd(v)?;
+        Ok(run_command(it, &c.program, &c.args, c.cwd.as_deref()))
     });
 
     r.func("random::range", |it, a| {
@@ -618,19 +639,62 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     segs(&segments(pattern), &segments(path))
 }
 
-fn run_command(program: &str, args: &[String]) -> R {
-    // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
-    let out = if args.is_empty() {
-        let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(program);
-        std::process::Command::new(prog).args(argv).output()
-    } else {
-        std::process::Command::new(program).args(args).output()
-    };
-    Ok(match out {
-        Ok(o) if o.status.success() => Value::ok(Value::str(String::from_utf8_lossy(&o.stdout).to_string())),
-        Ok(o) => Value::err(Value::str(String::from_utf8_lossy(&o.stderr).to_string())),
-        Err(e) => Value::err(Value::str(e.to_string())),
-    })
+/// A child process under construction: `process::command(program, args)`, then `.cwd(dir)`, then `.run()`.
+struct ProcessCommandObj {
+    program: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+}
+impl Native for ProcessCommandObj {
+    fn type_name(&self) -> &'static str {
+        "ProcessCommand"
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+fn pcmd(v: &Value) -> R<&ProcessCommandObj> {
+    downcast::<ProcessCommandObj>(v).ok_or_else(|| semantic("expected a ProcessCommand"))
+}
+
+fn string_items(it: &mut Interpreter, v: Value) -> R<Vec<String>> {
+    Ok(it.to_items(v)?.iter().filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None }).collect())
+}
+
+/// Run a child to completion: (status, stdout, stderr). It starts in `cwd` when one is given, else in the program's
+/// working directory (the one `fs::set_current_dir` set: the interpreter keeps that per run, the process's own never
+/// moves). Only a program that cannot start is an `Err`.
+fn exec(it: &mut Interpreter, program: &str, args: &[String], cwd: Option<&str>) -> Result<(i32, String, String), String> {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
+    it.start_in_cwd(&mut cmd);
+    if let Some(dir) = cwd {
+        // a relative directory is relative to the program's working directory, as in the compiled runtime
+        match it.current_dir_io() {
+            Ok(base) => cmd.current_dir(base.join(dir)),
+            Err(_) => cmd.current_dir(dir),
+        };
+    }
+    let o = cmd.output().map_err(|e| e.to_string())?;
+    Ok((o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string()))
+}
+
+/// `ProcessOutput` for every finished child, whatever its exit status; `Err` only when the program cannot start.
+fn run_command(it: &mut Interpreter, program: &str, args: &[String], cwd: Option<&str>) -> Value {
+    match exec(it, program, args, cwd) {
+        Ok((status, stdout, stderr)) => Value::ok(Value::Struct(Rc::new(StructVal {
+            name: Rc::from("ProcessOutput"),
+            fields: vec![
+                (Rc::from("status"), Value::Int(status as i128, IntTy::I32)),
+                (Rc::from("stdout"), Value::str(stdout)),
+                (Rc::from("stderr"), Value::str(stderr)),
+            ],
+            copy: false,
+            uid: 0,
+        }))),
+        Err(e) => Value::err(Value::str(e)),
+    }
 }
 
 impl Interpreter {

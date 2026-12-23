@@ -13,7 +13,6 @@ sync::shared_get#p0
 compute::background#ret
 process::execute#ret
 # the declaration is the shell form (`run(command)`), the runtime the argv form (`run(program, args)`)
-process::run#arity
 # assertions are lowered to macros by the compiler (src/codegen/rust/macro_conversion.rs); the runtime function takes a message
 test::assert#arity
 # declaration `parse(text, format) -> Result<DateTime, string>`, runtime `parse(text) -> Result<i64, String>` (an RFC 3339 parser)

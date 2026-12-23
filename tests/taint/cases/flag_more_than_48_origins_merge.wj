@@ -65,7 +65,7 @@ fn main() {
     all = all + fs::read_to_string("f57.txt").unwrap_or("")
     all = all + fs::read_to_string("f58.txt").unwrap_or("")
     all = all + fs::read_to_string("f59.txt").unwrap_or("")
-    let out = process::run(all) //~ WJ0173
+    let out = process::run_with_args(all, []) //~ WJ0173
 //~@24+3 ERROR WJ0173 data from file contents
     println("${out}")
 }

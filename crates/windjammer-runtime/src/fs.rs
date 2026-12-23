@@ -7,6 +7,10 @@ use std::path::Path;
 /// Read entire file as a string
 pub fn read_to_string<P: AsRef<Path>>(path: P) -> Result<String, String> {
     use std::io::Read;
+    if let Some(name) = stdin_name(path.as_ref()) {
+        crate::caps::fs_read(name);
+        return crate::caps_core::grant::read_stdin_string().map_err(|e| e.to_string());
+    }
     let mut file = crate::caps::open_read(path).map_err(|e| e.to_string())?;
     let mut s = String::new();
     file.read_to_string(&mut s).map_err(|e| e.to_string())?;
@@ -16,10 +20,19 @@ pub fn read_to_string<P: AsRef<Path>>(path: P) -> Result<String, String> {
 /// Read entire file as bytes
 pub fn read<P: AsRef<Path>>(path: P) -> Result<Vec<u8>, String> {
     use std::io::Read;
+    if let Some(name) = stdin_name(path.as_ref()) {
+        crate::caps::fs_read(name);
+        return crate::caps_core::grant::read_stdin().map_err(|e| e.to_string());
+    }
     let mut file = crate::caps::open_read(path).map_err(|e| e.to_string())?;
     let mut b = Vec::new();
     file.read_to_end(&mut b).map_err(|e| e.to_string())?;
     Ok(b)
+}
+
+/// `Some(path)` when `path` names standard input (`/dev/stdin`, see [`crate::caps_core::grant::is_stdin`]).
+fn stdin_name(path: &Path) -> Option<&str> {
+    path.to_str().filter(|p| crate::caps_core::grant::is_stdin(p))
 }
 
 /// Alias for read() for clarity  
@@ -49,6 +62,16 @@ pub fn canonicalize<P: AsRef<Path>>(path: P) -> Result<String, String> {
 pub fn set_current_dir<P: AsRef<Path>>(path: P) -> Result<(), String> {
     crate::caps::env_write("cwd");
     std::env::set_current_dir(path).map_err(|e| e.to_string())
+}
+
+/// The working directory (the interpreter's `fs::current_dir` has no capability check either)
+pub fn current_dir() -> Result<String, String> {
+    std::env::current_dir().map(|p| p.to_string_lossy().to_string()).map_err(|e| e.to_string())
+}
+
+/// Append one path component to a base path with the platform separator
+pub fn join<P: AsRef<Path>, C: AsRef<Path>>(base: P, component: C) -> String {
+    base.as_ref().join(component).to_string_lossy().to_string()
 }
 
 /// What `fs::metadata` knows about a path
@@ -219,6 +242,15 @@ pub fn read_dir<P: AsRef<Path>>(path: P) -> Result<Vec<DirEntry>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_current_dir_and_join() {
+        let here = current_dir().unwrap();
+        assert_eq!(here, std::env::current_dir().unwrap().to_string_lossy());
+        let joined = join(&here, "child");
+        assert!(std::path::Path::new(&joined).ends_with("child"));
+        assert!(std::path::Path::new(&joined).starts_with(&here));
+    }
 
     #[test]
     fn test_append_creates_then_extends() {

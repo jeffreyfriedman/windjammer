@@ -10,6 +10,6 @@ fn safe_word(text: string) -> string {
 
 fn main() {
     let name = safe_word(fs::read_to_string("user.txt").unwrap_or(""))
-    let out = process::run("echo ${name}")
+    let out = process::run_with_args("echo ${name}", [])
     println("${out}")
 }

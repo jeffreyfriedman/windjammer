@@ -148,15 +148,15 @@ fn test_json_array_operations() {
 // ============================================================================
 
 #[test]
-fn test_mime_from_filename() {
+fn test_mime_from_path() {
     // html carries its charset (`mime::TEXT_HTML`, from the mime/yaml parity change); the other types are bare
-    let mime = mime::from_filename("test.html");
+    let mime = mime::from_path("test.html");
     assert_eq!(mime, mime::TEXT_HTML);
 
-    let mime = mime::from_filename("image.png");
+    let mime = mime::from_path("image.png");
     assert_eq!(mime, "image/png");
 
-    let mime = mime::from_filename("data.json");
+    let mime = mime::from_path("data.json");
     assert_eq!(mime, mime::APPLICATION_JSON);
 }
 
@@ -499,16 +499,16 @@ fn test_math_rounding() {
 
 #[test]
 fn test_process_run() {
-    let result = process::run("echo", &[String::from("hello")]);
+    let result = process::run_with_args("echo", &[String::from("hello")]);
     assert!(result.is_ok(), "Failed to run process: {:?}", result);
 
     let output = result.unwrap();
-    assert!(output.contains("hello"));
+    assert!(output.stdout.contains("hello"));
 }
 
 #[test]
 fn test_process_run_failure() {
-    let result = process::run("nonexistent_command_12345", &[]);
+    let result = process::run_with_args("nonexistent_command_12345", &[]);
     assert!(result.is_err());
 }
 

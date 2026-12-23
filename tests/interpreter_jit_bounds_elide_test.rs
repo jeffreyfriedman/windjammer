@@ -22,8 +22,11 @@
 
 #[path = "common/mutant.rs"]
 mod mutant;
+#[path = "common/scratch.rs"]
+mod scratch;
 
 use mutant::Arm;
+use scratch::Scratch;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -92,15 +95,39 @@ fn prog(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_parity").join(name)
 }
 
-/// `name` with `let at = 0` replaced by `at` (a copy in the test's temporary directory).
-fn variant(name: &str, at: u32) -> PathBuf {
+/// A program to run: one of the corpus, or an edited copy in a directory of its own, which goes when the copy does.
+struct Program {
+    path: PathBuf,
+    _dir: Option<Scratch>,
+}
+
+impl Program {
+    fn copy(file: &str, text: &str) -> Program {
+        let dir = Scratch::new("jit-bounds-elide");
+        let path = dir.join(file);
+        std::fs::write(&path, text).unwrap();
+        Program {
+            path,
+            _dir: Some(dir),
+        }
+    }
+}
+
+impl std::ops::Deref for Program {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// `name` with `let at = 0` replaced by `at`.
+fn variant(name: &str, at: u32) -> Program {
     let src = std::fs::read_to_string(prog(name)).unwrap();
     assert!(src.contains("    let at = 0\n"), "{name}: no `let at = 0`");
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jit_bounds_elide");
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join(format!("{}_{at}.wj", name.trim_end_matches(".wj")));
-    std::fs::write(&p, src.replace("    let at = 0\n", &format!("    let at = {at}\n"))).unwrap();
-    p
+    Program::copy(
+        &format!("{}_{at}.wj", name.trim_end_matches(".wj")),
+        &src.replace("    let at = 0\n", &format!("    let at = {at}\n")),
+    )
 }
 
 #[derive(Debug)]
@@ -131,6 +158,28 @@ fn run(p: &Path, engine: &str, step: bool, hot: Option<&str>, arm: Arm, debug: b
     Run { out: String::from_utf8_lossy(&o.stdout).into(), err: String::from_utf8_lossy(&o.stderr).into(), code: o.status.code() }
 }
 
+/// The tests of this file run at once and derive the same programs. A copy belongs to its caller: while one test's `wj`
+/// reads it, no other test may rewrite it (a rewrite empties the file first, and `wj` then reports `No main() function
+/// found`) or remove it.
+#[test]
+fn a_program_copy_is_private_to_its_caller() {
+    let (name, ..) = REFUSED[0];
+    let pairs = [
+        (variant(name, 2), variant(name, 2)),
+        (decl_variant(), decl_variant()),
+    ];
+    for (mine, other) in pairs {
+        assert_ne!(*mine, *other, "two callers share one file");
+        drop(other);
+        assert!(
+            std::fs::read_to_string(&*mine)
+                .unwrap()
+                .contains("fn main()"),
+            "another caller's copy took mine with it"
+        );
+    }
+}
+
 /// Counter `name` of a `WJ_JIT_DEBUG` run's `[fast]` line.
 fn counter(err: &str, name: &str) -> u64 {
     let line = err.lines().find_map(|l| l.strip_prefix("[fast] ")).expect("no [fast] line");
@@ -148,20 +197,33 @@ fn compiled_units(err: &str) -> usize {
     err.lines().filter(|l| l.starts_with("[jit]") && l.trim_end().ends_with("compiled")).count()
 }
 
-/// The `DECL` program with `k` declared `0` (a copy in the test's temporary directory).
-fn decl_variant() -> PathBuf {
+/// The `DECL` program with `k` declared `0`.
+fn decl_variant() -> Program {
     let src = std::fs::read_to_string(prog(DECL)).unwrap();
-    assert!(src.contains("let mut k: i64 = -1\n"), "{DECL}: no `let mut k: i64 = -1`");
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("jit_bounds_elide");
-    std::fs::create_dir_all(&dir).unwrap();
-    let p = dir.join("decl_zero.wj");
-    std::fs::write(&p, src.replace("let mut k: i64 = -1\n", "let mut k: i64 = 0\n")).unwrap();
-    p
+    assert!(
+        src.contains("let mut k: i64 = -1\n"),
+        "{DECL}: no `let mut k: i64 = -1`"
+    );
+    Program::copy(
+        "decl_zero.wj",
+        &src.replace("let mut k: i64 = -1\n", "let mut k: i64 = 0\n"),
+    )
 }
 
 /// Every program and every out-of-range iteration of the refused ones.
-fn all_programs() -> Vec<(String, PathBuf)> {
-    let mut v: Vec<(String, PathBuf)> = [ACCEPT, NOLEN, DECL].iter().map(|n| (n.to_string(), prog(n))).collect();
+fn all_programs() -> Vec<(String, Program)> {
+    let mut v: Vec<(String, Program)> = [ACCEPT, NOLEN, DECL]
+        .iter()
+        .map(|n| {
+            (
+                n.to_string(),
+                Program {
+                    path: prog(n),
+                    _dir: None,
+                },
+            )
+        })
+        .collect();
     v.push(("decl_zero".to_string(), decl_variant()));
     for (name, ..) in REFUSED {
         v.extend(AT.iter().map(|&at| (format!("{name} (at {at})"), variant(name, at))));

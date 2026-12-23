@@ -43,11 +43,11 @@ stdout_has = ["\"function\": \"roll\"", "\"effect\": \"random\""]
 name = "run --sandbox stops a program that reads a file with exit status 126"
 polarity = "negative"
 covers = ["wj run --sandbox"]
-files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"start\")\n    let r = fs::read_to_string(\"/etc/hosts\")\n    println(\"leaked ${r.is_ok()}\")\n}\n" }
+files = { "secret.txt" = "x\n", "m.wj" = "use std::fs\n\nfn main() {\n    println(\"start\")\n    let r = fs::read_to_string(\"secret.txt\")\n    println(\"leaked ${r.is_ok()}\")\n}\n" }
 args = ["run", "--interpret", "--sandbox", "{w}/m.wj"]
 exit = 126
 stdout_has = ["start"]
-output_has = ["capability denied: fs.read(/etc/hosts)", "--allow fs.read=/etc/hosts"]
+output_has = ["capability denied: fs.read(./secret.txt)", "--allow fs.read=./secret.txt"]
 output_lacks = ["leaked"]
 
 [[case]]
@@ -62,8 +62,8 @@ stdout_has = ["ok true"]
 name = "run --allow grants one effect to a sandboxed run"
 polarity = "positive"
 covers = ["wj run --allow"]
-files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"/etc/hosts\")}\")\n}\n" }
-args = ["run", "--interpret", "--sandbox", "--allow", "fs.read=/etc/hosts", "{w}/m.wj"]
+files = { "secret.txt" = "x\n", "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"secret.txt\")}\")\n}\n" }
+args = ["run", "--interpret", "--sandbox", "--allow", "fs.read=secret.txt", "{w}/m.wj"]
 stdout_has = ["exists true"]
 
 [[case]]
@@ -100,19 +100,20 @@ output_lacks = ["done"]
 name = "run --caps enforce stops a call outside the local profile; warn lets it through"
 polarity = "negative"
 covers = ["wj run --caps"]
-files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"/etc/hosts\")}\")\n}\n" }
-args = ["run", "--interpret", "--caps", "enforce", "{w}/m.wj"]
+files = { "secret.txt" = "x\n", "app/m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"secret.txt\")}\")\n}\n" }
+args = ["run", "--interpret", "--caps", "enforce", "{w}/app/m.wj"]
 exit = 126
-output_has = ["capability denied: fs.read(/etc/hosts)"]
+output_has = ["capability denied: fs.read(", "secret.txt)", "allows files inside the project directory"]
+output_lacks = ["exists true", "exists false"]
 
 [[case]]
 name = "run --caps warn runs the call and says what would be denied"
 polarity = "positive"
 covers = ["wj run --caps"]
-files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"/etc/hosts\")}\")\n}\n" }
-args = ["run", "--interpret", "--caps", "warn", "{w}/m.wj"]
+files = { "secret.txt" = "x\n", "app/m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"secret.txt\")}\")\n}\n" }
+args = ["run", "--interpret", "--caps", "warn", "{w}/app/m.wj"]
 stdout_has = ["exists true"]
-output_has = ["warning[WJ0040]", "fs.read(/etc/hosts)"]
+output_has = ["warning[WJ0040]", "secret.txt) is outside this project's capabilities"]
 
 [[case]]
 name = "explain-effects --json reports a parse error"
@@ -126,7 +127,7 @@ output_has = ["Expected parameter name"]
 [[case]]
 name = "wj check reports an effect the manifest does not grant (WJ0040) with the call chain"
 polarity = "negative"
-files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[capabilities]\n", "src/main.wj" = "use std::process\n\nfn run_it() -> bool {\n    process::run(\"ls\").is_ok()\n}\n\nfn main() {\n    println(\"${run_it()}\")\n}\n" }
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[capabilities]\n", "src/main.wj" = "use std::process\n\nfn run_it() -> bool {\n    process::run_with_args(\"ls\", []).is_ok()\n}\n\nfn main() {\n    println(\"${run_it()}\")\n}\n" }
 args = ["check", "{w}"]
 exit = 1
 output_has = ["WJ0040", "effect `process` is not granted", "main -> run_it -> process::run"]
@@ -410,6 +411,7 @@ exit = 1
 
 [[case]]
 name = "mcp bind --stdio asks a live server for its tools"
+os = "unix"
 polarity = "positive"
 files = { "srv.sh" = "read l\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"serverInfo\":{\"name\":\"s\",\"version\":\"1\"}}}'\nread n\nread l\necho '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"ping\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}]}}'\n" }
 args = ["mcp", "bind", "demo", "--stdio", "/bin/sh {w}/srv.sh"]

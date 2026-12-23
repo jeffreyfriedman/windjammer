@@ -25,7 +25,7 @@ fn main() {
             for r in items {
                 for s in items {
                     for t in items {
-                        let out = process::run(v0) //~ WJ0173
+                        let out = process::run_with_args(v0, []) //~ WJ0173
 //~@44+3 ERROR WJ0173 data from file contents
                         println("${out} ${p}${q}${r}${s}${t}")
                         v0 = v1

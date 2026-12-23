@@ -14,7 +14,7 @@ use std::strings
 
 fn sweep_dirs(root: string) -> Vec<string> {
     let cmd = "cd '" + root + "' && for d in apps/* packages/*; do [ -f \"$d/wj.toml\" ] && echo \"$d\"; done"
-    match process.run_with_output("sh", ["-c", cmd]) {
+    match process.run_with_args("sh", ["-c", cmd]) {
         Ok(o) => strings.split_lines(o.stdout),
         Err(_) => Vec::new(),
     }
@@ -22,7 +22,7 @@ fn sweep_dirs(root: string) -> Vec<string> {
 
 fn first_match(wj: string, root: string, dir: string, code: string) -> string {
     let cmd = "cd '" + root + "/" + dir + "' && '" + wj + "' check 2>&1 | grep -m1 '" + code + "'"
-    match process.run_with_output("sh", ["-c", cmd]) {
+    match process.run_with_args("sh", ["-c", cmd]) {
         Ok(o) => strings.trim(o.stdout),
         Err(_) => "",
     }

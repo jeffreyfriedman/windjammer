@@ -22,7 +22,10 @@ const USIZE_CAST: string = "\\s+as\\s+usize\\b"
 fn programs() -> Vec<string> {
     let mut out: Vec<string> = []
     let args = ["ls-files", "--", ":(glob)bench/agent-dx/solutions/wj*/**/*.wj", ":(glob)examples/**/*.wj"]
-    let listed = process.run_with_args("git", args) ?? ""
+    let listed = match process.run_with_args("git", args) {
+        Ok(o) => o.stdout,
+        Err(_) => "",
+    }
     for f in listed.lines() {
         let text = fs.read_to_string(f) ?? ""
         let has_len = regex.is_match(LEN_CAST, text) ?? false
@@ -77,7 +80,7 @@ fn prepare(out: string) {
             let src = dir + "/main.wj"
             fs.write(src, variant(text, v)) ?? ()
             let cmd = "wj build --no-cargo --no-lint -o '" + dir + "/build' '" + src + "' >'" + dir + "/transpile.log' 2>&1 && echo ok || echo fail"
-            let verdict = (process.run(cmd) ?? "fail").trim()
+            let verdict = shell(cmd, "fail").trim()
             manifest += "${v}\t${p}\t${lc}\t${uc}\t${verdict}\t${dir}\n"
         }
     }
@@ -118,7 +121,7 @@ fn check(out: string) {
         let mut codes = ""
         if f[4] == "ok" {
             let cmd = "cd '" + manifest_dir(out, f[5]) + "/build' && CARGO_TARGET_DIR='" + out + "/target' cargo check --quiet --message-format short 2>&1 | grep -E '^[^ ]+: error|^error' ; true"
-            let log = process.run(cmd) ?? ""
+            let log = shell(cmd, "")
             for l in log.lines() {
                 if l.contains("error[E") {
                     errors = errors + 1
@@ -186,5 +189,13 @@ fn main() {
         check(out)
     } else {
         report(out)
+    }
+}
+
+/// Run a shell command line (`sh -c`) and return its standard output, or `fallback` when it cannot start or fails.
+fn shell(cmd: string, fallback: string) -> string {
+    match process::run_with_args("sh", ["-c", cmd]) {
+        Ok(o) => if o.status == 0 { o.stdout } else { fallback },
+        Err(_) => fallback,
     }
 }

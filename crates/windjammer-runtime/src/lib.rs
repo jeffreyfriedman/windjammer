@@ -102,7 +102,7 @@ pub mod yaml;
 
 // Re-export commonly used types
 #[cfg(feature = "net")]
-pub use http::{HttpMethod, Request, Response, Router, Server, ServerRequest, ServerResponse};
+pub use http::{HttpError, HttpMethod, Request, Response, Router, Server, ServerRequest, ServerResponse};
 #[cfg(feature = "log")]
 pub use log_mod::LogLevel;
 

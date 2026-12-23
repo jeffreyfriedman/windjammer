@@ -21,7 +21,7 @@ use std::time
 
 /// Standard library only: no ecosystem package, so this runs wherever `wj` runs (WJ_ECOSYSTEM need not be set).
 fn sh(command: string) -> Result<string, string> {
-    match process.run_with_output("sh", ["-c", command]) {
+    match process.run_with_args("sh", ["-c", command]) {
         Ok(o) => if o.status == 0 { Ok(o.stdout) } else { Err("exit ${o.status}") },
         Err(e) => Err(e),
     }

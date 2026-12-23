@@ -9,7 +9,7 @@ struct Job {
 
 fn main() {
     let job = Job { command: fs::read_to_string("job.txt").unwrap_or("") }
-    let out = process::run(job.command) //~ WJ0173
+    let out = process::run_with_args(job.command, []) //~ WJ0173
 //~@24+3 ERROR WJ0173 data from file contents
     println("${out}")
 }

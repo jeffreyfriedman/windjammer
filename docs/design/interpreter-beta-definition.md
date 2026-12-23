@@ -49,7 +49,8 @@ and GREEN means the count is at or below the threshold.
 | `ib_fix_coverage` | share of error codes seen that carry a machine fix | at least 0.8 | `docs/generated/measured.json` (`cost.diag.fix_coverage`) | committed file, STALE 14 days after its last commit |
 | `ib_friction_open` | open agent-friction events | 0 | `docs/generated/measured.json` (`cost.friction.events_open`) | committed file, STALE 14 days after its last commit |
 | `ib_f32_vs_python3` | f32 kernel x size pairs (nbodyf32 and ecsf32 at 1x, 10x, 100x) where the interpreter's steady time is above python3's | 0 | `bench/interp/scaling-node.json` (the rule of `interp_f32_vs_python3`) | committed file, STALE 14 days after its last commit |
-| `ib_runtime_vs_rust` | interpreted run time over compiled Rust on the benchmark suite | not set by the owner yet | `interp-vs-rust.json` results file (`interp_total_s` over `rust_total_s`) | 8 days |
+| `ib_compute_vs_rust` | compute kernels after warmup: interpreted speed as a share of compiled Rust (Rust time over interpreter time) | at least 0.50 | `interp-vs-rust.json` results file (`compute_rust_s` over `compute_interp_s`) | 8 days |
+| `ib_io_vs_rust` | library and I/O-heavy workloads: the same share | at least 0.80 | `interp-vs-rust.json` results file (`io_rust_s` over `io_interp_s`) | 8 days |
 | `ib_switches_off` | of `--for-mut-lower` and `--jit-inline-step`, how many are not on by default | 0 | the clap declarations in `src/interpreter/runner.rs` (`default_value = "true"`) | static |
 | `ib_switch_parity` | ecosystem, game and tool kernels where the walker and the engine with both switches on disagree | 0 | `interp-switch-qual.json` results file (`parity_ecosystem` + `parity_game` + `parity_tool`) | 8 days |
 | `ib_switch_timing` | kernels slower with the switches on than off | 0 | `interp-switch-qual.json` results file (`timing_regressions`) | 8 days |
@@ -66,11 +67,24 @@ The Rust thresholds the owner has written are roadmap M5's: agent cost ratio at 
 coverage at least 0.8 (`ib_fix_coverage`) and 0 open friction events (`ib_friction_open`). M5 writes no number for the
 pilot pass rate, so `ib_pass_rate` reuses the scorecard's `agent_pass_rate` rule (at least 0.9).
 
-Run time against compiled Rust has a row, `ib_runtime_vs_rust`, and no threshold yet: the owner sets it (decision of
-2026-12-14). Until then the row shows MISSING with "target not set by owner", whatever the measurement says, and the
-interpreter cannot reach beta. The threshold lives in `RUST_RUNTIME_GREEN` and `RUST_RUNTIME_AMBER` in the script.
-`--selftest` checks both sides: with no threshold the row is MISSING on both fixtures, and with a threshold set, a value
-above it is RED and one below it is GREEN.
+Interpreted speed against compiled Rust has two beta rows, both measured as a share of Rust speed (Rust time over
+interpreter time, higher is better):
+
+* `ib_compute_vs_rust`, compute kernels after warmup: GREEN at 0.50 or more. Owner, 2026-12-22: the compute beta gate is
+  "at least 50% of Rust after warmup", with "never slower than Node" kept (the Node rows above). The tiered JIT is inside
+  beta and is the last beta item. 80% of Rust on compute is a stretch for after beta; it is not a row.
+* `ib_io_vs_rust`, library and I/O-heavy workloads: GREEN at 0.80 or more. Owner, 2026-12-14: beta library and I/O
+  speed is at least 80% of compiled Rust (recorded 2026-12-14, restated 2026-12-22).
+
+The owner's bar is the GREEN threshold only. The AMBER bands, 0.40 for compute and 0.70 for library and I/O, are ours:
+they mark "within reach" on the page and are not part of the bar. The constants are `COMPUTE_VS_RUST_*` and
+`IO_VS_RUST_*` in the script. The measurement is `scripts/wj/interp_vs_rust.wj` (tracker t-c2be93, thresholds t-d3282e);
+its kernel-to-class table is `workloads()`, and the file's keys are in [results/README.md](../../results/README.md).
+`--selftest` gives each row RED, GREEN, STALE and MISSING fixtures, plants a value under the bar (RED), and checks that a
+file with only the old two totals, or an invalid or smoke run, never reads GREEN.
+
+The harness's own `--check-ladder` and `--replay` verdicts still judge compute at 10% (its old ladder); moving them to 50%
+is open work in t-c2be93. The scorecard rows above are the beta gate.
 
 ### Bugs
 

@@ -132,11 +132,22 @@ fn manifest_dir(start: &Path) -> Option<PathBuf> {
 /// * otherwise the local profile (project directory + `time`/`random`/`console`) in [`LOCAL_PROFILE_MODE`]
 ///   (`--caps enforce|warn|off` / `WJ_CAPS` override it).
 pub fn gate_for_run(entry: &Path, sandbox: bool, allow: &[String], allow_network: bool, caps_mode: &str) -> Result<Option<CapGate>, String> {
+    let fallback_root = entry.parent().map(Path::to_path_buf).unwrap_or_default();
+    gate_at(manifest_dir(entry), fallback_root, sandbox, allow, allow_network, caps_mode)
+}
+
+/// `gate_for_run` for a project directory the caller already knows (a test run's project): the grant is the
+/// nearest `wj.toml` at or above `dir`, else the local profile rooted at `dir` itself.
+pub fn gate_for_project(dir: &Path, sandbox: bool, allow: &[String], allow_network: bool, caps_mode: &str) -> Result<Option<CapGate>, String> {
+    gate_at(manifest_dir(dir), dir.to_path_buf(), sandbox, allow, allow_network, caps_mode)
+}
+
+/// The shared body: `dir` is the manifest directory when there is one, `fallback_root` the local profile's root otherwise.
+fn gate_at(dir: Option<PathBuf>, fallback_root: PathBuf, sandbox: bool, allow: &[String], allow_network: bool, caps_mode: &str) -> Result<Option<CapGate>, String> {
     if caps_mode == "off" && !sandbox && allow.is_empty() {
         return Ok(None);
     }
-    let dir = manifest_dir(entry);
-    let root = dir.clone().unwrap_or_else(|| entry.parent().map(Path::to_path_buf).unwrap_or_default());
+    let root = dir.clone().unwrap_or(fallback_root);
     let root = if root.as_os_str().is_empty() { std::env::current_dir().unwrap_or_default() } else { root };
     let packages = match &dir {
         Some(_) if sandbox => None,
