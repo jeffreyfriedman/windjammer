@@ -149,7 +149,7 @@ fn is_string(t: &Type) -> bool {
 /// A TOML value written inline (`{ path = "..", features = [..] }`).
 fn inline(v: &toml::Value) -> String {
     match v {
-        toml::Value::String(s) => format!("{s:?}"),
+        toml::Value::String(s) => toml::Value::String(s.clone()).to_string(),
         toml::Value::Integer(i) => i.to_string(),
         toml::Value::Float(f) => f.to_string(),
         toml::Value::Boolean(b) => b.to_string(),
@@ -316,9 +316,9 @@ fn feature_lines(table: &BTreeMap<String, Vec<String>>) -> Vec<String> {
             {
                 name.clone()
             } else {
-                format!("{name:?}")
+                toml::Value::String(name.clone()).to_string()
             };
-            let entries: Vec<String> = entries.iter().map(|e| format!("{e:?}")).collect();
+            let entries: Vec<String> = entries.iter().map(|e| toml::Value::String(e.clone()).to_string()).collect();
             format!("{key} = [{}]", entries.join(", "))
         })
         .collect()
@@ -796,7 +796,10 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         cargo_toml.push('\n');
     }
     for (key, lines) in target_dependencies(dir, &cargo) {
-        cargo_toml.push_str(&format!("\n[target.{key:?}.dependencies]\n"));
+        cargo_toml.push_str(&format!(
+            "\n[target.{}.dependencies]\n",
+            toml::Value::String(key.clone())
+        ));
         for line in lines {
             cargo_toml.push_str(&line);
             cargo_toml.push('\n');
