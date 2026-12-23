@@ -23,8 +23,12 @@ pub fn discover_split(entry: &Path) -> Result<(Vec<Site>, Vec<Site>), String> {
 /// files ask (t-908260: a fresh walk per test file made the run quadratic in the project's size).
 #[derive(Default)]
 pub struct SitesCache {
-    fs: FsMemo,
+    /// Its counts are the file system work of the run (read by `check::test_api::sites_cache_work`).
+    pub(super) fs: FsMemo,
     analyzed: HashMap<PathBuf, (Vec<Site>, Vec<Site>)>,
+    /// Projects analyzed (`analyze_project` runs): one per project with a `durable fn`, however many of its files
+    /// asked (gate: tests/durable_sites_cache_test.rs).
+    pub(super) analyses: usize,
 }
 
 impl SitesCache {
@@ -35,11 +39,6 @@ impl SitesCache {
     /// [`discover`] with what this run already learned.
     pub fn discover(&mut self, entry: &Path) -> Result<Vec<Site>, String> {
         self.split(entry).map(|(all, _)| all)
-    }
-
-    /// The file system work done so far (the scaling gate counts it).
-    pub fn fs_counts(&self) -> crate::module_system::fs_memo::WorkCounts {
-        self.fs.counts()
     }
 
     fn mentions(&self, files: &[PathBuf]) -> bool {
@@ -70,6 +69,7 @@ impl SitesCache {
         }
         let files = super::files::collect_in(&target, &self.fs).map_err(|e| e.to_string())?;
         let found = if self.mentions(&files) {
+            self.analyses += 1;
             let inputs = parse_app_inputs(&target).map_err(|e| e.to_string())?;
             let a = analyze_project(&target, inputs, false);
             let d = crate::ir::effect_facts::durable::analyze(&a.resolved, &a.facts);

@@ -51,12 +51,6 @@ impl<'a> Collected<'a> {
         self.resolve_use_path(module, segs, Ns::Type, &mut Guard::default())
     }
 
-    /// How many scope lookups and glob resolutions this program computed (memo hits not counted): the work the
-    /// glob-scaling gate bounds (tests/resolve_glob_scaling_test.rs).
-    pub fn lookup_work(&self) -> usize {
-        self.lookup_memo.computed.get()
-    }
-
     pub fn parent_of(&self, module: DefId) -> Option<DefId> {
         self.modules.get(&module).and_then(|m| m.parent)
     }
@@ -66,8 +60,8 @@ impl<'a> Collected<'a> {
             return if ns == Ns::Type { special } else { Vec::new() };
         }
         let key = (module, name.to_string(), ns);
-        if let Some(at) = guard.lookup_at(&key) {
-            guard.cut(at);
+        if guard.lookup_at(&key).is_some() {
+            guard.cut();
             return Vec::new();
         }
         let memo_key = (key, self.explicit_only.get());
@@ -88,9 +82,9 @@ impl<'a> Collected<'a> {
             // crate sees it: the program root; a module or import of that name above wins, as in Rust
             found = vec![Found::Def(self.root)];
         }
-        let (_, independent) = guard.leave(entered);
+        let (_, clean) = guard.leave(entered);
         let found = dedupe(found);
-        if independent {
+        if clean && !self.lookup_memo.off.get() {
             self.lookup_memo.found.borrow_mut().insert(memo_key, found.clone());
         }
         found

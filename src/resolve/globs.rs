@@ -1,10 +1,11 @@
-//! The targets of a module's glob imports (`use model::*`), resolved once per module (t-908260).
+//! The targets of a module's glob imports (`use model::*`), resolved together (t-908260).
 //!
 //! A glob's path starts with a name looked up in the module itself, and that lookup may find the name through the
 //! module's other globs (`use adapters::*; use http::*` with `http` a child of `adapters`). Resolving each glob
 //! afresh inside every lookup re-resolved the other globs once per route through them: factorial in the number of
 //! globs of a module, about 800 s of `wj test` on an 11-file tool. Here the globs of a module are resolved together
-//! as a fixpoint, each at most once per round:
+//! as a fixpoint, each at most once per round (and the targets are kept when no lookup for them was cut or read
+//! the partial list, `guard.rs`):
 //!
 //! 1. Every glob whose first name the module's own scope answers (its items, named imports, the globs resolved so
 //!    far, its public children) is resolved; repeat while that resolves one more.
@@ -13,7 +14,8 @@
 //! 3. A glob neither answers names something outside the program (`std::..`, a crate): `Found::External`.
 //!
 //! The module's scope therefore wins over the root for a first name, as in a single lookup, and the answer does not
-//! depend on what is being looked up. Order: the targets come back in the globs' source order.
+//! depend on the name being looked up (only, as any lookup does, on a lookup of a first name already in flight,
+//! which is cut). Order: the targets come back in the globs' source order.
 
 use super::collect::Collected;
 use super::def::DefId;
@@ -33,17 +35,18 @@ impl Collected<'_> {
         if globs.is_empty() {
             return Vec::new();
         }
-        let memo_key = (module, self.explicit_only.get());
-        if let Some(t) = self.lookup_memo.globs.borrow().get(&memo_key) {
-            return t.clone();
-        }
+        // in flight before the memo, as in `lookup_in_module`: what a path sees never depends on what is stored
         if let Some(at) = guard.globs_at(module) {
             // a lookup in the module while its globs resolve: it sees the ones resolved so far
-            guard.cut(at);
+            guard.cut();
             let Frame::Globs { targets, .. } = &guard.stack[at] else {
                 unreachable!("globs_at names a Globs frame")
             };
             return targets.clone();
+        }
+        let memo_key = (module, self.explicit_only.get());
+        if let Some(t) = self.lookup_memo.globs.borrow().get(&memo_key) {
+            return t.clone();
         }
         self.lookup_memo.count();
         let entered = guard.enter(Frame::Globs { module, targets: Vec::new() });
@@ -79,13 +82,13 @@ impl Collected<'_> {
             resolved[i] = Some(self.resolve_rest(first, globs[i], Ns::Type, guard));
             publish(guard, depth, &resolved);
         }
-        let (_, independent) = guard.leave(entered);
+        let (_, clean) = guard.leave(entered);
         let targets: Vec<Found> = globs
             .iter()
             .zip(resolved)
             .flat_map(|(segs, r)| r.unwrap_or_else(|| vec![Found::External(segs.to_vec())]))
             .collect();
-        if independent {
+        if clean && !self.lookup_memo.off.get() {
             self.lookup_memo.globs.borrow_mut().insert(memo_key, targets.clone());
         }
         targets

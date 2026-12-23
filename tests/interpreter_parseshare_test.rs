@@ -94,7 +94,9 @@ fn tests_of_one_module_parse_each_file_once() {
     assert!(shared.iter().all(|r| r.1), "{shared:?}");
     let (hits, misses) = share.counts();
     assert_eq!(misses, 2, "one parse per distinct file text (the library and the test file)");
-    assert_eq!(hits, 2 * (4 - 1), "every later test hits");
+    // the four tests share the program found for their file (t-908260), so no file is asked for a second time
+    assert_eq!(hits, 0, "the tests of one file find its program once");
+    assert_eq!(share.programs_found(), 1);
     assert_eq!(share.mismatches(), 0);
     assert_eq!(shared, run(&dir, None), "results equal an unshared run");
 }
@@ -218,8 +220,14 @@ fn ecosystem_packages_give_identical_results_with_and_without_the_share() {
         let with = run(&dir, Some(share.clone()));
         let without = run(&dir, None);
         assert_eq!(with, without, "{pkg}: the share changes a result");
-        let (hits, misses) = share.counts();
+        // The tests of a file share its program (t-908260), so within one run a file is asked for again only by
+        // another test file. A second run with the same share asks for every file again: each is a hit, and the
+        // verifying share compares it with a fresh parse.
+        let misses = share.counts().1;
+        assert_eq!(run(&dir, Some(share.clone())), with, "{pkg}: a second run with the share changes a result");
+        let (hits, misses_after) = share.counts();
+        assert_eq!(misses_after, misses, "{pkg}: the second run parsed a file again");
+        assert!(hits >= misses, "{pkg}: the second run shares every file ({hits} hits, {misses} misses)");
         assert_eq!(share.mismatches(), 0, "{pkg}: a hit differs from a fresh parse");
-        assert!(hits > misses, "{pkg}: tests share ({hits} hits, {misses} misses)");
     }
 }

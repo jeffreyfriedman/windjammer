@@ -225,7 +225,9 @@ fn roots_first(entry: &Path) -> PathBuf {
     entry.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// The module path of `file` under the innermost of `roots` that holds it.
+/// The module path of `file` under the innermost of `roots` that holds it. The one-shot form: its memo lives for
+/// this call only (a run over many files passes its own to [`path_under_in`]); a memo kept in a static would answer
+/// from before a file changed.
 pub fn path_under(roots: &[PathBuf], file: &Path) -> Vec<String> {
     path_under_in(roots, file, &FsMemo::new())
 }
@@ -240,6 +242,8 @@ pub fn path_under_in(roots: &[PathBuf], file: &Path, memo: &FsMemo) -> Vec<Strin
     }
 }
 
+/// The file of module `path` under `root`. The one-shot form, like [`path_under`]: a throwaway memo per call, on
+/// purpose (callers that ask many times hold an `FsMemo` and call its `module_file`).
 pub(crate) fn module_file(root: &Path, path: &[String]) -> Option<PathBuf> {
     FsMemo::new().module_file(root, path)
 }

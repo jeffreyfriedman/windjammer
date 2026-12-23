@@ -83,7 +83,7 @@ pub struct Collected<'a> {
     pub script_root: bool,
     /// While set, lookups skip the implicit child re-export rule (ADR-0040); `reexports.rs` flips it to find reliance.
     pub(crate) explicit_only: std::cell::Cell<bool>,
-    /// Path-independent scope lookup answers (see `guard.rs`). The scope tables are frozen once
+    /// Cut-free scope lookup answers (see `guard.rs`). The scope tables are frozen once
     /// `resolve_program_script` starts looking names up; [`Collected::link_impls`] clears it on entry.
     pub(crate) lookup_memo: super::guard::LookupMemo,
 }

@@ -16,7 +16,12 @@ use std::path::Path;
 /// when its name or display path contains the filter).
 pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
     // one cache for the run: each test file's program is walked once and each project analyzed once
-    let mut cache = crate::check::durable_sites::SitesCache::new();
+    specs_for_in(discovery, filter, &mut crate::check::durable_sites::SitesCache::new())
+}
+
+/// [`specs_for`] with the run's durable-sites cache passed in (the gate reads its counts afterwards:
+/// tests/durable_sites_cache_test.rs).
+pub(super) fn specs_for_in(discovery: &Discovery, filter: Option<&str>, cache: &mut crate::check::durable_sites::SitesCache) -> Vec<TestSpec> {
     let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<crate::check::durable_sites::Site>> = std::collections::HashMap::new();
     select_files(&discovery.files, filter)
         .into_iter()
@@ -39,7 +44,7 @@ pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
         .collect()
 }
 
-pub use super::test_api::discover_specs;
+pub use super::test_api::{discover_specs, discover_specs_counted};
 
 /// Entry point of `wj test --interpret`. Exits the process with the test status on failure. `crates`: the crate host
 /// for the project's Rust crate calls (ADR-0031), built by the caller (`cli::crate_host_build::host_for_path`). `switches`: the interpreter switches of `wj run`

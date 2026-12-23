@@ -81,6 +81,8 @@ struct Shares {
     /// `wj test --interpret --timeout`: the running test, watched by the timeout thread.
     watch: Option<Watch>,
     /// The program of each test file, found once for the run (files do not change while it runs, as for `parse`).
+    /// `Arc`, not `Rc`, though one thread uses it: `Shares` is built by the caller and moved into the big-stack thread
+    /// (`with_big_stack` wants `Send`), and an `Rc` field would make it `!Send`.
     programs: std::cell::RefCell<std::collections::HashMap<PathBuf, std::sync::Arc<super::loader::TestProgram>>>,
 }
 
