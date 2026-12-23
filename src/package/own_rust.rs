@@ -1,6 +1,7 @@
 //! The Rust modules of a hybrid package (a `wj.toml` next to a `Cargo.toml` whose `lib.rs` declares `mod x;`) that
 //! its `.wj` sources name as `crate::x`, found and turned into surfaces.
 
+use crate::package::rust_surface_gen::cfg::test_only;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -63,95 +64,6 @@ fn path_attr(attrs: &[syn::Attribute], base: &Path) -> Option<PathBuf> {
             _ => None,
         },
         _ => None,
-    })
-}
-
-/// Is the item compiled only for tests (`#[cfg(test)]`, `#[cfg(all(test, ..))]`)? Nothing the host builds reaches it.
-fn is_test_only(attrs: &[syn::Attribute]) -> bool {
-    use syn::punctuated::Punctuated;
-    fn test_only(m: &syn::Meta) -> bool {
-        let members = |l: &syn::MetaList| {
-            l.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
-                .ok()
-        };
-        match m {
-            syn::Meta::Path(p) => p.is_ident("test"),
-            syn::Meta::List(l) if l.path.is_ident("all") => {
-                members(l).is_some_and(|v| v.iter().any(test_only))
-            }
-            syn::Meta::List(l) if l.path.is_ident("any") => {
-                members(l).is_some_and(|v| !v.is_empty() && v.iter().all(test_only))
-            }
-            _ => false,
-        }
-    }
-    attrs.iter().any(|a| {
-        a.path().is_ident("cfg") && a.parse_args::<syn::Meta>().is_ok_and(|m| test_only(&m))
-    })
-}
-
-/// Does the predicate of a `#[cfg(..)]` hold for the host build: the package's default features, and the target values
-/// of this binary (the host runs on the machine that runs `wj`)? A predicate it cannot decide counts as true, so the
-/// mount stays and rustc decides.
-fn cfg_on(m: &syn::Meta, features: &BTreeSet<String>) -> bool {
-    use syn::punctuated::Punctuated;
-    let members = |l: &syn::MetaList| {
-        l.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
-            .ok()
-    };
-    match m {
-        syn::Meta::Path(p) if p.is_ident("unix") => cfg!(unix),
-        syn::Meta::Path(p) if p.is_ident("windows") => cfg!(windows),
-        syn::Meta::Path(p) if p.is_ident("test") => false,
-        syn::Meta::Path(p) if p.is_ident("debug_assertions") => cfg!(debug_assertions),
-        syn::Meta::NameValue(nv) => {
-            let syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(v),
-                ..
-            }) = &nv.value
-            else {
-                return true;
-            };
-            let v = v.value();
-            let Some(key) = nv.path.get_ident().map(|i| i.to_string()) else {
-                return true;
-            };
-            match key.as_str() {
-                "feature" => features.contains(&v),
-                "target_os" => v == std::env::consts::OS,
-                "target_family" => v == std::env::consts::FAMILY,
-                "target_arch" => v == std::env::consts::ARCH,
-                "target_pointer_width" => v == usize::BITS.to_string(),
-                "target_endian" => {
-                    v == if cfg!(target_endian = "little") {
-                        "little"
-                    } else {
-                        "big"
-                    }
-                }
-                _ => true,
-            }
-        }
-        syn::Meta::List(l) if l.path.is_ident("all") => {
-            members(l).is_none_or(|v| v.iter().all(|m| cfg_on(m, features)))
-        }
-        syn::Meta::List(l) if l.path.is_ident("any") => {
-            members(l).is_none_or(|v| v.iter().any(|m| cfg_on(m, features)))
-        }
-        syn::Meta::List(l) if l.path.is_ident("not") => members(l)
-            .and_then(|v| v.first().map(|m| !cfg_on(m, features)))
-            .unwrap_or(true),
-        _ => true,
-    }
-}
-
-/// Do all the `#[cfg(..)]` lines (as `cfg_lines` writes them) hold for the host build?
-pub(crate) fn cfg_active(lines: &[String], features: &BTreeSet<String>) -> bool {
-    lines.iter().all(|l| {
-        l.strip_prefix("#[cfg(")
-            .and_then(|r| r.strip_suffix(")]"))
-            .and_then(|t| syn::parse_str::<syn::Meta>(t).ok())
-            .is_none_or(|m| cfg_on(&m, features))
     })
 }
 
@@ -245,7 +157,7 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
     let mut out = Vec::new();
     for item in &file.items {
         let syn::Item::Use(u) = item else { continue };
-        if is_test_only(&u.attrs) || u.leading_colon.is_some() {
+        if test_only(&u.attrs) || u.leading_colon.is_some() {
             continue;
         }
         let mut found = Vec::new();
@@ -294,7 +206,7 @@ pub(crate) fn module_files(root: &Path) -> (Vec<(PathBuf, usize)>, Vec<String>) 
     ) {
         for item in items {
             let syn::Item::Mod(m) = item else { continue };
-            if is_test_only(&m.attrs) {
+            if test_only(&m.attrs) {
                 continue;
             }
             let name = m.ident.to_string();
@@ -488,7 +400,7 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
     }
     impl<'ast> Visit<'ast> for Uses {
         fn visit_item(&mut self, i: &'ast syn::Item) {
-            if !is_test_only(item_attrs(i)) {
+            if !test_only(item_attrs(i)) {
                 syn::visit::visit_item(self, i);
             }
         }
@@ -500,7 +412,7 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
                 syn::ImplItem::Macro(x) => &x.attrs,
                 _ => &[][..],
             };
-            if !is_test_only(attrs) {
+            if !test_only(attrs) {
                 syn::visit::visit_impl_item(self, i);
             }
         }
@@ -512,7 +424,7 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
                 syn::TraitItem::Macro(x) => &x.attrs,
                 _ => &[][..],
             };
-            if !is_test_only(attrs) {
+            if !test_only(attrs) {
                 syn::visit::visit_trait_item(self, i);
             }
         }

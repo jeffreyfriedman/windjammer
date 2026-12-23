@@ -9,11 +9,12 @@
 
 use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
 use crate::package::own_rust::{
-    cfg_active, crate_modules_used, module_files, root_uses, rust_mods, wj_files, wj_use_module,
-    RootUse, RustMod,
+    crate_modules_used, module_files, root_uses, rust_mods, wj_files, wj_use_module, RootUse,
+    RustMod,
 };
 use crate::parser::{FunctionDecl, Item, Type};
-use std::collections::BTreeSet;
+use crate::package::rust_surface_gen::cfg::{self, Cfg, Env, Target};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// One generated package crate.
@@ -168,25 +169,88 @@ fn dep_dropped(pkg_dir: &Path, name: &str, spec: &toml::Value) -> bool {
             .is_some_and(|p| pkg_dir.join(p).join("wj.toml").is_file())
 }
 
-/// The package's Cargo `[dependencies]` for the generated crate: paths absolute, Windjammer packages left out (their
-/// Rust is generated), `windjammer-runtime` replaced by this compiler's runtime.
-fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> Vec<String> {
+/// The lines of one Cargo dependency table for the generated crate: paths absolute, Windjammer packages left out
+/// (their Rust is generated), `windjammer-runtime` left out (replaced by this compiler's runtime).
+fn table_lines(pkg_dir: &Path, deps: &toml::Table) -> Vec<String> {
     let mut lines = Vec::new();
-    if let Some(deps) = cargo.get("dependencies").and_then(|d| d.as_table()) {
-        for (name, spec) in deps {
-            if dep_dropped(pkg_dir, name, spec) {
-                continue;
+    for (name, spec) in deps {
+        if dep_dropped(pkg_dir, name, spec) {
+            continue;
+        }
+        let mut spec = spec.clone();
+        if let Some(t) = spec.as_table_mut() {
+            if let Some(p) = t
+                .get("path")
+                .and_then(|p| p.as_str())
+                .map(|p| pkg_dir.join(p))
+            {
+                let abs = std::fs::canonicalize(&p).unwrap_or(p);
+                t.insert(
+                    "path".into(),
+                    toml::Value::String(abs.display().to_string()),
+                );
             }
-            let mut spec = spec.clone();
-            if let Some(t) = spec.as_table_mut() {
-                if let Some(p) = t.get("path").and_then(|p| p.as_str()).map(|p| pkg_dir.join(p)) {
-                    let abs = std::fs::canonicalize(&p).unwrap_or(p);
-                    t.insert("path".into(), toml::Value::String(abs.display().to_string()));
-                }
-            }
-            lines.push(format!("{name} = {}", inline(&spec)));
+        }
+        lines.push(format!("{name} = {}", inline(&spec)));
+    }
+    lines
+}
+
+/// The package's `[target.<key>.dependencies]` tables for the generated crate: `(key, lines)`.
+fn target_dependencies(pkg_dir: &Path, cargo: &toml::Value) -> Vec<(String, Vec<String>)> {
+    let Some(targets) = cargo.get("target").and_then(|t| t.as_table()) else {
+        return Vec::new();
+    };
+    targets
+        .iter()
+        .filter_map(|(key, t)| {
+            Some((
+                key.clone(),
+                table_lines(pkg_dir, t.get("dependencies")?.as_table()?),
+            ))
+        })
+        .filter(|(_, lines)| !lines.is_empty())
+        .collect()
+}
+
+/// The dependencies the generated Cargo.toml writes (`[dependencies]` and the target tables), with whether each is
+/// optional.
+fn written_deps(pkg_dir: &Path, cargo: &toml::Value) -> BTreeMap<String, bool> {
+    let tables = cargo
+        .get("dependencies")
+        .and_then(|d| d.as_table())
+        .into_iter()
+        .chain(
+            cargo
+                .get("target")
+                .and_then(|t| t.as_table())
+                .into_iter()
+                .flat_map(|t| t.values().filter_map(|t| t.get("dependencies")?.as_table())),
+        );
+    let mut out = BTreeMap::new();
+    for deps in tables {
+        for (name, spec) in deps
+            .iter()
+            .filter(|(n, spec)| !dep_dropped(pkg_dir, n, spec))
+        {
+            let optional = spec
+                .get("optional")
+                .and_then(|o| o.as_bool())
+                .unwrap_or(false);
+            out.insert(name.clone(), optional);
         }
     }
+    out
+}
+
+/// The package's Cargo `[dependencies]` for the generated crate (see `table_lines`), and this compiler's runtime when
+/// the sources use it.
+fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> Vec<String> {
+    let mut lines = cargo
+        .get("dependencies")
+        .and_then(|d| d.as_table())
+        .map(|d| table_lines(pkg_dir, d))
+        .unwrap_or_default();
     if sources.iter().any(|s| s.contains("windjammer_runtime")) {
         let rt = crate::cargo_toml::dependency_management::find_windjammer_runtime_path_with(None);
         let map = crate::cargo_toml::runtime_features::FeatureMap::load(&rt);
@@ -197,70 +261,67 @@ fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> 
     lines
 }
 
-/// The features that are on when the package is a dependency with default features: `default` and what it enables,
-/// transitively (`"x"`, `"x/f"`; `"dep:x"` enables only the dependency).
-fn default_features(cargo: &toml::Value) -> BTreeSet<String> {
-    let table = cargo.get("features").and_then(|f| f.as_table());
-    let mut on = BTreeSet::new();
-    let mut todo = vec!["default".to_string()];
-    while let Some(f) = todo.pop() {
-        if !on.insert(f.clone()) {
-            continue;
-        }
-        let entries = table.and_then(|t| t.get(&f)).and_then(|v| v.as_array());
-        for e in entries.into_iter().flatten().filter_map(|e| e.as_str()) {
-            match e.split_once('/') {
-                Some((dep, _)) if dep.ends_with('?') => {}
-                Some((dep, _)) => todo.push(dep.to_string()),
-                None if e.starts_with("dep:") => {}
-                None => todo.push(e.to_string()),
-            }
-        }
-    }
-    on
-}
-
-/// The package's `[features]` for the generated crate, as `name = [..]` lines: what names a dependency the generated
-/// crate does not carry (`dep:x`, `x/f`, a bare `x`) is left out, as the dependency is.
-fn feature_lines(pkg_dir: &Path, cargo: &toml::Value) -> Vec<String> {
+/// The package's `[features]` as the generated Cargo.toml writes them: only what refers to a feature of the table or
+/// to a dependency the generated Cargo.toml writes (`dep:x`, `x/f`, `x?/f`, a bare `x` that is an optional
+/// dependency's implicit feature) is kept, so the manifest never names what is not there.
+fn feature_table(
+    cargo: &toml::Value,
+    written: &BTreeMap<String, bool>,
+) -> BTreeMap<String, Vec<String>> {
     let Some(features) = cargo.get("features").and_then(|f| f.as_table()) else {
-        return Vec::new();
+        return BTreeMap::new();
     };
-    let dropped: BTreeSet<&str> = cargo
-        .get("dependencies")
-        .and_then(|d| d.as_table())
-        .into_iter()
-        .flatten()
-        .filter(|(n, spec)| dep_dropped(pkg_dir, n, spec))
-        .map(|(n, _)| n.as_str())
-        .collect();
-    let mut lines = Vec::new();
-    for (name, entries) in features {
-        let kept: Vec<String> = entries
-            .as_array()
+    let entries = |v: &toml::Value| -> Vec<String> {
+        v.as_array()
             .into_iter()
             .flatten()
-            .filter_map(|e| e.as_str())
-            .filter(|e| match e.split_once('/') {
-                Some((dep, _)) => !dropped.contains(dep.trim_end_matches('?')),
-                None => match e.strip_prefix("dep:") {
-                    Some(dep) => !dropped.contains(dep),
-                    None => features.contains_key(*e) || !dropped.contains(e),
-                },
-            })
-            .map(|e| format!("{e:?}"))
-            .collect();
-        let key = if name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            name.clone()
-        } else {
-            format!("{name:?}")
-        };
-        lines.push(format!("{key} = [{}]", kept.join(", ")));
-    }
-    lines
+            .filter_map(|e| e.as_str().map(str::to_string))
+            .collect()
+    };
+    // an optional dependency named by `dep:x` anywhere has no implicit feature `x`
+    let explicit: BTreeSet<String> = features
+        .values()
+        .flat_map(entries)
+        .filter_map(|e| e.strip_prefix("dep:").map(str::to_string))
+        .collect();
+    features
+        .iter()
+        .map(|(name, v)| {
+            let kept = entries(v)
+                .into_iter()
+                .filter(|e| match e.split_once('/') {
+                    Some((dep, _)) => written.contains_key(dep.trim_end_matches('?')),
+                    None => match e.strip_prefix("dep:") {
+                        Some(dep) => written.get(dep) == Some(&true),
+                        None => {
+                            features.contains_key(e)
+                                || (written.get(e) == Some(&true) && !explicit.contains(e))
+                        }
+                    },
+                })
+                .collect();
+            (name.clone(), kept)
+        })
+        .collect()
+}
+
+/// `name = [..]` lines for a feature table.
+fn feature_lines(table: &BTreeMap<String, Vec<String>>) -> Vec<String> {
+    table
+        .iter()
+        .map(|(name, entries)| {
+            let key = if name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                name.clone()
+            } else {
+                format!("{name:?}")
+            };
+            let entries: Vec<String> = entries.iter().map(|e| format!("{e:?}")).collect();
+            format!("{key} = [{}]", entries.join(", "))
+        })
+        .collect()
 }
 
 /// The shim module for `externs`: the declarations as the compiled build writes them (`string` is `FfiString`)
@@ -551,19 +612,22 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     let mut lib_rs = String::from("// generated by wj (crate host: a package's own Rust half). Do not edit.\n#![allow(dead_code, unused_imports, unused_variables, non_snake_case, clippy::all)]\n");
     let mut sigs = Vec::new();
     let all_modules = rust_mods(&lib);
-    let features = default_features(&cargo);
+    // the features the generated Cargo.toml writes, and the ones its default features turn on
+    let written = written_deps(dir, &cargo);
+    let feature_table = feature_table(&cargo, &written);
+    let features = crate::package::rust_surface_gen::locate::feature_closure(
+        vec!["default".to_string()],
+        |f| feature_table.get(f).cloned().unwrap_or_default(),
+    );
+    let target = Target::host();
+    let env = Env {
+        features: &features,
+        target,
+    };
     let ext_crates: BTreeSet<String> = ["std", "core", "alloc"]
         .into_iter()
         .map(String::from)
-        .chain(
-            cargo
-                .get("dependencies")
-                .and_then(|d| d.as_table())
-                .into_iter()
-                .flatten()
-                .filter(|(n, spec)| !dep_dropped(dir, n, spec))
-                .map(|(n, _)| n.replace('-', "_")),
-        )
+        .chain(written.keys().map(|n| n.replace('-', "_")))
         .collect();
     let lib_uses = root_uses(&lib);
     let is_wj_module = |module: &str| {
@@ -585,7 +649,7 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     };
     // Rust modules the `.wj` sources import as `crate::X` (a Windjammer module of that name wins)
     let mut sig_decls: BTreeSet<(String, PathBuf)> = BTreeSet::new();
-    let mut gated_off: Vec<&RustMod> = Vec::new();
+    let mut gated_off: Vec<(&RustMod, Cfg)> = Vec::new();
     let mut seeded: BTreeSet<&str> = BTreeSet::new();
     for (idx, m) in all_modules.iter().enumerate() {
         let (module, file) = (&m.name, &m.file);
@@ -604,10 +668,11 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
             ));
             continue;
         }
-        // compiled out by its own gate (a feature that is not on, another platform): the host has no such module
-        // to call, and the declaration is still mounted, gated as written, so its files and uses are followed
-        if !cfg_active(&m.cfg, &features) {
-            gated_off.push(m);
+        // compiled out by its own gate (a feature that is not on, another platform), or a gate the host cannot decide:
+        // either way no signatures. The declaration is still mounted, gated as written, so its files and uses are followed.
+        let gate = cfg::of_lines(&m.cfg, env);
+        if gate != Cfg::On {
+            gated_off.push((m, gate));
             mount.mount(idx);
             continue;
         }
@@ -623,7 +688,7 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
             version: "0.0.0".into(),
             dir: parent.to_path_buf(),
             lib: file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-            features: BTreeSet::new(),
+            features: features.clone(),
         };
         let generated = match crate::package::rust_surface_gen::generate(&source) {
             Ok(g) => g,
@@ -651,13 +716,17 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         }
         mount.mount(idx);
     }
-    // a module every declaration of which is compiled out has no functions the interpreter can call
-    for m in gated_off
+    // a module no declaration of which is compiled in has no functions the interpreter can call
+    for (m, gate) in gated_off
         .iter()
-        .filter(|m| !seeded.contains(m.name.as_str()))
+        .filter(|(m, _)| !seeded.contains(m.name.as_str()))
     {
+        let why = match gate {
+            Cfg::Unknown(w) => format!("its gate `{w}` cannot be decided for the host (it depends on something other than the default features and the target), so no signatures are made for it"),
+            _ => "it is compiled out of the host (its default features and the target of this machine turn it off)".to_string(),
+        };
         let note = format!(
-            "`crate::{}` of `{krate}` ({}) is compiled out of the host (its default features and the target of this machine turn it off), so the interpreter cannot call its functions",
+            "`crate::{}` of `{krate}` ({}): {why}, so the interpreter cannot call its functions",
             m.name,
             m.cfg.join(" ")
         );
@@ -726,10 +795,16 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         cargo_toml.push_str(&line);
         cargo_toml.push('\n');
     }
-    let feature_lines = feature_lines(dir, &cargo);
-    if !feature_lines.is_empty() {
+    for (key, lines) in target_dependencies(dir, &cargo) {
+        cargo_toml.push_str(&format!("\n[target.{key:?}.dependencies]\n"));
+        for line in lines {
+            cargo_toml.push_str(&line);
+            cargo_toml.push('\n');
+        }
+    }
+    if !feature_table.is_empty() {
         cargo_toml.push_str("\n[features]\n");
-        for line in feature_lines {
+        for line in feature_lines(&feature_table) {
             cargo_toml.push_str(&line);
             cargo_toml.push('\n');
         }

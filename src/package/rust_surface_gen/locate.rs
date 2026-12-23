@@ -155,6 +155,27 @@ fn manifest_version(dir: &Path) -> Option<String> {
     Some(doc.get("package")?.get("version")?.as_str()?.to_string())
 }
 
+/// The features `start` enables, transitively: `members(f)` is what feature `f` lists. `dep:x` and `x/feat` enable
+/// dependencies, not features of this crate, so they are not followed.
+pub fn feature_closure(
+    start: Vec<String>,
+    members: impl Fn(&str) -> Vec<String>,
+) -> BTreeSet<String> {
+    let mut features = BTreeSet::new();
+    let mut todo = start;
+    while let Some(f) = todo.pop() {
+        if !features.insert(f.clone()) {
+            continue;
+        }
+        todo.extend(
+            members(&f)
+                .into_iter()
+                .filter(|sub| !sub.contains(':') && !sub.contains('/')),
+        );
+    }
+    features
+}
+
 /// Describe the crate at `dir` for `entry`: version, library root and enabled features.
 pub fn describe(dir: &Path, crate_name: &str, entry: &DepEntry) -> Result<CrateSource, String> {
     let text = std::fs::read_to_string(dir.join("Cargo.toml")).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -166,17 +187,14 @@ pub fn describe(dir: &Path, crate_name: &str, entry: &DepEntry) -> Result<CrateS
     if entry.default_features {
         todo.push("default".into());
     }
-    let mut features = BTreeSet::new();
-    while let Some(f) = todo.pop() {
-        if !features.insert(f.clone()) {
-            continue;
-        }
-        for sub in table.get(&f).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|x| x.as_str()) {
-            // `dep:x` and `x/feat` enable dependencies, not features of this crate
-            if !sub.contains(':') && !sub.contains('/') {
-                todo.push(sub.to_string());
-            }
-        }
-    }
+    let features = feature_closure(todo, |f| {
+        table
+            .get(f)
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect()
+    });
     Ok(CrateSource { name: crate_name.to_string(), package: entry.package.clone(), version: version.to_string(), dir: dir.to_path_buf(), lib, features })
 }
