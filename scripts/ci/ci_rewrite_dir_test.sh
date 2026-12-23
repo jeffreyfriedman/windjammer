@@ -8,8 +8,10 @@
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 wj=${WJ:-wj}
-# ci.wj imports the ecosystem packages (scripts/wj/wj.toml): they default to the copies this repository carries
-# (tests/drift_corpus/eco), so no sibling checkout is needed; a WJ_ECOSYSTEM from the caller still wins.
+# ci.wj imports the ecosystem packages. ci.sh names them in WJ_ECOSYSTEM; run alone, this script uses the copies this repository
+# carries, so no sibling checkout is needed.
+WJ_ECOSYSTEM=${WJ_ECOSYSTEM:-$root/tests/drift_corpus/eco}
+export WJ_ECOSYSTEM
 command -v "$wj" >/dev/null 2>&1 || { echo "FAIL no wj at '$wj' (set WJ=<path>)"; exit 2; }
 d=$(mktemp -d "${TMPDIR:-/tmp}/ci-rewrite-dir.XXXXXX") || exit 2
 trap 'rm -rf "$d"' EXIT
