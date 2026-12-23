@@ -467,7 +467,8 @@ mod tests {
         }
         found.extend(std_functions::modules().map(str::to_string));
         let registry = crate::analyzer::SignatureRegistry::stdlib();
-        found.extend(registry.runtime_std_module_names());
+        // `std::<name>` names one segment; the registry also lists nested runtime modules (`platform::native::fs`)
+        found.extend(registry.runtime_std_module_names().into_iter().filter(|n| !n.contains("::")));
         let table: BTreeSet<String> = std_modules::windjammer().map(str::to_string).collect();
         let missing: Vec<_> = found.difference(&table).collect();
         let stale: Vec<_> = table.difference(&found).collect();

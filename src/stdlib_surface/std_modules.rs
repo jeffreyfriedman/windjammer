@@ -47,6 +47,7 @@ const MODULES: &[(&str, u8)] = &[
     ("bstr", RUST),
     ("cap", WINDJAMMER),
     ("caps", WINDJAMMER | INTERNAL),
+    ("caps_core", WINDJAMMER | INTERNAL),
     ("cell", RUST | PURE),
     ("cfg", RUST_MACRO),
     ("char", RUST | PURE),
@@ -135,11 +136,13 @@ const MODULES: &[(&str, u8)] = &[
     ("pat", RUST),
     ("path", WINDJAMMER | RUST),
     ("pin", RUST | PURE),
+    ("platform", WINDJAMMER),
     ("prelude", RUST | PURE),
     ("primitive", RUST | PURE),
     ("print", RUST_MACRO),
     ("println", RUST_MACRO),
     ("process", WINDJAMMER | RUST),
+    ("profiling", WINDJAMMER),
     ("property", WINDJAMMER),
     ("ptr", RUST | PURE),
     ("random", WINDJAMMER | RUST),
@@ -241,7 +244,7 @@ mod tests {
         assert_eq!(internal_in("std", "caps"), Some("caps"));
         assert_eq!(internal_in("windjammer_runtime", "caps"), Some("caps"));
         assert_eq!(internal_in("app", "caps"), None);
-        assert_eq!(internal().collect::<Vec<_>>(), vec!["caps"]);
+        assert_eq!(internal().collect::<Vec<_>>(), vec!["caps", "caps_core"]);
     }
 
     #[test]
