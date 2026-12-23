@@ -787,3 +787,8 @@ path = "tests/interpreter_std_sync_names_test.rs"
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# t-39067c: an unresolved use into the package's own crate or a dependency is E0432 in the interpreter (cargo test --test interp_unresolved_pkg_use_test)
+[[test]]
+name = "interp_unresolved_pkg_use_test"
+path = "tests/interp_unresolved_pkg_use_test.rs"
