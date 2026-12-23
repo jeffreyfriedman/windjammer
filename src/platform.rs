@@ -137,6 +137,12 @@ pub fn extra_c_libraries() -> Vec<libloading::os::unix::Library> {
 
 // ---- files ------------------------------------------------------------------------------------------------------
 
+/// The file name of the executable `stem` on this platform: `wj` on Unix, `wj.exe` on Windows. Every installed or
+/// looked-up binary path is built from it, so an install lands where PATH lookup (and `wj doctor`) finds it.
+pub fn exe_name(stem: &str) -> String {
+    format!("{stem}{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// Make a file executable (0o755 on Unix; Windows decides by extension, so nothing to do).
 #[cfg(unix)]
 pub fn make_executable(path: &Path) -> std::io::Result<()> {
