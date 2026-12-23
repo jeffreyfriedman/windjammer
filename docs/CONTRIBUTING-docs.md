@@ -28,7 +28,7 @@ Adding a generator: write `fn(&Ctx) -> String`, register it in `genfiles::PUBLIS
 hand-written page under `docs/reference/` other than its `README.md` fails the `gen` check.
 
 The agent index is built too: `agent_index/{errors,effects_taint,stdlib,spec,changelog,lint_policy,docs_index,index_meta}.json` come from
-`wj agent-index -o agent_index`, which `publish.yml` and the release job run before packaging (`Cargo.toml` `include` ships them;
+`wj agent-index -o agent_index`, which `publish.yml` runs before packaging (`Cargo.toml` `include` ships them;
 `builtins.txt` is hand-written and committed). Tests and the MCP server render them in memory. `wj docs` does not read `docs_index.json`:
 the binary embeds the index's sources (`docs/agent/*.md`, `examples/verified/*.wj`, `builtins.txt` and std) and builds
 the same index in memory, so every build answers the same in every directory.
