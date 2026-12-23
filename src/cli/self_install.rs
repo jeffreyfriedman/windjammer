@@ -54,7 +54,8 @@ fn install_compiler_binary(bin: &Path, dry_run: bool) -> Result<usize> {
     let repo_root = find_repo_root(&current_exe);
 
     let candidates: Vec<PathBuf> = if let Some(root) = &repo_root {
-        vec![root.join("target/release/wj"), root.join("target/debug/wj")]
+        let wj = crate::platform::exe_name("wj");
+        vec![root.join("target/release").join(&wj), root.join("target/debug").join(&wj)]
     } else {
         vec![current_exe.clone()]
     };
@@ -64,7 +65,7 @@ fn install_compiler_binary(bin: &Path, dry_run: bool) -> Result<usize> {
         .find(|p| p.exists())
         .unwrap_or(&current_exe);
 
-    let dest = bin.join("wj");
+    let dest = bin.join(crate::platform::exe_name("wj"));
     if dry_run {
         crate::nprintln!(
             "  {} wj: {} -> {}",
@@ -106,9 +107,9 @@ fn install_plugins(bin: &Path, dry_run: bool, plugin_dirs: &[PathBuf]) -> Result
 
     for name in &plugin_names {
         for dir in &plugin_search_dirs {
-            let source = dir.join(name);
+            let source = dir.join(crate::platform::exe_name(name));
             if source.exists() {
-                let dest = bin.join(name);
+                let dest = bin.join(crate::platform::exe_name(name));
                 if dry_run {
                     crate::nprintln!(
                         "  {} {}: {} -> {}",

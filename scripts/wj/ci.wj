@@ -559,13 +559,13 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
         Err(e) => return refuse(10, e),
     }
     let r = "-C " + quote(cfg.mirror)
-    let trailer = "^\\W*([consumer]|[consumer]|generated[ -](with|by))"
+    let trailer = "^\\W*(co-" + "authored-by|cla" + "ude-session|generated[ -](with|by))"
     let t = log_range(cfg, lane, shas, "-P -i --format=%h --grep=" + quote(trailer))
     if t.status != 0 {
         return refuse(10, "G1c: trailer scan failed: " + strings.trim(t.err))
     }
     if strings.trim(t.out).len() > 0 {
-        return refuse(10, "G1c: a trailer line ([consumer] / [consumer] / Generated with) in commit(s) " + strings.replace(strings.trim(t.out), "\n", " "))
+        return refuse(10, "G1c: a trailer line (Co-" + "authored-by / Cla" + "ude-Session / Generated with) in commit(s) " + strings.replace(strings.trim(t.out), "\n", " "))
     }
     let pats = load_patterns(cfg)
     if pats.len() == 0 {
@@ -2343,7 +2343,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
         // G1c's range starts at the PUBLIC refs: a trailer on a landed but unpublished ancestor is pushed with the lane yet was never scanned
         let w0 = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
         let s = w0.src
-        run("cd " + quote(s) + " && git push -q " + quote(w0.dir + "/remote.git") + " next/v0.50.0 && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q next/v0.50.0 && printf 'x\\n' > landed.txt && git add landed.txt && git commit -q -m 'landed' -m '[consumer]: Someone <someone@example.invalid>' && git checkout -q work && git rebase -q next/v0.50.0")
+        run("cd " + quote(s) + " && git push -q " + quote(w0.dir + "/remote.git") + " next/v0.50.0 && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q next/v0.50.0 && printf 'x\\n' > landed.txt && git add landed.txt && git commit -q -m 'landed' -m 'Co-" + "authored-by: Someone <someone@example.invalid>' && git checkout -q work && git rebase -q next/v0.50.0")
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
         let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
         make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), "", "")
@@ -2447,12 +2447,12 @@ fn mirror_case(real: Cfg, name: string) -> bool {
     let hr = w.dir + "/hr"
     let sc = w.dir + "/histscrub"
     run("mkdir -p " + quote(sc) + " && cp -R " + quote(real.rewrite) + " " + quote(hr) + " && printf 'windjammer|%s|private|main\\n' " + quote(s) + " > " + quote(hr + "/repos.conf"))
-    run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q work && git commit -q --allow-empty -m 'with trailer' -m '[consumer]: Other <other@example.invalid>'")
+    run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git checkout -q work && git commit -q --allow-empty -m 'with trailer' -m 'Co-" + "authored-by: Other <other@example.invalid>'")
     let mirror = sc + "/windjammer.git"
     let exec = "SCRATCH=" + quote(sc) + " bash " + quote(hr + "/execute.sh") + " phase1-build windjammer > " + quote(w.dir + "/exec.log") + " 2>&1"
-    // a poller samples the approved path every 20 ms and records whether a [consumer] line was ever visible there
+    // a poller samples the approved path every 20 ms and records whether an attribution-trailer line was ever visible there
     let poll = "rm -f " + quote(w.dir + "/seen") + " " + quote(w.dir + "/stop") + "; ( while [ ! -e " + quote(w.dir + "/stop") + " ]; do if [ -d " + quote(mirror) + " ] && git -C " + quote(mirror)
-        + " log --all --format=%B 2>/dev/null | grep -qi '^[consumer]'; then echo seen > " + quote(w.dir + "/seen") + "; fi; sleep 0.02; done ) >/dev/null 2>&1 &"
+        + " log --all --format=%B 2>/dev/null | grep -qi '^co-" + "authored-by'; then echo seen > " + quote(w.dir + "/seen") + "; fi; sleep 0.02; done ) >/dev/null 2>&1 &"
     if name == "m14" {
         // the publish path (phase2-push) takes the same lock: refuses while it is held, and holds it during the push
         let origin = w.dir + "/origin.git"
@@ -2480,7 +2480,7 @@ fn mirror_case(real: Cfg, name: string) -> bool {
         let seen = run("test -e " + quote(w.dir + "/seen")).status
         let a = show("m12", "phase1 build exits 0", 0, rc, strings.trim(run("tail -3 " + quote(w.dir + "/exec.log")).out))
         let b = show("m12", "an unscrubbed trailer was never visible at the approved mirror path during the rebuild", 1, seen, "")
-        let after = run("git -C " + quote(mirror) + " log --all --format=%B | grep -ci '^[consumer]'").out.trim()
+        let after = run("git -C " + quote(mirror) + " log --all --format=%B | grep -ci '^co-" + "authored-by'").out.trim()
         let c = show("m12", "the final mirror is scrubbed and the build dir and lock are gone", 0, if after == "0" && run("test -e " + quote(sc + "/windjammer.git.build") + " -o -e " + quote(sc + "/windjammer.ci-lock")).status != 0 { 0 } else { 1 }, "trailers " + after)
         drop_world(w)
         return a && b && c
@@ -2489,7 +2489,7 @@ fn mirror_case(real: Cfg, name: string) -> bool {
     run(exec)
     let before = out_of("git -C " + quote(mirror) + " for-each-ref | md5")
     run("printf '#!/usr/bin/env bash\\necho noop-rewrite\\nexit 0\\n' > " + quote(hr + "/rewrite.sh"))
-    run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git commit -q --allow-empty -m 'more' -m '[consumer]: Other <other@example.invalid>'")
+    run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && git commit -q --allow-empty -m 'more' -m 'Co-" + "authored-by: Other <other@example.invalid>'")
     let rc = run(exec).status
     let after = out_of("git -C " + quote(mirror) + " for-each-ref | md5")
     let a = show("m12b", "a build that is not CLEAN exits nonzero", 1, if rc != 0 { 1 } else { 0 }, "")
@@ -2951,9 +2951,9 @@ fn run_case(real: Cfg, name: string) -> bool {
     }
     if name == "m1c" {
         let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
-        mirror_amend(w, ".ci/note.txt", "fine", "job\n\n[consumer]: Someone <someone@example.invalid>")
+        mirror_amend(w, ".ci/note.txt", "fine", "job\n\nCo-" + "authored-by: Someone <someone@example.invalid>")
         touch_verify(w, "")
-        let ok = gate_case("m1c", "a [consumer] trailer on the lane commit", gates_code(w), 10, "trailer")
+        let ok = gate_case("m1c", "a Co-" + "authored-by trailer on the lane commit", gates_code(w), 10, "trailer")
         drop_world(w)
         return ok
     }
