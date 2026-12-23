@@ -787,3 +787,8 @@ path = "tests/interpreter_std_sync_names_test.rs"
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# An imported const is its value in a package without a manifest; an unresolved one is an error: cargo test --release --test imported_const
+[[test]]
+name = "imported_const"
+path = "tests/interpreter_imported_const_test.rs"
