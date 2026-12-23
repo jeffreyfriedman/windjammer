@@ -545,10 +545,41 @@ fn collect(lines: Vec<string>, label: string) -> Collected {
     Collected { parsed: merged, passed: passed, lost: lost, problem: problem }
 }
 
+// Each name once, first-seen order. A name listed twice (a doubled #[test] attribute) is named in the log, not hidden:
+// `duplicate test name NAME (listed N times)`. It is printed only, never a `problems` entry: every shard lists the whole
+// binary, so a problem here would turn every shard red until the test file is fixed, though the shard covered its expected set.
+fn dedupe_listed(names: Vec<string>) -> Vec<string> {
+    let mut seen: HashSet<string> = HashSet::new()
+    let mut uniq: Vec<string> = Vec::new()
+    let mut extra: Vec<string> = Vec::new()
+    for t in names {
+        if seen.contains(t) {
+            extra.push(t)
+        } else {
+            seen.insert(t)
+            uniq.push(t)
+        }
+    }
+    let mut named: HashSet<string> = HashSet::new()
+    for t in extra {
+        if !named.contains(t) {
+            named.insert(t)
+            let mut times = 1
+            for u in extra {
+                if u == t {
+                    times += 1
+                }
+            }
+            println("duplicate test name " + t + " (listed " + times.to_string() + " times)")
+        }
+    }
+    uniq
+}
+
 fn capture_list(cargo: string) -> Vec<string> {
     let cmd = cargo + " test --release --test all -- --list 2>/dev/null"
     match process.run_with_output("sh", ["-c", cmd]) {
-        Ok(o) => parse_list(o.stdout),
+        Ok(o) => dedupe_listed(parse_list(o.stdout)),
         Err(_) => Vec::new(),
     }
 }
