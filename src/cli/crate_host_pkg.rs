@@ -8,8 +8,8 @@
 //! functions. The host depends on it and calls the wrappers and module functions like any crate function.
 
 use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
+use crate::package::own_rust::{crate_modules_used, module_files, root_uses, rust_mods, wj_files, wj_use_module, RootUse, RustMod};
 use crate::parser::{FunctionDecl, Item, Type};
-use crate::package::own_rust::{crate_modules_used, rust_modules, wj_files, wj_use_module};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -130,12 +130,12 @@ fn externs(programs: &[&'static crate::parser::Program<'static>]) -> Vec<&'stati
     out
 }
 
-fn parse_wj(file: &Path) -> Option<&'static crate::parser::Program<'static>> {
-    let src = std::fs::read_to_string(file).ok()?;
-    let tokens = crate::lexer::Lexer::new(&src).tokenize_with_locations();
-    let mut parser = crate::parser::Parser::new_with_source(tokens, file.display().to_string(), src.clone());
-    let program = parser.parse().ok()?;
-    Some(Box::leak(Box::new(program)))
+fn parse_wj(file: &Path, src: &str) -> Result<&'static crate::parser::Program<'static>, String> {
+    let tokens = crate::lexer::Lexer::new(src).tokenize_with_locations();
+    let mut parser =
+        crate::parser::Parser::new_with_source(tokens, file.display().to_string(), src.to_string());
+    let program = parser.parse()?;
+    Ok(Box::leak(Box::new(program)))
 }
 
 fn is_string(t: &Type) -> bool {
@@ -219,20 +219,21 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
     format!("pub mod __wj_extern {{\n    mod raw {{\n        #[allow(improper_ctypes, clashing_extern_declarations)]\n        extern \"C\" {{\n{raw}        }}\n    }}\n{wrap}}}\n")
 }
 
-/// Every Rust file a mounted module file brings (a `mod.rs` brings its directory).
-fn mount_inputs(file: &Path, inputs: &mut Vec<PathBuf>) {
-    match file.parent() {
-        Some(parent) if file.file_name().is_some_and(|n| n == "mod.rs") => rs_files(parent, inputs),
-        _ => inputs.push(file.to_path_buf()),
-    }
-}
-
-/// The Rust modules the `.wj` files reach as `crate::<module>`, from their parsed items (not from text, so a mention in
-/// a comment or a string does not count): `use` items, `use` statements in bodies, and `crate::m::f(..)` paths.
-fn wj_wanted_modules(files: &[PathBuf]) -> BTreeSet<String> {
-    use crate::check::semantic::visit::{walk_block, Visitor};
+/// The Rust modules the parsed `.wj` programs reach as `crate::<module>` (not from text, so a mention in a comment or a
+/// string does not count): `use` items, `use` statements in bodies, `crate::m::f(..)` and `crate::m::S { .. }` paths, in
+/// function and method bodies, trait default bodies, `const` / `static` initializers and item macros.
+fn wj_wanted_modules(programs: &[&crate::parser::Program<'_>]) -> BTreeSet<String> {
+    use crate::check::visit::{walk_block, walk_expr, Visitor};
     use crate::parser::{Expression, Statement};
     struct Paths(BTreeSet<String>);
+    impl Paths {
+        fn path(&mut self, name: &str) {
+            let segments: Vec<String> = name.split("::").map(str::to_string).collect();
+            if segments.len() >= 3 {
+                self.0.extend(wj_use_module(&segments));
+            }
+        }
+    }
     impl Visitor for Paths {
         fn stmt(&mut self, s: &Statement<'_>) {
             if let Statement::Use { path, .. } = s {
@@ -240,11 +241,11 @@ fn wj_wanted_modules(files: &[PathBuf]) -> BTreeSet<String> {
             }
         }
         fn expr(&mut self, e: &Expression<'_>) {
-            if let Expression::Identifier { name, .. } = e {
-                let segments: Vec<String> = name.split("::").map(str::to_string).collect();
-                if segments.len() >= 3 {
-                    self.0.extend(wj_use_module(&segments));
+            match e {
+                Expression::Identifier { name, .. } | Expression::StructLiteral { name, .. } => {
+                    self.path(name)
                 }
+                _ => {}
             }
         }
     }
@@ -258,15 +259,158 @@ fn wj_wanted_modules(files: &[PathBuf]) -> BTreeSet<String> {
                     .functions
                     .iter()
                     .for_each(|f| walk_block(out, &f.body)),
+                Item::Trait { decl, .. } => decl
+                    .methods
+                    .iter()
+                    .filter_map(|m| m.body.as_ref())
+                    .for_each(|b| walk_block(out, b)),
+                Item::Const { value, .. } | Item::Static { value, .. } => walk_expr(out, value),
+                Item::Macro { expr, .. } => walk_expr(out, expr),
                 _ => {}
             }
         }
     }
     let mut out = Paths(BTreeSet::new());
-    for p in files.iter().filter_map(|f| parse_wj(f)) {
+    for p in programs {
         walk(&p.items, &mut out);
     }
     out.0
+}
+
+/// The mounts of the Rust modules of one package: the modules the `.wj` sources import, and the closure of the modules
+/// those use (`crate::Y`, `super::Y` from a module at the crate root, root `pub use` re-exports), mounted without
+/// functions of their own so the module that imports them compiles.
+struct Mount<'a> {
+    mods: &'a [RustMod],
+    root_uses: &'a [RootUse],
+    wj_module: &'a dyn Fn(&str) -> bool,
+    lib_rs: String,
+    inputs: Vec<PathBuf>,
+    notes: Vec<String>,
+    mounted: BTreeSet<String>,
+    emitted: BTreeSet<usize>,
+    /// Mounted files not scanned yet, with their module depth.
+    queue: Vec<(PathBuf, usize)>,
+}
+
+impl Mount<'_> {
+    fn mount_text(m: &RustMod) -> String {
+        let cfg: String = m.cfg.iter().map(|c| format!("{c}\n")).collect();
+        format!(
+            "{cfg}#[path = {:?}]\npub mod {};\n",
+            m.file.display().to_string(),
+            m.name
+        )
+    }
+
+    /// Record a mounted module's files (its declared children too) as inputs and queue them for scanning.
+    fn take_files(&mut self, file: &Path) {
+        let (files, notes) = module_files(file);
+        self.notes.extend(notes);
+        for (f, depth) in files {
+            self.inputs.push(f.clone());
+            self.queue.push((f, depth));
+        }
+    }
+
+    /// Mount a seed module the caller already wrote the mount line of.
+    fn seed(&mut self, m: &RustMod) {
+        self.mounted.insert(m.name.clone());
+        self.take_files(&m.file);
+    }
+
+    fn skipped(&mut self, from: &Path, name: &str, why: &str) {
+        self.notes.push(format!("`{}` uses `crate::{name}`, which is {why}, so the host does not mount it and its build may fail", from.display()));
+    }
+
+    /// `name`, reached as `crate::<name>` from `from` (a Rust file) or from the `.wj` sources (`None`).
+    fn want(&mut self, name: &str, from: Option<&Path>) {
+        let skip = |this: &mut Self, why: &str| {
+            if let Some(f) = from {
+                this.skipped(f, name, why);
+            }
+        };
+        if (self.wj_module)(name) {
+            return skip(self, "a Windjammer module of the package");
+        }
+        let mods = self.mods;
+        if let Some(m) = mods.iter().find(|m| m.name == name) {
+            if name == "ffi" {
+                return skip(
+                    self,
+                    "the package's `ffi` directory, mounted only for its extern fns",
+                );
+            }
+            if is_build_output(&m.file) {
+                if let Some(f) = from {
+                    let lost = format!(
+                        "`{}` (which uses `crate::{name}`) may not build in the host",
+                        f.display()
+                    );
+                    self.notes.push(build_output_note(
+                        &m.file,
+                        &lost,
+                        &format!("a Rust module `{name}` without a generated header"),
+                    ));
+                }
+                return;
+            }
+            if self.mounted.insert(name.to_string()) {
+                self.lib_rs.push_str(&Self::mount_text(m));
+                self.take_files(&m.file);
+            }
+            return;
+        }
+        // a name the library root re-exports (`pub use error::Error;`): the host root re-exports it too
+        let wanted: Vec<usize> = (0..self.root_uses.len())
+            .filter(|&i| self.root_uses[i].name == name)
+            .collect();
+        let wanted = if wanted.is_empty() {
+            (0..self.root_uses.len())
+                .filter(|&i| self.root_uses[i].glob)
+                .collect()
+        } else {
+            wanted
+        };
+        if wanted.is_empty() {
+            if from.is_some() {
+                skip(self, "an item of the library root itself, not a module");
+            }
+            return;
+        }
+        for i in wanted {
+            let r = self.root_uses[i].clone();
+            let Some(first) = r.path.first() else {
+                continue;
+            };
+            if !self.mods.iter().any(|m| &m.name == first) && !(self.wj_module)(first) {
+                continue;
+            }
+            if self.emitted.insert(i) {
+                let cfg: String = r.cfg.iter().map(|c| format!("{c}\n")).collect();
+                let target = r.path.join("::");
+                let line = match (r.glob, r.path.last()) {
+                    (true, _) => format!("{cfg}pub use crate::{target}::*;\n"),
+                    (false, Some(last)) if *last != r.name => {
+                        format!("{cfg}pub use crate::{target} as {};\n", r.name)
+                    }
+                    _ => format!("{cfg}pub use crate::{target};\n"),
+                };
+                self.lib_rs.push_str(&line);
+            }
+            let first = first.clone();
+            self.want(&first, from);
+        }
+    }
+
+    /// Scan every queued file for the modules it uses until nothing new is mounted.
+    fn close(&mut self) {
+        while let Some((file, depth)) = self.queue.pop() {
+            for name in crate_modules_used(&file, depth) {
+                self.want(&name, Some(&file));
+            }
+        }
+    }
 }
 
 fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
@@ -274,29 +418,60 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     let Ok(cargo) = cargo_text.parse::<toml::Value>() else { return };
     let lib_rel = cargo.get("lib").and_then(|l| l.get("path")).and_then(|p| p.as_str()).unwrap_or("src/lib.rs").to_string();
     let lib = dir.join(&lib_rel);
-    let files = wj_files(dir);
-    let texts: Vec<String> = files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
-    let wanted = wj_wanted_modules(&files);
+    // every `.wj` is parsed once; one that does not parse (a fixture, on purpose) is a note, not an error
+    let mut parsed: Vec<(PathBuf, &'static crate::parser::Program<'static>, bool)> = Vec::new();
+    for f in wj_files(dir) {
+        let Ok(src) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        match parse_wj(&f, &src) {
+            Ok(p) => parsed.push((f, p, src.contains("extern"))),
+            Err(e) => out.notes.push(format!(
+                "`{}` does not parse ({e}), so the `crate::` modules it names are not mounted",
+                f.display()
+            )),
+        }
+    }
+    let programs_all: Vec<&crate::parser::Program<'_>> =
+        parsed.iter().map(|(_, p, _)| *p).collect();
+    let wanted = wj_wanted_modules(&programs_all);
     let src_root = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
     let dir_name = format!("wj_pkg_{krate}");
     let mut lib_rs = String::from("// generated by wj (crate host: a package's own Rust half). Do not edit.\n#![allow(dead_code, unused_imports, unused_variables, non_snake_case, clippy::all)]\n");
-    let mut inputs = Vec::new();
     let mut sigs = Vec::new();
-    let all_modules = rust_modules(&lib);
+    let all_modules = rust_mods(&lib);
+    let lib_uses = root_uses(&lib);
     let is_wj_module = |module: &str| {
         src_root.join(format!("{module}.wj")).is_file()
             || src_root.join(module).join("mod.wj").is_file()
     };
+    let mut mount = Mount {
+        mods: &all_modules,
+        root_uses: &lib_uses,
+        wj_module: &is_wj_module,
+        lib_rs: String::new(),
+        inputs: Vec::new(),
+        notes: Vec::new(),
+        mounted: BTreeSet::new(),
+        emitted: BTreeSet::new(),
+        queue: Vec::new(),
+    };
     // Rust modules the `.wj` sources import as `crate::X` (a Windjammer module of that name wins)
-    let mut seeds: Vec<(String, PathBuf)> = Vec::new();
-    for (module, file) in all_modules.iter().cloned() {
-        if module == "ffi" || is_wj_module(&module) || !wanted.contains(&module) {
+    for m in &all_modules {
+        let (module, file) = (&m.name, &m.file);
+        if module == "ffi" || is_wj_module(module) || !wanted.contains(module) {
             continue;
         }
         let Some(parent) = file.parent() else { continue };
-        if is_build_output(&file) {
-            let lost = format!("the interpreter cannot call the functions of `crate::{module}` in `{krate}`");
-            out.notes.push(build_output_note(&file, &lost, &format!("a Rust module `{module}` without a generated header")));
+        if is_build_output(file) {
+            let lost = format!(
+                "the interpreter cannot call the functions of `crate::{module}` in `{krate}`"
+            );
+            out.notes.push(build_output_note(
+                file,
+                &lost,
+                &format!("a Rust module `{module}` without a generated header"),
+            ));
             continue;
         }
         let source = crate::package::rust_surface_gen::CrateSource {
@@ -331,39 +506,33 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
                 Err(why) => out.skipped.push(why),
             }
         }
-        lib_rs.push_str(&format!("#[path = {:?}]\npub mod {module};\n", file.display().to_string()));
-        mount_inputs(&file, &mut inputs);
-        seeds.push((module, file));
+        mount.lib_rs.push_str(&Mount::mount_text(m));
+        mount.seed(m);
     }
-    // Rust modules the mounted ones use as `crate::Y` (and so on): mounted without functions of their own, so the
-    // module that imports them compiles. Decided from the parsed Rust items.
-    let mut mounted: BTreeSet<String> = seeds.iter().map(|(m, _)| m.clone()).collect();
-    let mut queue: Vec<PathBuf> = seeds.iter().map(|(_, f)| f.clone()).collect();
-    while let Some(file) = queue.pop() {
-        let mut files = Vec::new();
-        mount_inputs(&file, &mut files);
-        let used: BTreeSet<String> = files.iter().flat_map(|f| crate_modules_used(f)).collect();
-        for (module, dep) in &all_modules {
-            if module == "ffi"
-                || is_wj_module(module)
-                || is_build_output(dep)
-                || !used.contains(module)
-                || !mounted.insert(module.clone())
-            {
-                continue;
-            }
-            lib_rs.push_str(&format!(
-                "#[path = {:?}]\npub mod {module};\n",
-                dep.display().to_string()
-            ));
-            mount_inputs(dep, &mut inputs);
-            queue.push(dep.clone());
+    // names the `.wj` sources import that the library root re-exports (`crate::Error`)
+    for name in &wanted {
+        if !all_modules.iter().any(|m| &m.name == name) {
+            mount.want(name, None);
         }
     }
+    // Rust modules the mounted ones use as `crate::Y` (and so on), decided from the parsed Rust items
+    mount.close();
+    let Mount {
+        lib_rs: mounts,
+        mut inputs,
+        notes: mount_notes,
+        ..
+    } = mount;
+    lib_rs.push_str(&mounts);
+    out.notes.extend(mount_notes);
     // `extern fn`s whose bodies the package's `ffi` directory provides (the compiled test build mounts the same one)
     let ffi_dir = [dir.join("ffi"), dir.join("src").join("ffi")].into_iter().find(|d| d.join("mod.rs").is_file());
     if let Some(ffi_dir) = ffi_dir {
-        let programs: Vec<_> = files.iter().zip(&texts).filter(|(_, t)| t.contains("extern")).filter_map(|(f, _)| parse_wj(f)).collect();
+        let programs: Vec<_> = parsed
+            .iter()
+            .filter(|(_, _, ext)| *ext)
+            .map(|(_, p, _)| *p)
+            .collect();
         let mut decls = Vec::new();
         let mut extern_sigs = Vec::new();
         for d in externs(&programs) {

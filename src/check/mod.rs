@@ -31,7 +31,8 @@ mod std_calls;
 pub mod taint;
 mod loop_mutation;
 mod tasks;
-pub(crate) mod semantic;
+mod semantic;
+pub(crate) use semantic::visit;
 pub mod watch;
 pub mod widths;
 
