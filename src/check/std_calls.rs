@@ -8,30 +8,56 @@
 //! that import into `use windjammer_runtime::fs::File`, which rustc rejects (E0432). Judged only where both are
 //! known: the module lowers to its own runtime file, and that file's exports are all in
 //! `stdlib_surface::std_functions::STD_ITEMS`; so every import refused here is refused by the compiled build too.
+//!
+//! `WJ0006` also for any other `std::` path, written in an expression or a `use`, that names something std does not
+//! declare (`std_path_refused`). The compiled build lowers such a path to Rust's own `std`, where it would reach the
+//! OS without the effect analysis or the `[capabilities]` grant ever seeing it; so the path is refused in every
+//! engine, before anything is generated or run (`build_gates`). What std declares is the function and item tables
+//! and the effect table's rows (each of which the grant checks); a Rust module that carries no authority at all
+//! (`stdlib_surface::std_modules::is_pure`, in the one std module table) stays reachable as it is.
 
 use super::front::Parsed;
 use super::locate::Locator;
 use super::semantic::{walk_block, walk_expr, Visitor};
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
-use crate::parser::ast::core::{Expression, FunctionDecl, Item, Pattern};
+use crate::ir::effect_facts::sinks;
+use crate::parser::ast::core::{Expression, FunctionDecl, Item, Pattern, Statement};
 use crate::source_map::Location;
-use crate::stdlib_surface::std_functions;
+use crate::stdlib_surface::{std_functions, std_modules};
 use std::collections::{HashMap, HashSet};
 
-pub fn run(parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
-    for p in parsed {
-        let aliases = std_imports(&p.program.items);
-        let six = SourceIndex::new(p.file.clone(), &p.text);
-        let mut v = Calls {
-            aliases,
-            shadowed: HashSet::new(),
-            loc: Locator::new(&six),
-            macro_locs: Vec::new(),
-            import_edit_emitted: false,
-            out: &mut *out,
-        };
-        v.imports(&p.program.items);
-        v.items(&p.program.items);
+/// Whether `std::<segs>` (a path of at least a module and one name) is refused: it reaches a module that carries
+/// authority, and std declares neither the name (a function or item of the module) nor the call (a row of the effect
+/// table, which the grant checks). A group or glob import is judged name by name by the caller.
+pub fn std_path_refused(segs: &[&str]) -> bool {
+    let [module, name, rest @ ..] = segs else { return false };
+    if std_modules::is_pure(module) || *name == "self" {
+        return false;
+    }
+    let row = |p: String| sinks::all_paths().any(|s| s == p);
+    if row(format!("{module}::{name}")) || rest.first().is_some_and(|f| row(format!("{name}::{f}"))) {
+        return false;
+    }
+    match std_functions::module(module) {
+        Some(fns) if fns.contains(name) => false,
+        Some(_) => match std_functions::items(module) {
+            Some(items) => !items.contains(name),
+            // a module whose items are not tabulated: its types are not judged (their calls with authority are effect rows)
+            None => !name.starts_with(|c: char| c.is_ascii_uppercase()),
+        },
+        // a Rust module with authority std does not wrap, or no std module at all; a Windjammer-only module without a
+        // surface table (`arena`) lowers to the runtime, not to Rust's std
+        None => std_modules::is_rust(module) || !std_modules::exists(module),
+    }
+}
+
+/// Whether `file` is one of std's own sources (`std/process.wj`): std implements what it declares with the Rust it lowers to,
+/// so its paths are not judged against its own surface.
+fn is_std_source(file: &str) -> bool {
+    let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
+    match (std::fs::canonicalize(file), std::fs::canonicalize(&std_dir)) {
+        (Ok(f), Ok(d)) => f.starts_with(d),
+        _ => false,
     }
 }
 
@@ -67,8 +93,38 @@ pub(super) fn std_imports(items: &[Item<'_>]) -> HashMap<String, String> {
     out
 }
 
+/// `use std::os::unix` -> `unix` (or its alias), mapped to the path it names (`["os", "unix"]`): every `use std::..` that
+/// names a single module or item, so a path written through the name (`unix::fs::symlink`) is judged in full.
+fn std_path_aliases(items: &[Item<'_>]) -> HashMap<String, Vec<String>> {
+    let mut out = HashMap::new();
+    for item in items {
+        match item {
+            Item::Use { path, alias, .. } => add_path_alias(path, alias, &mut out),
+            Item::Mod { items, .. } => out.extend(std_path_aliases(items)),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn add_path_alias(path: &[String], alias: &Option<String>, out: &mut HashMap<String, Vec<String>>) {
+    let full = path.join("::");
+    let Some(rest) = full.strip_prefix("std::") else { return };
+    if rest.contains(['{', '*']) {
+        return;
+    }
+    let segs: Vec<String> = rest.split("::").map(str::to_string).collect();
+    if let Some(last) = segs.last() {
+        out.insert(alias.clone().unwrap_or_else(|| last.clone()), segs);
+    }
+}
+
 struct Calls<'a, 'o> {
     aliases: HashMap<String, String>,
+    /// Every name a `use std::..` binds, mapped to the std path it stands for (`std_path_aliases`).
+    paths: HashMap<String, Vec<String>>,
+    /// The file is one of std's own sources (`is_std_source`): its paths are not judged.
+    std_source: bool,
     /// Names bound in the current function (parameters, `let`, closure parameters): they hide a module alias.
     shadowed: HashSet<String>,
     loc: Locator<'a>,
@@ -88,6 +144,7 @@ impl Calls<'_, '_> {
                     let full = path.join("::");
                     let Some((module, last)) = full.strip_prefix("std::").and_then(|r| r.split_once("::")) else { continue };
                     if last.contains("::") || !judged_import_module(module) {
+                        self.refused_import(&full, location);
                         continue;
                     }
                     for name in imported_names(last) {
@@ -100,6 +157,95 @@ impl Calls<'_, '_> {
                 Item::Mod { items, .. } => self.imports(items),
                 _ => {}
             }
+        }
+    }
+
+    /// A `use std::..` the import table does not judge: refused when it names a path std does not declare (each name of a
+    /// group, and the module of a glob).
+    fn refused_import(&mut self, full: &str, loc: &Option<Location>) {
+        if self.std_source {
+            return;
+        }
+        let Some(rest) = full.strip_prefix("std::") else { return };
+        let (prefix, names): (&str, Vec<&str>) = match rest.rsplit_once("::") {
+            Some((pre, last)) => match last.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
+                Some(group) => (pre, group.split(',').map(str::trim).filter(|n| !n.is_empty()).collect()),
+                None if last == "*" => match pre.rsplit_once("::") {
+                    Some((pp, m)) => (pp, vec![m]),
+                    None => {
+                        // `use std::io::*`: the names it binds are written bare, where no path says where they come from
+                        if std_modules::is_rust(pre) && !std_modules::is_pure(pre) && std_functions::module(pre).is_none() {
+                            self.undeclared_path(&[pre, "*"], pre, loc);
+                        }
+                        return;
+                    }
+                },
+                None => (pre, vec![last]),
+            },
+            None => return, // `use std::io`: a module, judged where its names are written
+        };
+        if !std_modules::exists(prefix.split("::").next().unwrap_or(prefix)) {
+            return; // `use std::nosuch::x`: `internal_std` reports the module
+        }
+        for name in names {
+            let path = format!("{prefix}::{name}");
+            let segs: Vec<&str> = path.split("::").collect();
+            if std_path_refused(&segs) {
+                self.undeclared_path(&segs, name, loc);
+            }
+        }
+    }
+
+    /// `WJ0006` for the std path `segs` (`["fs", "File", "open"]`) that std does not declare; `word` is the name located.
+    fn undeclared_path(&mut self, segs: &[&str], word: &str, loc: &Option<Location>) {
+        let module = segs[0];
+        let path = segs.join("::");
+        let message = match segs.get(1).copied().unwrap_or_default() {
+            "*" => format!("unresolved import `std::{path}`: Windjammer std declares no module `{module}`"),
+            name => format!("unresolved path `std::{path}`: `std::{module}` declares no `{name}`"),
+        };
+        let mut d = Diagnostic::error("WJ0006", message);
+        let loc = match (loc, self.macro_locs.last()) {
+            (Some(l), Some(m)) if l.file.as_os_str().is_empty() => m.clone(),
+            _ => loc.clone(),
+        };
+        if let Some(sp) = self.loc.word(&loc, word).or_else(|| self.loc.first_use(word)) {
+            d = d.at(sp.with_label(format!("not declared by std::{module}")));
+        }
+        let help = if !std_modules::exists(module) {
+            format!("std has no module `{module}`; `wj docs` lists the std modules")
+        } else if std_functions::module(module).is_some() {
+            format!("only what std declares is reachable, so that the program's [capabilities] cover every call: `wj docs {module}` lists what std::{module} provides")
+        } else {
+            format!("only what std declares is reachable, so that the program's [capabilities] cover every call: Windjammer std does not wrap Rust's `std::{module}`")
+        };
+        self.out.push(d.with_help(help));
+    }
+
+    /// An expression path (`std::fs::File::open`, or `fs::File::open` after `use std::fs`) checked against what std declares.
+    /// A two-segment call into a module of the function table (`std::fs::read`) is judged by `check` (WJ0002) instead.
+    fn path(&mut self, name: &str, loc: &Option<Location>) {
+        if self.std_source {
+            return;
+        }
+        let Some((head, tail)) = name.split_once("::") else { return };
+        let full: Vec<String> = if head == "std" {
+            tail.split("::").map(str::to_string).collect()
+        } else if self.shadowed.contains(head) {
+            return;
+        } else {
+            match self.paths.get(head) {
+                Some(pre) => pre.iter().cloned().chain(tail.split("::").map(str::to_string)).collect(),
+                None => return,
+            }
+        };
+        let segs: Vec<&str> = full.iter().map(String::as_str).collect();
+        if segs.len() == 2 && std_functions::module(segs[0]).is_some() {
+            return;
+        }
+        if std_path_refused(&segs) {
+            let word = segs[1];
+            self.undeclared_path(&segs, word, loc);
         }
     }
 
@@ -254,7 +400,22 @@ impl Calls<'_, '_> {
 }
 
 impl Visitor for Calls<'_, '_> {
+    fn stmt(&mut self, s: &Statement<'_>) {
+        if let Statement::Use { path, alias, location, .. } = s {
+            add_path_alias(path, alias, &mut self.paths);
+            let full = path.join("::");
+            if full.starts_with("std::") {
+                self.refused_import(&full, location);
+            }
+        }
+    }
+
     fn expr(&mut self, e: &Expression<'_>) {
+        if let Expression::Identifier { name, location } = e {
+            if name.contains("::") {
+                self.path(name, location);
+            }
+        }
         match e {
             Expression::Call { function: Expression::Identifier { name, location }, .. } => {
                 if let Some(method) = name.strip_prefix("String::") {
@@ -294,5 +455,28 @@ impl Visitor for Calls<'_, '_> {
 
     fn macro_exit(&mut self) {
         self.macro_locs.pop();
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::std_path_refused;
+
+    fn refused(path: &str) -> bool {
+        std_path_refused(&path.split("::").collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn undeclared_paths_into_modules_with_authority_are_refused() {
+        for p in ["fs::File::open", "fs::File::create", "fs::OpenOptions::new", "process::Command::new", "os::unix::fs::symlink", "io::Write", "fs::File"] {
+            assert!(refused(p), "{p} accepted");
+        }
+    }
+
+    #[test]
+    fn declared_paths_rows_and_authority_free_modules_are_accepted() {
+        for p in ["fs::read_to_string", "fs::Metadata", "process::run", "env::var", "io::stdin", "net::TcpStream::connect", "time::Instant::now", "thread::sleep", "cmp::max", "collections::HashMap::new", "vec::Vec::new", "sync::Arc::new", "fs::self"] {
+            assert!(!refused(p), "{p} refused");
+        }
     }
 }
