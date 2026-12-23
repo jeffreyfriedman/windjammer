@@ -265,6 +265,34 @@ fn is_sep(c: char) -> bool {
     c.is_whitespace() || c == '(' || c == ')' || c == '{' || c == '}' || c == '[' || c == ']' || c == ',' || c == ';'
 }
 
+// Index of the last line of the item that starts at (line, col): the first line where the bracket depth returns
+// to 0 after the first `open`. `lines` are comment- and literal-stripped.
+fn extent(lines: Vec<string>, line: usize, col: usize, open: char, close: char) -> usize {
+    let mut depth = 0
+    let mut seen = false
+    let mut l = line
+    while l < lines.len() {
+        let cs: Vec<char> = lines[l].chars().collect()
+        let mut i = if l == line { col } else { 0 }
+        while i < cs.len() {
+            if cs[i] == open {
+                depth = depth + 1
+                seen = true
+            } else if cs[i] == close {
+                depth = depth - 1
+                if seen && depth <= 0 {
+                    return l
+                }
+            } else if cs[i] == ';' && !seen && open == '{' {
+                return l
+            }
+            i = i + 1
+        }
+        l = l + 1
+    }
+    lines.len() - 1
+}
+
 // Size of the item that starts at (line, col): its significant tokens up to the first point where the bracket depth
 // returns to 0 after the first `open` (for `{` also up to a `;` before any `{`: a declaration without a body).
 // A token is a run of identifier characters / digits (one token) or any other single non-separator character (an
@@ -310,32 +338,6 @@ fn measure(lines: Vec<string>, line: usize, col: usize, open: char, close: char)
         l = l + 1
     }
     n
-}
-
-fn extent(lines: Vec<string>, line: usize, col: usize, open: char, close: char) -> usize {
-    let mut depth = 0
-    let mut seen = false
-    let mut l = line
-    while l < lines.len() {
-        let cs: Vec<char> = lines[l].chars().collect()
-        let mut i = if l == line { col } else { 0 }
-        while i < cs.len() {
-            if cs[i] == open {
-                depth = depth + 1
-                seen = true
-            } else if cs[i] == close {
-                depth = depth - 1
-                if seen && depth <= 0 {
-                    return l
-                }
-            } else if cs[i] == ';' && !seen && open == '{' {
-                return l
-            }
-            i = i + 1
-        }
-        l = l + 1
-    }
-    lines.len() - 1
 }
 
 // Lines `from..=to` of `code` joined, the first one from column `col`.

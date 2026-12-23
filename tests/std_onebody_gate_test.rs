@@ -286,9 +286,9 @@ fn a_baseline_entry_may_cite_one_tracker_id() {
     let t = planted();
     let p = ledger(t.path(), "prims.txt", "");
     for (entry, needle) in [
-        ("m::dup | 10 | t-1a2b3c\n", "std_onebody_gate: ok"),
+        ("m::dup | 1000 | t-1a2b3c\n", "std_onebody_gate: ok"),
         ("m::dup | 3 | t-1a2b3c\n", "GREW: m::dup"),
-        ("m::dup | 10 | later\n", "not one tracker id"),
+        ("m::dup | 1000 | later\n", "not one tracker id"),
     ] {
         let b = ledger(t.path(), "baseline.txt", entry);
         let (ok, out) = gate(t.path(), &b, &p);
@@ -310,7 +310,7 @@ fn a_baseline_entry_may_cite_one_tracker_id() {
 fn a_stale_baseline_entry_fails_so_the_ratchet_only_goes_down() {
     let t = planted();
     let p = ledger(t.path(), "prims.txt", "m::dup | host primitive\n");
-    let b = ledger(t.path(), "baseline.txt", "m::dup | 10\nm::gone | 5\n");
+    let b = ledger(t.path(), "baseline.txt", "m::dup | 1000\nm::gone | 5\n");
     let (ok, out) = gate(t.path(), &b, &p);
     assert!(!ok, "{out}");
     assert!(out.contains("STALE baseline entry"), "{out}");
