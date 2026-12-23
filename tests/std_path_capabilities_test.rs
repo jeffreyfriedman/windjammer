@@ -108,6 +108,67 @@ fn undeclared_std_paths_through_imports_are_refused() {
     }
 }
 
+/// Refused as an undeclared std path, naming the item std does not declare.
+fn assert_refused_naming(name: &str, what: &str, o: &Output, d: &Scratch, item: &str) {
+    assert_refused(name, what, o, d);
+    let t = text(o);
+    assert!(t.contains(&format!("declares no `{item}`")), "{name} {what}: refused for another reason: {t}");
+}
+
+fn refused_everywhere(name: &str, main: &str, item: &str) {
+    let d = project(main);
+    let o = wj(&d, &["check", "main.wj"]);
+    assert_refused_naming(name, "check", &o, &d, item);
+    let o = wj(&d, &["run", "--interpret", "--no-lint", "main.wj"]);
+    assert_refused_naming(name, "interpreted", &o, &d, item);
+    let o = wj(&d, &["build", "main.wj", "-o", "out", "--no-cargo"]);
+    // the build gate reports a count; what it must show is the refusal and that nothing ran or was generated
+    assert_refused(name, "compiled build", &o, &d);
+    assert!(!d.join("out/src/main.rs").exists() && !d.join("out/main.rs").exists(), "{name}: Rust was generated");
+}
+
+/// `net`, `time` and `async` have a function table and declare their types in `std_modules::TYPES`: an uppercase name they do
+/// not declare is refused like a lowercase one (the lookup does not read the case).
+#[test]
+fn undeclared_names_in_modules_without_item_tables_are_refused() {
+    let cases = [
+        ("net_type", "    let s = std::net::Backdoor::open(\"outside.txt\")\n", "Backdoor"),
+        ("time_type", "    let c = std::time::Clock::now()\n", "Clock"),
+        ("async_type", "    let e = std::async::Executor::new()\n", "Executor"),
+    ];
+    for (name, body, item) in cases {
+        refused_everywhere(name, &main_with(body), item);
+    }
+}
+
+/// The effect row `Instant::now` is the row of `std::time::Instant`; the same type written under another module is not it.
+#[test]
+fn a_type_row_does_not_open_the_type_under_another_module() {
+    let cases = [
+        ("clock_under_fs", "    let t = std::fs::Instant::now()\n", "Instant"),
+        ("socket_under_process", "    let s = std::process::TcpStream::connect(\"127.0.0.1:1\")\n", "TcpStream"),
+    ];
+    for (name, body, item) in cases {
+        refused_everywhere(name, &main_with(body), item);
+    }
+}
+
+/// A module bound by a group import, a glob of the std root or an aliased std root is the module: a path through it is
+/// judged as `std::<module>::..` is.
+#[test]
+fn undeclared_std_paths_through_group_glob_and_root_alias_imports_are_refused() {
+    let cases = [
+        ("group_import_module", "use std::{fs, io}\n\nfn main() {\n    let f = fs::File::open(\"outside.txt\")\n}\n"),
+        ("glob_of_std_root", "use std::*\n\nfn main() {\n    let f = fs::File::open(\"outside.txt\")\n}\n"),
+        ("aliased_std_root", "use std as x\n\nfn main() {\n    let f = x::fs::File::open(\"outside.txt\")\n}\n"),
+        ("module_through_aliased_root", "use std as x\nuse x::fs\n\nfn main() {\n    let f = fs::File::open(\"outside.txt\")\n}\n"),
+        ("local_group_import", "fn main() {\n    use std::{fs, io}\n    let f = fs::File::open(\"outside.txt\")\n}\n"),
+    ];
+    for (name, main) in cases {
+        refused_everywhere(name, main, "File");
+    }
+}
+
 #[test]
 fn declared_std_paths_still_route_through_the_grant() {
     // inside the grant: accepted

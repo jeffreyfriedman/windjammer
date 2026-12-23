@@ -26,24 +26,45 @@ use crate::source_map::Location;
 use crate::stdlib_surface::{std_functions, std_modules};
 use std::collections::{HashMap, HashSet};
 
+pub fn run(parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+    for p in parsed {
+        let aliases = std_imports(&p.program.items);
+        let six = SourceIndex::new(p.file.clone(), &p.text);
+        let mut v = Calls {
+            aliases,
+            bind: Bindings::collect(&p.program.items),
+            std_source: is_std_source(&p.file),
+            shadowed: HashSet::new(),
+            loc: Locator::new(&six),
+            macro_locs: Vec::new(),
+            import_edit_emitted: false,
+            out: &mut *out,
+        };
+        v.imports(&p.program.items);
+        v.items(&p.program.items);
+    }
+}
+
 /// Whether `std::<segs>` (a path of at least a module and one name) is refused: it reaches a module that carries
 /// authority, and std declares neither the name (a function or item of the module) nor the call (a row of the effect
-/// table, which the grant checks). A group or glob import is judged name by name by the caller.
+/// table, which the grant checks). The decision is a lookup in the declared tables (`std_functions`, `std_modules::types`),
+/// never a guess from how a name is spelled. A group or glob import is judged name by name by the caller.
 pub fn std_path_refused(segs: &[&str]) -> bool {
     let [module, name, rest @ ..] = segs else { return false };
-    if std_modules::is_pure(module) || *name == "self" {
+    if std_modules::is_pure(module) || (*name == "self" && rest.is_empty()) {
         return false;
     }
-    let row = |p: String| sinks::all_paths().any(|s| s == p);
-    if row(format!("{module}::{name}")) || rest.first().is_some_and(|f| row(format!("{name}::{f}"))) {
+    // an effect row of this module (`fs::read_to_string`); the rows of a type (`TcpStream::connect`) belong to the module
+    // that declares the type, which the match below checks
+    if sinks::all_paths().any(|s| s.strip_prefix(*module).and_then(|r| r.strip_prefix("::")) == Some(*name)) {
         return false;
     }
     match std_functions::module(module) {
         Some(fns) if fns.contains(name) => false,
         Some(_) => match std_functions::items(module) {
             Some(items) => !items.contains(name),
-            // a module whose items are not tabulated: its types are not judged (their calls with authority are effect rows)
-            None => !name.starts_with(|c: char| c.is_ascii_uppercase()),
+            // a module whose items are not tabulated declares its types in `std_modules::TYPES`
+            None => !std_modules::declares_type(module, name),
         },
         // a Rust module with authority std does not wrap, or no std module at all; a Windjammer-only module without a
         // surface table (`arena`) lowers to the runtime, not to Rust's std
@@ -93,36 +114,95 @@ pub(super) fn std_imports(items: &[Item<'_>]) -> HashMap<String, String> {
     out
 }
 
-/// `use std::os::unix` -> `unix` (or its alias), mapped to the path it names (`["os", "unix"]`): every `use std::..` that
-/// names a single module or item, so a path written through the name (`unix::fs::symlink`) is judged in full.
-fn std_path_aliases(items: &[Item<'_>]) -> HashMap<String, Vec<String>> {
-    let mut out = HashMap::new();
-    for item in items {
-        match item {
-            Item::Use { path, alias, .. } => add_path_alias(path, alias, &mut out),
-            Item::Mod { items, .. } => out.extend(std_path_aliases(items)),
-            _ => {}
-        }
+/// The names a `use` path binds, one entry per name: `use std::{fs, io}` is `std::fs` and `std::io`, `use std::fs::{read}`
+/// is `std::fs::read`. The parser keeps a braced import as one segment (`["std::{fs, io}"]`); the alias is the one `as` names.
+fn use_leaves(path: &[String], alias: &Option<String>) -> Vec<(Vec<String>, Option<String>)> {
+    let full = path.join("::");
+    match full.split_once("::{").and_then(|(pre, body)| Some((pre, body.strip_suffix('}')?))) {
+        Some((pre, body)) => body
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(|n| (pre.split("::").chain([n]).map(str::to_string).collect(), None))
+            .collect(),
+        None => vec![(full.split("::").map(str::to_string).collect(), alias.clone())],
     }
-    out
 }
 
-fn add_path_alias(path: &[String], alias: &Option<String>, out: &mut HashMap<String, Vec<String>>) {
-    let full = path.join("::");
-    let Some(rest) = full.strip_prefix("std::") else { return };
-    if rest.contains(['{', '*']) {
-        return;
+/// What the `use` declarations of a file bind to std: every spelling the path check follows, resolved from the declared
+/// import, never guessed from a name.
+#[derive(Default)]
+struct Bindings {
+    /// Names that stand for the std root: `use std as x` binds `x`.
+    roots: HashSet<String>,
+    /// `use std::os::unix` -> `unix` (or its alias), mapped to the path it names (`["os", "unix"]`): every `use std::..`
+    /// that names a single module or item, so a path written through the name (`unix::fs::symlink`) is judged in full.
+    paths: HashMap<String, Vec<String>>,
+    /// `use std::*` (or through a root alias): the std modules are in scope by their bare names.
+    glob: bool,
+    /// Modules the file declares itself: they win over a glob import.
+    local_mods: HashSet<String>,
+}
+
+impl Bindings {
+    fn collect(items: &[Item<'_>]) -> Bindings {
+        let mut b = Bindings::default();
+        // twice: a root alias can be declared after a `use` that goes through it
+        for _ in 0..2 {
+            b.items(items);
+        }
+        b
     }
-    let segs: Vec<String> = rest.split("::").map(str::to_string).collect();
-    if let Some(last) = segs.last() {
-        out.insert(alias.clone().unwrap_or_else(|| last.clone()), segs);
+
+    fn items(&mut self, items: &[Item<'_>]) {
+        for item in items {
+            match item {
+                Item::Use { path, alias, .. } => self.add(path, alias),
+                Item::Mod { name, items, .. } => {
+                    self.local_mods.insert(name.clone());
+                    self.items(items);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `segs` with a root alias replaced by `std`.
+    fn rooted(&self, mut segs: Vec<String>) -> Vec<String> {
+        if segs.first().is_some_and(|h| self.roots.contains(h)) {
+            segs[0] = "std".to_string();
+        }
+        segs
+    }
+
+    /// The std-rooted paths one `use` binds (`rooted`, only those under `std`).
+    fn std_leaves(&self, path: &[String], alias: &Option<String>) -> Vec<(Vec<String>, Option<String>)> {
+        use_leaves(path, alias).into_iter().map(|(s, a)| (self.rooted(s), a)).filter(|(s, _)| s.first().is_some_and(|h| h == "std")).collect()
+    }
+
+    fn add(&mut self, path: &[String], alias: &Option<String>) {
+        for (segs, alias) in self.std_leaves(path, alias) {
+            match segs.as_slice() {
+                [_] => {
+                    if let Some(a) = alias {
+                        self.roots.insert(a);
+                    }
+                }
+                [_, last] if last == "*" => self.glob = true,
+                [_, rest @ ..] if rest.last().is_some_and(|l| l != "*") => {
+                    let name = alias.unwrap_or_else(|| rest[rest.len() - 1].clone());
+                    self.paths.insert(name, rest.to_vec());
+                }
+                _ => {}
+            }
+        }
     }
 }
 
 struct Calls<'a, 'o> {
     aliases: HashMap<String, String>,
-    /// Every name a `use std::..` binds, mapped to the std path it stands for (`std_path_aliases`).
-    paths: HashMap<String, Vec<String>>,
+    /// Every spelling of std the file's `use` declarations bind (`Bindings`).
+    bind: Bindings,
     /// The file is one of std's own sources (`is_std_source`): its paths are not judged.
     std_source: bool,
     /// Names bound in the current function (parameters, `let`, closure parameters): they hide a module alias.
@@ -139,19 +219,21 @@ impl Calls<'_, '_> {
     fn imports(&mut self, items: &[Item<'_>]) {
         for item in items {
             match item {
-                Item::Use { path, location, .. } => {
+                Item::Use { path, alias, location, .. } => {
                     // the parser keeps a braced import as one segment: `["std::fs::{read, Metadata}"]`
-                    let full = path.join("::");
-                    let Some((module, last)) = full.strip_prefix("std::").and_then(|r| r.split_once("::")) else { continue };
-                    if last.contains("::") || !judged_import_module(module) {
-                        self.refused_import(&full, location);
-                        continue;
-                    }
-                    for name in imported_names(last) {
-                        if name == "self" || std_functions::item_exists(module, name) != Some(false) {
+                    for (segs, _) in self.bind.std_leaves(path, alias) {
+                        let full = segs.join("::");
+                        let Some((module, last)) = full.strip_prefix("std::").and_then(|r| r.split_once("::")) else { continue };
+                        if last.contains("::") || !judged_import_module(module) {
+                            self.refused_import(&full, location);
                             continue;
                         }
-                        self.missing_import(module, name, location);
+                        for name in imported_names(last) {
+                            if name == "self" || std_functions::item_exists(module, name) != Some(false) {
+                                continue;
+                            }
+                            self.missing_import(module, name, location);
+                        }
                     }
                 }
                 Item::Mod { items, .. } => self.imports(items),
@@ -229,15 +311,21 @@ impl Calls<'_, '_> {
             return;
         }
         let Some((head, tail)) = name.split_once("::") else { return };
+        let tail_segs = tail.split("::").map(str::to_string);
         let full: Vec<String> = if head == "std" {
-            tail.split("::").map(str::to_string).collect()
+            tail_segs.collect()
         } else if self.shadowed.contains(head) {
             return;
+        } else if self.bind.roots.contains(head) {
+            // `use std as x`: `x::fs::File::open`
+            tail_segs.collect()
+        } else if let Some(pre) = self.bind.paths.get(head) {
+            pre.iter().cloned().chain(tail_segs).collect()
+        } else if self.bind.glob && std_modules::exists(head) && !self.bind.local_mods.contains(head) {
+            // `use std::*`: `fs::File::open`
+            std::iter::once(head.to_string()).chain(tail_segs).collect()
         } else {
-            match self.paths.get(head) {
-                Some(pre) => pre.iter().cloned().chain(tail.split("::").map(str::to_string)).collect(),
-                None => return,
-            }
+            return;
         };
         let segs: Vec<&str> = full.iter().map(String::as_str).collect();
         if segs.len() == 2 && std_functions::module(segs[0]).is_some() {
@@ -402,10 +490,12 @@ impl Calls<'_, '_> {
 impl Visitor for Calls<'_, '_> {
     fn stmt(&mut self, s: &Statement<'_>) {
         if let Statement::Use { path, alias, location, .. } = s {
-            add_path_alias(path, alias, &mut self.paths);
-            let full = path.join("::");
-            if full.starts_with("std::") {
-                self.refused_import(&full, location);
+            self.bind.add(path, alias);
+            for (segs, _) in self.bind.std_leaves(path, alias) {
+                let full = segs.join("::");
+                if full.starts_with("std::") {
+                    self.refused_import(&full, location);
+                }
             }
         }
     }
@@ -460,7 +550,9 @@ impl Visitor for Calls<'_, '_> {
 
 #[cfg(test)]
 mod path_tests {
-    use super::std_path_refused;
+    use super::{std_path_refused, use_leaves};
+    use crate::ir::effect_facts::sinks;
+    use crate::stdlib_surface::{std_functions, std_modules};
 
     fn refused(path: &str) -> bool {
         std_path_refused(&path.split("::").collect::<Vec<_>>())
@@ -475,8 +567,61 @@ mod path_tests {
 
     #[test]
     fn declared_paths_rows_and_authority_free_modules_are_accepted() {
-        for p in ["fs::read_to_string", "fs::Metadata", "process::run", "env::var", "io::stdin", "net::TcpStream::connect", "time::Instant::now", "thread::sleep", "cmp::max", "collections::HashMap::new", "vec::Vec::new", "sync::Arc::new", "fs::self"] {
+        for p in [
+            "fs::read_to_string", "fs::Metadata", "process::run", "env::var", "io::stdin", "net::TcpStream::connect", "time::Instant::now",
+            "thread::sleep", "cmp::max", "collections::HashMap::new", "vec::Vec::new", "sync::Arc::new", "fs::self", "time::SystemTime::now",
+            "net::UdpSocket::bind", "time::Duration::from_millis", "time::UNIX_EPOCH",
+        ] {
             assert!(!refused(p), "{p} refused");
         }
+    }
+
+    /// Modules with functions and no item table (`net`, `time`, `async`) decide from `std_modules::TYPES`, not from how a
+    /// name is spelled: an uppercase name they do not declare is refused.
+    #[test]
+    fn a_name_a_module_does_not_declare_is_refused_whatever_its_case() {
+        for p in ["net::Anything::new", "net::RawSocket::open", "time::Clock::now", "time::Whatever", "async::Executor::new", "async::Anything"] {
+            assert!(refused(p), "{p} accepted");
+        }
+    }
+
+    /// The effect row of a type belongs to the module that declares the type: it does not open the same type under another
+    /// module.
+    #[test]
+    fn a_type_row_is_keyed_by_its_module() {
+        for p in ["fs::TcpStream::connect", "net::Instant::now", "process::SystemTime::now", "time::TcpListener::bind", "io::UdpSocket::bind"] {
+            assert!(refused(p), "{p} accepted");
+        }
+        assert!(!refused("net::TcpListener::bind") && !refused("time::SystemTime::now"));
+    }
+
+    #[test]
+    fn self_is_judged_unless_it_is_the_last_segment() {
+        assert!(!refused("fs::self") && refused("fs::self::File"));
+    }
+
+    /// Every type an effect row names is declared by a std module, so the row is reachable through the module it belongs to.
+    #[test]
+    fn every_type_row_is_declared_by_a_module() {
+        for row in sinks::all_paths() {
+            let Some((ty, _)) = row.split_once("::") else { continue };
+            if !ty.starts_with(|c: char| c.is_ascii_uppercase()) {
+                continue;
+            }
+            let declared = std_functions::modules().any(|m| std_modules::declares_type(m, ty) || std_functions::items(m).is_some_and(|i| i.contains(&ty)));
+            assert!(declared, "{row}: no std module declares `{ty}` (std_modules::TYPES)");
+        }
+    }
+
+    #[test]
+    fn use_trees_are_expanded_to_the_names_they_bind() {
+        let leaves = |p: &[&str], a: Option<&str>| {
+            let p: Vec<String> = p.iter().map(|s| s.to_string()).collect();
+            use_leaves(&p, &a.map(str::to_string)).into_iter().map(|(s, a)| (s.join("::"), a)).collect::<Vec<_>>()
+        };
+        assert_eq!(leaves(&["std::{fs, io}"], None), [("std::fs".to_string(), None), ("std::io".to_string(), None)]);
+        assert_eq!(leaves(&["std::fs::{read, Metadata}"], None), [("std::fs::read".to_string(), None), ("std::fs::Metadata".to_string(), None)]);
+        assert_eq!(leaves(&["std"], Some("x")), [("std".to_string(), Some("x".to_string()))]);
+        assert_eq!(leaves(&["std", "*"], None), [("std::*".to_string(), None)]);
     }
 }
