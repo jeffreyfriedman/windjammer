@@ -105,3 +105,39 @@ fn std_path_use_still_works() {
     assert!(o.status.success(), "{s}");
     assert!(s.contains("1 passed; 0 failed"), "{s}");
 }
+
+/// Package `cardgame` whose `deck.wj` holds `LIMIT`; `lib_wj` adds a `src/lib.wj` (none: a root-less package).
+fn rootless_project(lib_wj: Option<&str>) -> TempDir {
+    let d = TempDir::new().unwrap();
+    write(
+        d.path(),
+        "wj.toml",
+        "[package]\nname = \"cardgame\"\nversion = \"0.1.0\"\n",
+    );
+    write(d.path(), "src/deck.wj", "pub const LIMIT: i32 = 7\n");
+    if let Some(lib) = lib_wj {
+        write(d.path(), "src/lib.wj", lib);
+    }
+    write(d.path(), "src/game_test.wj", "use cardgame::deck::LIMIT\n\n@test\nfn test_limit() {\n    println(\"BODY_RAN\")\n    assert_eq(LIMIT, 7, \"limit\")\n}\n");
+    d
+}
+
+#[test]
+fn rootless_package_use_of_own_module_is_e0432() {
+    let d = rootless_project(None);
+    let (o, s) = run(d.path());
+    assert!(!o.status.success(), "{s}");
+    assert!(
+        s.contains("unresolved import `cardgame::deck::LIMIT` (E0432)"),
+        "{s}"
+    );
+    assert!(!s.contains("BODY_RAN"), "the test body must not run: {s}");
+}
+
+#[test]
+fn lib_wj_package_use_of_own_module_resolves() {
+    let d = rootless_project(Some("pub mod deck\n"));
+    let (o, s) = run(d.path());
+    assert!(o.status.success(), "{s}");
+    assert!(s.contains("1 passed; 0 failed"), "{s}");
+}
