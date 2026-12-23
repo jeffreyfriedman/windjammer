@@ -12,7 +12,7 @@ use crate::package::own_rust::{
     crate_modules_used, module_files, root_uses, rust_mods, wj_files, wj_use_module, RootUse,
     RustMod,
 };
-use crate::package::rust_surface_gen::cfg::{self, Cfg, Env, Target};
+use crate::package::rust_surface_gen::cfg::{self, Cfg, Env, HostTarget};
 use crate::parser::{FunctionDecl, Item, Type};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -606,7 +606,7 @@ impl Mount<'_> {
     }
 }
 
-fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
+fn package_half(krate: &str, dir: &Path, host: &HostTarget, out: &mut PkgHalves) {
     let Ok(cargo_text) = std::fs::read_to_string(dir.join("Cargo.toml")) else { return };
     let Ok(cargo) = cargo_text.parse::<toml::Value>() else { return };
     let lib_rel = cargo.get("lib").and_then(|l| l.get("path")).and_then(|p| p.as_str()).unwrap_or("src/lib.rs").to_string();
@@ -640,10 +640,9 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         vec!["default".to_string()],
         |f| feature_table.get(f).cloned().unwrap_or_default(),
     );
-    let target = Target::host();
     let env = Env {
         features: &features,
-        target: target.as_ref(),
+        target: host.get(),
     };
     let ext_crates: BTreeSet<String> = ["std", "core", "alloc"]
         .into_iter()
@@ -836,9 +835,9 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
 
 /// The Rust halves of the packages of the program rooted at `project_root`.
 pub fn collect(project_root: &Path) -> PkgHalves {
-    let mut out = PkgHalves::default();
+    let (mut out, host) = (PkgHalves::default(), HostTarget::default());
     for (krate, dir) in packages(project_root) {
-        package_half(&krate, &dir, &mut out);
+        package_half(&krate, &dir, &host, &mut out);
     }
     out
 }
