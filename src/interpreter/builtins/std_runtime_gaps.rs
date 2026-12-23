@@ -270,7 +270,7 @@ fn register_misc(r: &mut Registry) {
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
         if let Some(e) =
-            super::std_sys::exec_program_refusal(arg_str(&a, 0, "run_inherit")?.as_str())
+            super::std_sys::exec_program_refusal(it, arg_str(&a, 0, "run_inherit")?.as_str())
         {
             return Ok(e);
         }
@@ -290,7 +290,7 @@ fn register_misc(r: &mut Registry) {
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
         if let Some(e) =
-            super::std_sys::exec_program_refusal(arg_str(&a, 0, "run_with_output")?.as_str())
+            super::std_sys::exec_program_refusal(it, arg_str(&a, 0, "run_with_output")?.as_str())
         {
             return Ok(e);
         }
