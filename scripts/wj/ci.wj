@@ -514,31 +514,38 @@ fn anchor_shas(cfg: Cfg) -> Vec<string> {
     v
 }
 
-// THE enumeration of what an anchored G1c scans: `rev-list --objects <lane> --not <refs/public/*>`, fed by the same revs as log_range
-// (git's --stdin takes no --not/--glob, so the public commits go in as ^sha). Blob, path and message scans all read this one set.
-// One "<sha> <path>" line per commit/tree/blob of the delta; an object already reachable from refs/public never appears.
-fn delta_objects(cfg: Cfg, lane: string, shas: Vec<string>) -> Out {
+// What an anchored G1c scans is `<lane> --not <refs/public/*>`, fed as revs like log_range (git's --stdin takes no --not/--glob, so
+// the public commits go in as ^sha): the blobs of `rev-list --objects`, where an object already reachable from refs/public never
+// appears, and every path a commit adds or changes. Paths need their own list: rev-list names an object only when the object is new,
+// so it says nothing about a public blob under a new name. -c lists what a merge has that no parent has; removals publish nothing.
+//
+// Both filters read their whole input. One that stops at its first match makes git die of SIGPIPE, which pipefail turns into "no
+// match". Any failure (git, a missing object, a pattern perl cannot compile, no perl) is a nonzero exit, and the gate refuses on it.
+const SCAN_PATHS: string = "BEGIN{$/=qq(\\0); $re=qr/$ENV{WJ_SCAN_RE}/i} while(<STDIN>){chomp; next unless /$re/; s/[^ -~]/?/g; print qq(path $_\\n)}"
+const SCAN_BLOBS: string = "$re=qr/$ENV{WJ_SCAN_RE}/i; binmode STDIN; while(defined($h=<STDIN>)){ $h=~/^([0-9a-f]+) ([a-z]+) ([0-9]+) ?(.*)$/ or die qq(unreadable object: $h); ($sha,$type,$n,$path)=($1,$2,$3,$4); $d=q(); $n==0 or read(STDIN,$d,$n)==$n or die qq(short read of $sha\\n); read(STDIN,$nl,1)==1 or die qq(short read of $sha\\n); next if $type ne q(blob) or ($ENV{WJ_SCAN_TEXT} and index($d,qq(\\0))>=0); open($f,q(<),\\$d) or die; while(<$f>){ if(/$re/){ print q(blob ),substr($sha,0,10),qq( $path\\n); last } } }"
+
+// revs on stdin of a git command in the mirror: the lane minus the public shas
+fn delta_feed(cfg: Cfg, lane: string, shas: Vec<string>) -> string {
     let mut revs = lane + "\n"
     for s in shas {
         revs = revs + "^" + s + "\n"
     }
-    run("printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " rev-list --objects --stdin")
+    "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror)
 }
 
-// first path (or "") of the delta that matches `re`, and the delta blobs matching `re` (text_only: skip blobs holding a NUL byte).
-// Prints "path <p>" or "blob <short sha> <path>" lines. Content is read by blob id, so the same blob under two commits is read once.
-fn delta_scan(cfg: Cfg, lane: string, shas: Vec<string>, re: string, text_only: bool) -> Out {
-    let d = delta_objects(cfg, lane, shas)
-    if d.status != 0 {
-        return d
-    }
-    let m = quote(cfg.mirror)
-    let script = "set -o pipefail; hit() { perl -e '$re=qr/$ENV{WJ_SCAN_RE}/i; while(<STDIN>){exit 0 if /$re/} exit 1'; }; while read -r sha path; do "
-        + "if [ -n \"$path\" ] && printf '%s\\n' \"$path\" | hit; then echo \"path $path\"; fi; "
-        + "t=$(git -C " + m + " cat-file -t \"$sha\"); [ \"$t\" = blob ] || continue; "
-        + (if text_only { "if git -C " + m + " cat-file blob \"$sha\" | perl -e 'undef $/; $_=<STDIN>; exit(/\\0/ ? 0 : 1)'; then continue; fi; " } else { "" })
-        + "if git -C " + m + " cat-file blob \"$sha\" | hit; then echo \"blob $(printf %.10s \"$sha\") $path\"; fi; done"
-    run("printf '%s\\n' " + quote(d.out) + " | WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
+// the paths of the delta that match `re`, one "path <p>" line each
+fn delta_paths(cfg: Cfg, lane: string, shas: Vec<string>, re: string) -> Out {
+    let script = "set -o pipefail; " + delta_feed(cfg, lane, shas) + " -c log.showRoot=true log --stdin -c --no-renames --diff-filter=d --name-only -z --format= | perl -e "
+        + quote(SCAN_PATHS) + " | LC_ALL=C sort -u"
+    run("WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
+}
+
+// the blobs of the delta that match `re`, one "blob <short sha> <path>" line each (text_only: blobs holding a NUL byte are skipped).
+// Content is read by blob id, so the same blob under two commits is read once.
+fn delta_blobs(cfg: Cfg, lane: string, shas: Vec<string>, re: string, text_only: bool) -> Out {
+    let script = "set -o pipefail; " + delta_feed(cfg, lane, shas) + " rev-list --objects --stdin | git -C " + quote(cfg.mirror)
+        + " cat-file --batch='%(objectname) %(objecttype) %(objectsize) %(rest)' | perl -e " + quote(SCAN_BLOBS)
+    run("WJ_SCAN_TEXT=" + (if text_only { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
 }
 
 // The matcher of diff_scan: one process over the whole diff stream. rg (PCRE2) when installed, perl otherwise; both compile the
@@ -627,6 +634,14 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
             return refuse(10, "G1c: a forbidden pattern in " + field + " of commit(s) " + strings.replace(strings.trim(o.out), "\n", " "))
         }
     }
+    // names, anchored or not: a diff shows a pure rename, or an empty file, without a +/- line
+    let names = delta_paths(cfg, lane, shas, all)
+    if names.status != 0 {
+        return refuse(10, "G1c: file name scan failed: " + strings.trim(names.err))
+    }
+    if strings.trim(names.out).len() > 0 {
+        return refuse(10, "G1c: a forbidden file name in the delta: " + strings.replace(strings.trim(names.out), "\n", " "))
+    }
     let mut plain: Vec<string> = Vec::new()
     let mut texty: Vec<string> = Vec::new()
     for p in pats {
@@ -639,11 +654,11 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     // every blob the push carries: each commit's diff (-m: merges against every parent), scanned line by line with PCRE-style
     // regexes by jq (git's own -G is POSIX ERE and cannot read the lookbehinds of forbidden-patterns.txt). Plain patterns also read
     // binary diffs (--text); `text:` patterns skip them.
-    // anchored: exactly the objects not reachable from refs/public/* (blobs, paths; the messages above use the same range). The
+    // anchored: exactly the blobs not reachable from refs/public/* (the names and messages above use the same range). The
     // per-commit -m diffs and the head-tree grep below would re-report a public blob that a merge brings in, so they are not used.
     if is_anchored {
         if plain.len() > 0 {
-            let o = delta_scan(cfg, lane, shas, alternation(plain), false)
+            let o = delta_blobs(cfg, lane, shas, alternation(plain), false)
             if o.status != 0 {
                 return refuse(10, "G1c: delta scan failed: " + strings.trim(o.err))
             }
@@ -652,7 +667,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
             }
         }
         if texty.len() > 0 {
-            let o = delta_scan(cfg, lane, shas, alternation(texty), true)
+            let o = delta_blobs(cfg, lane, shas, alternation(texty), true)
             if o.status != 0 {
                 return refuse(10, "G1c: delta text scan failed: " + strings.trim(o.err))
             }
@@ -2476,6 +2491,12 @@ fn gap_case(real: Cfg, name: string) -> bool {
     if name == "g8a" || name == "g8b" || name == "g8c" || name == "g8d" {
         return g8_case(real, name)
     }
+    if name == "g8i" || name == "g8j" {
+        return g8_error_case(real, name)
+    }
+    if name.starts_with("g8") {
+        return g8_hidden_case(real, name)
+    }
     say("unknown gap case " + name)
     false
 }
@@ -2507,6 +2528,53 @@ fn g8_world(real: Cfg, name: string, anchored: bool, extra: string) -> World {
 
 fn g8_gate(w: World) -> Gated {
     Gated { gate: gate_scan(w.cfg, w.lane), mirror_sha: "", mirror_j: "" }
+}
+
+// The anchored scan must not fail open. In each world the forbidden word is only where a careless scan does not look: at the top of a
+// large blob (g8e), or in the name of a blob the public side already holds: a copy (g8f), a rename (g8g), a name the merge commit
+// itself adds (g8h). g8k passes: 3000 clean new files (more than one shell argument can list), and the removal of a public file with
+// a forbidden name, which publishes nothing. g8l: a rename is caught without an anchor too.
+fn g8_hidden_case(real: Cfg, name: string) -> bool {
+    let add = "git read-tree $MG; git update-index --add --cacheinfo 100644,$(git rev-parse $P:tests/a_test.rs),zz-forbidden-zz.rs; "
+    let top = "TOP=$(git commit-tree $(git write-tree) -p $MG -m delta)"
+    let mut what = "a forbidden word on line 1 of a 400 KB blob refuses"
+    let mut extra = "{ echo 'x zz-forbidden-zz'; awk 'BEGIN{for(i=0;i<8000;i++) print \"a line of plain text, fifty characters long, padding\"}'; } > \"$GIT_INDEX_FILE.big\"; git read-tree $MG; git update-index --add --cacheinfo 100644,$(git hash-object -w \"$GIT_INDEX_FILE.big\"),big.txt; " + top
+    if name == "g8f" {
+        what = "a public blob copied to a forbidden name refuses"
+        extra = add + top
+    }
+    if name == "g8g" {
+        what = "a public file renamed to a forbidden name refuses"
+        extra = add + "printf '0 %040d\\t%s\\n' 0 tests/a_test.rs | git update-index --index-info; " + top
+    }
+    if name == "g8h" {
+        what = "a forbidden name that only the merge commit adds refuses"
+        extra = add + "TOP=$(git commit-tree $(git write-tree) -p $S -p $P -m merge)"
+    }
+    if name == "g8k" {
+        what = "3000 clean new files and the removal of a forbidden public name pass"
+        extra = add + "P=$(git commit-tree $(git write-tree) -p $P -m public-name); git update-ref refs/public/main $P; printf '0 %040d\\t%s\\n' 0 zz-forbidden-zz.rs | git update-index --index-info"
+            + "; W=$GIT_INDEX_FILE.many; mkdir -p \"$W/many\"; awk -v d=\"$W/many\" 'BEGIN{for(i=0;i<3000;i++){f=d \"/a-file-with-a-long-name-\" i \".txt\"; print i > f; close(f)}}'"
+            + "; M=$(pwd); (cd \"$W\" && GIT_DIR=$M GIT_WORK_TREE=. git add many); TOP=$(git commit-tree $(git write-tree) -p $P -m delta)"
+    }
+    if name == "g8l" {
+        what = "a file renamed to a forbidden name refuses"
+        extra = "git read-tree $L0; git update-index --add --cacheinfo 100644,$(git rev-parse $L0:tests/a_test.rs),zz-forbidden-zz.rs; printf '0 %040d\\t%s\\n' 0 tests/a_test.rs | git update-index --index-info; TOP=$(git commit-tree $(git write-tree) -p $L0 -m rename)"
+    }
+    let w = g8_world(real, name, name != "g8l", extra)
+    let tag = if name == "g8k" { "" } else if name == "g8e" { "in the anchored delta" } else { "forbidden file name" }
+    let ok = gate_case(name, (if name == "g8l" { "not anchored: " } else { "anchored: " }) + what, g8_gate(w), if name == "g8k" { 0 } else { 10 }, tag)
+    drop_world(w)
+    ok
+}
+
+// A scan that could not look has found nothing out: g8i, a pattern the matcher cannot compile; g8j, a delta blob missing from the mirror.
+fn g8_error_case(real: Cfg, name: string) -> bool {
+    let w = g8_world(real, name, true, "git read-tree $MG; b=$(blob fresh); git update-index --add --cacheinfo 100644,$b,new.txt; TOP=$(git commit-tree $(git write-tree) -p $MG -m delta)" + (if name == "g8j" { "; rm -f objects/$(echo $b | cut -c1-2)/$(echo $b | cut -c3-)" } else { "" }))
+    let o = delta_blobs(w.cfg, w.lane, anchor_shas(w.cfg), if name == "g8i" { "zz(unclosed" } else { "zz-forbidden-zz" }, false)
+    let ok = show(name, "anchored: " + (if name == "g8i" { "a pattern that does not compile" } else { "a delta blob that cannot be read" }) + " fails the scan, it does not count as clean", 1, if o.status != 0 { 1 } else { 0 }, o.err)
+    drop_world(w)
+    ok
 }
 
 fn g8_case(real: Cfg, name: string) -> bool {
@@ -2981,7 +3049,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "c1" || name == "c2" || name == "c3" || name == "c3p" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" || name == "g8a" || name == "g8b" || name == "g8c" || name == "g8d" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "c1" || name == "c2" || name == "c3" || name == "c3p" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" || name.starts_with("g8") {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
@@ -3634,7 +3702,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
