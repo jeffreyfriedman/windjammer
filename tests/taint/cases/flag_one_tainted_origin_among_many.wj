@@ -65,7 +65,7 @@ fn main() {
     all = all + "lit57"
     all = all + "lit58"
     all = all + "lit59"
-    let out = process::run(all) //~ WJ0173
-//~@24+3 ERROR WJ0173 data from file contents
+    let out = process::run_with_args(all, []) //~ WJ0173
+//~@24+13 ERROR WJ0173 data from file contents
     println("${out}")
 }

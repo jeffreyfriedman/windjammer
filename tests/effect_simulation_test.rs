@@ -170,6 +170,35 @@ fn a_faulted_write_leaves_a_prefix() {
     assert_eq!(o.stdout, "err No space left on device (os error 28) kept abcd\n", "{o:?}");
 }
 
+/// A simulated world has no programs, and it says so the same way however the child is described: `process::command` once
+/// came back as an `Err` where its declaration promises a `ProcessCommand`, so `.cwd(..)` and `.run()` were type errors.
+#[test]
+fn a_described_child_is_answered_like_run_with_args() {
+    let run = |call: &str| {
+        let src = format!(
+            "use std::process\n\nfn main() {{\n    match {call} {{\n        Ok(o) => println(\"ran ${{o.status}}\"),\n        Err(e) => println(\"${{e}}\"),\n    }}\n}}\n"
+        );
+        run_sim(
+            program_dir(&src).path(),
+            1,
+            0.0,
+            &["--allow".to_string(), "process=echo".to_string()],
+        )
+    };
+    let direct = run("process::run_with_args(\"echo\", [\"hi\"])");
+    assert_eq!(direct.code, 0, "{direct:?}");
+    assert!(
+        direct.stdout.starts_with("cannot start `echo`: "),
+        "{direct:?}"
+    );
+    for described in [
+        "process::command(\"echo\", [\"hi\"]).run()",
+        "process::command(\"echo\", [\"hi\"]).cwd(\"/\").run()",
+    ] {
+        assert_eq!(run(described), direct, "{described}");
+    }
+}
+
 /// The capability gate still decides what a simulated run may touch.
 #[test]
 fn the_gate_still_applies_in_the_simulation() {

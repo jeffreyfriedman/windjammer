@@ -4,6 +4,7 @@
 fs::append_bytes | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::append | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::canonicalize | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::current_dir | process directory syscall: the interpreter answers its per-run directory, the runtime the OS one
 fs::copy | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::create_dir_all | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::create_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
@@ -40,7 +41,9 @@ env::vars | process environment syscall behind the env capability
 process::exit | process control syscall behind the process capability
 process::pid | process control syscall behind the process capability
 process::run_with_args | process control syscall behind the process capability
-process::run | process control syscall behind the process capability
+process::command | names the program and arguments of the spawn syscall that ProcessCommand.run makes; no logic of its own
+ProcessCommand.cwd | names the directory of the spawn syscall that ProcessCommand.run makes; no logic of its own
+ProcessCommand.run | process spawn syscall behind the process capability; what the finished child means is process_core
 subprocess::spawn | process control syscall behind the process capability
 subprocess::wait | process control syscall behind the process capability
 subprocess::kill | process control syscall behind the process capability

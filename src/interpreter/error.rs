@@ -212,3 +212,11 @@ pub fn unsupported(msg: impl Into<String>) -> Ctl {
 pub fn semantic(msg: impl Into<String>) -> Ctl {
     RuntimeError::new(ErrorKind::Semantic, msg).into()
 }
+/// A std function called with too few arguments (`i` counts from 0).
+pub fn missing_argument(what: &str, i: usize) -> Ctl {
+    semantic(format!("`{}` is missing argument {}", what, i + 1))
+}
+/// A value of the wrong kind: ``what` expects `want`, found `found``.
+pub fn wrong_kind(what: &str, want: &str, found: &str) -> Ctl {
+    semantic(format!("`{what}` expects {want}, found {found}"))
+}

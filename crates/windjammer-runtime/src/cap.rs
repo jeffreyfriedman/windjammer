@@ -10,7 +10,7 @@ use crate::caps_core::grant::{Denial, Grant};
 use crate::caps_core::kind::EffectKind;
 #[cfg(feature = "net")]
 use crate::http::Response;
-use crate::{env, fs, process, random};
+use crate::{env, fs, process, process_core, random};
 #[cfg(feature = "net")]
 use crate::http;
 #[cfg(feature = "datetime")]
@@ -93,19 +93,19 @@ impl Net {
 
 #[cfg(feature = "net")]
 impl Net {
-    pub fn get(&self, url: &str) -> Result<Response, String> {
+    pub fn get(&self, url: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::get(url))
     }
-    pub fn post(&self, url: &str, body: &str) -> Result<Response, String> {
+    pub fn post(&self, url: &str, body: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::post(url, body))
     }
-    pub fn put(&self, url: &str, body: &str) -> Result<Response, String> {
+    pub fn put(&self, url: &str, body: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::put(url, body))
     }
-    pub fn delete(&self, url: &str) -> Result<Response, String> {
+    pub fn delete(&self, url: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::delete(url))
     }
-    pub fn head(&self, url: &str) -> Result<Response, String> {
+    pub fn head(&self, url: &str) -> Result<Response, crate::http::HttpError> {
         through(&self.0, EffectKind::NetConnect, Some(url), || http::head(url))
     }
 }
@@ -177,7 +177,10 @@ impl Process {
         Process(narrow(&self.0, EffectKind::Process, &programs))
     }
     pub fn run(&self, program: &str, args: &[String]) -> Result<String, String> {
-        through(&self.0, EffectKind::Process, Some(program), || process::run(program, args))
+        through(&self.0, EffectKind::Process, Some(program), || {
+            let out = process::run_with_args(program, args)?;
+            process_core::run_result(out.status, out.stdout, out.stderr)
+        })
     }
 }
 

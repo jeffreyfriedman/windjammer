@@ -1,17 +1,14 @@
 //! Module-qualified standard-library functions that compiled programs reach through the runtime
 //! (`windjammer_runtime::{encoding, mime, math, env, fs, process, regex}`) and that the interpreter
 //! lacked: `encoding.base64_encode_string(..)`, `encoding.url_decode(..)`, `hex_*`, `form_parse`,
-//! `regex.find_all(..)` / `regex.escape(..)`, `mime.from_filename(..)`, `math.TAU`, ...
+//! `regex.find_all(..)` / `regex.escape(..)`, `math.TAU`, ...
 //!
 //! Semantics follow the runtime functions of the same name (same crates, same error texts).
 //! The agreement gate `tests/std_interpreter_agreement_test.rs` keeps this surface from drifting.
 
+use super::std_data::s;
 use super::*;
 use base64::{engine::general_purpose, Engine as _};
-
-fn s(v: &str) -> Value {
-    Value::str(v.to_string())
-}
 
 fn bytes_of(it: &mut Interpreter, v: Value) -> R<Vec<u8>> {
     Ok(it.to_items(v)?.into_iter().map(|x| if let Value::Int(n, _) = x { n as u8 } else { 0 }).collect())
@@ -255,12 +252,6 @@ fn register_misc(r: &mut Registry) {
     });
 
     r.func("mime::is_application", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_application")?.starts_with("application/"))));
-    // `from_filename` is `from_path` under its runtime name
-    r.func("mime::from_filename", |it, a| match it.builtins.function("mime::from_path") {
-        Some(f) => f(it, a),
-        None => Err(semantic("mime::from_path is not registered")),
-    });
-
     // the program shares this process's stdout, stderr and stdin (a test runner whose progress should be seen as it
     // happens); the result is its exit status (`-1` when a signal ended it)
     r.func("process::run_inherit", |it, a| {
@@ -274,29 +265,6 @@ fn register_misc(r: &mut Registry) {
         it.start_in_cwd(&mut cmd);
         Ok(match cmd.args(&args).status() {
             Ok(st) => Value::ok(Value::Int(st.code().unwrap_or(-1) as i128, IntTy::I32)),
-            Err(e) => Value::err(s(&e.to_string())),
-        })
-    });
-
-    r.func("process::run_with_output", |it, a| {
-        let args: Vec<String> = it
-            .to_items(arg(&a, 1, "run_with_output")?)?
-            .iter()
-            .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
-            .collect();
-        let mut cmd = std::process::Command::new(arg_str(&a, 0, "run_with_output")?.as_str());
-        it.start_in_cwd(&mut cmd);
-        Ok(match cmd.args(&args).output() {
-            Ok(o) => Value::ok(Value::Struct(Rc::new(StructVal {
-                name: Rc::from("ProcessOutput"),
-                fields: vec![
-                    (Rc::from("status"), Value::Int(o.status.code().unwrap_or(-1) as i128, IntTy::I32)),
-                    (Rc::from("stdout"), s(&String::from_utf8_lossy(&o.stdout))),
-                    (Rc::from("stderr"), s(&String::from_utf8_lossy(&o.stderr))),
-                ],
-                copy: false,
-                uid: 0,
-            }))),
             Err(e) => Value::err(s(&e.to_string())),
         })
     });

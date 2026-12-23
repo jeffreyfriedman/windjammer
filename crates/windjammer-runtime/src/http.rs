@@ -99,6 +99,69 @@ impl From<axum::http::Method> for HttpMethod {
 }
 
 // ============================================================================
+// CLIENT ERRORS
+// ============================================================================
+
+pub use crate::http_core::HttpError;
+
+impl HttpError {
+    /// True when asking again can succeed: a timeout, a failed connection, or a server that is busy or
+    /// briefly away (status 429, 502, 503 or 504, the usual convention). A canceled request was stopped on
+    /// purpose, and other statuses (404, 500, ...) answer the same way again, so they are not retried.
+    pub fn is_retryable(&self) -> bool {
+        crate::http_core::is_retryable(self)
+    }
+}
+
+/// True when a hyper error in the source chain says the request was canceled. reqwest has no predicate for
+/// this, but the chain holds the typed `hyper::Error`, so the answer comes from its type and never from the
+/// error text (which also carries the request URL: `.../orders/canceled` is not a cancellation).
+fn is_canceled(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(err) = source {
+        if err
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(|h| h.is_canceled())
+        {
+            return true;
+        }
+        source = err.source();
+    }
+    false
+}
+
+/// The reason at the end of an error's source chain ("Connection refused (os error 111)"). reqwest's own text stops at
+/// "error sending request for url (...)", which names the request and not what went wrong.
+fn root_cause(e: &(dyn std::error::Error + 'static)) -> String {
+    let mut last = e;
+    while let Some(source) = last.source() {
+        last = source;
+    }
+    last.to_string()
+}
+
+impl From<reqwest::Error> for HttpError {
+    fn from(e: reqwest::Error) -> Self {
+        if e.is_timeout() {
+            return HttpError::Timeout;
+        }
+        if is_canceled(&e) {
+            return HttpError::Canceled;
+        }
+        if e.is_connect() {
+            return HttpError::Connect(root_cause(&e));
+        }
+        HttpError::Other(root_cause(&e))
+    }
+}
+
+impl From<std::io::Error> for HttpError {
+    fn from(e: std::io::Error) -> Self {
+        HttpError::Other(e.to_string())
+    }
+}
+
+// ============================================================================
 // CLIENT TYPES
 // ============================================================================
 
@@ -126,6 +189,11 @@ impl Response {
         self.body.clone()
     }
 
+    /// `Ok(self)` for a 2xx status, `Err(HttpError::Status(code))` otherwise
+    pub fn error_for_status(self) -> Result<Response, HttpError> {
+        std::result::Result::map(crate::http_core::error_for_status(self.status), |()| self)
+    }
+
     /// Get status code
     pub fn status_code(&self) -> u16 {
         self.status
@@ -133,7 +201,7 @@ impl Response {
 
     /// Check if response is successful (2xx)
     pub fn is_success(&self) -> bool {
-        self.status >= 200 && self.status < 300
+        crate::http_core::is_success(self.status)
     }
 
     /// Get header value
@@ -147,18 +215,18 @@ impl Response {
 // ============================================================================
 
 /// Perform a GET request
-pub fn get(url: &str) -> Result<Response, String> {
+pub fn get(url: &str) -> Result<Response, HttpError> {
     crate::caps::net_connect(url);
-    let rt = Runtime::new().map_err(|e| e.to_string())?;
+    let rt = Runtime::new().map_err(HttpError::from)?;
     rt.block_on(async {
-        let response = reqwest::get(url).await.map_err(|e| e.to_string())?;
+        let response = reqwest::get(url).await.map_err(HttpError::from)?;
         let status = response.status().as_u16();
         let headers = response
             .headers()
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
             .collect();
-        let body = response.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let body = response.bytes().await.map_err(HttpError::from)?.to_vec();
 
         Ok(Response {
             status,
@@ -169,9 +237,9 @@ pub fn get(url: &str) -> Result<Response, String> {
 }
 
 /// Perform a POST request with JSON body
-pub fn post_json<T: serde::Serialize>(url: &str, body: &T) -> Result<Response, String> {
+pub fn post_json<T: serde::Serialize>(url: &str, body: &T) -> Result<Response, HttpError> {
     crate::caps::net_connect(url);
-    let rt = Runtime::new().map_err(|e| e.to_string())?;
+    let rt = Runtime::new().map_err(HttpError::from)?;
     rt.block_on(async {
         let client = reqwest::Client::new();
         let response = client
@@ -179,7 +247,7 @@ pub fn post_json<T: serde::Serialize>(url: &str, body: &T) -> Result<Response, S
             .json(body)
             .send()
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(HttpError::from)?;
 
         let status = response.status().as_u16();
         let headers = response
@@ -187,7 +255,7 @@ pub fn post_json<T: serde::Serialize>(url: &str, body: &T) -> Result<Response, S
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
             .collect();
-        let body = response.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let body = response.bytes().await.map_err(HttpError::from)?.to_vec();
 
         Ok(Response {
             status,
@@ -198,31 +266,31 @@ pub fn post_json<T: serde::Serialize>(url: &str, body: &T) -> Result<Response, S
 }
 
 /// Perform a POST request with string body
-pub fn post(url: &str, body: &str) -> Result<Response, String> {
+pub fn post(url: &str, body: &str) -> Result<Response, HttpError> {
     crate::caps::net_connect(url);
     client_send_with_body(reqwest::Method::POST, url, Some(body))
 }
 
 /// Perform a PUT request with string body
-pub fn put(url: &str, body: &str) -> Result<Response, String> {
+pub fn put(url: &str, body: &str) -> Result<Response, HttpError> {
     crate::caps::net_connect(url);
     client_send_with_body(reqwest::Method::PUT, url, Some(body))
 }
 
 /// Perform a PATCH request with string body
-pub fn patch(url: &str, body: &str) -> Result<Response, String> {
+pub fn patch(url: &str, body: &str) -> Result<Response, HttpError> {
     crate::caps::net_connect(url);
     client_send_with_body(reqwest::Method::PATCH, url, Some(body))
 }
 
 /// Perform a DELETE request
-pub fn delete(url: &str) -> Result<Response, String> {
+pub fn delete(url: &str) -> Result<Response, HttpError> {
     crate::caps::net_connect(url);
     client_send_with_body(reqwest::Method::DELETE, url, None)
 }
 
 /// Perform a HEAD request
-pub fn head(url: &str) -> Result<Response, String> {
+pub fn head(url: &str) -> Result<Response, HttpError> {
     crate::caps::net_connect(url);
     client_send_with_body(reqwest::Method::HEAD, url, None)
 }
@@ -231,15 +299,15 @@ fn client_send_with_body(
     method: reqwest::Method,
     url: &str,
     body: Option<&str>,
-) -> Result<Response, String> {
-    let rt = Runtime::new().map_err(|e| e.to_string())?;
+) -> Result<Response, HttpError> {
+    let rt = Runtime::new().map_err(HttpError::from)?;
     rt.block_on(async {
         let client = reqwest::Client::new();
         let mut builder = client.request(method, url);
         if let Some(body) = body {
             builder = builder.body(body.to_string());
         }
-        let response = builder.send().await.map_err(|e| e.to_string())?;
+        let response = builder.send().await.map_err(HttpError::from)?;
 
         let status = response.status().as_u16();
         let headers = response
@@ -247,7 +315,7 @@ fn client_send_with_body(
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
             .collect();
-        let body = response.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let body = response.bytes().await.map_err(HttpError::from)?.to_vec();
 
         Ok(Response {
             status,
@@ -301,16 +369,17 @@ impl ClientRequest {
     }
 
     /// Send the request.
-    pub fn send(self) -> Result<Response, String> {
+    pub fn send(self) -> Result<Response, HttpError> {
         crate::caps::net_connect(&self.url);
-        let method = reqwest::Method::from_bytes(self.method.as_bytes()).map_err(|e| e.to_string())?;
-        let rt = Runtime::new().map_err(|e| e.to_string())?;
+        let method = reqwest::Method::from_bytes(self.method.as_bytes())
+            .map_err(|e| HttpError::Other(e.to_string()))?;
+        let rt = Runtime::new().map_err(HttpError::from)?;
         rt.block_on(async {
             let mut client = reqwest::Client::builder();
             if let Some(t) = self.timeout_secs {
                 client = client.timeout(std::time::Duration::from_secs(t));
             }
-            let client = client.build().map_err(|e| e.to_string())?;
+            let client = client.build().map_err(HttpError::from)?;
             let mut builder = client.request(method, &self.url);
             for (k, v) in &self.headers {
                 builder = builder.header(k.as_str(), v.as_str());
@@ -318,20 +387,14 @@ impl ClientRequest {
             if let Some(body) = &self.body {
                 builder = builder.body(body.clone());
             }
-            let response = builder.send().await.map_err(|e| {
-                if e.is_timeout() {
-                    "timed out".to_string()
-                } else {
-                    e.to_string()
-                }
-            })?;
+            let response = builder.send().await.map_err(HttpError::from)?;
             let status = response.status().as_u16();
             let headers = response
                 .headers()
                 .iter()
                 .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
                 .collect();
-            let body = response.bytes().await.map_err(|e| e.to_string())?.to_vec();
+            let body = response.bytes().await.map_err(HttpError::from)?.to_vec();
             Ok(Response { status, body, headers })
         })
     }
@@ -909,6 +972,79 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_connect_error_whose_url_says_canceled_is_still_a_connect_error() {
+        // Port 1 on loopback refuses at once; the URL path carries the word the old text search matched.
+        let err = reqwest::blocking::get("http://127.0.0.1:1/orders/canceled").unwrap_err();
+        assert!(
+            err.to_string().contains("canceled"),
+            "the error text must carry the URL: {err}"
+        );
+        assert!(!is_canceled(&err));
+        assert!(matches!(HttpError::from(err), HttpError::Connect(_)));
+    }
+
+    #[test]
+    fn a_refused_connection_says_why() {
+        // the text a plain socket gives for the same port, so the test holds on every OS
+        let refused = std::net::TcpStream::connect("127.0.0.1:1").unwrap_err();
+        assert_eq!(
+            get("http://127.0.0.1:1/x").unwrap_err(),
+            HttpError::Connect(refused.to_string())
+        );
+    }
+
+    #[test]
+    fn error_text_alone_never_means_canceled() {
+        let plain = std::io::Error::other("operation was canceled");
+        assert!(!is_canceled(&plain));
+    }
+
+    #[test]
+    fn retryable_errors_are_timeouts_connects_and_busy_server_statuses() {
+        assert!(HttpError::Timeout.is_retryable());
+        assert!(HttpError::Connect("refused".into()).is_retryable());
+        for code in [429, 502, 503, 504] {
+            assert!(HttpError::Status(code).is_retryable(), "{code}");
+        }
+        for code in [400, 401, 404, 500, 501] {
+            assert!(!HttpError::Status(code).is_retryable(), "{code}");
+        }
+        assert!(!HttpError::Canceled.is_retryable());
+        assert!(!HttpError::Other("bad".into()).is_retryable());
+    }
+
+    #[test]
+    fn error_for_status_passes_2xx_and_names_every_other_status() {
+        let reply = |status| Response {
+            status,
+            body: Vec::new(),
+            headers: HashMap::new(),
+        };
+        assert!(reply(200).error_for_status().is_ok());
+        assert!(reply(204).error_for_status().is_ok());
+        assert!(matches!(
+            reply(404).error_for_status(),
+            Err(HttpError::Status(404))
+        ));
+        assert!(matches!(
+            reply(503).error_for_status(),
+            Err(HttpError::Status(503))
+        ));
+    }
+
+    #[test]
+    fn http_error_text_is_the_contract_both_engines_share() {
+        assert_eq!(HttpError::Timeout.to_string(), "timed out");
+        assert_eq!(HttpError::Canceled.to_string(), "request canceled");
+        assert_eq!(
+            HttpError::Connect("refused".into()).to_string(),
+            "connection failed: refused"
+        );
+        assert_eq!(HttpError::Status(404).to_string(), "HTTP status 404");
+        assert_eq!(HttpError::Other("boom".into()).to_string(), "boom");
+    }
 
     #[test]
     fn http_method_from_str_is_case_insensitive() {

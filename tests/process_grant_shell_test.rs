@@ -45,10 +45,10 @@ fn wj_in(dir: &Path, gate: Gate, main_body: &str) -> (String, String) {
     )
 }
 
-/// A `match` that prints `ok: <value>` for a string result, `ok` for any other, and `err: <error>`.
+/// A `match` that prints `ok: <stdout>` for a finished child, `ok` for any other result, and `err: <error>`.
 fn report(expr: &str, shows_value: bool) -> String {
     let ok = if shows_value {
-        "Ok(v) => println(\"ok: ${v}\")"
+        "Ok(v) => println(\"ok: ${v.stdout}\")"
     } else {
         "Ok(_) => println(\"ok\")"
     };
@@ -63,7 +63,10 @@ fn entry_call(entry: &str, prog: &str, args: &str) -> String {
     let p = format!("{prog:?}");
     match entry {
         "run_with_args" => report(&format!("process::run_with_args({p}, {args})"), true),
-        "run_with_output" => report(&format!("process::run_with_output({p}, {args})"), false),
+        "command" => report(
+            &format!("process::command({p}, {args}).run()"),
+            true,
+        ),
         "run_inherit" => report(&format!("process::run_inherit({p}, {args})"), false),
         "spawn" => format!(
             "    match subprocess::spawn({p}, {args}) {{\n        Ok(h) => {{\n            let st = subprocess::wait(h)\n            println(\"ok\")\n        }}\n        Err(e) => println(\"err: ${{e}}\"),\n    }}"
@@ -72,7 +75,7 @@ fn entry_call(entry: &str, prog: &str, args: &str) -> String {
     }
 }
 
-const ENTRIES: [&str; 4] = ["run_with_args", "run_with_output", "run_inherit", "spawn"];
+const ENTRIES: [&str; 4] = ["run_with_args", "command", "run_inherit", "spawn"];
 
 /// The run stopped at the grant: nothing was printed and the denial names the whole program that would have run.
 fn assert_denied(out: &str, err: &str, program: &str, what: &str) {
@@ -91,74 +94,51 @@ const SHELL_LINES: [&str; 5] = [
 ];
 
 #[test]
-fn run_with_args_refuses_shell_syntax_under_a_narrow_grant() {
+fn a_shell_line_is_denied_on_every_entry_point() {
     for cmd in SHELL_LINES {
-        let dir = tempfile::TempDir::new().unwrap();
-        let (out, err) = wj_in(
-            dir.path(),
-            Gate::Allow("process=echo"),
-            &report(&format!("process::run_with_args({cmd:?}, [])"), true),
-        );
-        assert!(
-            !dir.path().join("MARK").exists(),
-            "`{cmd}` ran the second command\nstdout: {out}\nstderr: {err}"
-        );
-        assert_denied(&out, &err, cmd, cmd);
+        for e in ENTRIES {
+            let dir = tempfile::TempDir::new().unwrap();
+            let (out, err) = wj_in(
+                dir.path(),
+                Gate::Allow("process=echo"),
+                &entry_call(e, cmd, "[]"),
+            );
+            assert!(
+                !dir.path().join("MARK").exists(),
+                "{e}({cmd:?}) ran the second command\nstdout: {out}\nstderr: {err}"
+            );
+            assert_denied(&out, &err, cmd, e);
+        }
     }
 }
 
-/// `run_with_args` executes one literal program on every grant, as the compiled program does: the shell line is not a
-/// program's name. `process::run` does run it, which proves that the marker is the file the line writes.
+/// Every entry executes one literal program on every grant, as the compiled program does: a shell line is not a program's
+/// name. `sh -c` does run it, which proves that the marker is the file the line writes.
 #[test]
-fn only_process_run_runs_a_shell_line_without_a_narrowed_grant() {
+fn a_shell_line_runs_only_through_sh_without_a_narrowed_grant() {
     let line = "echo hi && touch MARK";
     for gate in [Gate::Allow("process=*"), Gate::Off] {
-        let dir = tempfile::TempDir::new().unwrap();
-        let call = format!("process::run_with_args({line:?}, [])");
-        let (out, err) = wj_in(dir.path(), gate, &report(&call, true));
-        assert!(
-            out.starts_with("err: No such file"),
-            "stdout: {out}\nstderr: {err}"
-        );
-        assert!(
-            !dir.path().join("MARK").exists(),
-            "stdout: {out}\nstderr: {err}"
-        );
-
-        let call = format!("process::run({line:?})");
-        let (out, err) = wj_in(dir.path(), gate, &report(&call, true));
-        assert!(out.starts_with("ok: hi"), "stdout: {out}\nstderr: {err}");
-        assert!(
-            dir.path().join("MARK").exists(),
-            "no marker\nstdout: {out}\nstderr: {err}"
-        );
-    }
-}
-
-#[test]
-fn run_and_run_with_output_deny_shell_syntax_under_a_narrow_grant() {
-    for f in ["run", "run_with_output", "run_inherit"] {
-        let call = if f == "run" {
-            "process::run(\"echo hi && touch MARK\")".to_string()
-        } else {
-            format!("process::{f}(\"echo hi && touch MARK\", [])")
-        };
-        let dir = tempfile::TempDir::new().unwrap();
-        let (out, err) = wj_in(
-            dir.path(),
-            Gate::Allow("process=echo"),
-            &report(&call, false),
-        );
-        assert!(
-            !dir.path().join("MARK").exists(),
-            "{f}: the second command ran\nstdout: {out}\nstderr: {err}"
-        );
-        let program = if f == "run" {
-            "sh"
-        } else {
-            "echo hi && touch MARK"
-        };
-        assert_denied(&out, &err, program, f);
+        for e in ENTRIES {
+            let dir = tempfile::TempDir::new().unwrap();
+            let (out, err) = wj_in(dir.path(), gate, &entry_call(e, line, "[]"));
+            assert!(
+                out.starts_with("err: "),
+                "{e}\nstdout: {out}\nstderr: {err}"
+            );
+            assert!(
+                !dir.path().join("MARK").exists(),
+                "{e}\nstdout: {out}\nstderr: {err}"
+            );
+            let (out, err) = wj_in(
+                dir.path(),
+                gate,
+                &entry_call(e, "sh", &format!("[\"-c\", {line:?}]")),
+            );
+            assert!(
+                dir.path().join("MARK").exists(),
+                "{e}: no marker\nstdout: {out}\nstderr: {err}"
+            );
+        }
     }
 }
 
@@ -261,7 +241,7 @@ fn a_path_with_a_space_runs_when_every_program_or_that_path_is_granted() {
                 dir.path().join("RAN").exists(),
                 "{e}({tool:?}) did not run\nstdout: {out}\nstderr: {err}"
             );
-            if e == "run_with_args" {
+            if e == "run_with_args" || e == "command" {
                 assert_eq!(out, "ok: hi\n\n", "{e}\nstderr: {err}");
             } else if e == "run_inherit" {
                 assert_eq!(out, "hi\nok\n", "{e}\nstderr: {err}");
@@ -368,22 +348,8 @@ fn a_literal_program_outside_the_grant_stops_the_build() {
         "echo\\..\\sh",
         "C:echo",
     ] {
-        for e in [
-            "run",
-            "run_with_args",
-            "run_with_output",
-            "run_inherit",
-            "spawn",
-        ] {
-            if e == "run" && prog.contains(' ') {
-                continue; // a command line: `echo` with an argument, which the grant covers
-            }
-            // a backslash is shell syntax in a command line with a space only, so here `run` executes the literal too
-            let body = if e == "run" {
-                report(&format!("process::run({prog:?})"), true)
-            } else {
-                entry_call(e, prog, "[\"-c\", \"touch MARK\"]")
-            };
+        for e in ENTRIES {
+            let body = entry_call(e, prog, "[\"-c\", \"touch MARK\"]");
             let dir = tempfile::TempDir::new().unwrap();
             attack_project(
                 dir.path(),
@@ -411,9 +377,9 @@ const COMPUTED: &str = r#"use std::env
 use std::process
 use std::subprocess
 
-fn show(r: Result<string, string>) {
+fn show(r: Result<process::ProcessOutput, string>) {
     match r {
-        Ok(v) => println("ok: ${v.trim()}"),
+        Ok(v) => println("ok: ${v.stdout.trim()}"),
         Err(e) => println("err"),
     }
 }
@@ -426,7 +392,7 @@ fn main() {
     match entry.as_str() {
         "run_with_args" => show(process::run_with_args(program, marks)),
         "run_with_args_none" => show(process::run_with_args(program, [])),
-        "run_with_output" => println("ok: ${process::run_with_output(program, marks).is_ok()}"),
+        "command" => show(process::command(program, marks).run()),
         "run_inherit" => println("ok: ${process::run_inherit(program, marks).is_ok()}"),
         "spawn" => match subprocess::spawn(program, marks) {
             Ok(h) => println("ok: ${subprocess::wait(h).is_ok()}"),

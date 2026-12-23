@@ -1,0 +1,41 @@
+// Conformance Test: std::http error kinds
+//
+// SEMANTIC CONTRACT (std/http.wj):
+// - HttpError is Timeout | Canceled | Connect(why) | Status(code) | Other(why)
+// - its text is the same in the interpreter and in compiled programs
+// - Timeout, Connect and the statuses 429, 502, 503, 504 are retryable; the others are not
+//
+// EXPECTED OUTPUT:
+// [http_timeout] timed out retry=true
+// [http_connect] connection failed: refused retry=true
+// [http_status] HTTP status 404 retry=false
+// [http_busy] HTTP status 503 retry=true
+// [http_canceled] request canceled retry=false
+// [http_match] status 503
+// [http_all] PASSED
+
+use std::http
+
+fn describe(e: http::HttpError) -> string {
+    match e {
+        http::HttpError::Status(code) => "status ${code}",
+        _ => "other",
+    }
+}
+
+fn main() {
+    let t = http::HttpError::Timeout
+    println("[http_timeout] ${t} retry=${t.is_retryable()}")
+    let c = http::HttpError::Connect("refused")
+    println("[http_connect] ${c} retry=${c.is_retryable()}")
+    let code: u16 = 404
+    let s = http::HttpError::Status(code)
+    println("[http_status] ${s} retry=${s.is_retryable()}")
+    let busy: u16 = 503
+    let b = http::HttpError::Status(busy)
+    println("[http_busy] ${b} retry=${b.is_retryable()}")
+    let x = http::HttpError::Canceled
+    println("[http_canceled] ${x} retry=${x.is_retryable()}")
+    println("[http_match] ${describe(http::HttpError::Status(code + 99))}")
+    println("[http_all] PASSED")
+}

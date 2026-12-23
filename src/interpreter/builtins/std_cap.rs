@@ -166,10 +166,17 @@ pub fn register(r: &mut Registry) {
         Ok(native(narrowed(it, &g.0, EffectKind::Process, patterns)?, ProcCap))
     });
     r.native("CapProcess", "run", |it, v, a| {
-        let cmd = arg_str(&a, 0, "run")?;
+        let prog = arg_str(&a, 0, "run")?;
         let g = &me::<ProcCap>(v, "Process")?.0;
-        let prog = crate::ir::effect_facts::scope_match::parse_command(cmd.as_str()).0;
-        through(it, g, EffectKind::Process, Some(&prog), "process::run", a)
+        let finished = through(
+            it,
+            g,
+            EffectKind::Process,
+            Some(prog.as_str()),
+            "process::run_with_args",
+            a,
+        )?;
+        run_result_value(finished)
     });
 
     // ---- Clock, Rng (no resource: the value only carries the right to read time / draw random numbers)
@@ -198,4 +205,48 @@ fn fs_call(it: &mut Interpreter, v: &Value, a: Vec<Value>, kind: EffectKind, pat
     let p = arg_str(&a, 0, "fs")?;
     let g = &me::<FsCap>(v, "Fs")?.0;
     through(it, g, kind, Some(p.as_str()), path, a)
+}
+
+/// `process::run_with_args`'s `Result<ProcessOutput, string>` as `cap::Process::run`'s `Result<string, string>`.
+/// The mapping itself is `process_core::run_result`, shared with the compiled runtime; this only unpacks and repacks values.
+/// An `Err` (the program could not start, or its output is not UTF-8) passes through unchanged. Any other shape breaks
+/// the declared signature, so it is an explicit error, never returned as if it were the run's result.
+fn run_result_value(finished: Value) -> R {
+    let wrong_shape = || {
+        crate::interpreter::error::panic_ctl(
+            "internal error: process::run_with_args returned a value that is not Result<ProcessOutput, string>",
+        )
+    };
+    let Value::Enum(e) = &finished else {
+        return Err(wrong_shape());
+    };
+    let Payload::Tuple(items) = &e.payload else {
+        return Err(wrong_shape());
+    };
+    let out = match (&*e.variant, items.as_slice()) {
+        ("Ok", [Value::Struct(out)]) => out,
+        ("Err", [Value::Str(_)]) => return Ok(finished.clone()),
+        _ => return Err(wrong_shape()),
+    };
+    let field = |name: &str| {
+        out.fields
+            .iter()
+            .find(|(k, _)| &**k == name)
+            .map(|(_, v)| v.clone())
+    };
+    let (Some(Value::Int(status, _)), Some(Value::Str(stdout)), Some(Value::Str(stderr))) =
+        (field("status"), field("stdout"), field("stderr"))
+    else {
+        return Err(wrong_shape());
+    };
+    Ok(
+        match crate::interpreter::process_core::run_result(
+            status as i32,
+            (*stdout).clone(),
+            (*stderr).clone(),
+        ) {
+            Ok(s) => Value::ok(Value::str(s)),
+            Err(s) => Value::err(Value::str(s)),
+        },
+    )
 }

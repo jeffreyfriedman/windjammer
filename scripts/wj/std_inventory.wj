@@ -123,9 +123,13 @@ fn count(root: string, pattern: string, specs: Vec<string>) -> int {
         args.push(s)
     }
     match process.run_with_args("git", args) {
-        Ok(out) => {
+        Ok(o) => {
+            // `git grep` exits 1 when nothing matches: that is a count of 0, not a failure
+            if o.status > 1 {
+                stderr.println("std_inventory: git grep failed for /${pattern}/: ${o.stderr.trim()}")
+            }
             let mut n = 0
-            for _ in out.lines() {
+            for _ in o.stdout.lines() {
                 n = n + 1
             }
             n

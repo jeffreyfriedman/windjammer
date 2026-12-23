@@ -1,12 +1,9 @@
 //! `std::yaml`, `std::compress`, `std::jwt`, password hashing,
 //! `std::async` sleeps and `std::sync` shared ints. Same crates and semantics as `windjammer-runtime`.
 
+use super::std_data::s;
 use super::*;
 use crate::interpreter::locks::CellState;
-
-fn s(v: &str) -> Value {
-    Value::str(v.to_string())
-}
 
 fn opt_str(v: Value) -> Option<String> {
     match v.as_option() {

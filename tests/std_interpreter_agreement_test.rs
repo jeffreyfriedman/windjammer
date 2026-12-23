@@ -9,6 +9,9 @@
 //!    module tree from `lib.rs`: `mod x;` files, nested `pub mod`s, `pub use` re-exports and globs), which is what
 //!    compiled programs actually call (`std/regex.wj` does not even declare `find_all`), against
 //!    `tests/data/runtime_interpreter_missing.txt`.
+//!    Methods count too: every `fn` in an `impl <Type>` block of `std/` has an interpreter native under the type's own
+//!    name (or, for a collection the interpreter holds as its own value kind, under that kind), or is listed in
+//!    `tests/data/std_method_interpreter_missing.txt`.
 //! 3. Qualified use works end to end: a constant read as `mod.NAME` and `mod::NAME` through the real interpreter,
 //!    for every registered std module constant.
 //!
@@ -19,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use windjammer::interpreter::builtins::Registry;
+use windjammer::interpreter::builtins::{Kind, Registry};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -56,8 +59,59 @@ fn std_module(stem: &str) -> &str {
     stem.strip_suffix("_mod").or_else(|| stem.strip_suffix("_runtime")).unwrap_or(stem)
 }
 
+/// The type an `impl` line of a std file is for: `impl<K, V> HashMap<K, V> {` is `HashMap`, `impl Drop for Lock {` is `Lock`.
+fn impl_type(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("impl")?;
+    let rest = match rest.strip_prefix('<') {
+        Some(generics) => generics.split_once('>')?.1,
+        None => rest.strip_prefix(' ')?,
+    };
+    let ty = rest
+        .split_once(" for ")
+        .map_or(rest, |(_, ty)| ty)
+        .trim_start();
+    let name: String = ty
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    is_ident(&name).then_some(name)
+}
+
+/// `Type::method` for each `fn` directly inside an `impl` block of a source file (the block opens and closes at column 0).
+fn impl_methods(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut ty = None;
+    for line in src.lines() {
+        if line.starts_with("impl") {
+            ty = impl_type(line);
+        } else if line.starts_with('}') {
+            ty = None;
+        } else if let (Some(ty), Some(member)) = (&ty, line.strip_prefix("    ")) {
+            let member = member.strip_prefix("pub ").unwrap_or(member);
+            let member = member.strip_prefix("async ").unwrap_or(member);
+            if let Some(rest) = member.strip_prefix("fn ") {
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                out.push(format!("{ty}::{name}"));
+            }
+        }
+    }
+    out
+}
+
 /// `module::name` for everything `std/*.wj` and `std/*/mod.wj` declare.
 fn declared_std() -> BTreeSet<String> {
+    declared_in_std(|src| top_level_names(src, false))
+}
+
+/// `module::Type::method` for every method those files declare.
+fn declared_std_methods() -> BTreeSet<String> {
+    declared_in_std(impl_methods)
+}
+
+fn declared_in_std(names_of: impl Fn(&str) -> Vec<String>) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     for e in fs::read_dir(root().join("std")).unwrap().flatten() {
         let p = e.path();
@@ -72,7 +126,7 @@ fn declared_std() -> BTreeSet<String> {
             continue;
         }
         if file.is_file() {
-            for name in top_level_names(&fs::read_to_string(&file).unwrap(), false) {
+            for name in names_of(&fs::read_to_string(&file).unwrap()) {
                 set.insert(format!("{module}::{name}"));
             }
         }
@@ -82,7 +136,7 @@ fn declared_std() -> BTreeSet<String> {
             for sub in fs::read_dir(&p).unwrap().flatten().map(|e| e.path()) {
                 if sub.extension().is_some_and(|x| x == "wj") && sub.file_name().is_some_and(|n| n != "mod.wj") {
                     let sub_name = sub.file_stem().unwrap().to_string_lossy().to_string();
-                    for name in top_level_names(&fs::read_to_string(&sub).unwrap(), false) {
+                    for name in names_of(&fs::read_to_string(&sub).unwrap()) {
                         set.insert(format!("{module}::{sub_name}::{name}"));
                     }
                 }
@@ -105,8 +159,19 @@ const NOT_PROGRAM_STD: &[&str] =
 const COMPILED_ONLY: &[&str] = &["caps::open_write", "caps::entry_op", "caps::rename", "caps::copy", "caps::dir_all", "durable::run", "durable::step", "durable::step_read", "durable::to_json", "task::local", "task::run_pending_local", "task::select", "task::spawn"];
 
 /// Runtime top-level modules that are implementation cores or platform glue, not a surface programs import: their
-/// public face is the sibling module (`caps`, `durable`, `net`/`http`, `fs`, ...), which re-exports or wraps them.
-const INTERNAL_RUNTIME_MODULES: &[&str] = &["platform", "profiling", "caps_core", "durable_core", "net_core"];
+/// public face is the sibling module (`caps`, `durable`, `net`/`http`, `cap`, `fs`, ...), which re-exports or wraps them.
+/// The `*_core` modules are compiled into the interpreter by `#[path]`: one body for both engines.
+const INTERNAL_RUNTIME_MODULES: &[&str] = &[
+    "platform",
+    "profiling",
+    "caps_core",
+    "durable_core",
+    "http_core",
+    "mime_core",
+    "net_core",
+    "process_core",
+    "url_core",
+];
 
 /// Lowercase names a `pub use` of an external crate brings in that are modules, not functions (`std::sync::atomic`).
 /// Rust naming decides the rest of an external leaf (its declaration is outside this tree): `snake_case` is a
@@ -307,9 +372,36 @@ fn missing_from(registry: &Registry, declared: &BTreeSet<String>) -> BTreeSet<St
     declared.iter().filter(|d| !registry.has_function(d) && registry.constant(d).is_none()).cloned().collect()
 }
 
+/// Is `module::Type::method` something the interpreter can run: a native of the type, an associated function under the
+/// type's path, or a method of the value kind the interpreter holds that collection as? `std::cap`'s values are `CapFs`,
+/// `CapNet`, ... in the interpreter, because `Fs` and `Net` are also module names.
+fn has_std_method(registry: &Registry, declared: &str) -> bool {
+    let mut parts = declared.rsplit("::");
+    let (method, ty) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let cap = format!("Cap{ty}");
+    let native_ty = if declared.starts_with("cap::") {
+        cap.as_str()
+    } else {
+        ty
+    };
+    let kind = match ty {
+        "HashMap" | "BTreeMap" | "Map" | "OrderedMap" => Some(Kind::Map),
+        "HashSet" | "BTreeSet" | "OrderedSet" => Some(Kind::Set),
+        "VecDeque" => Some(Kind::Vec),
+        "AtomicI64" => Some(Kind::Cell),
+        _ => None,
+    };
+    registry.native_method(native_ty, method).is_some()
+        || registry.has_function(&format!("{ty}::{method}"))
+        || kind.is_some_and(|k| registry.has_method(k, method))
+}
+
 fn check_ratchet(declared: BTreeSet<String>, list: &str, header: &str, what: &str) {
-    let registry = Registry::standard();
-    let missing = missing_from(&registry, &declared);
+    let missing = missing_from(&Registry::standard(), &declared);
+    check_missing(missing, list, header, what);
+}
+
+fn check_missing(missing: BTreeSet<String>, list: &str, header: &str, what: &str) {
     let list_path = root().join("tests/data").join(list);
     if std::env::var("WJ_UPDATE_STD_GATE").is_ok() {
         fs::write(&list_path, format!("{header}{}\n", missing.iter().cloned().collect::<Vec<_>>().join("\n"))).unwrap();
@@ -329,6 +421,21 @@ fn std_declarations_and_interpreter_builtins_agree() {
         "std_interpreter_missing.txt",
         "# std/<mod>.wj and std/<mod>/mod.wj top-level fns and consts with no interpreter builtin. Ratchet: only shrinks.\n# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test all std_interpreter_agreement\n",
         "std declares names",
+    );
+}
+
+#[test]
+fn std_methods_and_interpreter_natives_agree() {
+    let registry = Registry::standard();
+    let missing = declared_std_methods()
+        .into_iter()
+        .filter(|m| !has_std_method(&registry, m))
+        .collect();
+    check_missing(
+        missing,
+        "std_method_interpreter_missing.txt",
+        "# Methods of std/ `impl` blocks (as `module::Type::method`) with no interpreter native. Ratchet: only shrinks.\n# Regenerate: WJ_UPDATE_STD_GATE=1 cargo test --test all std_interpreter_agreement\n",
+        "std declares methods",
     );
 }
 

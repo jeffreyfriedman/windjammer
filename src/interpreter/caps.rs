@@ -339,7 +339,6 @@ impl Interpreter {
                 Res::None => None,
                 Res::Fixed(s) => Some(s.to_string()),
                 Res::Arg(n) => Some(arg_text(args.get(n))),
-                Res::CmdArg(n) => Some(crate::ir::effect_facts::scope_match::parse_command(&arg_text(args.get(n))).0),
             };
             // the file reads that open the path themselves decide on the open file (`cap_open_read`), not on the name
             if opens_live && u.effect == EffectKind::FsRead && sinks::FD_VERIFIED_READS.contains(&sinks::canonical(path).as_str()) {

@@ -1,5 +1,5 @@
 # std_onebody_gate baseline: every std function that still has a runtime body AND an interpreter native with logic.
-# `key | lines` (interpreter + runtime body lines). Only goes down; target 0. Regenerate: wj run --interpret scripts/wj/std_onebody_gate.wj --write
+# `key | lines` (interpreter + runtime body lines). Only goes down; target 0. Regenerate: WJ_ECOSYSTEM=DIR wj run --interpret scripts/wj/std_onebody_gate.wj --write
 CliMatches.get | 11
 CliMatches.get_many | 17
 CliMatches.is_present | 11
@@ -32,7 +32,6 @@ Request.header | 5
 Request.method | 4
 Request.path | 4
 Response.bytes | 6
-Response.is_success | 4
 Response.text | 9
 Router.delete | 19
 Router.get | 19
@@ -94,20 +93,22 @@ encoding::hex_decode | 13
 encoding::hex_decode_string | 15
 encoding::hex_encode | 7
 encoding::hex_encode_string | 4
+encoding::utf8_decode | 10 | t-f1c58a
+env::temp_dir | 4 | t-e58f17
 http::request | 15
 http::serve | 19
 http::serve_fn | 13
 http::server_serve | 50
 json::array | 4
-json::as_bool | 4
-json::as_f64 | 4
-json::as_i64 | 6
-json::as_str | 4
+json::as_bool | 8 | t-e24c1b
+json::as_f64 | 8 | t-e24c1b
+json::as_i64 | 8 | t-e24c1b
+json::as_str | 8 | t-e24c1b
 json::boolean | 4
-json::get | 7
-json::get_index | 7
-json::is_empty | 12
-json::keys | 10
+json::get | 10 | t-e24c1b
+json::get_index | 10 | t-e24c1b
+json::is_empty | 14 | t-e24c1b
+json::keys | 14 | t-e24c1b
 json::len | 16
 json::null | 4
 json::number_i64 | 4
@@ -124,8 +125,6 @@ jwt::sign_hs256_scoped | 43
 jwt::verify_hs256 | 51
 log::init | 7
 log::init_with_level | 16
-mime::from_extension | 10
-mime::from_path | 13
 mime::is_audio | 4
 mime::is_image | 4
 mime::is_text | 10
@@ -174,9 +173,7 @@ time::format_duration_ms | 34
 time::parse | 15
 time::parse_duration_ms | 56
 time::parse_rfc3339 | 13
-url::format | 54
 url::join | 12
-url::parse | 19
 uuid::v7 | 8
 uuid::v7_from_timestamp | 32
 yaml::parse | 17

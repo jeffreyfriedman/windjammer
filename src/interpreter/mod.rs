@@ -13,6 +13,16 @@ mod test_api;
 // Raw sockets (ADR-0032): one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/net_core/mod.rs).
 #[path = "../../crates/windjammer-runtime/src/net_core/mod.rs"]
 pub(crate) mod net_core;
+// What a finished child, an HTTP failure, a file extension and a URL mean: one source each, shared with
+// `windjammer-runtime` (crates/windjammer-runtime/src/<name>_core/mod.rs).
+#[path = "../../crates/windjammer-runtime/src/http_core/mod.rs"]
+pub(crate) mod http_core;
+#[path = "../../crates/windjammer-runtime/src/mime_core/mod.rs"]
+pub(crate) mod mime_core;
+#[path = "../../crates/windjammer-runtime/src/process_core/mod.rs"]
+pub(crate) mod process_core;
+#[path = "../../crates/windjammer-runtime/src/url_core/mod.rs"]
+pub(crate) mod url_core;
 pub mod debugger;
 pub mod durable_rt;
 pub mod limits;

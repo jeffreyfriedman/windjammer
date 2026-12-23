@@ -231,23 +231,6 @@ pub fn name_matches(pat: &str, name: &str) -> bool {
     }
 }
 
-/// How `process::run("...")` executes a command line: (program, args). A plain command (`ls -l /tmp`) runs
-/// directly; anything with shell syntax (`;`, `|`, `&`, `$`, quotes, redirects, globs, ...) runs through `sh -c`,
-/// so its program is `sh`. The capability check and the execution use this one function: a grant for `echo`
-/// must not cover `echo hi; rm -rf x`.
-pub fn parse_command(cmd: &str) -> (String, Vec<String>) {
-    const SHELL_META: &[char] = &[';', '&', '|', '<', '>', '(', ')', '$', '`', '\\', '"', '\'', '*', '?', '[', ']', '{', '}', '~', '!', '#', '\n', '\r'];
-    if !cmd.contains(char::is_whitespace) {
-        return (cmd.to_string(), Vec::new());
-    }
-    if cmd.contains(SHELL_META) {
-        return ("sh".to_string(), vec!["-c".to_string(), cmd.to_string()]);
-    }
-    let mut words = cmd.split_whitespace().map(str::to_string);
-    let prog = words.next().unwrap_or_default();
-    (prog, words.collect())
-}
-
 /// Is `program` a path rather than a bare name that is looked up on PATH? `\` and `:` count on every OS: on Windows
 /// `git\..\..\cmd.exe` and `C:cmd.exe` are paths, and a grant must decide the same way wherever it is checked. Elsewhere
 /// this can only deny more (a glob such as `git*` no longer covers a file name with a backslash or a colon in it).
@@ -416,17 +399,6 @@ mod tests {
         assert!(host_matches("*", "anything", None));
         assert!(host_matches("127.0.0.1", "127.0.0.1", Some(1)));
         assert!(!host_matches("127.0.0.1", "127.0.0.2", Some(1)));
-    }
-
-    #[test]
-    fn shell_syntax_means_sh() {
-        assert_eq!(parse_command("ls"), ("ls".to_string(), vec![]));
-        assert_eq!(parse_command("ls -l /tmp"), ("ls".to_string(), vec!["-l".to_string(), "/tmp".to_string()]));
-        assert_eq!(parse_command("echo hi; id").0, "sh");
-        assert_eq!(parse_command("echo $(id)").0, "sh");
-        assert_eq!(parse_command("echo hi | cat").0, "sh");
-        assert_eq!(parse_command("echo 'a b'").0, "sh");
-        assert_eq!(parse_command("echo a\nid").0, "sh");
     }
 
     #[test]

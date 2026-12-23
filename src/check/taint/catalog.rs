@@ -107,7 +107,7 @@ pub fn sink_roles(path: &str) -> Vec<SinkRole> {
     let mut out = Vec::new();
     for u in uses {
         let (arg, (desc, role, advice)) = match (&u.effect, u.res) {
-            (EffectKind::Process, Res::Arg(n)) | (EffectKind::Process, Res::CmdArg(n)) => (n, SHELL),
+            (EffectKind::Process, Res::Arg(n)) => (n, SHELL),
             (EffectKind::FsWrite, Res::Arg(n)) if !path.ends_with("db::connect") => (n, WRITE_PATH),
             _ => continue,
         };

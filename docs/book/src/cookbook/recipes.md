@@ -346,8 +346,8 @@ $ cat > child.wj <<'EOF'
 use std::process
 
 fn main() {
-    match process::run("echo hello from a child") {
-        Ok(out) => println(out.trim()),
+    match process::run_with_args("echo", ["hello from a child"]) {
+        Ok(out) => println(out.stdout.trim()),
         Err(e) => println("failed: ${e}"),
     }
 }

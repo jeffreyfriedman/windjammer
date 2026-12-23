@@ -9,7 +9,7 @@ fn main() {
             for c in items {
                 for d in items {
                     for e in items {
-                        let out = process::run(cmd)
+                        let out = process::run_with_args(cmd, [])
                         println("${out} ${a}${b}${c}${d}${e}")
                         cmd = "pwd"
                     }

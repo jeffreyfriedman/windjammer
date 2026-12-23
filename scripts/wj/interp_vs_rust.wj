@@ -1044,7 +1044,7 @@ struct Out {
 // The program is named directly (no sh, no /usr/bin/time), so the script's own process grant applies: the command
 // line passes --allow process=NAME for each program (wj, node, cargo, git, uname, hostname).
 fn capture(program: string, args: Vec<string>) -> Result<Out, string> {
-    match process.run_with_output(program, args) {
+    match process.run_with_args(program, args) {
         Ok(o) => Ok(Out { status: o.status as int, stdout: o.stdout, stderr: o.stderr }),
         Err(e) => Err(e),
     }

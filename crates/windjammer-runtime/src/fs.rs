@@ -64,6 +64,18 @@ pub fn set_current_dir<P: AsRef<Path>>(path: P) -> Result<(), String> {
     std::env::set_current_dir(path).map_err(|e| e.to_string())
 }
 
+/// The working directory (the interpreter's `fs::current_dir` has no capability check either)
+pub fn current_dir() -> Result<String, String> {
+    std::env::current_dir()
+        .map(|p| p.to_string_lossy().to_string())
+        .map_err(|e| e.to_string())
+}
+
+/// Append one path component to a base path with the platform separator
+pub fn join<P: AsRef<Path>, C: AsRef<Path>>(base: P, component: C) -> String {
+    base.as_ref().join(component).to_string_lossy().to_string()
+}
+
 /// What `fs::metadata` knows about a path
 #[derive(Debug, Clone)]
 pub struct Metadata {
@@ -232,6 +244,15 @@ pub fn read_dir<P: AsRef<Path>>(path: P) -> Result<Vec<DirEntry>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_current_dir_and_join() {
+        let here = current_dir().unwrap();
+        assert_eq!(here, std::env::current_dir().unwrap().to_string_lossy());
+        let joined = join(&here, "child");
+        assert!(std::path::Path::new(&joined).ends_with("child"));
+        assert!(std::path::Path::new(&joined).starts_with(&here));
+    }
 
     #[test]
     fn test_append_creates_then_extends() {

@@ -22,7 +22,7 @@ fn q(s: string) -> string {
 }
 
 fn sh(line: string) -> (int, string) {
-    match process::run_with_output("sh", ["-c", line]) {
+    match process::run_with_args("sh", ["-c", line]) {
         Ok(o) => (o.status as int, o.stdout + o.stderr),
         Err(e) => (127, e),
     }

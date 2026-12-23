@@ -13,6 +13,7 @@
 //! methods the runtime lacks (`any`, `nest`, `Request::path_param`) are not provided: calling them
 //! is the interpreter's loud "no method" error, as the compiled program fails to build.
 
+use super::std_data::s;
 use super::std_http::HttpMode;
 use super::*;
 use std::collections::BTreeMap;
@@ -45,10 +46,6 @@ impl RawRequest {
 }
 
 const METHODS: [&str; 7] = ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"];
-
-fn s(v: &str) -> Value {
-    Value::str(v.to_string())
-}
 
 fn strukt(name: &str, fields: Vec<(&str, Value)>) -> Value {
     Value::Struct(Rc::new(StructVal {
