@@ -276,6 +276,25 @@ impl Interpreter {
         base.derive_scope(kind, patterns)
     }
 
+    /// True when a `process` grant narrower than `*` decides which programs may run. The grant matches a program by its
+    /// first whitespace-separated word, so a program string executed as one literal name must then be refused when it
+    /// contains whitespace (t-3c3e65). False only with no gate at all (`WJ_CAPS=off`, library use) or when the running
+    /// package's `process` scope is `*`. Fails closed: inside a capability value's bypass the scope that was checked is
+    /// not the ambient one, so it counts as narrowed.
+    pub(crate) fn cap_process_narrowed(&self) -> bool {
+        let Some(g) = self.caps.as_ref() else {
+            return false;
+        };
+        if g.bypass > 0 {
+            return true;
+        }
+        let package = self.cap_package();
+        !matches!(
+            g.grant_for(package.as_deref()).scope(&EffectKind::Process),
+            Some(crate::ir::effect_facts::Scope::Any)
+        )
+    }
+
     /// Run `f` with the ambient gate bypassed: a capability value already checked the operation against its own scope.
     pub(crate) fn cap_bypass<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         if let Some(g) = self.caps.as_mut() {
