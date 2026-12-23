@@ -9,6 +9,6 @@ fn main() {
         target = fs::read_to_string("target.txt").unwrap_or("")
     }
     let out = process::run_with_args("ls ${target}", []) //~ WJ0173
-//~@24+3 ERROR WJ0173 data from file contents
+//~@24+13 ERROR WJ0173 data from file contents
     println("${out}")
 }

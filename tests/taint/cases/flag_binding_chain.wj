@@ -9,6 +9,6 @@ fn main() {
     let line = "run " + trimmed
     let final_line = "${line} now"
     let out = process::run_with_args(final_line, []) //~ WJ0173
-//~@24+3 ERROR WJ0173 data from file contents
+//~@24+13 ERROR WJ0173 data from file contents
     println("${out}")
 }
