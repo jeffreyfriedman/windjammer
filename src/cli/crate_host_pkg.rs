@@ -62,7 +62,11 @@ impl PkgHalves {
             std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             std::fs::write(dir.join("Cargo.toml"), &c.cargo_toml).map_err(|e| e.to_string())?;
             std::fs::write(dir.join("lib.rs"), &c.lib_rs).map_err(|e| e.to_string())?;
-            lines.push(format!("{} = {{ path = \"pkgs/{}\" }}", c.dir_name, c.dir_name));
+            lines.push(format!(
+                "{} = {{ path = {} }}",
+                c.dir_name,
+                toml_str(&format!("pkgs/{}", c.dir_name))
+            ));
         }
         Ok(lines)
     }
@@ -146,10 +150,15 @@ fn is_string(t: &Type) -> bool {
     matches!(t, Type::String) || matches!(t, Type::Custom(n) if n == "string" || n == "String")
 }
 
+/// A string as TOML text (quoted and escaped), the one writer for every string that lands in a host manifest.
+fn toml_str(s: &str) -> String {
+    toml::Value::String(s.to_string()).to_string()
+}
+
 /// A TOML value written inline (`{ path = "..", features = [..] }`).
 fn inline(v: &toml::Value) -> String {
     match v {
-        toml::Value::String(s) => toml::Value::String(s.clone()).to_string(),
+        toml::Value::String(s) => toml_str(s),
         toml::Value::Integer(i) => i.to_string(),
         toml::Value::Float(f) => f.to_string(),
         toml::Value::Boolean(b) => b.to_string(),
@@ -245,8 +254,15 @@ fn written_deps(pkg_dir: &Path, cargo: &toml::Value) -> BTreeMap<String, bool> {
 
 /// The `windjammer-runtime` dependency line: this compiler's runtime at `rt` with the features the sources need.
 fn runtime_line<S: AsRef<str>>(rt: &Path, feats: &[S]) -> String {
-    let feats = feats.iter().map(|f| format!("{:?}", f.as_ref())).collect::<Vec<_>>().join(", ");
-    format!("windjammer-runtime = {{ path = {:?}, default-features = false, features = [{feats}] }}", rt.display().to_string())
+    let feats = feats
+        .iter()
+        .map(|f| toml_str(f.as_ref()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "windjammer-runtime = {{ path = {}, default-features = false, features = [{feats}] }}",
+        toml_str(&rt.display().to_string())
+    )
 }
 
 /// The package's Cargo `[dependencies]` for the generated crate (see `table_lines`), and this compiler's runtime when
@@ -321,12 +337,9 @@ fn feature_lines(table: &BTreeMap<String, Vec<String>>) -> Vec<String> {
             {
                 name.clone()
             } else {
-                toml::Value::String(name.clone()).to_string()
+                toml_str(name)
             };
-            let entries: Vec<String> = entries
-                .iter()
-                .map(|e| toml::Value::String(e.clone()).to_string())
-                .collect();
+            let entries: Vec<String> = entries.iter().map(|e| toml_str(e)).collect();
             format!("{key} = [{}]", entries.join(", "))
         })
         .collect()
@@ -798,16 +811,13 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     }
     let mut sources: Vec<String> = inputs.iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
     sources.push(lib_rs.clone());
-    let mut cargo_toml = format!("[package]\nname = \"{dir_name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\n");
+    let mut cargo_toml = format!("[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\n", toml_str(&dir_name));
     for line in dependency_lines(dir, &cargo, &sources) {
         cargo_toml.push_str(&line);
         cargo_toml.push('\n');
     }
     for (key, lines) in target_dependencies(dir, &cargo) {
-        cargo_toml.push_str(&format!(
-            "\n[target.{}.dependencies]\n",
-            toml::Value::String(key.clone())
-        ));
+        cargo_toml.push_str(&format!("\n[target.{}.dependencies]\n", toml_str(&key)));
         for line in lines {
             cargo_toml.push_str(&line);
             cargo_toml.push('\n');
