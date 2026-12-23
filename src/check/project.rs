@@ -86,6 +86,7 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     crate::debug_env::phase("check-calls-rust");
     // a call to a function a std module does not provide (`strings.index_of`)
     super::std_calls::run(root, parsed, out);
+    super::std_calls::dependency_refusals(root, out);
     crate::debug_env::phase("check-calls-std");
     // a `match` whose arms name the other wrapper's variants (`Some` against a `Result`)
     super::match_variants::run(parsed, &idx, out);

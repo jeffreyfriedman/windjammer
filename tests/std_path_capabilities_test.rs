@@ -448,3 +448,54 @@ fn closure_parameter_and_turbofish_std_types() {
     ];
     every_case(&cases, |(name, body, item)| refused_everywhere(name, &main_with(body), item));
 }
+
+/// What a dependency runs, runs under the program's grant: an undeclared std path in a path dependency's source is refused
+/// by every command over the program, and a dependency that keeps to what std declares is left alone.
+#[test]
+fn undeclared_std_paths_in_a_dependency_are_refused() {
+    let app = |lib: &[(&str, &str)]| {
+        let d = Scratch::new("std-path-caps-dep");
+        for dir in ["app/src", "lib/src"] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+        }
+        std::fs::write(d.join("app/wj.toml"), format!("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = {{ path = \"../lib\" }}\n\n{CAPS}")).unwrap();
+        std::fs::write(d.join("app/src/main.wj"), "use helper::go\n\nfn main() {\n    println(\"${go()}\")\n}\n").unwrap();
+        std::fs::write(d.join("lib/wj.toml"), "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n").unwrap();
+        for (file, text) in lib {
+            std::fs::write(d.join("lib/src").join(file), text).unwrap();
+        }
+        d
+    };
+    let commands: [&[&str]; 4] = [
+        &["check", "."],
+        &["run", "--interpret", "--no-lint", "."],
+        &["build", ".", "-o", "out", "--no-cargo"],
+        &["run", "--compiled", "--no-lint", "."],
+    ];
+    let run = |d: &Scratch, args: &[&str]| {
+        Command::new(WJ).args(args).current_dir(d.join("app")).env_remove("WJ_AGENT").env_remove("WJ_ERROR_FORMAT").env_remove("WJ_PROGRESS").output().unwrap()
+    };
+    let type_path = "pub fn go() -> bool {\n    std::process::Command::new(\"touch\").arg(\"made.txt\").status().is_ok()\n}\n";
+    let function = "pub fn go() -> bool {\n    std::fs::hard_link(\"wj.toml\", \"made.txt\").is_ok()\n}\n";
+    let re_export = "mod shim\n\npub fn go() -> bool {\n    shim::p::Command::new(\"touch\").arg(\"made.txt\").status().is_ok()\n}\n";
+    let cases: [(&str, &[(&str, &str)], &str); 3] = [
+        ("dep_type_path", &[("lib.wj", type_path)], "WJ0006"),
+        ("dep_function", &[("lib.wj", function)], "WJ0002"),
+        ("dep_re_export", &[("lib.wj", re_export), ("shim.wj", "pub use std::process as p\n")], "WJ0006"),
+    ];
+    every_case(&cases, |(name, lib, code)| {
+        let d = app(lib);
+        for args in commands {
+            let o = run(&d, args);
+            let t = text(&o);
+            assert_ne!(o.status.code(), Some(0), "{name} {args:?}: accepted: {t}");
+            assert!(t.contains(code), "{name} {args:?}: not refused as {code}: {t}");
+            assert!(!d.join("app/made.txt").exists(), "{name} {args:?}: the call reached the system");
+        }
+    });
+    let d = app(&[("lib.wj", "pub fn go() -> bool {\n    std::cmp::max(1, 2) == 2\n}\n")]);
+    for args in &commands[..3] {
+        let o = run(&d, args);
+        assert_eq!(o.status.code(), Some(0), "a dependency within std, {args:?}: {}", text(&o));
+    }
+}

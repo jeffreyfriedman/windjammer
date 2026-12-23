@@ -23,12 +23,12 @@ use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span
 use crate::ir::effect_facts::sinks;
 use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
 use crate::parser::EnumPatternBinding;
-use crate::resolve::{self, Binding, DefId, Found, Ns, UseDecl};
+use crate::resolve::{self, Binding, DefId, Found, Ns, ParsedFile, UseDecl};
 use crate::source_map::Location;
 use crate::stdlib_surface::{std_functions, std_modules};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `root` is the program the files belong to: it places each file in the module tree (`effects::resolver_inputs`), so a
 /// path is resolved through the scopes the program declares, across its files.
@@ -43,10 +43,32 @@ pub fn refusals(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
     walk(root, parsed, true, out);
 }
 
+/// `refusals` over every Windjammer dependency of the package at `root`: what a dependency runs, runs under the program's
+/// grant, so a path std does not declare is refused there too. A file that does not parse is left to the dependency's build.
+pub fn dependency_refusals(root: &Path, out: &mut Vec<Diagnostic>) {
+    let Some(dir) = super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf)) else { return };
+    for files in super::dep_sources::source_files(&dir) {
+        let texts: Vec<_> = files.into_iter().filter_map(|f| Some((std::fs::read_to_string(&f.file).ok()?, f))).collect();
+        // every path into std names it somewhere in the package
+        if !texts.iter().any(|(text, _)| text.contains("std")) {
+            continue;
+        }
+        let parsed: Vec<(Vec<String>, Parsed)> = texts
+            .into_iter()
+            .filter_map(|(text, f)| Some((f.module_path, super::front::parse(&f.file.display().to_string(), &text, &mut Vec::new())?)))
+            .collect();
+        let inputs: Vec<_> = parsed.iter().map(|(module, p)| ParsedFile::new(module.clone(), PathBuf::from(&p.file), &p.program)).collect();
+        walk_inputs(&inputs, &parsed.iter().map(|(_, p)| p).collect::<Vec<_>>(), true, out);
+    }
+}
+
 fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
-    let inputs = super::effects::resolver_inputs(root, parsed);
-    let scopes = resolve::collect_scopes(&inputs);
-    for (p, input) in parsed.iter().zip(&inputs) {
+    walk_inputs(&super::effects::resolver_inputs(root, parsed), parsed, gate, out);
+}
+
+fn walk_inputs(inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
+    let scopes = resolve::collect_scopes(inputs);
+    for (p, input) in parsed.iter().zip(inputs) {
         let aliases = std_imports(&p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
         let mut v = Calls {
