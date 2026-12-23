@@ -46,8 +46,9 @@ const TASK_STACK_HEADROOM: usize = 32 << 20;
 /// How many synchronization points in a row a task passes before the others get a turn. High enough that a
 /// program that merely locks a lot keeps the plain FIFO order.
 const POLLS_PER_TURN: u32 = 10_000;
-/// The virtual time those [`POLLS_PER_TURN`] synchronization points stand for when every other task waits for time.
-const POLL_TURN_NS: u64 = 1_000_000;
+/// The virtual time those [`POLLS_PER_TURN`] synchronization points stand for when every other task waits for time:
+/// about what they take to interpret.
+const POLL_TURN_NS: u64 = 10_000_000;
 
 pub(crate) struct Ctx {
     scope: Scope,
