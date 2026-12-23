@@ -301,7 +301,36 @@ fn every_other_op_and_binding_shape() {
     }
 }
 
-/// A lane count past one grid axis (65535 workgroups of 64) takes the 2D grid; every lane is still computed once.
+/// `(i + off) as F` for negative lane numbers, across 2^32, and across the last exact integer of each width on both
+/// sides (past it the lane is flagged).
+#[test]
+fn lane_numbers_convert_exactly_on_both_sides_of_zero() {
+    let Some(mut d) = device() else { return };
+    let n = 200usize;
+    for w in [Width::F32, Width::F64] {
+        if !runs(&d, w) {
+            continue;
+        }
+        let lim = kir::lane_limit(w);
+        for center in [0, 1 << 23, -(1 << 23), 1 << 32, -(1 << 32), lim, -lim] {
+            let off = center - n as i64 / 2;
+            let k = Kernel {
+                width: w,
+                lo: 0,
+                n: n as u32,
+                bufs: vec![Buf { data: Data::Float(vec![0.5; n]), written: true }],
+                unis: vec![],
+                ops: vec![Op::Lane(off), Op::Store(0, 0)],
+            };
+            let got = check(&mut d, &k, &format!("{w:?} lanes around {center}"));
+            let flagged = (0..n as i64).filter(|i| (i + off).abs() > lim).count();
+            assert_eq!(got.flagged as usize, flagged, "{w:?} lanes around {center}");
+        }
+    }
+}
+
+/// A lane count past one grid axis (65535 workgroups of 64) takes the 2D grid; every lane is still computed once: the
+/// kernel adds to what it stores into, so a lane computed twice shows.
 #[test]
 fn a_launch_past_one_grid_axis_uses_the_second() {
     let Some(mut d) = device() else { return };
@@ -312,9 +341,16 @@ fn a_launch_past_one_grid_axis_uses_the_second() {
         width: Width::F32,
         lo: 0,
         n: n as u32,
-        bufs: vec![Buf { data: Data::Float(a), written: false }, Buf { data: Data::Float(vec![0.0; n]), written: true }],
+        bufs: vec![Buf { data: Data::Float(a), written: false }, Buf { data: Data::Float(vec![1.0; n]), written: true }],
         unis: vec![],
-        ops: vec![Op::Load(0, 0), Op::Lane(0), Op::F(FOp::Add, 0, Some(1)), Op::Store(1, 2)],
+        ops: vec![
+            Op::Load(0, 0),
+            Op::Lane(0),
+            Op::F(FOp::Add, 0, Some(1)),
+            Op::Load(1, 0),
+            Op::F(FOp::Add, 2, Some(3)),
+            Op::Store(1, 4),
+        ],
     };
     let got = check(&mut d, &k, "2D grid");
     assert_eq!(got.flagged, 0);
