@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The check publish.yml runs before it publishes the core crate (windjammer) with `cargo publish --allow-dirty`.
+# The check publish.yml runs before scripts/ci/publish_crates.sh publishes the crates with `--allow-dirty`.
 #
 # The agent index is build output and gitignored, so cargo's own VCS check would refuse it; the core is published with
 # --allow-dirty, which turns that check off for every file. This script puts back an exact one, fail-closed:
