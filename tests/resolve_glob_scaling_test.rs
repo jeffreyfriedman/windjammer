@@ -46,15 +46,15 @@ fn work(k: usize) -> usize {
 fn glob_lookup_work_is_polynomial_in_the_globs_of_a_module() {
     let small = work(8);
     let large = work(16);
-    // Twice the globs: at most 9 times the work. Measured (lookups at 4, 8, 16, 32 globs):
+    // Twice the globs: at most 8 times the work. Measured (lookups at 4, 8, 16, 32 globs):
     //   clean                              188, 1060,  7172,  52996   16 against 8: 6.77x
     //   memo mutant (`leave` never stores) 376, 3340, 40852, 580900   16 against 8: 12.23x
-    // The limit has 1.33x headroom over the clean run and the mutant is 1.36x over the limit. 8 against 16 globs,
+    // The limit has 1.18x headroom over the clean run and the mutant is 1.53x over the limit. 8 against 16 globs,
     // not 4 against 8: at 4 the constant terms blur the ratio. The clean run is cubic here, not quadratic: `hub`
     // names its globs by a bare first name (`use m0::*`), so its glob targets are resolved while reading their own
     // partial list and are not memoized (the memo keeps only cut-free answers, src/resolve/guard.rs); the memo
     // still answers the lookups in the modules behind the globs. The factorial walk never finishes at 16 globs.
-    assert!(large <= 9 * small, "8 globs: {small} lookups; 16 globs: {large} lookups, more than 9x");
+    assert!(large <= 8 * small, "8 globs: {small} lookups; 16 globs: {large} lookups, more than 8x");
 }
 
 #[test]
