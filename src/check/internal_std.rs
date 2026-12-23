@@ -18,10 +18,10 @@
 
 use super::front::Parsed;
 use super::locate::Locator;
-use super::semantic::{walk_block, walk_expr, Visitor};
+use super::semantic::{walk_items, Visitor};
 use crate::diagnostics::{Diagnostic, SourceIndex};
 use crate::lexer::{Lexer, StringPart, Token, TokenWithLocation};
-use crate::parser::ast::core::{Expression, FunctionDecl, Item, Statement};
+use crate::parser::ast::core::{Expression, Item, Statement};
 use crate::source_map::Location;
 use crate::stdlib_surface::std_modules;
 use std::collections::{HashMap, HashSet};
@@ -156,38 +156,23 @@ struct Collect {
 }
 
 impl Collect {
+    /// Every position the build emits from (`walk_items`: bodies, decorator arguments, top-level macros, types).
     fn items(&mut self, items: &[Item<'_>]) {
-        for item in items {
-            match item {
-                Item::Use {
-                    path,
-                    alias,
-                    location,
-                    ..
-                } => self
-                    .uses
-                    .push((path.clone(), alias.clone(), location.clone())),
-                Item::Function { decl, .. } => self.function(decl),
-                Item::Impl { block, .. } => block.functions.iter().for_each(|f| self.function(f)),
-                Item::Trait { decl, .. } => decl
-                    .methods
-                    .iter()
-                    .filter_map(|m| m.body.as_ref())
-                    .for_each(|b| walk_block(self, b)),
-                Item::Mod { items, .. } => self.items(items),
-                Item::Const { value, .. } | Item::Static { value, .. } => walk_expr(self, value),
-                Item::Macro { expr, .. } => walk_expr(self, expr),
-                _ => {}
-            }
-        }
-    }
-
-    fn function(&mut self, f: &FunctionDecl<'_>) {
-        walk_block(self, &f.body);
+        walk_items(self, items);
     }
 }
 
 impl Visitor for Collect {
+    fn use_item(&mut self, path: &[String], alias: &Option<String>, loc: &Option<Location>) {
+        self.uses.push((path.to_vec(), alias.clone(), loc.clone()));
+    }
+
+    fn type_path(&mut self, path: &str, loc: &Option<Location>) {
+        if path.contains("::") {
+            self.paths.push((path.to_string(), loc.clone()));
+        }
+    }
+
     fn stmt(&mut self, s: &Statement<'_>) {
         if let Statement::Use {
             path,

@@ -18,19 +18,32 @@
 
 use super::front::Parsed;
 use super::locate::Locator;
-use super::semantic::{walk_block, walk_expr, Visitor};
+use super::semantic::{walk_items, Visitor};
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
 use crate::ir::effect_facts::sinks;
-use crate::parser::ast::core::{Expression, FunctionDecl, Item, Pattern, Statement};
+use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
+use crate::parser::EnumPatternBinding;
 use crate::resolve::{self, Binding, DefId, Found, Ns, UseDecl};
 use crate::source_map::Location;
 use crate::stdlib_surface::{std_functions, std_modules};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// `root` is the program the files belong to: it places each file in the module tree (`effects::resolver_inputs`), so a
 /// path is resolved through the scopes the program declares, across its files.
 pub fn run(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+    walk(root, parsed, false, out);
+}
+
+/// What the build gate stops on (`build_gates`, through `check::std_names`): every std path or call std does not
+/// declare, as `run` reports it (`WJ0006`, and `WJ0002` for a function a module of the function table does not have),
+/// and nothing else (`String::from_utf8`'s removal is a lint of `wj check`, not a reach past the grant).
+pub fn refusals(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+    walk(root, parsed, true, out);
+}
+
+fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
     let inputs = super::effects::resolver_inputs(root, parsed);
     let scopes = resolve::collect_scopes(&inputs);
     for (p, input) in parsed.iter().zip(&inputs) {
@@ -40,7 +53,12 @@ pub fn run(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
             aliases,
             scopes: &scopes,
             module: scopes.module_at(&input.module_path).unwrap_or(scopes.root),
+            modules: Vec::new(),
             blocks: Vec::new(),
+            functions: Vec::new(),
+            too_deep: Cell::new(false),
+            reported: HashSet::new(),
+            gate,
             std_source: is_std_source(&p.file),
             shadowed: HashSet::new(),
             loc: Locator::new(&six),
@@ -49,7 +67,7 @@ pub fn run(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
             out: &mut *out,
         };
         v.imports(&p.program.items);
-        v.items(&p.program.items);
+        walk_items(&mut v, &p.program.items);
     }
 }
 
@@ -122,7 +140,8 @@ pub(super) fn std_imports(items: &[Item<'_>]) -> HashMap<String, String> {
     out
 }
 
-/// How deep a chain of imports is followed (`use a as b`, `use b::c`, ..) before the path is given up as a cycle.
+/// How deep a chain of block imports is followed (`use a as b`, `use b::c`, ..). A path whose chain is deeper is refused
+/// (`WJ0006`, "import chain too deep"): what it reaches is not known, so it is not let through.
 const MAX_IMPORT_DEPTH: u8 = 16;
 
 struct Calls<'a, 'o> {
@@ -132,9 +151,20 @@ struct Calls<'a, 'o> {
     scopes: &'a resolve::Collected<'a>,
     /// The module the walk is in: the file's own module, or a `mod` declared in it.
     module: DefId,
+    /// The modules `walk_items` is inside of, outermost first (`module_enter`).
+    modules: Vec<DefId>,
     /// The `use` declarations of each enclosing block of the current function, innermost last: they bind names for their
     /// whole block, ahead of the module's scope.
     blocks: Vec<Vec<UseDecl>>,
+    /// The enclosing function's `shadowed` and `blocks`, saved while a function is walked (`function_enter`).
+    functions: Vec<(HashSet<String>, Vec<Vec<UseDecl>>)>,
+    /// Set by `resolve` when a chain of block imports is deeper than `MAX_IMPORT_DEPTH`.
+    too_deep: Cell<bool>,
+    /// The refusals already reported (message, located start): a path is judged once per place it is written, however
+    /// many of its nodes the walk visits (`std.fs.File.open` is a field access inside a method call).
+    reported: HashSet<(String, Option<(String, usize)>)>,
+    /// Report only what the build gate stops on (`refusals`).
+    gate: bool,
     /// The file is one of std's own sources (`is_std_source`): its paths are not judged.
     std_source: bool,
     /// Names bound in the current function (parameters, `let`, closure parameters): they hide a module alias.
@@ -149,6 +179,7 @@ struct Calls<'a, 'o> {
 impl Calls<'_, '_> {
     /// `use std::<module>::<item>` (and `{a, b}` groups) at any module depth.
     fn imports(&mut self, items: &[Item<'_>]) {
+        // judged ahead of the walk: a module's `use` binds its names in the whole module
         for item in items {
             match item {
                 Item::Use { path, alias, location, .. } => self.judge_use(path, alias, location, false),
@@ -188,12 +219,40 @@ impl Calls<'_, '_> {
         out
     }
 
+    /// `std_targets`, refusing the path when what it reaches cannot be known (an import chain past `MAX_IMPORT_DEPTH`).
+    fn judged_targets(&mut self, segs: &[String], loc: &Option<Location>) -> Vec<Vec<String>> {
+        self.too_deep.set(false);
+        let targets = self.std_targets(segs);
+        if self.too_deep.replace(false) && !self.std_source {
+            let written = segs.join("::");
+            let head = segs.first().cloned().unwrap_or_default();
+            let mut d = Diagnostic::error(
+                "WJ0006",
+                format!("unresolved path `{written}`: import chain too deep (more than {MAX_IMPORT_DEPTH} `use` hops), so what it reaches is not known"),
+            );
+            if let Some(sp) = self.loc.word(loc, &head).or_else(|| self.loc.first_use(&head)) {
+                d = d.at(sp.with_label("import chain too deep".to_string()));
+            }
+            self.report(d.with_help("import the module by its own path (`use std::<module>`): a path must be resolvable to be checked against what std declares"));
+        }
+        targets
+    }
+
+    /// Push `d` unless the same refusal was already reported at the same place.
+    fn report(&mut self, d: Diagnostic) {
+        let at = d.primary_span.as_ref().map(|s| (s.file.clone(), s.byte_start));
+        if self.reported.insert((d.message.clone(), at)) {
+            self.out.push(d);
+        }
+    }
+
     fn resolve(&self, segs: &[String], depth: u8) -> Vec<Found> {
         let Some(head) = segs.first() else { return Vec::new() };
         if head == "std" {
             return vec![Found::External(segs.to_vec())];
         }
         if depth > MAX_IMPORT_DEPTH {
+            self.too_deep.set(true);
             return Vec::new();
         }
         for block in self.blocks.iter().rev() {
@@ -231,7 +290,7 @@ impl Calls<'_, '_> {
     fn judge_use(&mut self, path: &[String], alias: &Option<String>, location: &Option<Location>, in_block: bool) {
         for decl in resolve::expand_use(path, alias, false, location) {
             let glob = decl.binding == Binding::Glob;
-            for target in self.std_targets(&decl.segments) {
+            for target in self.judged_targets(&decl.segments, location) {
                 self.judge_import(&target, glob, location, in_block);
             }
         }
@@ -319,26 +378,73 @@ impl Calls<'_, '_> {
         } else {
             format!("only what std declares is reachable, so that the program's [capabilities] cover every call: Windjammer std does not wrap Rust's `std::{module}`")
         };
-        self.out.push(d.with_help(help));
+        self.report(d.with_help(help));
     }
 
-    /// An expression path (`std::fs::File::open`, or `fs::File::open` after `use std::fs`) checked against what std declares.
-    /// A two-segment call into a module of the function table (`std::fs::read`) is judged by `check` (WJ0002) instead.
-    fn path(&mut self, name: &str, loc: &Option<Location>) {
+    /// A path (`std::fs::File::open`, or `fs::File::open` after `use std::fs`), written in an expression, a type or a
+    /// pattern, checked against what std declares.
+    fn path(&mut self, name: &str, loc: &Option<Location>, as_type: bool) {
+        let written: Vec<String> = name.split("::").map(str::to_string).collect();
+        self.judge_path(&written, loc, as_type);
+    }
+
+    /// The one judgment every written std path reaches (`::` paths, dot chains, types, imports in blocks): each std path
+    /// `written` resolves to is declared, or refused. A call of a function a module of the function table does not have
+    /// (`std::fs::hard_link`, `fs.hard_link`) is refused as `WJ0002` "cannot find function"; any other undeclared path
+    /// (a type, `std::fs::OpenOptions`, or a path through one) as `WJ0006`. Both stop the build (`refusals`).
+    fn judge_path(&mut self, written: &[String], loc: &Option<Location>, as_type: bool) {
         if self.std_source {
             return;
         }
         // a path's head is in the type namespace: a local of the same name (a value) does not hide it
-        let written: Vec<String> = name.split("::").map(str::to_string).collect();
-        for full in self.std_targets(&written) {
+        for full in self.judged_targets(written, loc) {
             let segs: Vec<&str> = full.iter().map(String::as_str).collect();
-            if segs.len() == 2 && std_functions::module(segs[0]).is_some() {
+            if !std_path_refused(&segs) {
                 continue;
             }
-            if std_path_refused(&segs) {
-                let word = segs[1];
-                self.undeclared_path(&segs, word, loc);
+            match segs.as_slice() {
+                [module, func]
+                    if !as_type
+                        && func.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+                        && std_functions::module(module).is_some() =>
+                {
+                    self.check(module, func, loc)
+                }
+                _ => self.undeclared_path(&segs, segs[1], loc),
             }
+        }
+    }
+
+    /// The names a dot chain is written with (`std.fs.hard_link` -> `std`, `fs`, `hard_link`), when it is rooted at a
+    /// name, not at a value the function binds.
+    fn dot_chain(&self, e: &Expression<'_>) -> Option<Vec<String>> {
+        match e {
+            Expression::Identifier { name, .. } => {
+                let segs: Vec<String> = name.split("::").map(str::to_string).collect();
+                let head = segs.first()?;
+                (head != "self" && !self.shadowed.contains(head)).then_some(segs)
+            }
+            Expression::FieldAccess { object, field, .. } => {
+                let mut segs = self.dot_chain(object)?;
+                segs.push(field.clone());
+                Some(segs)
+            }
+            _ => None,
+        }
+    }
+
+    /// `std.fs.hard_link(..)`, `fs.hard_link(..)` after `use std::fs`, `s.fs.x` after `use std as s`: the build lowers a dot
+    /// chain rooted at std or at a std module to the `::` path, so it is judged as that path. Judged only when the chain's
+    /// root names std or a std module itself (not a member a glob of a std module may bring in): a value is not a path.
+    fn dot_path(&mut self, chain: Vec<String>, loc: &Option<Location>) {
+        if chain.len() < 2 || self.std_source {
+            return;
+        }
+        let root = std::slice::from_ref(&chain[0]);
+        // `std`, or a name bound to std (`use std as s`) or to a std module (`use std::fs`, `use std::*`)
+        let rooted = self.resolve(root, 0).iter().any(|f| matches!(f, Found::External(p) if p.len() <= 2 && p[0] == "std"));
+        if rooted {
+            self.judge_path(&chain, loc, false);
         }
     }
 
@@ -361,27 +467,6 @@ impl Calls<'_, '_> {
         });
     }
 
-    fn items(&mut self, items: &[Item<'_>]) {
-        for item in items {
-            match item {
-                Item::Function { decl, .. } => self.function(decl),
-                Item::Impl { block, .. } => block.functions.iter().for_each(|f| self.function(f)),
-                Item::Trait { decl, .. } => decl.methods.iter().filter_map(|m| m.body.as_ref()).for_each(|b| walk_block(self, b)),
-                Item::Mod { name, items, .. } => self.in_module(name, |c| c.items(items)),
-                Item::Const { value, .. } | Item::Static { value, .. } => walk_expr(self, value),
-                _ => {}
-            }
-        }
-    }
-
-    fn function(&mut self, f: &FunctionDecl<'_>) {
-        self.shadowed = f.parameters.iter().map(|p| p.name.clone()).collect();
-        let outer = std::mem::take(&mut self.blocks);
-        walk_block(self, &f.body);
-        self.blocks = outer;
-        self.shadowed.clear();
-    }
-
     /// The std module `written` (`strings`, `s`, `std::strings`) names, if any.
     fn module_of(&self, written: &str) -> Option<String> {
         match written.strip_prefix("std::") {
@@ -395,6 +480,9 @@ impl Calls<'_, '_> {
     /// (ADR-0039, one way). The error names `encoding::utf8_decode`; the strict form also carries the machine-applicable
     /// rewrite (and the `use std::encoding` it needs, once per file).
     fn removed_decode(&mut self, method: &str, loc: &Option<Location>) {
+        if self.gate {
+            return;
+        }
         let Some(auto) = crate::stdlib_surface::removed_names::string_decode(method) else {
             return;
         };
@@ -483,11 +571,11 @@ impl Calls<'_, '_> {
                         edits: vec![Edit { span: Span { label: None, ..sp }, replacement: new.to_string() }],
                     });
                 }
-                self.out.push(d.with_help(format!("`{func}` was removed from `std::test`: use `{module}::{new}`")));
+                self.report(d.with_help(format!("`{func}` was removed from `std::test`: use `{module}::{new}`")));
                 return;
             }
         }
-        self.out.push(match best {
+        self.report(match best {
             Some((_, f)) => d.with_help(format!("a function with a similar name exists: `{module}::{f}`")),
             None => d.with_help(format!("`wj docs {module}` lists the functions of std::{module}")),
         });
@@ -495,6 +583,38 @@ impl Calls<'_, '_> {
 }
 
 impl Visitor for Calls<'_, '_> {
+    fn module_enter(&mut self, name: &str) {
+        let child = self.scopes.child_module_named(self.module, name).unwrap_or(self.module);
+        self.modules.push(std::mem::replace(&mut self.module, child));
+    }
+
+    fn module_exit(&mut self) {
+        if let Some(outer) = self.modules.pop() {
+            self.module = outer;
+        }
+    }
+
+    fn function_enter(&mut self, params: &[Parameter<'_>]) {
+        let shadowed = params.iter().map(|p| p.name.clone()).collect();
+        let outer = (std::mem::replace(&mut self.shadowed, shadowed), std::mem::take(&mut self.blocks));
+        self.functions.push(outer);
+    }
+
+    fn function_exit(&mut self) {
+        if let Some((shadowed, blocks)) = self.functions.pop() {
+            self.shadowed = shadowed;
+            self.blocks = blocks;
+        }
+    }
+
+    /// A type names a std path as an expression does: `type F = std::fs::File`, `f: std::process::Command`,
+    /// `let o: std::fs::OpenOptions = ..`. A bare name is judged where it is imported.
+    fn type_path(&mut self, path: &str, loc: &Option<Location>) {
+        if path.contains("::") {
+            self.path(path, loc, true);
+        }
+    }
+
     fn stmt(&mut self, s: &Statement<'_>) {
         if let Statement::Use { path, alias, location, .. } = s {
             self.judge_use(path, alias, location, true);
@@ -521,7 +641,7 @@ impl Visitor for Calls<'_, '_> {
     fn expr(&mut self, e: &Expression<'_>) {
         if let Expression::Identifier { name, location } = e {
             if name.contains("::") {
-                self.path(name, location);
+                self.path(name, location, false);
             }
         }
         match e {
@@ -545,11 +665,32 @@ impl Visitor for Calls<'_, '_> {
             }
             _ => {}
         }
+        // the dot spelling of a path: `std.fs.hard_link(..)`, `fs.hard_link(..)`, `std.process.Command.new(..)`
+        match e {
+            Expression::MethodCall { object, method, location, .. } => {
+                if let Some(mut chain) = self.dot_chain(object) {
+                    chain.push(method.clone());
+                    self.dot_path(chain, location);
+                }
+            }
+            Expression::FieldAccess { location, .. } => {
+                if let Some(chain) = self.dot_chain(e) {
+                    self.dot_path(chain, location);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn pattern(&mut self, p: &Pattern<'_>) {
-        if let Pattern::Identifier(n) = p {
-            self.shadowed.insert(n.clone());
+        match p {
+            Pattern::Identifier(n) | Pattern::Ref(n) | Pattern::RefMut(n) | Pattern::MutBinding(n) => {
+                self.shadowed.insert(n.clone());
+            }
+            Pattern::EnumVariant(_, EnumPatternBinding::Single(n)) => {
+                self.shadowed.insert(n.clone());
+            }
+            _ => {}
         }
     }
 
