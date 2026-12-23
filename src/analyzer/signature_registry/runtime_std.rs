@@ -27,7 +27,8 @@ impl SignatureRegistry {
     }
 
     /// Every scanned WJ runtime std module name and every WJ name with a runtime file stem, across all layers, sorted and
-    /// without duplicates.
+    /// without duplicates. Test-only: the std module table test checks the table against it.
+    #[cfg(test)]
     pub fn runtime_std_module_names(&self) -> Vec<String> {
         let names: std::collections::BTreeSet<&String> =
             self.layers().flat_map(|l| l.runtime_std_modules.iter().chain(l.runtime_std_rust_stems.keys())).collect();
