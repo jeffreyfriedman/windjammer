@@ -24,7 +24,7 @@ impl Lexer {
             if let Some(next) = self.input.get(self.position + 1) {
                 if next.is_alphabetic() || *next == '_' {
                     self.advance(); // consume '#'
-                    return Token::Ident(raw_ident(self.read_identifier_string()));
+                    return raw_ident(self.read_identifier_string());
                 }
             }
         }
@@ -33,15 +33,18 @@ impl Lexer {
     }
 }
 
-/// The identifier `r#<name>` stands for. The prefix is part of it only where it does something: before a keyword of
-/// Windjammer or Rust. Before any other name it means nothing (`r#std` is `std`), so it is dropped here, and a check
-/// that compares names never sees two spellings of one name.
-fn raw_ident(name: String) -> String {
-    let plain = matches!(keyword_or_ident(name.clone()), Token::Ident(_)) && syn::parse_str::<syn::Ident>(&name).is_ok();
-    if plain {
-        name
+/// The token of `r#<name>`. The prefix is part of the name only where it does something: before a Rust keyword (`r#type`).
+/// Before any other name it means nothing (`r#std` is `std`, `r#thread` is `thread`), so it is dropped here, and a check
+/// that compares names never sees two spellings of one name. `crate`, `self`, `super`, `Self` and `_` are no names, and
+/// Rust has no raw form of them: refused.
+fn raw_ident(name: String) -> Token {
+    if matches!(name.as_str(), "crate" | "self" | "super" | "Self" | "_") {
+        return Token::Invalid(format!("`r#{name}` is not a name: write `{name}`"));
+    }
+    if syn::parse_str::<syn::Ident>(&name).is_ok() {
+        Token::Ident(name)
     } else {
-        format!("r#{name}")
+        Token::Ident(format!("r#{name}"))
     }
 }
 
