@@ -18,8 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::crate_host_manifest::{
-    dependency_lines, enabled_features, feature_lines, feature_table, runtime_line, target_dependencies, toml_str,
-    written_deps,
+    dependency_lines, enabled_features, feature_lines, feature_table, runtime_line,
+    target_dependencies, toml_str, written_deps,
 };
 
 /// One generated package crate.

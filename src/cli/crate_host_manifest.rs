@@ -17,8 +17,16 @@ pub(super) fn inline(v: &toml::Value) -> String {
         toml::Value::Float(f) => f.to_string(),
         toml::Value::Boolean(b) => b.to_string(),
         toml::Value::Datetime(d) => d.to_string(),
-        toml::Value::Array(a) => format!("[{}]", a.iter().map(inline).collect::<Vec<_>>().join(", ")),
-        toml::Value::Table(t) => format!("{{ {} }}", t.iter().map(|(k, v)| format!("{k} = {}", inline(v))).collect::<Vec<_>>().join(", ")),
+        toml::Value::Array(a) => {
+            format!("[{}]", a.iter().map(inline).collect::<Vec<_>>().join(", "))
+        }
+        toml::Value::Table(t) => format!(
+            "{{ {} }}",
+            t.iter()
+                .map(|(k, v)| format!("{k} = {}", inline(v)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
@@ -60,7 +68,10 @@ fn table_lines(pkg_dir: &Path, deps: &toml::Table) -> Vec<String> {
 }
 
 /// The package's `[target.<key>.dependencies]` tables for the generated crate: `(key, lines)`.
-pub(super) fn target_dependencies(pkg_dir: &Path, cargo: &toml::Value) -> Vec<(String, Vec<String>)> {
+pub(super) fn target_dependencies(
+    pkg_dir: &Path,
+    cargo: &toml::Value,
+) -> Vec<(String, Vec<String>)> {
     let Some(targets) = cargo.get("target").and_then(|t| t.as_table()) else {
         return Vec::new();
     };
@@ -121,7 +132,11 @@ pub(super) fn runtime_line<S: AsRef<str>>(rt: &Path, feats: &[S]) -> String {
 
 /// The package's Cargo `[dependencies]` for the generated crate (see `table_lines`), and this compiler's runtime when
 /// the sources use it.
-pub(super) fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> Vec<String> {
+pub(super) fn dependency_lines(
+    pkg_dir: &Path,
+    cargo: &toml::Value,
+    sources: &[String],
+) -> Vec<String> {
     let mut lines = cargo
         .get("dependencies")
         .and_then(|d| d.as_table())
@@ -130,7 +145,10 @@ pub(super) fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[S
     if sources.iter().any(|s| s.contains("windjammer_runtime")) {
         let rt = crate::cargo_toml::dependency_management::find_windjammer_runtime_path_with(None);
         let map = crate::cargo_toml::runtime_features::FeatureMap::load(&rt);
-        let feats = crate::cargo_toml::runtime_features::runtime_features(map.as_ref(), sources.iter().map(|s| s.as_str()));
+        let feats = crate::cargo_toml::runtime_features::runtime_features(
+            map.as_ref(),
+            sources.iter().map(|s| s.as_str()),
+        );
         lines.push(runtime_line(&rt, &feats));
     }
     lines
@@ -139,7 +157,10 @@ pub(super) fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[S
 /// The features the host crate has on: the closure of `default` over the allowlisted feature table. `x/f` on an
 /// optional dependency `x` also enables `x` (its implicit feature), unless some feature names `dep:x` (then `x` is no
 /// feature) or the entry is the weak `x?/f`.
-pub(super) fn enabled_features(cargo: &toml::Value, written: &BTreeMap<String, bool>) -> BTreeSet<String> {
+pub(super) fn enabled_features(
+    cargo: &toml::Value,
+    written: &BTreeMap<String, bool>,
+) -> BTreeSet<String> {
     let table = feature_table(cargo, written);
     let explicit: BTreeSet<&str> = table
         .values()
