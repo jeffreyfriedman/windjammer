@@ -6,3 +6,6 @@ tests/** text=auto eol=lf
 # The lexer must see CRLF in this file: keep its stored bytes untouched.
 tests/diagnostics_oracle/lex_crlf_error.wj -text
 templates/** text eol=lf
+# readme_samples_test checks that README.md contains tests/readme_samples/*.wj verbatim, and
+# those samples are LF (tests/** above), so the README must be LF on every OS too.
+README.md text eol=lf
