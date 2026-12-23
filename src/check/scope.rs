@@ -178,10 +178,10 @@ fn newest_file(dir: &Path) -> Option<SystemTime> {
 /// is not installed; files named by `include` are never submitted.
 fn git_ignored(root: &Path, files: &[PathBuf], rules: &Rules) -> std::collections::HashSet<PathBuf> {
     use std::io::Write;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     let mut out = std::collections::HashSet::new();
     // a directory named on the command line is checked even when git ignores it
-    let root_ignored = Command::new("git").arg("-C").arg(root).args(["check-ignore", "-q"]).arg(abs(root)).stderr(Stdio::null()).status().is_ok_and(|s| s.code() == Some(0));
+    let root_ignored = crate::git::new().arg("-C").arg(root).args(["check-ignore", "-q"]).arg(abs(root)).stderr(Stdio::null()).status().is_ok_and(|s| s.code() == Some(0));
     if root_ignored {
         return out;
     }
@@ -189,7 +189,7 @@ fn git_ignored(root: &Path, files: &[PathBuf], rules: &Rules) -> std::collection
     if asked.is_empty() {
         return out;
     }
-    let Ok(mut child) = Command::new("git")
+    let Ok(mut child) = crate::git::new()
         .arg("-C")
         .arg(root)
         .args(["check-ignore", "-z", "--stdin"])
