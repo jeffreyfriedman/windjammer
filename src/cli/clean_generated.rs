@@ -11,7 +11,7 @@ const OUTPUT_DIRS: [&str; 2] = ["gen", "build"];
 
 /// Why a directory is kept, `None` when it is untracked output that can go.
 fn tracked_files(root: &Path, dir: &Path) -> usize {
-    let out = std::process::Command::new("git").arg("-C").arg(root).args(["ls-files", "-z", "--"]).arg(dir).stderr(std::process::Stdio::null()).output();
+    let out = crate::git::new().arg("-C").arg(root).args(["ls-files", "-z", "--"]).arg(dir).stderr(std::process::Stdio::null()).output();
     match out {
         Ok(o) if o.status.success() => o.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count(),
         _ => 0,

@@ -16,6 +16,7 @@ use clap::ValueEnum;
 
 pub mod agent_index;
 pub mod analyzer;
+pub mod git; // the one place a git child process is built (verbatim Windows paths)
 pub mod platform; // The one module that branches on the OS (docs/design/platform-boundary.md)
 pub mod auto_clone;
 pub mod auto_fix;

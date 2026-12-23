@@ -60,29 +60,8 @@ pub fn git_cache_dir(project_root: &Path) -> PathBuf {
     project_root.join(".wj-cache").join("git")
 }
 
-/// The one place a git child process is built. Git for Windows does not read a verbatim path (`\\?\C:\dir`, what
-/// `canonicalize` returns): `--git-dir` with it finds no repository, `clone` fails to open `HEAD`. Every argument that
-/// is a verbatim drive path (a `--git-dir`, `-C`, a clone or archive target) and the working directory go through
-/// [`crate::platform::plain_path`]; everything else (urls, options, revisions) is passed as it is.
-/// Who hands this module a verbatim root: `wj run --interpret` (interpreter/deps.rs `dependency_sources` roots the
-/// graph at module_system/project.rs `find_manifest_dir`, which canonicalizes). `wj check` does not: check/project.rs
-/// and check/effects.rs find the root with project_paths.rs `manifest_path`, which walks up from the given path
-/// without canonicalizing, and pass it to check/dep_sources.rs `load` -> `resolve`.
-fn git_command<I, S>(args: I, dir: Option<&Path>) -> Command
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<std::ffi::OsStr>,
-{
-    let mut c = Command::new("git");
-    if let Some(d) = dir {
-        c.current_dir(crate::platform::plain_path(d.to_path_buf()));
-    }
-    c.args(args.into_iter().map(|a| crate::platform::plain_path(PathBuf::from(a.as_ref())).into_os_string()));
-    c
-}
-
 pub(crate) fn git(args: &[&str], dir: Option<&Path>) -> Result<String, String> {
-    let o = git_command(args, dir).output().map_err(|e| format!("cannot run git: {e}"))?;
+    let o = crate::git::command(args, dir).output().map_err(|e| format!("cannot run git: {e}"))?;
     if !o.status.success() {
         return Err(format!("git {} failed: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()));
     }
@@ -93,7 +72,7 @@ pub(crate) fn git(args: &[&str], dir: Option<&Path>) -> Result<String, String> {
 fn git_stdin(args: &[&str], input: &str) -> Result<String, String> {
     use std::io::Write;
     use std::process::Stdio;
-    let mut c = git_command(args, None).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot run git: {e}"))?;
+    let mut c = crate::git::command(args, None).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("cannot run git: {e}"))?;
     let mut si = c.stdin.take().ok_or("no stdin")?;
     let data = input.to_string();
     let w = std::thread::spawn(move || si.write_all(data.as_bytes()));
@@ -265,7 +244,8 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
     // or tag named like the rev cannot win. Exactly one commit must match.
     let commit_by_id = |r: &str| -> Result<String, String> {
         let r = r.to_ascii_lowercase();
-        let listed = gd(&["rev-parse", &format!("--disambiguate={r}")]).unwrap_or_default();
+        // A git failure is not "not found": it is reported as the failure it is.
+        let listed = gd(&["rev-parse", &format!("--disambiguate={r}")]).map_err(|e| format!("cannot look up revision `{r}` in {url}: {e}"))?;
         let mut kinds = Vec::new();
         if !listed.is_empty() {
             let out = git_stdin(&["--git-dir", &bare_s, "cat-file", "--batch-check=%(objectname) %(objecttype)"], &format!("{listed}\n"))?;
@@ -389,12 +369,12 @@ fn refuse_escaping_symlinks(tree: &Path) -> Result<(), String> {
 /// A warning when the project sits in a git work tree that does not ignore `.wj-cache` (the bare repo would be
 /// committed). Never an error: any git failure just means no warning.
 pub fn cache_ignore_warning(root: &Path) -> Option<String> {
-    let inside = git_command([std::ffi::OsStr::new("-C"), root.as_os_str(), "rev-parse".as_ref(), "--is-inside-work-tree".as_ref()], None).output().ok()?;
+    let inside = crate::git::command([std::ffi::OsStr::new("-C"), root.as_os_str(), "rev-parse".as_ref(), "--is-inside-work-tree".as_ref()], None).output().ok()?;
     if !inside.status.success() {
         return None;
     }
     let cache = root.join(".wj-cache");
-    let ig = git_command([std::ffi::OsStr::new("-C"), root.as_os_str(), "check-ignore".as_ref(), "-q".as_ref(), cache.as_os_str()], None).output().ok()?;
+    let ig = crate::git::command([std::ffi::OsStr::new("-C"), root.as_os_str(), "check-ignore".as_ref(), "-q".as_ref(), cache.as_os_str()], None).output().ok()?;
     if ig.status.code() == Some(1) {
         Some(format!("warning: {} is not ignored by git; add `.wj-cache/` to .gitignore so cached dependency repositories are never committed", cache.display()))
     } else {
@@ -406,7 +386,7 @@ pub fn cache_ignore_warning(root: &Path) -> Option<String> {
 /// `core.autocrlf` (true in Git for Windows) and `core.eol`; both are fixed here so the export has the locked bytes.
 fn export_tree(bare: &str, rev: &str, out: &Path) -> Result<(), String> {
     use std::process::Stdio;
-    let mut a = git_command(["-c", "core.autocrlf=false", "-c", "core.eol=lf", "--git-dir", bare, "archive", "--format=tar", "--end-of-options", rev], None)
+    let mut a = crate::git::command(["-c", "core.autocrlf=false", "-c", "core.eol=lf", "--git-dir", bare, "archive", "--format=tar", "--end-of-options", rev], None)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -759,24 +739,6 @@ mod tests {
     use super::plain_paths::file_url;
     use super::*;
 
-    /// The arguments git is started with (the working directory is checked apart).
-    fn built(args: &[&str]) -> Vec<String> {
-        git_command(args, None).get_args().map(|a| a.to_string_lossy().into_owned()).collect()
-    }
-
-    #[test]
-    fn git_gets_the_plain_form_of_a_verbatim_drive_path() {
-        assert_eq!(built(&["--git-dir", r"\\?\C:\x\y.git", "config"]), ["--git-dir", r"C:\x\y.git", "config"]);
-        let c = git_command(["-C"], Some(Path::new(r"\\?\D:\w")));
-        assert_eq!(c.get_current_dir(), Some(Path::new(r"D:\w")));
-    }
-
-    #[test]
-    fn git_arguments_that_are_not_verbatim_drive_paths_are_untouched() {
-        let same = ["file:///C:/a/b", "--quiet", "-c", "protocol.file.allow=always", r"C:\x", "rel/dir", r"\\host\share\r.git", r"\\?\UNC\host\share\r.git", r"\\?\pipe\x"];
-        assert_eq!(built(&same), same);
-    }
-
     fn write(root: &Path, rel: &str, s: &str) {
         let p = root.join(rel);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -861,7 +823,7 @@ mod tests {
 
     #[test]
     fn git_dependency_is_cloned_once_and_pinned_in_the_lockfile() {
-        if Command::new("git").arg("--version").output().is_err() {
+        if crate::git::command(["--version"], None).output().is_err() {
             return;
         }
         let d = tempfile::tempdir().unwrap();

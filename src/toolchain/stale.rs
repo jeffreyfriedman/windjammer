@@ -110,7 +110,7 @@ fn fingerprint(checkout: &Path) -> String {
 }
 
 fn newest_commit_ts(checkout: &Path) -> Option<i64> {
-    let out = std::process::Command::new("git")
+    let out = crate::git::new()
         .arg("-C")
         .arg(checkout)
         .args(["log", "-1", "--format=%ct", "--all"])

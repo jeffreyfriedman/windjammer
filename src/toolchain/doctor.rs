@@ -374,7 +374,7 @@ fn behind_warnings(checkout: Option<&Path>, binaries: &[Binary]) -> Vec<Problem>
 }
 
 fn newest_in_checkout(c: &Path) -> Option<i64> {
-    let out = std::process::Command::new("git")
+    let out = crate::git::new()
         .arg("-C")
         .arg(c)
         .args(["log", "-1", "--format=%ct", "--all"])
@@ -407,7 +407,7 @@ pub fn expect_head(path_env: &str) -> Result<String, String> {
         };
     }
     let commit = id.commit.clone().unwrap_or_default();
-    let out = std::process::Command::new("git")
+    let out = crate::git::new()
         .arg("-C")
         .arg(&checkout)
         .args(["rev-parse", "HEAD"])
