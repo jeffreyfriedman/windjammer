@@ -1655,7 +1655,7 @@ The missing tools (`complete_code`, `suggest_fix`, `get_references`, `list_symbo
 **AI-Powered Development with MCP Server** 🤖🚀
 
 ### Summary
-v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assistants like Claude and [consumer] to deeply understand, analyze, and generate Windjammer code. This release implements the [MCP 2025-06-18 specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), providing a standard interface for AI-powered development tools.
+v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assistants like Claude and other assistants to deeply understand, analyze, and generate Windjammer code. This release implements the [MCP 2025-06-18 specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), providing a standard interface for AI-powered development tools.
 
 ### Added - MCP Server (`windjammer-mcp`) 🤖
 
@@ -1676,7 +1676,7 @@ v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assi
 
 **Integration:**
 - ✅ **Claude Desktop** - JSON config for seamless integration
-- ✅ **[consumer]/Other AI** - Standard MCP protocol support
+- ✅ **Other AI** - Standard MCP protocol support
 - ✅ **Python Example** - Full integration example provided
 - ✅ **Input Validation** - JSON schema validation for all tool parameters
 - ✅ **Security** - DoS protection, input size limits, sandboxing
@@ -1707,12 +1707,12 @@ v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assi
 - Claude Desktop setup guide
 - 6 use case examples (parse, generate, explain, refactor, search, types)
 - Available tools table
-- Advanced integration ([consumer], custom)
+- Advanced integration (custom)
 - Benefits and troubleshooting
 
 **COMPARISON.md:**
 - Added "AI Assistant Integration" row to tooling table
-- Windjammer: ✅ MCP server for Claude/[consumer]
+- Windjammer: ✅ MCP server for Claude and other assistants
 - Rust/Go: ⚠️ Generic tools only
 - Updated verdict to highlight AI-powered development
 
@@ -1762,7 +1762,7 @@ v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assi
 
 **Marketing Impact:**
 - "AI-Native Language" positioning
-- Appeals to developers using Claude/[consumer]
+- Appeals to developers using Claude and other assistants
 - Demonstrates innovation and forward-thinking
 - Lowers learning curve with AI assistance
 

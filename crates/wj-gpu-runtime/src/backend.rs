@@ -36,7 +36,7 @@ impl Limits {
 }
 
 /// What the adapter offers beyond `Limits`, reported through the adapter API so callers can gate on it.
-/// `shader_f16` is REQUIRED by axiom v0.1: a caller that needs it uses `Device::require_shader_f16`.
+/// `shader_f16` is REQUIRED by downstream compute projects: a caller that needs it uses `Device::require_shader_f16`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdapterCaps {
     /// Half-precision floats in shaders (`enable f16;`).
