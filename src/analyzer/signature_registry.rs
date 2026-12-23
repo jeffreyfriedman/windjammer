@@ -164,7 +164,7 @@ pub struct SignatureRegistry {
     runtime_std_modules: BTreeSet<String>,
     /// WJ module name → rust file stem (`csv` → `csv_mod`, `http` → `http`).
     /// Only populated from scanned `windjammer-runtime/src/*.rs` files, not `std/*.wj`.
-    runtime_std_rust_stems: HashMap<String, String>,
+    runtime_std_rust_stems: BTreeMap<String, String>,
     /// Scanned `impl Type` in a runtime module file → WJ module (`Connection` → `db`).
     runtime_type_modules: HashMap<String, String>,
     /// Public types exported by a runtime module (`regex` → `Regex` from `pub use`).
@@ -244,7 +244,7 @@ impl SignatureRegistry {
             dependency: Default::default(),
             inherent_method_keys: HashSet::new(),
             runtime_std_modules: BTreeSet::new(),
-            runtime_std_rust_stems: HashMap::new(),
+            runtime_std_rust_stems: BTreeMap::new(),
             runtime_type_modules: HashMap::new(),
             runtime_exported_types: HashMap::new(),
             runtime_type_fields: HashMap::new(),
@@ -267,10 +267,7 @@ impl SignatureRegistry {
     pub fn register_runtime_file_stem(&mut self, rust_stem: &str) {
         self.register_runtime_std_module(rust_stem);
         self.insert_runtime_rust_stem(rust_stem, rust_stem);
-        if let Some(short) = rust_stem.strip_suffix("_mod") {
-            self.insert_runtime_rust_stem(short, rust_stem);
-        }
-        if let Some(short) = rust_stem.strip_suffix("_runtime") {
+        if let Some(short) = runtime_std::declared_wj_name(rust_stem) {
             self.insert_runtime_rust_stem(short, rust_stem);
         }
     }
@@ -300,10 +297,7 @@ impl SignatureRegistry {
     /// for the global type→module map so `Request`/`HttpMethod` stay on `http` when both
     /// define the same type name. Nested modules still record exports for import-driven FQ.
     pub fn register_runtime_type_module(&mut self, type_name: &str, module: &str) {
-        let wj = module
-            .strip_suffix("_mod")
-            .or_else(|| module.strip_suffix("_runtime"))
-            .unwrap_or(module);
+        let wj = runtime_std::declared_wj_name(module).unwrap_or(module);
         if type_name.is_empty() || wj.is_empty() {
             return;
         }
@@ -340,10 +334,7 @@ impl SignatureRegistry {
 
     /// Record a public type (`pub struct` / `pub enum` / `pub use …::T`) on a runtime module.
     pub fn register_runtime_exported_type(&mut self, module: &str, type_name: &str) {
-        let wj = module
-            .strip_suffix("_mod")
-            .or_else(|| module.strip_suffix("_runtime"))
-            .unwrap_or(module);
+        let wj = runtime_std::declared_wj_name(module).unwrap_or(module);
         if type_name.is_empty() || wj.is_empty() {
             return;
         }
