@@ -240,7 +240,7 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
         if paths {
             // a path std does not declare would lower to Rust's own `std`, past the effect analysis and the grant
             let mut calls = Vec::new();
-            std_calls::run(&refs, &mut calls);
+            std_calls::run(&program.root, &refs, &mut calls);
             out.extend(calls.into_iter().filter(|d| d.code == "WJ0006"));
         }
         finish(out)

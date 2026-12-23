@@ -41,7 +41,7 @@ Owns: identity and lexical resolution. Never decides: types of expressions, owne
 `crate::parser::ast`, `crate::source_map`. Not `analyzer`, `codegen`, `compiler`.
 
 ## Entry points
-`resolve_program`, `module_path_from_file`; driver hook: `compiler::resolve_project_shadow`.
+`resolve_program`, `module_path_from_file`; `collect_scopes` (the module scopes alone, for a pass that resolves paths as written, such as `check::std_calls`; `Collected::module_at`, `child_module_named` place a file or a `mod` in them); driver hook: `compiler::resolve_project_shadow`.
 
 ## Testing
 `cargo test --release --test all resolve_` (core, imports, fixtures, shadow). Shadow diffs:

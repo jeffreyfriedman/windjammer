@@ -22,17 +22,25 @@ use super::semantic::{walk_block, walk_expr, Visitor};
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
 use crate::ir::effect_facts::sinks;
 use crate::parser::ast::core::{Expression, FunctionDecl, Item, Pattern, Statement};
+use crate::resolve::{self, Binding, DefId, Found, Ns, UseDecl};
 use crate::source_map::Location;
 use crate::stdlib_surface::{std_functions, std_modules};
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
-pub fn run(parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
-    for p in parsed {
+/// `root` is the program the files belong to: it places each file in the module tree (`effects::resolver_inputs`), so a
+/// path is resolved through the scopes the program declares, across its files.
+pub fn run(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
+    let inputs = super::effects::resolver_inputs(root, parsed);
+    let scopes = resolve::collect_scopes(&inputs);
+    for (p, input) in parsed.iter().zip(&inputs) {
         let aliases = std_imports(&p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
         let mut v = Calls {
             aliases,
-            bind: Bindings::collect(&p.program.items),
+            scopes: &scopes,
+            module: scopes.module_at(&input.module_path).unwrap_or(scopes.root),
+            blocks: Vec::new(),
             std_source: is_std_source(&p.file),
             shadowed: HashSet::new(),
             loc: Locator::new(&six),
@@ -114,95 +122,19 @@ pub(super) fn std_imports(items: &[Item<'_>]) -> HashMap<String, String> {
     out
 }
 
-/// The names a `use` path binds, one entry per name: `use std::{fs, io}` is `std::fs` and `std::io`, `use std::fs::{read}`
-/// is `std::fs::read`. The parser keeps a braced import as one segment (`["std::{fs, io}"]`); the alias is the one `as` names.
-fn use_leaves(path: &[String], alias: &Option<String>) -> Vec<(Vec<String>, Option<String>)> {
-    let full = path.join("::");
-    match full.split_once("::{").and_then(|(pre, body)| Some((pre, body.strip_suffix('}')?))) {
-        Some((pre, body)) => body
-            .split(',')
-            .map(str::trim)
-            .filter(|n| !n.is_empty())
-            .map(|n| (pre.split("::").chain([n]).map(str::to_string).collect(), None))
-            .collect(),
-        None => vec![(full.split("::").map(str::to_string).collect(), alias.clone())],
-    }
-}
-
-/// What the `use` declarations of a file bind to std: every spelling the path check follows, resolved from the declared
-/// import, never guessed from a name.
-#[derive(Default)]
-struct Bindings {
-    /// Names that stand for the std root: `use std as x` binds `x`.
-    roots: HashSet<String>,
-    /// `use std::os::unix` -> `unix` (or its alias), mapped to the path it names (`["os", "unix"]`): every `use std::..`
-    /// that names a single module or item, so a path written through the name (`unix::fs::symlink`) is judged in full.
-    paths: HashMap<String, Vec<String>>,
-    /// `use std::*` (or through a root alias): the std modules are in scope by their bare names.
-    glob: bool,
-    /// Modules the file declares itself: they win over a glob import.
-    local_mods: HashSet<String>,
-}
-
-impl Bindings {
-    fn collect(items: &[Item<'_>]) -> Bindings {
-        let mut b = Bindings::default();
-        // twice: a root alias can be declared after a `use` that goes through it
-        for _ in 0..2 {
-            b.items(items);
-        }
-        b
-    }
-
-    fn items(&mut self, items: &[Item<'_>]) {
-        for item in items {
-            match item {
-                Item::Use { path, alias, .. } => self.add(path, alias),
-                Item::Mod { name, items, .. } => {
-                    self.local_mods.insert(name.clone());
-                    self.items(items);
-                }
-                _ => {}
-            }
-        }
-    }
-
-    /// `segs` with a root alias replaced by `std`.
-    fn rooted(&self, mut segs: Vec<String>) -> Vec<String> {
-        if segs.first().is_some_and(|h| self.roots.contains(h)) {
-            segs[0] = "std".to_string();
-        }
-        segs
-    }
-
-    /// The std-rooted paths one `use` binds (`rooted`, only those under `std`).
-    fn std_leaves(&self, path: &[String], alias: &Option<String>) -> Vec<(Vec<String>, Option<String>)> {
-        use_leaves(path, alias).into_iter().map(|(s, a)| (self.rooted(s), a)).filter(|(s, _)| s.first().is_some_and(|h| h == "std")).collect()
-    }
-
-    fn add(&mut self, path: &[String], alias: &Option<String>) {
-        for (segs, alias) in self.std_leaves(path, alias) {
-            match segs.as_slice() {
-                [_] => {
-                    if let Some(a) = alias {
-                        self.roots.insert(a);
-                    }
-                }
-                [_, last] if last == "*" => self.glob = true,
-                [_, rest @ ..] if rest.last().is_some_and(|l| l != "*") => {
-                    let name = alias.unwrap_or_else(|| rest[rest.len() - 1].clone());
-                    self.paths.insert(name, rest.to_vec());
-                }
-                _ => {}
-            }
-        }
-    }
-}
+/// How deep a chain of imports is followed (`use a as b`, `use b::c`, ..) before the path is given up as a cycle.
+const MAX_IMPORT_DEPTH: u8 = 16;
 
 struct Calls<'a, 'o> {
     aliases: HashMap<String, String>,
-    /// Every spelling of std the file's `use` declarations bind (`Bindings`).
-    bind: Bindings,
+    /// The program's module scopes (items, `use`, aliases, globs, `pub use` re-exports, across files): a path is judged by
+    /// what it resolves to through them, never by how its first segment is spelled.
+    scopes: &'a resolve::Collected<'a>,
+    /// The module the walk is in: the file's own module, or a `mod` declared in it.
+    module: DefId,
+    /// The `use` declarations of each enclosing block of the current function, innermost last: they bind names for their
+    /// whole block, ahead of the module's scope.
+    blocks: Vec<Vec<UseDecl>>,
     /// The file is one of std's own sources (`is_std_source`): its paths are not judged.
     std_source: bool,
     /// Names bound in the current function (parameters, `let`, closure parameters): they hide a module alias.
@@ -219,26 +151,112 @@ impl Calls<'_, '_> {
     fn imports(&mut self, items: &[Item<'_>]) {
         for item in items {
             match item {
-                Item::Use { path, alias, location, .. } => {
-                    // the parser keeps a braced import as one segment: `["std::fs::{read, Metadata}"]`
-                    for (segs, _) in self.bind.std_leaves(path, alias) {
-                        let full = segs.join("::");
-                        let Some((module, last)) = full.strip_prefix("std::").and_then(|r| r.split_once("::")) else { continue };
-                        if last.contains("::") || !judged_import_module(module) {
-                            self.refused_import(&full, location);
-                            continue;
-                        }
-                        for name in imported_names(last) {
-                            if name == "self" || std_functions::item_exists(module, name) != Some(false) {
-                                continue;
-                            }
-                            self.missing_import(module, name, location);
-                        }
-                    }
-                }
-                Item::Mod { items, .. } => self.imports(items),
+                Item::Use { path, alias, location, .. } => self.judge_use(path, alias, location, false),
+                Item::Mod { name, items, .. } => self.in_module(name, |c| c.imports(items)),
                 _ => {}
             }
+        }
+    }
+
+    /// Run `f` inside the module `name` declared in the current one (in the current one's scope if the resolver has no
+    /// such module, so its paths are still judged).
+    fn in_module(&mut self, name: &str, f: impl FnOnce(&mut Self)) {
+        let child = self.scopes.child_module_named(self.module, name).unwrap_or(self.module);
+        let outer = std::mem::replace(&mut self.module, child);
+        f(self);
+        self.module = outer;
+    }
+
+    /// Every std path (the segments after `std`) the path `segs`, written here, resolves to: through the enclosing blocks'
+    /// `use` declarations, innermost first, then through the module's scope, which follows imports, aliases, globs and
+    /// `pub use` re-exports across the program's modules and files (`resolve::Collected`). A written `std` is the std root.
+    fn std_targets(&self, segs: &[String]) -> Vec<Vec<String>> {
+        let written_std = segs.first().is_some_and(|h| h == "std");
+        let mut out = Vec::new();
+        for f in self.resolve(segs, 0) {
+            let Found::External(p) = f else { continue };
+            let Some(("std", target)) = p.split_first().map(|(h, t)| (h.as_str(), t)) else { continue };
+            // std's members are its declared modules: a name reached through an import of the std root (`use std::*`,
+            // `use std as x`) that is not one (`Vec`, `String`) is the prelude's or the program's, not a std path
+            if !written_std && !target.first().is_some_and(|m| std_modules::exists(m)) {
+                continue;
+            }
+            if !out.iter().any(|t: &Vec<String>| t.as_slice() == target) {
+                out.push(target.to_vec());
+            }
+        }
+        out
+    }
+
+    fn resolve(&self, segs: &[String], depth: u8) -> Vec<Found> {
+        let Some(head) = segs.first() else { return Vec::new() };
+        if head == "std" {
+            return vec![Found::External(segs.to_vec())];
+        }
+        if depth > MAX_IMPORT_DEPTH {
+            return Vec::new();
+        }
+        for block in self.blocks.iter().rev() {
+            // a name the block imports: `use std::fs` (or `as`), then `fs::File::open`
+            let named: Vec<&UseDecl> = block.iter().filter(|u| u.binding == Binding::Named(head.clone())).collect();
+            if !named.is_empty() {
+                return named.iter().flat_map(|u| self.resolve(&[u.segments.as_slice(), &segs[1..]].concat(), depth + 1)).collect();
+            }
+            // a name a glob of the block brings in: a program module's member wins over std's
+            let (mut inside, mut external) = (Vec::new(), None);
+            for u in block.iter().filter(|u| u.binding == Binding::Glob) {
+                for target in self.resolve(&u.segments, depth + 1) {
+                    match target {
+                        Found::Def(d) => {
+                            if !self.scopes.lookup(d, head, Ns::Type).is_empty() || !self.scopes.lookup(d, head, Ns::Value).is_empty() {
+                                inside.extend(self.scopes.lookup_path_value(d, segs));
+                            }
+                        }
+                        Found::External(p) => external = Some(p),
+                    }
+                }
+            }
+            if !inside.is_empty() {
+                return inside;
+            }
+            if let Some(p) = external {
+                return vec![Found::External([p.as_slice(), segs].concat())];
+            }
+        }
+        self.scopes.lookup_path_value(self.module, segs)
+    }
+
+    /// A `use` declaration (at module level or in a block), judged by the std path each name it binds resolves to.
+    /// A module-level `use` gets the import table's missing-item check; a block's `use` (`in_block`) is judged as a path.
+    fn judge_use(&mut self, path: &[String], alias: &Option<String>, location: &Option<Location>, in_block: bool) {
+        for decl in resolve::expand_use(path, alias, false, location) {
+            let glob = decl.binding == Binding::Glob;
+            for target in self.std_targets(&decl.segments) {
+                self.judge_import(&target, glob, location, in_block);
+            }
+        }
+    }
+
+    /// `use std::<target>` (`::*` with `glob`): an item the import table judges, else a path `std_path_refused` judges.
+    fn judge_import(&mut self, target: &[String], glob: bool, location: &Option<Location>, in_block: bool) {
+        let mut full = std::iter::once("std").chain(target.iter().map(String::as_str)).collect::<Vec<_>>().join("::");
+        if glob {
+            full.push_str("::*");
+        }
+        if in_block {
+            self.refused_import(&full, location);
+            return;
+        }
+        let Some((module, last)) = full.strip_prefix("std::").and_then(|r| r.split_once("::")) else { return };
+        if last.contains("::") || !judged_import_module(module) {
+            self.refused_import(&full, location);
+            return;
+        }
+        for name in imported_names(last) {
+            if name == "self" || std_functions::item_exists(module, name) != Some(false) {
+                continue;
+            }
+            self.missing_import(module, name, location);
         }
     }
 
@@ -310,30 +328,17 @@ impl Calls<'_, '_> {
         if self.std_source {
             return;
         }
-        let Some((head, tail)) = name.split_once("::") else { return };
-        let tail_segs = tail.split("::").map(str::to_string);
-        let full: Vec<String> = if head == "std" {
-            tail_segs.collect()
-        } else if self.shadowed.contains(head) {
-            return;
-        } else if self.bind.roots.contains(head) {
-            // `use std as x`: `x::fs::File::open`
-            tail_segs.collect()
-        } else if let Some(pre) = self.bind.paths.get(head) {
-            pre.iter().cloned().chain(tail_segs).collect()
-        } else if self.bind.glob && std_modules::exists(head) && !self.bind.local_mods.contains(head) {
-            // `use std::*`: `fs::File::open`
-            std::iter::once(head.to_string()).chain(tail_segs).collect()
-        } else {
-            return;
-        };
-        let segs: Vec<&str> = full.iter().map(String::as_str).collect();
-        if segs.len() == 2 && std_functions::module(segs[0]).is_some() {
-            return;
-        }
-        if std_path_refused(&segs) {
-            let word = segs[1];
-            self.undeclared_path(&segs, word, loc);
+        // a path's head is in the type namespace: a local of the same name (a value) does not hide it
+        let written: Vec<String> = name.split("::").map(str::to_string).collect();
+        for full in self.std_targets(&written) {
+            let segs: Vec<&str> = full.iter().map(String::as_str).collect();
+            if segs.len() == 2 && std_functions::module(segs[0]).is_some() {
+                continue;
+            }
+            if std_path_refused(&segs) {
+                let word = segs[1];
+                self.undeclared_path(&segs, word, loc);
+            }
         }
     }
 
@@ -362,7 +367,7 @@ impl Calls<'_, '_> {
                 Item::Function { decl, .. } => self.function(decl),
                 Item::Impl { block, .. } => block.functions.iter().for_each(|f| self.function(f)),
                 Item::Trait { decl, .. } => decl.methods.iter().filter_map(|m| m.body.as_ref()).for_each(|b| walk_block(self, b)),
-                Item::Mod { items, .. } => self.items(items),
+                Item::Mod { name, items, .. } => self.in_module(name, |c| c.items(items)),
                 Item::Const { value, .. } | Item::Static { value, .. } => walk_expr(self, value),
                 _ => {}
             }
@@ -371,7 +376,9 @@ impl Calls<'_, '_> {
 
     fn function(&mut self, f: &FunctionDecl<'_>) {
         self.shadowed = f.parameters.iter().map(|p| p.name.clone()).collect();
+        let outer = std::mem::take(&mut self.blocks);
         walk_block(self, &f.body);
+        self.blocks = outer;
         self.shadowed.clear();
     }
 
@@ -490,14 +497,25 @@ impl Calls<'_, '_> {
 impl Visitor for Calls<'_, '_> {
     fn stmt(&mut self, s: &Statement<'_>) {
         if let Statement::Use { path, alias, location, .. } = s {
-            self.bind.add(path, alias);
-            for (segs, _) in self.bind.std_leaves(path, alias) {
-                let full = segs.join("::");
-                if full.starts_with("std::") {
-                    self.refused_import(&full, location);
-                }
-            }
+            self.judge_use(path, alias, location, true);
         }
+    }
+
+    /// A block's `use` declarations bind their names in the whole block, and only there.
+    fn block_enter(&mut self, stmts: &[&Statement<'_>]) {
+        let uses = stmts
+            .iter()
+            .filter_map(|s| match s {
+                Statement::Use { path, alias, location, .. } => Some(resolve::expand_use(path, alias, false, location)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        self.blocks.push(uses);
+    }
+
+    fn block_exit(&mut self) {
+        self.blocks.pop();
     }
 
     fn expr(&mut self, e: &Expression<'_>) {
@@ -550,7 +568,7 @@ impl Visitor for Calls<'_, '_> {
 
 #[cfg(test)]
 mod path_tests {
-    use super::{std_path_refused, use_leaves};
+    use super::std_path_refused;
     use crate::ir::effect_facts::sinks;
     use crate::stdlib_surface::{std_functions, std_modules};
 
@@ -605,23 +623,12 @@ mod path_tests {
     fn every_type_row_is_declared_by_a_module() {
         for row in sinks::all_paths() {
             let Some((ty, _)) = row.split_once("::") else { continue };
-            if !ty.starts_with(|c: char| c.is_ascii_uppercase()) {
+            // a row of a module (`fs::read`), not of a type
+            if std_modules::exists(ty) {
                 continue;
             }
             let declared = std_functions::modules().any(|m| std_modules::declares_type(m, ty) || std_functions::items(m).is_some_and(|i| i.contains(&ty)));
             assert!(declared, "{row}: no std module declares `{ty}` (std_modules::TYPES)");
         }
-    }
-
-    #[test]
-    fn use_trees_are_expanded_to_the_names_they_bind() {
-        let leaves = |p: &[&str], a: Option<&str>| {
-            let p: Vec<String> = p.iter().map(|s| s.to_string()).collect();
-            use_leaves(&p, &a.map(str::to_string)).into_iter().map(|(s, a)| (s.join("::"), a)).collect::<Vec<_>>()
-        };
-        assert_eq!(leaves(&["std::{fs, io}"], None), [("std::fs".to_string(), None), ("std::io".to_string(), None)]);
-        assert_eq!(leaves(&["std::fs::{read, Metadata}"], None), [("std::fs::read".to_string(), None), ("std::fs::Metadata".to_string(), None)]);
-        assert_eq!(leaves(&["std"], Some("x")), [("std".to_string(), Some("x".to_string()))]);
-        assert_eq!(leaves(&["std", "*"], None), [("std::*".to_string(), None)]);
     }
 }
