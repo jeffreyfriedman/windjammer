@@ -136,7 +136,7 @@ pub fn run_case(sb: &Sandbox, case: &Case) -> Result<(), String> {
     // own HOME and cache root, so they can never delete the tree the cargo-building cases are compiling into. A case
     // that names its own `WJ_CARGO_TARGET_ROOT` keeps it (it is already private); the HOME is private either way.
     // WJ_PROMISE_MUTANT_SHARED_CACHE=1 is the mutation control: clean/cache cases use the shared sandbox cache again,
-    // and the flake must come back (see [consumer]/handoffs/test-hygiene.md)
+    // and the flake must come back (see internal-docs/handoffs/test-hygiene.md)
     let mutant = std::env::var_os("WJ_PROMISE_MUTANT_SHARED_CACHE").is_some();
     if !mutant && matches!(case.args.first().map(String::as_str), Some("clean" | "cache")) {
         let home = w.join(".private-home");

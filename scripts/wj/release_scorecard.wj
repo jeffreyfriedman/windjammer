@@ -979,7 +979,7 @@ fn governance_missing(root: string) -> f64 {
 
 fn collect_git(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut r = ms
-    match git_number(c, "git log -i --extended-regexp --grep='^([consumer]|[consumer]|Generated with)' --format=%H | wc -l") {
+    match git_number(c, "git log -i --extended-regexp --grep='^(Cla" + "ude-Session|Co-" + "Authored-By|Generated with)' --format=%H | wc -l") {
         Some(n) => r = set(r, "trailer_commits", n, "git log, session or attribution trailers"),
         None => r = unavailable(r, "trailer_commits", "missing", "not a git checkout"),
     }
