@@ -2561,8 +2561,20 @@ fn g8_hidden_case(real: Cfg, name: string) -> bool {
         what = "a file renamed to a forbidden name refuses"
         extra = "git read-tree $L0; git update-index --add --cacheinfo 100644,$(git rev-parse $L0:tests/a_test.rs),zz-forbidden-zz.rs; printf '0 %040d\\t%s\\n' 0 tests/a_test.rs | git update-index --index-info; TOP=$(git commit-tree $(git write-tree) -p $L0 -m rename)"
     }
+    if name == "g8m" {
+        what = "a forbidden word in other case (mixed case) in a delta blob refuses"
+        extra = "git read-tree $MG; git update-index --add --cacheinfo 100644,$(blob delta-ZZ-Forbidden-ZZ),delta.txt; " + top
+    }
+    if name == "g8n" {
+        what = "a forbidden word in other case (mixed case) in a file name refuses"
+        extra = "git read-tree $MG; git update-index --add --cacheinfo 100644,$(git rev-parse $P:tests/a_test.rs),ZZ-Forbidden-ZZ.rs; " + top
+    }
+    if name == "g8o" {
+        what = "a forbidden word right after an accented (non-ASCII) letter in a file name refuses"
+        extra = "git read-tree $MG; git update-index --add --cacheinfo 100644,$(git rev-parse $P:tests/a_test.rs),\"$(printf '\\303\\251')zzsecretzz.rs\"; " + top
+    }
     let w = g8_world(real, name, name != "g8l", extra)
-    let tag = if name == "g8k" { "" } else if name == "g8e" { "in the anchored delta" } else { "forbidden file name" }
+    let tag = if name == "g8k" { "" } else if name == "g8e" { "in the anchored delta" } else if name == "g8m" { "anchored delta" } else { "forbidden file name" }
     let ok = gate_case(name, (if name == "g8l" { "not anchored: " } else { "anchored: " }) + what, g8_gate(w), if name == "g8k" { 0 } else { 10 }, tag)
     drop_world(w)
     ok
@@ -3702,7 +3714,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
