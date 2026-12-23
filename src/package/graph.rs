@@ -64,6 +64,10 @@ pub fn git_cache_dir(project_root: &Path) -> PathBuf {
 /// `canonicalize` returns): `--git-dir` with it finds no repository, `clone` fails to open `HEAD`. Every argument that
 /// is a verbatim drive path (a `--git-dir`, `-C`, a clone or archive target) and the working directory go through
 /// [`crate::platform::plain_path`]; everything else (urls, options, revisions) is passed as it is.
+/// Who hands this module a verbatim root: `wj run --interpret` (interpreter/deps.rs `dependency_sources` roots the
+/// graph at module_system/project.rs `find_manifest_dir`, which canonicalizes). `wj check` does not: check/project.rs
+/// and check/effects.rs find the root with project_paths.rs `manifest_path`, which walks up from the given path
+/// without canonicalizing, and pass it to check/dep_sources.rs `load` -> `resolve`.
 fn git_command<I, S>(args: I, dir: Option<&Path>) -> Command
 where
     I: IntoIterator<Item = S>,
