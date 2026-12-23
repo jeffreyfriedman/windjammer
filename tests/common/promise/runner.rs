@@ -122,7 +122,8 @@ fn toolchain_env(case: &Case) -> Vec<(&'static str, String)> {
 pub fn run_case(sb: &Sandbox, case: &Case) -> Result<(), String> {
     let bin_dir = sb.bin.parent().unwrap().to_path_buf();
     let dir = tempfile::TempDir::new().unwrap();
-    let w = dir.path().canonicalize().unwrap();
+    // plain spelling: `{w}/m.wj` must name a file on Windows too (t-77cc01)
+    let w = super::super::installed_sandbox::plain_dir(dir.path());
     for (rel, text) in &case.files {
         super::super::installed_sandbox::write(&w.join(rel), &subst(text, &w, &bin_dir));
     }

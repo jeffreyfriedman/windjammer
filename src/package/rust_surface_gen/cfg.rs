@@ -42,15 +42,31 @@ impl Target {
 
     /// The target the host is built for (the default of the `rustc` that Cargo runs, named by `RUSTC` through the
     /// toolchain's environment gateway); `None` when `rustc` cannot be run, and then every target key is `Unknown`.
-    /// Each call runs `rustc --print cfg`: the caller asks once and keeps the answer.
-    pub fn host() -> Option<Target> {
+    /// Each call runs `rustc --print cfg`: [`HostTarget`] keeps the answer.
+    fn host() -> Option<Target> {
         let rustc = crate::toolchain::env::get("RUSTC").unwrap_or_else(|| "rustc".to_string());
-        let out = std::process::Command::new(rustc).args(["--print", "cfg"]).output().ok()?;
-        out.status.success().then(|| Target::parse(&String::from_utf8_lossy(&out.stdout)))
+        let out = std::process::Command::new(rustc)
+            .args(["--print", "cfg"])
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| Target::parse(&String::from_utf8_lossy(&out.stdout)))
     }
 
     fn has_key(&self, key: &str) -> bool {
         self.pairs.iter().any(|(k, _)| k == key)
+    }
+}
+
+/// The target the host is built for, asked of `rustc` at most once, on first use. The run that plans a host owns it and
+/// hands it to every package, so it is neither a static nor asked per package.
+#[derive(Default)]
+pub struct HostTarget(std::cell::OnceCell<Option<Target>>);
+
+impl HostTarget {
+    pub fn get(&self) -> Option<&Target> {
+        self.0.get_or_init(Target::host).as_ref()
     }
 }
 

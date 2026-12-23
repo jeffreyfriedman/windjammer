@@ -778,6 +778,11 @@ path = "tests/location_cache_differential_test.rs"
 name = "hoist_traps"
 path = "tests/hoist_traps_test.rs"
 
+# t-96311b: the runtime sync constructors and lock functions in the interpreter (cargo test --test std_sync_names)
+[[test]]
+name = "std_sync_names"
+path = "tests/interpreter_std_sync_names_test.rs"
+
 # t-7e6a12: http::post_json and http::parse_query_string in the interpreter (cargo test --test std_http_names)
 [[test]]
 name = "std_http_names"

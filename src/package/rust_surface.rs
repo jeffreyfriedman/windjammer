@@ -57,12 +57,20 @@ impl Surface {
 pub struct RustCrates {
     /// Every Rust crate dependency (path spelling, `-` written `_`), sorted.
     pub names: Vec<String>,
+    /// The `path` crates among `names` that `wj build` generated (`project_paths::generated_by_wj`). They are still Rust
+    /// crates (calls carry `ffi(<crate>)`); only the signature-surface shape check treats them differently: the
+    /// compiler wrote their signatures, so a function the generator cannot map is not a missing declaration.
+    pub generated: Vec<String>,
     pub surfaces: Vec<Surface>,
 }
 
 impl RustCrates {
     pub fn surface(&self, crate_name: &str) -> Option<&Surface> {
         self.surfaces.iter().find(|s| s.crate_name == crate_name)
+    }
+
+    pub(crate) fn is_generated(&self, name: &str) -> bool {
+        self.generated.iter().any(|n| n == name)
     }
 
     pub(crate) fn is_rust_crate(&self, name: &str) -> bool {
@@ -101,12 +109,16 @@ pub fn load(manifest_dir: &Path) -> RustCrates {
     let Ok(text) = std::fs::read_to_string(manifest_dir.join("wj.toml")) else { return RustCrates::default() };
     let Ok(doc) = text.parse::<toml::Value>() else { return RustCrates::default() };
     let mut names: Vec<String> = Vec::new();
+    let mut generated: Vec<String> = Vec::new();
     if let Some(deps) = doc.get("dependencies").and_then(|d| d.as_table()) {
         for (name, spec) in deps {
             let key = name.replace('-', "_");
             // a hand-written surface marks a crate as Rust, unless the entry is a Windjammer package
             let has_surface = surface_path(manifest_dir, &key).is_file() && !is_windjammer_path(manifest_dir, spec);
             if has_surface || is_rust_dependency(manifest_dir, spec) {
+                if is_generated_path_dep(manifest_dir, spec) {
+                    generated.push(key.clone());
+                }
                 names.push(key);
             }
         }
@@ -123,7 +135,9 @@ pub fn load(manifest_dir: &Path) -> RustCrates {
             Some(parse_surface(n, path, text))
         })
         .collect();
-    RustCrates { names, surfaces }
+    generated.sort();
+    generated.dedup();
+    RustCrates { names, generated, surfaces }
 }
 
 /// Registry entries are Rust crates; `path` entries are Rust unless they hold a Windjammer package, or are the
@@ -138,6 +152,12 @@ fn is_rust_dependency(manifest_dir: &Path, spec: &toml::Value) -> bool {
         Some(p) => !super::graph::is_windjammer_path_dep(&super::graph::dep_path(manifest_dir, p)),
         None => true,
     }
+}
+
+/// A `path` entry whose directory is the output of `wj build`. Consulted only to relax the surface-shape check: it
+/// never removes the crate from the Rust crates, so its calls keep their `ffi(<crate>)` effect (ADR-0026 section 4).
+fn is_generated_path_dep(manifest_dir: &Path, spec: &toml::Value) -> bool {
+    spec.get("path").and_then(|p| p.as_str()).is_some_and(|p| crate::project_paths::generated_by_wj(&super::graph::dep_path(manifest_dir, p)))
 }
 
 fn is_windjammer_path(manifest_dir: &Path, spec: &toml::Value) -> bool {
