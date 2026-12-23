@@ -395,3 +395,56 @@ fn let_annotation_std_type() {
     ];
     every_case(&cases, |(name, main, item)| refused_everywhere(name, main, item));
 }
+
+/// `r#std` is `std`: the raw prefix changes nothing before a name that is no keyword, so it hides no path either.
+#[test]
+fn raw_spelled_std_paths_are_the_paths() {
+    let command = "Command::new(\"touch\").arg(\"made.txt\").status()";
+    let cases = [
+        ("raw_root", format!("fn main() {{\n    let s = r#std::process::{command}\n}}\n")),
+        ("raw_module", format!("fn main() {{\n    let s = std::r#process::{command}\n}}\n")),
+        ("raw_type", format!("fn main() {{\n    let s = std::process::r#{command}\n}}\n")),
+        ("raw_module_import", format!("use r#std::process\n\nfn main() {{\n    let s = process::{command}\n}}\n")),
+        ("raw_type_import", format!("use r#std::process::Command\n\nfn main() {{\n    let s = {command}\n}}\n")),
+        ("raw_root_alias", format!("use r#std as x\n\nfn main() {{\n    let s = x::process::{command}\n}}\n")),
+        ("raw_alias_name", format!("use std as r#x\n\nfn main() {{\n    let s = x::process::{command}\n}}\n")),
+        ("raw_type_alias", format!("type C = r#std::process::Command\n\nfn main() {{\n    let s = C::{}\n}}\n", &command["Command::".len()..])),
+    ];
+    every_case(&cases, |(name, main)| refused_everywhere(name, main, "Command"));
+    let glob = format!("use r#std::process::*\n\nfn main() {{\n    let s = {command}\n}}\n");
+    let d = project(&glob);
+    for args in [&["check", "main.wj"][..], &["run", "--interpret", "--no-lint", "main.wj"], &["build", "main.wj", "-o", "out", "--no-cargo"]] {
+        let o = wj(&d, args);
+        assert_ne!(o.status.code(), Some(0), "raw_glob {args:?}: accepted: {}", text(&o));
+        assert!(!d.join("made.txt").exists(), "raw_glob {args:?}: ran");
+    }
+}
+
+/// A name bound in an inner scope (a closure's parameter, an arm, a block, a loop) is gone after it: it does not hide a
+/// std path written later in the function. Where it is in scope, the chain is a value's fields.
+#[test]
+fn a_binding_hides_the_dot_spelling_only_in_its_scope() {
+    let link = "    let r = std.fs.hard_link(\"outside.txt\", \"made.txt\")\n";
+    let before = [
+        ("after_closure", "    let g = |std| std + 1\n    println(\"${g(1)}\")\n"),
+        ("after_typed_closure", "    let g = |std: int| std + 1\n    println(\"${g(1)}\")\n"),
+        ("after_match_arm", "    match 1 {\n        std => println(\"${std}\"),\n    }\n"),
+        ("after_block", "    if true {\n        let std = 1\n        println(\"${std}\")\n    }\n"),
+        ("after_loop", "    for std in 0..2 {\n        println(\"${std}\")\n    }\n"),
+    ];
+    every_case(&before, |(name, b)| refused_in_every_engine(name, &main_with(&format!("{b}{link}")), &[], "WJ0002", "cannot find function `hard_link`"));
+    let main = "struct Files {\n    count: int,\n}\n\nstruct Stats {\n    fs: Files,\n}\n\nfn main() {\n    let std = Stats { fs: Files { count: 3 } }\n    println(\"${std.fs.count}\")\n}\n";
+    let d = project(main);
+    let o = wj(&d, &["run", "--interpret", "--no-lint", "main.wj"]);
+    assert_eq!(o.status.code(), Some(0), "a local's fields: {}", text(&o));
+}
+
+/// Two type positions that are not a node of their own: a closure's annotated parameter and a turbofish.
+#[test]
+fn closure_parameter_and_turbofish_std_types() {
+    let cases = [
+        ("closure_parameter_std_type", "    let g = |c: std::process::Command| 1\n", "Command"),
+        ("turbofish_std_type", "    let v = Vec::<std::fs::File>::new()\n", "File"),
+    ];
+    every_case(&cases, |(name, body, item)| refused_everywhere(name, &main_with(body), item));
+}
