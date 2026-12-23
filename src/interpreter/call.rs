@@ -252,6 +252,17 @@ impl Interpreter {
                 if let Some(v) = self.builtins.constant(&p) {
                     return Ok(v);
                 }
+                // a `crate::`/`self::`/`super::` path the program does not contain is no function value: it would
+                // compare greater than every number and loop forever
+                if matches!(p.split("::").next(), Some("crate" | "self" | "super"))
+                    && !self.builtins.has_function(&p)
+                    && !self.is_crate_fn(&p)
+                {
+                    return Err(unsupported(format!(
+                        "unresolved import `{}`: no such item in the program",
+                        p
+                    )));
+                }
                 Ok(Value::Func(Rc::new(Callable::Path(Rc::from(p.as_str())))))
             }
             None => {

@@ -62,7 +62,9 @@ pub fn program_files(entry: &Path, share: Option<&super::parse_share::ParseShare
 pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<(Vec<super::project::LoadedFile>, Vec<String>, PathBuf), RuntimeError> {
     use crate::module_system::sources::SourceFile;
     let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
-    let Some((root, entry)) = crate::module_system::sources::package_crate_root(&file) else {
+    let Some((root, entry)) = crate::module_system::sources::package_crate_root(&file)
+        .or_else(|| crate::module_system::sources::tree_crate_root(&file))
+    else {
         return Ok((program_files(&file, share)?, Vec::new(), file));
     };
     let mut sources = crate::module_system::sources::program_sources(&root, &entry)
