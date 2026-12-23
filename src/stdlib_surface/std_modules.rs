@@ -189,6 +189,53 @@ const MODULES: &[(&str, u8)] = &[
     ("yaml", WINDJAMMER),
 ];
 
+/// The types and constants a std module declares where its item table (`std_functions::STD_ITEMS`) does not cover it: the
+/// module has no runtime file whose exports can all be read (`net`, `time`), or it declares none (`async`). Together with the
+/// function table this is every name `check::std_calls` accepts under such a module, so the decision is a lookup and never
+/// a guess from how a name is spelled. Each module's names are sorted; a type with calls that carry authority
+/// (`TcpStream::connect`) is also a row of the effect table, which the grant checks.
+const TYPES: &[(&str, &[&str])] = &[
+    ("async", &[]),
+    ("compute", &["Future"]),
+    ("dialog", &["DialogResult"]),
+    ("mcp", &[]),
+    (
+        "net",
+        &[
+            "AddrParseError",
+            "HttpMethod",
+            "IpAddr",
+            "Ipv4Addr",
+            "Ipv6Addr",
+            "NetResult",
+            "Request",
+            "Response",
+            "Server",
+            "ServerRequest",
+            "ServerResponse",
+            "Shutdown",
+            "SocketAddr",
+            "TcpListener",
+            "TcpStream",
+            "ToSocketAddrs",
+            "UdpSocket",
+            "WebSocket",
+        ],
+    ),
+    ("storage", &["StorageBackend", "StorageResult"]),
+    ("time", &["DateTime", "Duration", "Instant", "SystemTime", "SystemTimeError", "UNIX_EPOCH"]),
+];
+
+/// The declared types of `std::<module>` (`TYPES`), or `None` when the module is not in the table.
+pub fn types(module: &str) -> Option<&'static [&'static str]> {
+    TYPES.iter().find(|(m, _)| *m == module).map(|(_, ts)| *ts)
+}
+
+/// Whether `std::<module>` declares the type or constant `name` in `TYPES`.
+pub fn declares_type(module: &str, name: &str) -> bool {
+    types(module).is_some_and(|ts| ts.contains(&name))
+}
+
 /// What `std::<name>` is (a union of `kind` bits), or `None` when std has no such module or macro.
 pub fn lookup(name: &str) -> Option<u8> {
     MODULES.binary_search_by(|(n, _)| n.cmp(&name)).ok().map(|i| MODULES[i].1)
@@ -245,6 +292,26 @@ mod tests {
         assert_eq!(internal_in("windjammer_runtime", "caps"), Some("caps"));
         assert_eq!(internal_in("app", "caps"), None);
         assert_eq!(internal().collect::<Vec<_>>(), vec!["caps", "caps_core"]);
+    }
+
+    #[test]
+    fn types_are_declared_for_every_module_with_functions_and_no_item_table() {
+        use crate::stdlib_surface::std_functions;
+        assert!(TYPES.windows(2).all(|w| w[0].0 < w[1].0), "TYPES sorted by module");
+        for (m, ts) in TYPES {
+            assert!(ts.windows(2).all(|w| w[0] < w[1]), "{m}: sorted and unique");
+            assert!(std_functions::items(m).is_none(), "{m} has an item table: declare its types there, not twice");
+            assert!(exists(m) && !is_pure(m), "{m}");
+        }
+        for m in std_functions::STD_FUNCTIONS.iter().map(|(m, _)| *m).filter(|m| !is_pure(m)) {
+            assert!(
+                std_functions::items(m).is_some() || types(m).is_some(),
+                "{m}: a module with functions declares its items (STD_ITEMS) or its types (TYPES): `check::std_calls` decides from the tables"
+            );
+        }
+        // every type that carries authority is declared by the module it belongs to
+        assert!(declares_type("net", "TcpStream") && declares_type("time", "Instant") && declares_type("time", "SystemTime"));
+        assert!(!declares_type("time", "TcpStream") && !declares_type("net", "Instant"));
     }
 
     #[test]
