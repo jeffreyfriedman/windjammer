@@ -296,7 +296,7 @@ fn declared_runtime() -> BTreeSet<String> {
 
 fn read_list(path: &Path) -> BTreeSet<String> {
     fs::read_to_string(path)
-        .unwrap_or_default()
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
         .lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
         .map(str::to_string)
@@ -373,7 +373,7 @@ fn module_constants_are_readable_in_qualified_form() {
 // ---- unimplemented std functions stop the program; they never evaluate to nothing -----------------------------
 
 /// Every name on the shrink-only lists, i.e. everything the standard library declares that the interpreter
-/// cannot run.
+/// cannot run. The two gates above keep the lists exact, so no minimum size is asserted: they may reach zero.
 fn allowlisted() -> BTreeSet<String> {
     let mut all = read_list(&root().join("tests/data/std_interpreter_missing.txt"));
     all.extend(read_list(&root().join("tests/data/runtime_interpreter_missing.txt")));
@@ -404,11 +404,16 @@ const NOT_WRITABLE_AS_PATH: &[&str] = &["json::string"];
 /// evaluated to a silent `None`/unit (the stale-binary bug this gate exists for).
 #[test]
 fn calling_an_unimplemented_std_function_stops_with_exit_2() {
+    // The allowlists must equal what is really missing (declared by std or the runtime, absent from the registry), so
+    // an empty list can only mean nothing is missing, not that the lists were emptied: the gate cannot pass vacuously.
+    let mut declared = declared_std();
+    declared.extend(declared_runtime());
+    let missing = missing_from(&Registry::standard(), &declared);
+    assert_eq!(allowlisted(), missing, "the allowlists differ from the names std/the runtime declare and the interpreter lacks");
     let names: Vec<String> = allowlisted().into_iter().collect();
-    assert!(names.len() > 50, "the allowlists are unexpectedly small: {}", names.len());
     let failures = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
-        for chunk in names.chunks(names.len().div_ceil(4)) {
+        for chunk in names.chunks(names.len().div_ceil(4).max(1)) {
             let failures = &failures;
             s.spawn(move || {
                 for n in chunk {
