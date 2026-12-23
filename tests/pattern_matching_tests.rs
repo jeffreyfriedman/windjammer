@@ -419,7 +419,7 @@ fn test() -> i64 {
 #[cfg_attr(tarpaulin, ignore)]
 fn test_module_path_double_colon() {
     let code = r#"
-use std::fs::File
+use std::fs::Metadata
 "#;
     compile_should_succeed(code, "module_path_double_colon");
 }

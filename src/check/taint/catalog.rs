@@ -103,8 +103,12 @@ const SQL: (&str, &str, &str) = (
 /// The arguments of a call to the std function at `path` that must not be tainted. Read from the effect table: a call that
 /// starts a process, and a call that writes a file by name, hold their resource in the argument the table names.
 pub fn sink_roles(path: &str) -> Vec<SinkRole> {
-    let Some(uses) = sinks::lookup(path) else { return Vec::new() };
     let mut out = Vec::new();
+    if command_constructor(path) {
+        let (desc, role, advice) = SHELL;
+        out.push(SinkRole { arg: 0, desc, role, advice });
+    }
+    let Some(uses) = sinks::lookup(path) else { return out };
     for u in uses {
         let (arg, (desc, role, advice)) = match (&u.effect, u.res) {
             (EffectKind::Process, Res::Arg(n)) | (EffectKind::Process, Res::CmdArg(n)) => (n, SHELL),
@@ -114,6 +118,16 @@ pub fn sink_roles(path: &str) -> Vec<SinkRole> {
         out.push(SinkRole { arg, desc, role, advice });
     }
     out
+}
+
+/// Rust's process constructor, which std does not declare: `std_calls` refuses the path (WJ0006) in every engine. Its program
+/// argument is a command sink all the same, so a tainted program name is reported wherever the path is written, whatever
+/// else the check says about it.
+pub const COMMAND_CONSTRUCTORS: &[&str] = &["process::Command::new"];
+
+fn command_constructor(path: &str) -> bool {
+    // the full path, or the type and function alone when the type was imported (`Command::new`)
+    COMMAND_CONSTRUCTORS.iter().any(|c| path == *c || path.ends_with(&format!("::{c}")) || (path.contains("::") && c.ends_with(&format!("::{path}"))))
 }
 
 /// `conn.query(sql, params)` and `conn.execute(sql, params)` of `std::db::Connection`: the SQL text is argument 0.
@@ -126,6 +140,8 @@ pub fn db_method_role(method: &str) -> Option<SinkRole> {
 pub fn sink_names() -> Vec<&'static str> {
     let mut out: Vec<&'static str> = sinks::all_paths().filter(|p| !sink_roles(p).is_empty()).filter_map(|p| p.rsplit("::").next()).collect();
     out.extend(["query", "execute"]);
+    // the type and the function (`Command::new`): a bare `new` would match every constructor
+    out.extend(COMMAND_CONSTRUCTORS.iter().filter_map(|c| c.split_once("::").map(|(_, tail)| tail)));
     out.sort_unstable();
     out.dedup();
     out

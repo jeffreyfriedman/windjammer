@@ -1011,12 +1011,19 @@ fn root_ident(e: &Expression<'_>) -> Option<String> {
 }
 
 fn full(external: &str, callee: &str) -> String {
-    let last = callee.rsplit("::").next().unwrap_or(callee);
+    let mut segs = callee.rsplit("::");
+    let last = segs.next().unwrap_or(callee);
     if external == last || external.ends_with(&format!("::{last}")) {
-        external.to_string()
-    } else {
-        format!("{external}::{last}")
+        return external.to_string();
     }
+    // `std::process::Command::new`: the resolver reports the module (`std::process`); the type before the function
+    // completes the path. An imported type (`Command::new` after `use ..::Command`) is already in `external`.
+    if let Some(ty) = segs.next().filter(|t| t.starts_with(|c: char| c.is_ascii_uppercase())) {
+        if external != ty && !external.ends_with(&format!("::{ty}")) {
+            return format!("{external}::{ty}::{last}");
+        }
+    }
+    format!("{external}::{last}")
 }
 
 /// `std::fs::read_to_string` -> `fs::read_to_string`.
