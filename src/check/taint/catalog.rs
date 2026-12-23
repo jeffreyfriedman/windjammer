@@ -125,9 +125,10 @@ pub fn sink_roles(path: &str) -> Vec<SinkRole> {
 /// else the check says about it.
 pub const COMMAND_CONSTRUCTORS: &[&str] = &["process::Command::new"];
 
-fn command_constructor(path: &str) -> bool {
-    // the full path, or the type and function alone when the type was imported (`Command::new`)
-    COMMAND_CONSTRUCTORS.iter().any(|c| path == *c || path.ends_with(&format!("::{c}")) || (path.contains("::") && c.ends_with(&format!("::{path}"))))
+/// Whether `path` (`std::process::Command::new`, as the resolver completes it) is one of [`COMMAND_CONSTRUCTORS`]: the whole
+/// declared path under `std`, so a program's own `Command::new` is not one.
+pub fn command_constructor(path: &str) -> bool {
+    path.strip_prefix("std::").is_some_and(|p| COMMAND_CONSTRUCTORS.contains(&p))
 }
 
 /// `conn.query(sql, params)` and `conn.execute(sql, params)` of `std::db::Connection`: the SQL text is argument 0.

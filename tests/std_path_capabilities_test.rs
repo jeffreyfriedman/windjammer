@@ -116,15 +116,7 @@ fn assert_refused_naming(name: &str, what: &str, o: &Output, d: &Scratch, item: 
 }
 
 fn refused_everywhere(name: &str, main: &str, item: &str) {
-    let d = project(main);
-    let o = wj(&d, &["check", "main.wj"]);
-    assert_refused_naming(name, "check", &o, &d, item);
-    let o = wj(&d, &["run", "--interpret", "--no-lint", "main.wj"]);
-    assert_refused_naming(name, "interpreted", &o, &d, item);
-    let o = wj(&d, &["build", "main.wj", "-o", "out", "--no-cargo"]);
-    // the build gate reports a count; what it must show is the refusal and that nothing ran or was generated
-    assert_refused(name, "compiled build", &o, &d);
-    assert!(!d.join("out/src/main.rs").exists() && !d.join("out/main.rs").exists(), "{name}: Rust was generated");
+    refused_everywhere_with(name, main, &[], item);
 }
 
 /// `net`, `time` and `async` have a function table and declare their types in `std_modules::TYPES`: an uppercase name they do
@@ -167,6 +159,63 @@ fn undeclared_std_paths_through_group_glob_and_root_alias_imports_are_refused() 
     for (name, main) in cases {
         refused_everywhere(name, main, "File");
     }
+}
+
+/// `refused_everywhere` for a program of several files (`(name, text)`, beside `main.wj`).
+fn refused_everywhere_with(name: &str, main: &str, files: &[(&str, &str)], item: &str) {
+    let d = project(main);
+    for (file, text) in files {
+        std::fs::write(d.join(file), text).unwrap();
+    }
+    let o = wj(&d, &["check", "main.wj"]);
+    assert_refused_naming(name, "check", &o, &d, item);
+    let o = wj(&d, &["run", "--interpret", "--no-lint", "main.wj"]);
+    assert_refused_naming(name, "interpreted", &o, &d, item);
+    let o = wj(&d, &["build", "main.wj", "-o", "out", "--no-cargo"]);
+    // the build gate reports a count; what it must show is the refusal and that nothing ran or was generated
+    assert_refused(name, "compiled build", &o, &d);
+    assert!(!d.join("out/src/main.rs").exists() && !d.join("out/main.rs").exists(), "{name}: Rust was generated");
+}
+
+/// A std module re-exported by a program module (`pub use std::fs` in a `mod`, in the same file or in another file of the
+/// program) is the std module: a path through the re-export is resolved through the module scopes and judged.
+#[test]
+fn a_std_module_re_exported_by_a_program_module_is_judged() {
+    refused_everywhere_with(
+        "in_file_reexport",
+        "mod shim {\n    pub use std::fs\n}\n\nfn main() {\n    let f = shim::fs::File::open(\"outside.txt\")\n}\n",
+        &[],
+        "File",
+    );
+    refused_everywhere_with(
+        "cross_file_reexport",
+        "mod util\n\nfn main() {\n    let f = util::fs::File::open(\"outside.txt\")\n}\n",
+        &[("util.wj", "pub use std::fs\n")],
+        "File",
+    );
+    refused_everywhere_with(
+        "cross_file_reexport_imported",
+        "mod util\nuse util::fs\n\nfn main() {\n    let f = fs::OpenOptions::new().open(\"outside.txt\")\n}\n",
+        &[("util.wj", "pub use std::fs\n")],
+        "OpenOptions",
+    );
+}
+
+/// A `mod fs` declared inside another module shadows the std glob only in the module that declares it: elsewhere `fs` is
+/// still `std::fs` and its paths are judged; inside, `fs::helper` is the program's own function.
+#[test]
+fn a_nested_module_shadows_a_std_glob_only_in_its_own_scope() {
+    let inner = "mod inner {\n    mod fs {\n        pub fn helper() -> int { 1 }\n    }\n\n    pub fn one() -> int {\n        fs::helper()\n    }\n}\n\n";
+    refused_everywhere_with(
+        "nested_mod_elsewhere",
+        &format!("use std::*\n\n{inner}fn main() {{\n    let f = fs::File::open(\"outside.txt\")\n}}\n"),
+        &[],
+        "File",
+    );
+    let main = format!("use std::*\n\n{inner}fn main() {{\n    println(\"${{inner::one()}}\")\n}}\n");
+    let diags = check_sources(Path::new("."), &[("main.wj".to_string(), main)]);
+    let refused: Vec<_> = diags.iter().filter(|d| d.code == "WJ0006").map(|d| d.message.clone()).collect();
+    assert!(refused.is_empty(), "the module's own `fs` refused as std: {refused:?}");
 }
 
 #[test]

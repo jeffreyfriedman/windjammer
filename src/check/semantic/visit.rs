@@ -11,12 +11,18 @@ pub trait Visitor {
     /// Entering / leaving a macro or interpolation whose arguments carry foreign locations.
     fn macro_enter(&mut self, _e: &Expression<'_>) {}
     fn macro_exit(&mut self) {}
+    /// Entering / leaving a block (a function body, a branch, a loop body, a block expression): the scope of what the
+    /// block declares (`use` inside a function).
+    fn block_enter(&mut self, _stmts: &[&Statement<'_>]) {}
+    fn block_exit(&mut self) {}
 }
 
 pub fn walk_block<V: Visitor>(v: &mut V, stmts: &[&Statement<'_>]) {
+    v.block_enter(stmts);
     for s in stmts {
         walk_stmt(v, s);
     }
+    v.block_exit();
 }
 
 pub fn walk_pattern<V: Visitor>(v: &mut V, p: &Pattern<'_>) {

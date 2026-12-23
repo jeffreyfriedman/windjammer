@@ -17,6 +17,7 @@ use crate::parser::ast::core::{EnumPatternBinding, Expression, FunctionDecl, Pat
 use crate::parser::ast::operators::{BinaryOp, UnaryOp};
 use crate::parser::ast::types::Type;
 use crate::resolve::{CallKind, CallResolution, DefId, ExprKey, Reason, ResolvedProgram, Res};
+use crate::stdlib_surface::{std_functions, std_modules};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -1016,11 +1017,16 @@ fn full(external: &str, callee: &str) -> String {
     if external == last || external.ends_with(&format!("::{last}")) {
         return external.to_string();
     }
-    // `std::process::Command::new`: the resolver reports the module (`std::process`); the type before the function
-    // completes the path. An imported type (`Command::new` after `use ..::Command`) is already in `external`.
-    if let Some(ty) = segs.next().filter(|t| t.starts_with(|c: char| c.is_ascii_uppercase())) {
-        if external != ty && !external.ends_with(&format!("::{ty}")) {
-            return format!("{external}::{ty}::{last}");
+    // `process::Command::new` after `use std::process`: the resolver reports the module (`std::process`), and the type
+    // written before the function completes the path when std declares it: a declared constructor
+    // (`catalog::COMMAND_CONSTRUCTORS`) or a type of that module (`std_modules::TYPES`, the module's item table). An
+    // imported type (`Command::new` after `use ..::Command`) is already in `external`.
+    if let Some(ty) = segs.next() {
+        let typed = format!("{external}::{ty}::{last}");
+        let module = external.strip_prefix("std::").filter(|m| !m.contains("::"));
+        let declared = |m: &str| std_modules::declares_type(m, ty) || std_functions::items(m).is_some_and(|i| i.contains(&ty));
+        if catalog::command_constructor(&typed) || module.is_some_and(declared) {
+            return typed;
         }
     }
     format!("{external}::{last}")
