@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::config::{DependencySpec, WjConfig};
+use crate::platform::plain_path;
 
 use super::options::TestRunOptions;
 
@@ -20,17 +21,6 @@ fn nearest_manifest_dir(start: &Path) -> Option<PathBuf> {
 pub fn manifest_root_of(file: &Path) -> Option<PathBuf> {
     let abs = plain_path(file.canonicalize().ok()?);
     nearest_manifest_dir(abs.parent()?)
-}
-
-/// `canonicalize` on Windows returns the verbatim form `\\?\C:\dir`, which error messages and child processes
-/// show verbatim. A drive-letter path drops the prefix; a UNC share (`\\?\UNC\host\share`) and every other path
-/// stay as they are (also on Unix, where no path starts with it).
-pub fn plain_path(p: PathBuf) -> PathBuf {
-    let text = p.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.len() > 2 && rest.as_bytes()[0].is_ascii_alphabetic() && &rest[1..3] == r":\" => PathBuf::from(rest),
-        _ => p,
-    }
 }
 
 /// Project root for a test path: the nearest ancestor holding `wj.toml` / `windjammer.toml`.
@@ -282,14 +272,6 @@ path = "build/lib.rs"
         apply_inferred_test_options(root, &mut opts);
         assert_eq!(opts.use_build_dir.as_deref(), Some(Path::new("build")));
         assert!(opts.use_project_cargo);
-    }
-
-    #[test]
-    fn plain_path_drops_the_verbatim_prefix_of_a_drive_path_only() {
-        assert_eq!(plain_path(PathBuf::from(r"\\?\C:\work\proj")), PathBuf::from(r"C:\work\proj"));
-        assert_eq!(plain_path(PathBuf::from(r"\\?\UNC\host\share\proj")), PathBuf::from(r"\\?\UNC\host\share\proj"));
-        assert_eq!(plain_path(PathBuf::from("/usr/lib")), PathBuf::from("/usr/lib"));
-        assert_eq!(plain_path(PathBuf::from(r"C:\work")), PathBuf::from(r"C:\work"));
     }
 
     #[test]
