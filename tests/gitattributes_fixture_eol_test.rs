@@ -1,6 +1,6 @@
-//! Gate: `README.md` and the tracked files under `tests/` are stored with LF and resolve to `eol=lf` through
+//! Gate: every tracked text file is stored with LF and resolves to `eol=lf` through
 //! `.gitattributes`, except files that opt out with `-text` (e.g. the CRLF lexer fixture).
-//! Without it a Windows checkout (core.autocrlf) turns fixtures into CRLF and byte-exact asserts
+//! Without it a Windows checkout (core.autocrlf) turns sources, docs and fixtures into CRLF and byte-exact asserts
 //! such as `src.contains("    let at = 0\n")` fail there. Uses `git ls-files --eol`, so it runs the
 //! same on Linux, macOS and Windows: a missing rule is red on every OS.
 //! Run: `cargo test --test gitattributes_fixture_eol`
@@ -14,8 +14,8 @@ fn finding(line: &str) -> Option<String> {
     let mut columns = meta.split_whitespace();
     let index = columns.next().unwrap_or("");
     let work = columns.next().unwrap_or("");
-    if meta.contains("attr/-text") || index == "i/-text" || index == "i/none" {
-        return None; // explicit -text, binary, or empty: no text rule needed
+    if meta.contains("attr/-text") || matches!(index, "i/-text" | "i/none" | "i/") {
+        return None; // explicit -text, binary, empty, or not a file (a link): no text rule needed
     }
     if index == "i/crlf" || index == "i/mixed" {
         return Some(format!(
@@ -36,7 +36,7 @@ fn finding(line: &str) -> Option<String> {
 }
 
 #[test]
-fn readme_and_every_tests_fixture_are_lf_or_opted_out() {
+fn every_tracked_text_file_is_lf_or_opted_out() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     // Skip only for a source tarball: no .git and not running in CI.
     if !root.join(".git").exists() && std::env::var_os("CI").is_none() {
@@ -44,7 +44,7 @@ fn readme_and_every_tests_fixture_are_lf_or_opted_out() {
         return;
     }
     let out = Command::new("git")
-        .args(["ls-files", "--eol", "--", "tests", "README.md"])
+        .args(["ls-files", "--eol"])
         .current_dir(root)
         .output()
         .expect("spawn git");
@@ -57,10 +57,6 @@ fn readme_and_every_tests_fixture_are_lf_or_opted_out() {
     assert!(
         text.lines().count() > 100,
         "expected many tracked files, got:\n{text}"
-    );
-    assert!(
-        text.lines().any(|l| l.ends_with("\tREADME.md")),
-        "README.md is not listed"
     );
     let bad: Vec<String> = text.lines().filter_map(finding).collect();
     assert!(
@@ -80,6 +76,7 @@ fn each_violation_is_named_by_its_own_cause() {
         "i/crlf  w/crlf  attr/-text",
         "i/-text w/-text attr/text=auto eol=lf",
         "i/none  w/none  attr/text=auto eol=lf",
+        "i/      w/      attr/",
     ] {
         assert_eq!(of(fine), None, "{fine}");
     }
