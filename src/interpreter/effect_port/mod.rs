@@ -29,7 +29,7 @@ type R = Result<Value, Ctl>;
 
 /// Host reads that are not sinks (never denied) but still differ between runs, so replay must answer them.
 pub static OBSERVED: &[&str] = &[
-    "process::pid", "env::temp_dir", "env::current_dir", "fs::current_dir", "path::current_dir",
+    "process::pid", "io::is_terminal", "env::temp_dir", "env::current_dir", "fs::current_dir", "path::current_dir",
     // password hashing draws a salt from the operating system, outside the seeded generator
     "crypto::hash_password", "crypto::hash_password_with_cost", "crypto::hash_password_argon2id",
 ];
@@ -398,6 +398,7 @@ mod tests {
     const SOURCES: &[&str] = &[
         "SystemTime::now()", "Instant::now()", "from_entropy", "OsRng", "thread_rng", "io::stdin()", concat!("env::", "var("), "env::vars(", "env::current_dir",
         "env::temp_dir", "process::id()", "bcrypt::hash(", "getrandom", "std::net::", "TcpStream", "TcpListener", "UdpSocket",
+        "is_terminal(",
     ];
 
     /// Every place the interpreter reads one, and what makes the effect port see it. A new place must be added here with its
@@ -419,6 +420,8 @@ mod tests {
         ("caps.rs", "process::id()", "scratch directory name"),
         ("repl.rs", "env::current_dir", "the REPL is interactive and has no port"),
         ("repl.rs", "io::stdin()", "the REPL is interactive and has no port"),
+        ("repl.rs", "is_terminal(", "the REPL is interactive and has no port"),
+        ("builtins/std_fns.rs", "is_terminal(", "OBSERVED io::is_terminal"),
         ("builtins/std_fns.rs", "env::temp_dir", "OBSERVED env::temp_dir"),
         ("builtins/std_http.rs", "std::net::", "the http client behind the routed http:: sinks (the response is the event)"),
         ("builtins/std_http.rs", "TcpStream", "the http client behind the routed http:: sinks (the response is the event)"),

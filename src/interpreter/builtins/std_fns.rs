@@ -554,9 +554,10 @@ fn register_io_free_fns(r: &mut Registry) {
     });
     r.func("io::stdout", |_, _| Ok(strukt("Stdout", vec![])));
     r.func("io::stderr", |_, _| Ok(strukt("Stderr", vec![])));
-    r.func("io::is_terminal", |_, _| {
+    // OBSERVED: the port records it and replay answers from the log. Captured output is never a terminal.
+    r.func("io::is_terminal", |it, _| {
         use std::io::IsTerminal;
-        Ok(Value::Bool(std::io::stdout().is_terminal()))
+        Ok(Value::Bool(!it.capture_output && std::io::stdout().is_terminal()))
     });
     fn put(it: &mut Interpreter, w: &Value, b: &[u8], what: &str) -> R<Value> {
         match std_stream(w) {
@@ -572,18 +573,23 @@ fn register_io_free_fns(r: &mut Registry) {
     }
     r.func("io::write_str", |it, a| {
         let s = arg_str(&a, 1, "io::write_str")?;
-        put(it, &a[0], s.as_bytes(), "io::write_str")
+        put(it, &arg(&a, 0, "io::write_str")?, s.as_bytes(), "io::write_str")
     });
     r.func("io::write_all", |it, a| {
-        let items = it.to_items(a[1].clone())?;
+        let items = it.to_items(arg(&a, 1, "io::write_all")?)?;
         let bytes: Vec<u8> = items
             .iter()
-            .map(|v| arg_int(std::slice::from_ref(v), 0, "io::write_all").map(|n| n as u8))
+            .map(|v| {
+                let n = arg_int(std::slice::from_ref(v), 0, "io::write_all")?;
+                u8::try_from(n).map_err(|_| {
+                    semantic(format!("`io::write_all` takes bytes (0..=255), found {n}"))
+                })
+            })
             .collect::<R<_>>()?;
-        put(it, &a[0], &bytes, "io::write_all")
+        put(it, &arg(&a, 0, "io::write_all")?, &bytes, "io::write_all")
     });
     r.func("io::flush", |it, a| {
-        match std_stream(&a[0]) {
+        match std_stream(&arg(&a, 0, "io::flush")?) {
             Some("Stdout") => it.flush(),
             Some(_) => {}
             None => {
@@ -602,7 +608,7 @@ fn register_io_free_fns(r: &mut Registry) {
     });
     r.func("io::read_all", |_, a| {
         use std::io::Read;
-        if !matches!(std_stream(&a[0]), Some("Stdin" | "StdinLock")) {
+        if !matches!(std_stream(&arg(&a, 0, "io::read_all")?), Some("Stdin" | "StdinLock")) {
             return Err(semantic(
                 "`io::read_all` reads io::stdin() in the interpreter",
             ));
@@ -618,7 +624,7 @@ fn register_io_free_fns(r: &mut Registry) {
     r.func("io::read_lines", |_, a| {
         use std::io::BufRead;
         // the runtime takes a `BufRead`: `Stdin` itself is not one, its lock is
-        if std_stream(&a[0]) != Some("StdinLock") {
+        if std_stream(&arg(&a, 0, "io::read_lines")?) != Some("StdinLock") {
             return Err(semantic(
                 "`io::read_lines` needs a buffered reader: pass `io::stdin().lock()`",
             ));

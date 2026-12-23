@@ -236,6 +236,7 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
         "env::current_dir" => Value::ok(Value::str(w.fs.cwd().to_string())),
         "env::temp_dir" => Value::str(w.tmp.clone()),
         "process::pid" => Value::Int(4242, IntTy::I64),
+        "io::is_terminal" => Value::Bool(false),
         "env::var" => match w.env.get(&a0) {
             Some(v) => Value::ok(Value::str(v.clone())),
             None => err_str("environment variable not found"),

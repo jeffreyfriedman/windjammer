@@ -59,6 +59,17 @@ fn write_all_writes_bytes_that_are_not_text_unchanged() {
 }
 
 #[test]
+fn write_all_rejects_values_that_are_not_bytes() {
+    for (name, v) in [("high", "300"), ("neg", "-1")] {
+        let body = format!("    io::write_all(io::stdout(), [65, {v}])");
+        let (code, out, err) = run_bytes(name, &body, "");
+        assert_ne!(code, 0, "{v} must be rejected");
+        assert!(out.is_empty(), "nothing is written before the check: {out:?}");
+        assert!(err.contains("0..=255") && err.contains(v), "{err}");
+    }
+}
+
+#[test]
 fn read_functions_read_standard_input() {
     let (code, out, err) = run(
         "lines",

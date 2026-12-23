@@ -1,0 +1,9 @@
+use std::io
+
+fn main() {
+    if io::is_terminal() {
+        println("terminal")
+    } else {
+        println("pipe")
+    }
+}

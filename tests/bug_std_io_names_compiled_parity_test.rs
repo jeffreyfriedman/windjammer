@@ -56,19 +56,26 @@ fn io_free_functions_agree_interpreted_and_compiled() {
     let tmp = TempDir::new().expect("tempdir");
     let src = tmp.path().join("main.wj");
     fs::write(&src, PROGRAM).unwrap();
-    let input = "x\ny\nz\n";
-
-    let mut interp = Command::new(WJ);
-    interp.args(["run", "--interpret", "--no-lint"]).arg(&src).current_dir(tmp.path());
-    let want = run_with_stdin(interp, input);
-    assert_eq!(want.0, 0, "interpreted run failed: {}", want.2);
+    let interp = |input: &str| {
+        let mut c = Command::new(WJ);
+        c.args(["run", "--interpret", "--no-lint"]).arg(&src).current_dir(tmp.path());
+        run_with_stdin(c, input)
+    };
+    // LF and CRLF input: both runtimes strip the line ending the same way
+    let inputs = ["x\ny\nz\n", "x\r\ny\r\n"];
+    let wants: Vec<_> = inputs.iter().map(|i| interp(i)).collect();
+    for w in &wants {
+        assert_eq!(w.0, 0, "interpreted run failed: {}", w.2);
+    }
 
     let out = tmp.path().join("build");
     let build = Command::new(WJ).args(["build", "--no-lint"]).arg(&src).arg("--output").arg(&out).output().expect("wj build");
     assert!(build.status.success(), "compiled build failed:\n{}", String::from_utf8_lossy(&build.stderr));
-    let mut compiled = Command::new("cargo");
-    // rustc warnings are not program output: compare what the program wrote
-    compiled.current_dir(&out).env("RUSTFLAGS", "-A warnings").args(["run", "--quiet"]);
-    let got = run_with_stdin(compiled, input);
-    assert_eq!(got, want, "compiled and interpreted runs differ (exit, stdout, stderr)");
+    for (input, want) in inputs.iter().zip(&wants) {
+        let mut compiled = Command::new("cargo");
+        // rustc warnings are not program output: compare what the program wrote
+        compiled.current_dir(&out).env("RUSTFLAGS", "-A warnings").args(["run", "--quiet"]);
+        let got = run_with_stdin(compiled, input);
+        assert_eq!(&got, want, "compiled and interpreted runs differ for input {input:?} (exit, stdout, stderr)");
+    }
 }
