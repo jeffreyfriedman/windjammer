@@ -241,6 +241,7 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
             // a path std does not declare would lower to Rust's own `std`, past the effect analysis and the grant
             // (`WJ0006`, and `WJ0002` for a function a module of the function table does not have: `std::fs::hard_link`)
             std_calls::refusals(&program.root, &refs, &mut out);
+            std_calls::dependency_refusals(&program.root, &mut out);
         }
         finish(out)
     }))
