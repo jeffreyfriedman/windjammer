@@ -16,7 +16,7 @@
 # Device runs use the software adapter (--features software-adapter-for-tests, lavapipe in CI) unless
 # WJ_REAL_GPU=1, which uses `--features device` and the real adapter. WJ_REQUIRE_GPU=1 is always set, so a missing
 # adapter fails instead of skipping. Run from the repository root. Prints one line per mutant; exits 1 if a mutant
-# survives, does not apply or does not compile, 3 if a run executed no tests, 4 on a usage error.
+# survives, does not apply or does not compile, 3 if a run executed no tests or found no adapter, 4 on a usage error.
 set -u
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 . "$SCRIPT_DIR/lib/test-count.sh"
@@ -37,10 +37,16 @@ run_kill() {
         mv "$file.mutbak" "$file"; survivors=$((survivors + 1)); return
     fi
     if WJ_REQUIRE_GPU=1 cargo test -p wj-gpu-worker --locked "$@" >"$TMPF" 2>&1; then r=passed; else r=failed; fi
-    mv "$file.mutbak" "$file"
-    if [ "$r" = failed ] && grep -qE '^error(\[E[0-9]+\])?:|could not compile' "$TMPF"; then
+    # the restored file must be newer than the mutant's build, or cargo keeps using that build after this script
+    mv "$file.mutbak" "$file" && touch "$file"
+    # cargo ends a failed test run with "error: test failed" too: only these two forms mean that nothing was built
+    if [ "$r" = failed ] && grep -qE 'could not compile|^error\[E[0-9]+\]' "$TMPF"; then
         echo "BROKEN (the mutant does not compile, which proves nothing)  $label  ($*)"; tail -20 "$TMPF"
         survivors=$((survivors + 1)); return
+    fi
+    # WJ_REQUIRE_GPU=1 fails on a machine without the adapter whatever the mutant does, so that is no kill
+    if [ "$r" = failed ] && grep -q 'WJ_REQUIRE_GPU=1 but' "$TMPF"; then
+        echo "NOT RUN (no usable adapter)  $label  ($*)"; notrun=$((notrun + 1)); return
     fi
     if [ "$r" = passed ] && [ "$(tc_sum "$TMPF")" -eq 0 ]; then
         echo "NOT RUN (no tests executed)  $label  ($*)"; notrun=$((notrun + 1)); return
@@ -50,7 +56,7 @@ run_kill() {
         *) echo "SURVIVED     $label  ($*)"; survivors=$((survivors + 1)) ;;
     esac
 }
-trap 'rm -f "$TMPF"; for f in $L/*.mutbak $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+trap 'rm -f "$TMPF"; for f in $L/*.mutbak $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}" && touch "${f%.mutbak}"; done' EXIT INT TERM
 
 NOLOAD='s/Op::Load\(\.\.\) \| Op::UniF\(_\) \| Op::ConstF\(_\) => LOAD,/Op::UniF(_) | Op::ConstF(_) => LOAD,/'
 NOBARRIER='s/pub const BARRIER_MUL: bool = true;/pub const BARRIER_MUL: bool = false;/'
