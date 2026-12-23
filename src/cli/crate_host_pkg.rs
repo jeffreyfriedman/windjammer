@@ -14,12 +14,12 @@ use crate::package::own_rust::{
 };
 use crate::package::rust_surface_gen::cfg::{self, Cfg, Env, HostTarget};
 use crate::parser::{FunctionDecl, Item, Type};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::crate_host_manifest::{
-    dependency_lines, enabled_features, feature_lines, feature_table, runtime_line,
-    target_dependencies, toml_str, written_deps,
+    dependency_lines, enabled_features, feature_lines, feature_table, target_dependencies,
+    toml_str, written_deps,
 };
 
 /// One generated package crate.
@@ -652,8 +652,9 @@ pub fn collect(project_root: &Path) -> PkgHalves {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::crate_host_manifest::inline;
+    use crate::cli::crate_host_manifest::{inline, runtime_line};
     use crate::package::own_rust::names_module;
+    use std::collections::BTreeMap;
 
     #[test]
     fn a_module_is_named_by_a_whole_path_segment() {
