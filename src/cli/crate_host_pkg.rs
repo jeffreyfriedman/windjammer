@@ -1197,12 +1197,14 @@ mod tests {
             "{:?}",
             before.crates[0].inputs
         );
+        // the key reads the files when asked, so take it before the rewrite
+        let before_key = before.key_text();
         write(
             &tmp.path().join("src/clock.rs"),
             "pub fn ticks() -> i64 {\n    3\n}\n",
         );
         let after = collect(tmp.path());
-        assert_ne!(before.key_text(), after.key_text());
+        assert_ne!(before_key, after.key_text());
     }
 
     #[test]
