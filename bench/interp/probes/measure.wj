@@ -40,16 +40,22 @@ fn die(message: string) {
     process::exit(1)
 }
 
-// Run one shell line (`sh -c`): its stdout, or why it could not start or exited non-zero.
-fn shell(line: string) -> Result<string, string> {
+// Run a shell line: Ok(stdout) when it exits 0, Err(stderr) otherwise (an Err also when the shell cannot start).
+fn shell_run(line: string) -> Result<string, string> {
     match process::run_with_args("sh", ["-c", line]) {
-        Ok(o) => if o.status == 0 { Ok(o.stdout) } else { Err("exit ${o.status}: ${strings.trim(o.stderr)}") },
+        Ok(o) => {
+            if o.status == 0 {
+                Ok(o.stdout)
+            } else {
+                Err(o.stderr)
+            }
+        },
         Err(e) => Err(e),
     }
 }
 
 fn sh(line: string) -> string {
-    match shell(line) {
+    match shell_run(line) {
         Ok(out) => strings.trim(out),
         Err(e) => {
             die("cannot run ${line}: ${e}")

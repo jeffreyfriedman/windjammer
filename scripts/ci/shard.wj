@@ -758,7 +758,7 @@ fn main() {
         let mut failed_set: HashSet<string> = HashSet::new()
         let mut ignored_set: HashSet<string> = HashSet::new()
         let mut ok_order: Vec<string> = Vec::new()
-        let _ = process.run_with_args("sh", ["-c", "mkdir -p target/shard-logs"])
+        let _ = fs.create_dir_all("target/shard-logs")
         let mut it = 1
         while it <= reps {
             let code = run_tee(cargo + " test --release --test all -- --test-threads=4 --logfile " + RESULTS_FILE + flag + " \"$@\"", argv)
