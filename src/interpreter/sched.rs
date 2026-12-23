@@ -6,7 +6,10 @@
 //! every switch. Tasks run until they block (join, recv on an empty channel, a held lock, sleep...),
 //! so a run is a pure function of the program and the schedule seed:
 //!
-//! * seed 0: FIFO order, a task is never preempted; `main` keeps running after `spawn`.
+//! * seed 0: FIFO order; `main` keeps running after `spawn`. A task is preempted only when it passes [`POLLS_PER_TURN`]
+//!   synchronization points in a row without a switch, as a loop that polls a lock or an atomic does: then the next
+//!   runnable task goes first, or, when the others all wait for time, [`POLL_TURN_NS`] of it passes. Without that such
+//!   a loop would never end, because the task it waits for would never run.
 //! * seed N != 0: at synchronization points (lock, atomic op, send, recv, spawn, join) a seeded
 //!   xorshift decides whether to switch to another runnable task, exploring other interleavings.
 //!
@@ -40,6 +43,11 @@ use std::sync::{Arc, Condvar, Mutex};
 
 const TASK_STACK: usize = 256 << 20;
 const TASK_STACK_HEADROOM: usize = 32 << 20;
+/// How many synchronization points in a row a task passes before the others get a turn. High enough that a
+/// program that merely locks a lot keeps the plain FIFO order.
+const POLLS_PER_TURN: u32 = 10_000;
+/// The virtual time those [`POLLS_PER_TURN`] synchronization points stand for when every other task waits for time.
+const POLL_TURN_NS: u64 = 1_000_000;
 
 pub(crate) struct Ctx {
     scope: Scope,
@@ -148,6 +156,8 @@ pub(crate) struct Sched {
     pub slept_ns: u64,
     /// Tasks are nested calls on one thread instead of OS threads (the default where there are no threads).
     pub one_thread: bool,
+    /// Synchronization points passed since the last switch (see [`POLLS_PER_TURN`]).
+    polls: u32,
 }
 
 impl Sched {
@@ -164,6 +174,7 @@ impl Sched {
             real_sleep: false,
             slept_ns: 0,
             one_thread: cfg!(target_arch = "wasm32"),
+            polls: 0,
         }
     }
 
@@ -311,6 +322,7 @@ impl Interpreter {
         if target == me {
             return Ok(());
         }
+        self.sched.polls = 0;
         let mine = self.take_ctx();
         self.sched.tasks[me].ctx = Some(mine);
         let theirs = self.sched.tasks[target].ctx.take().unwrap_or_else(Ctx::fresh);
@@ -353,10 +365,14 @@ impl Interpreter {
         }
     }
 
-    /// A synchronization point: with a non-zero schedule seed the scheduler may run another task first.
+    /// A synchronization point: with a non-zero schedule seed the scheduler may run another task first; with seed 0 it
+    /// does so only for a task that keeps polling ([`POLLS_PER_TURN`]).
     pub(crate) fn preempt(&mut self) -> R<()> {
-        if self.sched.seed == 0 || self.sched.tasks.len() < 2 {
+        if self.sched.tasks.len() < 2 {
             return Ok(());
+        }
+        if self.sched.seed == 0 {
+            return self.end_polling_turn();
         }
         if self.sched.one_thread {
             // exploring other interleavings means suspending the running task at any synchronization point
@@ -372,11 +388,36 @@ impl Interpreter {
         }
         let cands = self.sched.runnable(me);
         if cands.is_empty() {
-            return Ok(());
+            return self.end_polling_turn();
         }
         let t = cands[self.sched.next_rand() as usize % cands.len()];
         self.sched.tasks[me].wait = Wait::Ready;
         self.switch_to(t)
+    }
+
+    /// Count one synchronization point, and after [`POLLS_PER_TURN`] of them give the other tasks a turn. Not in
+    /// one-thread mode, where a task started here could not be suspended again.
+    fn end_polling_turn(&mut self) -> R<()> {
+        if self.sched.one_thread {
+            return Ok(());
+        }
+        self.sched.polls += 1;
+        if self.sched.polls < POLLS_PER_TURN {
+            return Ok(());
+        }
+        self.sched.polls = 0;
+        let me = self.sched.current;
+        if let Some(&t) = self.sched.runnable(me).first() {
+            self.sched.tasks[me].wait = Wait::Ready;
+            return self.switch_to(t);
+        }
+        let waits_for_time =
+            |(i, t): (usize, &Task)| i != me && !t.done && Sched::deadline(&t.wait).is_some();
+        if self.sched.tasks.iter().enumerate().any(waits_for_time) {
+            let until = self.sched.clock.saturating_add(POLL_TURN_NS);
+            return self.block_on(Wait::Sleep(until));
+        }
+        Ok(())
     }
 
     /// `thread::yield_now()`: let every other runnable task go first (FIFO), then continue.

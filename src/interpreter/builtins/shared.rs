@@ -201,8 +201,9 @@ fn lock_or_panic(it: &mut Interpreter, a: &[Value], k: CellKind, exclusive: bool
 }
 
 /// `sync::try_lock`/`try_read`/`try_write`: `Some(guard)`, or `None` when the lock is held or poisoned (the runtime's `.ok()`).
-fn try_guard(a: &[Value], k: CellKind, exclusive: bool, what: &str) -> R {
+fn try_guard(it: &mut Interpreter, a: &[Value], k: CellKind, exclusive: bool, what: &str) -> R {
     let cell = lock_arg(a, k, what)?;
+    it.preempt()?;
     let (_, slot, st) = cell_parts(&cell)?;
     if st.poisoned.get() || !st.can_acquire(exclusive) {
         return Ok(Value::option(None));
@@ -244,14 +245,14 @@ fn register_sync_fns(r: &mut Registry) {
     r.func("sync::write", |it, a| {
         lock_or_panic(it, &a, CellKind::RwLock, true, "sync::write")
     });
-    r.func("sync::try_lock", |_, a| {
-        try_guard(&a, CellKind::Mutex, true, "sync::try_lock")
+    r.func("sync::try_lock", |it, a| {
+        try_guard(it, &a, CellKind::Mutex, true, "sync::try_lock")
     });
-    r.func("sync::try_read", |_, a| {
-        try_guard(&a, CellKind::RwLock, false, "sync::try_read")
+    r.func("sync::try_read", |it, a| {
+        try_guard(it, &a, CellKind::RwLock, false, "sync::try_read")
     });
-    r.func("sync::try_write", |_, a| {
-        try_guard(&a, CellKind::RwLock, true, "sync::try_write")
+    r.func("sync::try_write", |it, a| {
+        try_guard(it, &a, CellKind::RwLock, true, "sync::try_write")
     });
 }
 
@@ -298,7 +299,8 @@ fn register_cells(r: &mut Registry) {
     r.pure(Kind::Cell, "lock", |it, v, _| lock(it, v, true));
     r.pure(Kind::Cell, "write", |it, v, _| lock(it, v, true));
     r.pure(Kind::Cell, "read", |it, v, _| lock(it, v, false));
-    r.pure(Kind::Cell, "try_lock", |_, v, _| {
+    r.pure(Kind::Cell, "try_lock", |it, v, _| {
+        it.preempt()?;
         let (_, slot, st) = cell_parts(v)?;
         Ok(if st.can_acquire(true) {
             let tok = st.acquire(true);
