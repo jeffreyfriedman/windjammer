@@ -298,7 +298,7 @@ impl Interpreter {
                 found.extend(c.lookup_path_value(*mdef, segs));
                 // a path into a package the program has (its own crate name, a dependency) that dead-ends inside it
                 // is not a std/builtin path: E0432 here, not a function value later
-                if found.iter().any(|f| matches!(f, Found::External(p) if p.len() > 1 && (c.own_name.as_ref() == p.first() || p.first().is_some_and(|n| self.dep_crates.contains(n))))) {
+                if !found.iter().any(|f| matches!(f, Found::Def(_))) && found.iter().any(|f| matches!(f, Found::External(p) if p.len() > 1 && (c.own_name.as_ref() == p.first() || p.first().is_some_and(|n| self.dep_crates.contains(n))))) {
                     return Err(semantic_at(format!("unresolved import `{}` (E0432)", segs.join("::")), u.location.as_ref()));
                 }
                 let defs: Vec<&Def> = found.iter().filter_map(|f| match f { Found::Def(d) => Some(c.defs.get(*d)), _ => None }).collect();
