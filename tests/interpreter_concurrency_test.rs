@@ -370,8 +370,7 @@ fn a_polling_loop_lets_the_thread_it_waits_for_run() {
     let flag = "let m = Arc::new(AtomicBool::new(false))\n    let c = m.clone()";
     let store = "thread::sleep(Duration::from_millis(20))\n        c.store(true, Ordering::SeqCst)";
     let load = "done = m.load(Ordering::SeqCst)";
-    let mut hung = Vec::new();
-    for (name, before, work, poll) in [
+    let cases = [
         ("sync::try_lock", lock, set, try_fn),
         ("sync::try_lock, the holder sleeps", lock, slow, try_fn),
         (
@@ -389,14 +388,30 @@ fn a_polling_loop_lets_the_thread_it_waits_for_run() {
             lock_fn,
         ),
         ("AtomicBool::load", flag, store, load),
-    ] {
-        for seed in [0, 3] {
-            match run_unless_hung(&program(before, work, poll), seed) {
-                Some(out) => assert_eq!(out, "done\n", "{name}, seed {seed}"),
-                None => hung.push(format!("{name}, seed {seed}")),
-            }
-        }
-    }
+    ];
+    // side by side, so that a failure takes a minute, not one for each case
+    let hung: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = cases
+            .iter()
+            .flat_map(|case| [(case, 0), (case, 3)])
+            .map(|(&(name, before, work, poll), seed)| {
+                let src = program(before, work, poll);
+                (
+                    format!("{name}, seed {seed}"),
+                    s.spawn(move || run_unless_hung(&src, seed)),
+                )
+            })
+            .collect();
+        runs.into_iter()
+            .filter_map(|(case, run)| match run.join().unwrap() {
+                Some(out) => {
+                    assert_eq!(out, "done\n", "{case}");
+                    None
+                }
+                None => Some(case),
+            })
+            .collect()
+    });
     assert!(hung.is_empty(), "never ended: {hung:?}");
 }
 
