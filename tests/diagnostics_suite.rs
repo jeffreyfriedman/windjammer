@@ -77,7 +77,7 @@ fn no_unregistered_code_literals_in_source() {
             let wj = q.len() == 6 && q.starts_with("WJ") && b[2..].iter().all(u8::is_ascii_digit);
             let w = q.len() == 5 && q.starts_with('W') && b[1..].iter().all(u8::is_ascii_digit);
             if (wj || w) && codes::lookup(q).is_none() {
-                missing.insert(format!("{q} ({})", f.strip_prefix(manifest()).unwrap().display()));
+                missing.insert(format!("{q} ({})", rel_key(f.strip_prefix(manifest()).unwrap())));
             }
         }
     }

@@ -4,6 +4,9 @@
 //! rejects with E0382; the list of files with a prediction is pinned here and each entry was checked
 //! against the compiled build. A new prediction fails until it is confirmed and added (or fixed).
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -121,7 +124,7 @@ fn predictions_across_the_corpora() {
     for f in &files {
         let d = windjammer::check::moves::predicted_moves(f);
         if !d.is_empty() {
-            hits.push(format!("{} {}", f.strip_prefix(root).unwrap_or(f).display(), d.len()));
+            hits.push(format!("{} {}", rel_key(f.strip_prefix(root).unwrap_or(f)), d.len()));
         }
     }
     // each confirmed with rustc on the generated code (E0382). Since C6 the compiler copies a moved

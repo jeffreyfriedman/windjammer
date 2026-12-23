@@ -3,9 +3,10 @@
 //! `a\b` on Windows and matches nothing recorded on macOS or Linux. Build the key with `rel_key` instead
 //! (tests/common/rel_key.rs).
 //!
-//! The scan is per line: `strip_prefix(` followed later on the same line by `.to_string_lossy()` or `.display()` and
-//! then `.to_string()` or `.into_owned()`. A path printed in a message (`display()` inside `format!`, no owned
-//! `String`) and a key that is normalized afterwards (`.to_string_lossy().replace('\\', "/")`) are not reported.
+//! The scan follows the method chain after `strip_prefix(..)`, over as many lines as it takes: a chain that reaches
+//! `.to_string_lossy()` or `.display()` is reported, unless the text is normalized at once
+//! (`.to_string_lossy().replace('\\', "/")`). A path that is only printed is reported too: a list of `format!`ed
+//! rows is compared with a recorded one as often as a key is, and `rel_key` prints as well.
 
 use std::path::{Path, PathBuf};
 
@@ -15,25 +16,54 @@ const EXCLUDED: &[&str] = &["tests/test_key_separator_gate_test.rs", "tests/comm
 /// Files allowed to keep an OS-separator key. Shrink-only: an entry may be removed, never added.
 const ALLOW: &[&str] = &[];
 
-/// 1-based line numbers in `text` that build an OS-separator key from `strip_prefix(..)`.
-fn key_violations(_file: &str, text: &str) -> Vec<usize> {
-    const CONVERT: [&str; 2] = [".to_string_lossy()", ".display()"];
-    const OWNED: [&str; 2] = [".to_string()", ".into_owned()"];
+/// 1-based line numbers in `text` where a `strip_prefix(..)` chain becomes text with the separator of the OS.
+fn key_violations(text: &str) -> Vec<usize> {
+    let code: Vec<&str> = text.lines().map(|l| if l.trim_start().starts_with("//") { "" } else { l }).collect();
+    let code = code.join("\n");
     let mut found = Vec::new();
-    for (i, line) in text.lines().enumerate() {
-        if line.trim_start().starts_with("//") {
-            continue;
-        }
-        let Some(at) = line.find("strip_prefix(") else { continue };
-        let rest = &line[at..];
-        let hit = CONVERT.iter().any(|c| {
-            rest.match_indices(c).any(|(j, _)| OWNED.iter().any(|o| rest[j + c.len()..].starts_with(o)))
-        });
-        if hit {
-            found.push(i + 1);
+    for (at, call) in code.match_indices("strip_prefix(") {
+        let methods = chain(&code[at + call.len() - 1..]);
+        let text_at = methods.iter().position(|m| matches!(*m, "to_string_lossy" | "display"));
+        if text_at.is_some_and(|i| methods.get(i + 1) != Some(&"replace")) {
+            found.push(code[..at].matches('\n').count() + 1);
         }
     }
     found
+}
+
+/// The methods called one after the other on the call whose argument list `s` starts with: `(a).b(c)?.d()` is `b`, `d`.
+fn chain(s: &str) -> Vec<&str> {
+    let mut methods = Vec::new();
+    let mut rest = after_arguments(s);
+    while let Some(next) = rest.map(|r| r.trim_start().trim_start_matches('?').trim_start()).and_then(|r| r.strip_prefix('.')) {
+        let next = next.trim_start();
+        let end = next.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(next.len());
+        methods.push(&next[..end]);
+        rest = after_arguments(&next[end..]);
+    }
+    methods
+}
+
+/// What follows the parenthesized list at the start of `s`. Parentheses in string and character literals do not count.
+fn after_arguments(s: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '"' => while chars.next().is_some_and(|(_, c)| if c == '\\' { chars.next().is_some() } else { c != '"' }) {},
+            '\'' if s[i..].starts_with("'('") || s[i..].starts_with("')'") || s[i..].starts_with("'\"'") => {
+                chars.next();
+                chars.next();
+            }
+            _ => {}
+        }
+        if depth == 0 {
+            return s.get(i + 1..).filter(|_| c == ')');
+        }
+    }
+    None
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -59,7 +89,7 @@ fn no_test_builds_a_recorded_key_with_the_os_separator() {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&f) else { continue };
-        for n in key_violations(&rel, &text) {
+        for n in key_violations(&text) {
             bad.push(format!("{rel}:{n}"));
         }
     }
@@ -73,21 +103,26 @@ fn the_key_scan_reports_a_planted_os_separator_key_and_not_rel_key() {
         "out.insert(p.strip_prefix(base).unwrap().display().to_string(), h);",
         "let rel = f.strip_prefix(root()).unwrap().to_string_lossy().into_owned();",
         "varying.insert(p.strip_prefix(root).unwrap().to_string_lossy().to_string());",
+        "let relative = path\n    .strip_prefix(base)\n    .unwrap()\n    .to_string_lossy()\n    .to_string();",
+        "hits.push(format!(\"{} {}\", f.strip_prefix(root).unwrap_or(f).display(), n));",
+        "extract(text, &f.strip_prefix(root).ok()?.to_string_lossy())",
+        "p.strip_prefix(at(\")\", ')')).unwrap().display()",
     ];
     for plant in plants {
-        assert_eq!(key_violations("planted.rs", plant), vec![1], "not reported: {plant}");
+        assert_eq!(key_violations(plant).len(), 1, "not reported: {plant}");
     }
     let planted_file = format!("fn a() {{}}\n{}\n", plants[0]);
-    assert_eq!(key_violations("planted.rs", &planted_file), vec![2]);
-    // Not keys: rel_key, a normalized key, a path in a message, a comment.
+    assert_eq!(key_violations(&planted_file), vec![2]);
+    // Not reported: rel_key, a normalized key, another value on the line, a comment.
     let clean = [
         "out.insert(rel_key(p.strip_prefix(base).unwrap()), h);",
         "let rel = p.strip_prefix(root).unwrap().to_string_lossy().replace('\\\\', \"/\");",
-        "hits.push(format!(\"{} {}\", f.strip_prefix(root).unwrap().display(), n));",
+        "hits.push(format!(\"{} {}\", rel_key(f.strip_prefix(root).unwrap()), f.display()));",
+        "let x = l.strip_prefix(\"> \").unwrap_or_else(|| panic!(\"{}\", f.display()));",
         "// p.strip_prefix(base).unwrap().display().to_string()",
     ];
     for line in clean {
-        assert!(key_violations("clean.rs", line).is_empty(), "wrongly reported: {line}");
+        assert!(key_violations(line).is_empty(), "wrongly reported: {line}");
     }
 }
 

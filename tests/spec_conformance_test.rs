@@ -26,6 +26,9 @@
 
 #![allow(clippy::duplicate_mod)]
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -335,7 +338,7 @@ fn spec_examples_behave_as_the_spec_says() {
             continue;
         }
         let res = check(&s);
-        let rel = f.strip_prefix(&root).unwrap().display();
+        let rel = rel_key(f.strip_prefix(&root).unwrap());
         match (&s.xfail, res) {
             (None, Err(e)) => failures.push_str(&format!("{rel} [{}]: {e}\n", s.rules.join(","))),
             (Some(q), Ok(())) => failures.push_str(&format!(

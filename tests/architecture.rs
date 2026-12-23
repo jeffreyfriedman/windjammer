@@ -14,10 +14,13 @@ mod arch_scan;
 
 #[path = "common/ratchet.rs"]
 mod ratchet;
+#[path = "common/rel_key.rs"]
+mod rel_key;
 #[path = "common/scratch.rs"]
 mod scratch;
 
 use arch_scan::{compare, format_diff, per_file, Counts, SrcFile};
+use rel_key::rel_key;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -537,7 +540,7 @@ fn sockets_are_never_try_cloned() {
         .filter(|p| !p.components().any(|c| c.as_os_str() == "target"))
         .filter_map(|p| {
             let n = socket_try_clones(&arch_scan::strip_code(&std::fs::read_to_string(p).ok()?));
-            (n > 0).then(|| format!("{} ({n})", p.strip_prefix(&root).unwrap_or(p).display()))
+            (n > 0).then(|| format!("{} ({n})", rel_key(p.strip_prefix(&root).unwrap_or(p))))
         })
         .collect();
     assert!(

@@ -13,6 +13,9 @@
 //! `Parser::parse()` returns `Program<'static>`; the nodes live in arenas the parser owns. Dropping the
 //! parser first (the common pattern) must not invalidate the program. See docs/design/parser-arena-ownership.md.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use windjammer::lexer::Lexer;
 use windjammer::parser::ArenaLedger;
 use windjammer::parser::{Parser, Program};
@@ -208,7 +211,7 @@ fn helpers_returning_static_refs_keep_the_program_alive() {
             continue; // holds the detector's own bad-example strings
         }
         for h in early_owner_drops(&text) {
-            offenders.push(format!("{}: {h}", f.strip_prefix(&root).unwrap_or(&f).display()));
+            offenders.push(format!("{}: {h}", rel_key(f.strip_prefix(&root).unwrap_or(&f))));
         }
     }
     assert!(offenders.is_empty(), "Program (owner of the arenas) dropped while references escape: {offenders:#?}");

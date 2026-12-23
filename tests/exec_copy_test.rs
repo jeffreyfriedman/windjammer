@@ -8,6 +8,9 @@ use std::sync::Arc;
 
 #[path = "common/exec_copy.rs"]
 mod exec_copy;
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
@@ -71,7 +74,7 @@ fn tests_copy_binaries_through_the_helper() {
                 let copies = line.contains("fs::copy(");
                 let binary = ["(WJ,", "CARGO_BIN_EXE", "bin_src", "\"release\""].iter().any(|k| line.contains(k));
                 if copies && binary {
-                    offenders.push(format!("{}:{}: {}", p.strip_prefix(&root).unwrap().display(), n + 1, line.trim()));
+                    offenders.push(format!("{}:{}: {}", rel_key(p.strip_prefix(&root).unwrap()), n + 1, line.trim()));
                 }
             }
         }
