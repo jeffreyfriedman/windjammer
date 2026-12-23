@@ -105,14 +105,18 @@ impl GitCommand {
         self.0.spawn()
     }
 
+    /// Inspection of what a call site built, for unit tests only (no driver needs it; compiled out of the library).
+    #[cfg(test)]
     pub fn get_args(&self) -> std::process::CommandArgs<'_> {
         self.0.get_args()
     }
 
+    #[cfg(test)]
     pub fn get_current_dir(&self) -> Option<&Path> {
         self.0.get_current_dir()
     }
 
+    #[cfg(test)]
     pub fn get_envs(&self) -> std::process::CommandEnvs<'_> {
         self.0.get_envs()
     }
