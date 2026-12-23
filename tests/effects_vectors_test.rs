@@ -1,4 +1,4 @@
-// consumes: tests/effects/vectors.json, crates/windjammer-runtime/src/caps_core, std/runtime/js/wj_std.mjs, std/runtime/go/wj_std.go
+// consumes: tests/effects/vectors.json, crates/windjammer-runtime/shared/src/caps_core, std/runtime/js/wj_std.mjs, std/runtime/go/wj_std.go
 //! Conformance vectors for the capability model (ADR-0021): one table, every implementation.
 //!
 //! * Rust: the shared model (`caps_core`, used by the compiler, the interpreter and compiled programs);
@@ -60,7 +60,7 @@ fn rust_model_agrees_with_the_vectors() {
 /// The rows of `caps_core/protected_fold.txt`: code point, letter.
 fn protected_fold() -> Vec<(u32, char)> {
     std::fs::read_to_string(
-        root().join("crates/windjammer-runtime/src/caps_core/protected_fold.txt"),
+        root().join("crates/windjammer-runtime/shared/src/caps_core/protected_fold.txt"),
     )
     .unwrap()
     .lines()

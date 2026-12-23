@@ -12,14 +12,18 @@
 #   scripts/ci/publish_crates.sh publish        upload them; needs CARGO_REGISTRY_TOKEN
 #   scripts/ci/publish_crates.sh --selftest     planted cases with a stand-in cargo and index; needs only bash
 #
-# --allow-dirty: the core's agent index is built and gitignored. scripts/ci/check_core_package.sh puts back an exact check
-# and must run first (tests/mcp_guardrails_test.rs). CARGO and CURL name the programs to run.
+# Before cargo starts, the runtime sources that `wj` embeds are staged for the core package and compared with the tracked
+# ones (scripts/ci/stage_runtime_source.sh); the copy is removed at the end.
+#
+# --allow-dirty: the core's agent index and the staged sources are gitignored. scripts/ci/check_core_package.sh puts back an
+# exact check and must run first (tests/mcp_guardrails_test.rs). CARGO, CURL and STAGE name the programs to run.
 set -euo pipefail
 
-PUBLISHED=(wj-gpu-worker windjammer windjammer-runtime windjammer-lsp windjammer-mcp)
+PUBLISHED=(windjammer-shared wj-gpu-worker windjammer windjammer-runtime windjammer-lsp windjammer-mcp)
 # Workspace members that are not published. A new member must be put in one of the two lists.
 NOT_PUBLISHED=(wj_gpu)
 INDEX=https://index.crates.io
+STAGE=${STAGE:-$(cd "$(dirname "$0")" && pwd)/stage_runtime_source.sh}
 
 die() { echo "publish_crates: $*" >&2; exit 1; }
 
@@ -96,6 +100,8 @@ run() { # remaining|dry-run|publish [--all]
         grep -qxF -- "$name" <<<"$todo" || args+=(--exclude "$name")
     done <<<"$all"
     echo "publish_crates: $mode ${todo//$'\n'/ }"
+    trap '"$STAGE" clean' EXIT
+    "$STAGE" stage && "$STAGE" check || die "the runtime sources of the core package are wrong"
     "${CARGO:-cargo}" "${args[@]}"
 }
 
@@ -121,7 +127,7 @@ EOS
 set -euo pipefail
 if [ "$1" = metadata ]; then
     printf '{"packages":['
-    for m in ${MEMBERS:-windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu wj-gpu-worker}; do
+    for m in ${MEMBERS:-windjammer windjammer-lsp windjammer-mcp windjammer-runtime windjammer-shared wj_gpu wj-gpu-worker}; do
         printf '{"name":"%s","version":"0.50.0","id":"path+file:///w#%s@0.50.0","dependencies":[{"name":"serde","source":null}]},' "$m" "$m"
     done
     printf '{}]}\n'; exit 0
@@ -134,7 +140,7 @@ while [ $# -gt 0 ]; do
     case $1 in --dry-run) dry=1; shift ;; --exclude) excluded+="$2 "; shift 2 ;; *) echo "stand-in cargo: $1" >&2; exit 2 ;; esac
 done
 todo=()
-for c in wj-gpu-worker windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu; do
+for c in windjammer-shared wj-gpu-worker windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu; do
     case $excluded in *" $c "*) ;; *) todo+=("$c") ;; esac
 done
 for c in "${todo[@]}"; do
@@ -148,9 +154,15 @@ for c in "${todo[@]}"; do
     echo "$c" >> "$W/uploads"; n=$((n + 1))
 done
 EOS
-    chmod +x "$d/bin/curl" "$d/bin/cargo"
+    # Notes each call next to cargo's. STAGE_FAILS is the command that fails.
+    cat > "$d/bin/stage" <<'EOS'
+#!/usr/bin/env bash
+echo "$1" >> "$W/stage"; [ "$1" != "${STAGE_FAILS:-}" ] || { echo "stand-in stage: $1 failed" >&2; exit 1; }
+[ "$1" != clean ] || grep -qs . "$W/calls" || echo "before cargo" >> "$W/stage"
+EOS
+    chmod +x "$d/bin/curl" "$d/bin/cargo" "$d/bin/stage"
 
-    fresh() { rm -rf "$d/w"; mkdir -p "$d/w/index"; : > "$d/w/calls"; : > "$d/w/uploads"; }
+    fresh() { rm -rf "$d/w"; mkdir -p "$d/w/index"; : > "$d/w/calls"; : > "$d/w/uploads"; : > "$d/w/stage"; }
     have() { # VERSION NAME...: crates.io has this version of each crate
         local v=$1 n; shift
         for n in "$@"; do printf '{"name":"%s","vers":"%s","deps":[{"name":"x","req":"^0.50.0"}],"yanked":false}\n' "$n" "$v" >> "$d/w/index/$n"; done
@@ -159,7 +171,7 @@ EOS
     script() { # [ENV=V...] -- ARGS: run this script against $d/w
         local envs=()
         while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
-        out=$(env W="$d/w" CARGO="$d/bin/cargo" CURL="$d/bin/curl" ${envs[@]+"${envs[@]}"} bash "$self" "$@" 2>&1)
+        out=$(env W="$d/w" CARGO="$d/bin/cargo" CURL="$d/bin/curl" STAGE="$d/bin/stage" ${envs[@]+"${envs[@]}"} bash "$self" "$@" 2>&1)
     }
     expect() { # NAME GOT WANT
         if [ "$2" = "$3" ]; then echo "ok   $1"; else
@@ -175,22 +187,26 @@ EOS
         expect "$name" "$got" failed
     }
     uploads() { tr '\n' ' ' < "$d/w/uploads"; }
-    local all5="wj-gpu-worker windjammer windjammer-lsp windjammer-mcp windjammer-runtime "
+    local all="windjammer-shared wj-gpu-worker windjammer windjammer-lsp windjammer-mcp windjammer-runtime "
 
     fresh; have 0.49.0 windjammer windjammer-runtime; have 0.50.0-rc.1 windjammer; have 10.50.0 windjammer-lsp
     script -- publish || true
-    expect "a new version: every crate is uploaded, wj_gpu is not" "$(uploads)" "$all5"
+    expect "a new version: every crate is uploaded, wj_gpu is not" "$(uploads)" "$all"
 
     fresh
     script UPLOADS=2 -- publish || true
-    expect "a publish that stops after two crates" "$(uploads)" "wj-gpu-worker windjammer "
+    expect "a publish that stops after two crates" "$(uploads)" "windjammer-shared wj-gpu-worker "
     script -- remaining || true
-    expect "  the other three remain" "$(printf '%s\n' "$out" | grep -v 'already' | tr '\n' ' ')" "windjammer-lsp windjammer-mcp windjammer-runtime "
+    expect "  the other four remain" "$(printf '%s\n' "$out" | grep -v 'already' | tr '\n' ' ')" "windjammer windjammer-lsp windjammer-mcp windjammer-runtime "
     script -- publish || true
-    expect "  the second run uploads them, and nothing twice" "$(uploads)" "$all5"
+    expect "  the second run uploads them, and nothing twice" "$(uploads)" "$all"
     script -- publish && got=0 || got=$?
-    expect "  a third run has nothing to do" "$got $(uploads)$(grep -c . "$d/w/calls")" "0 ${all5}2"
+    expect "  a third run has nothing to do" "$got $(uploads)$(grep -c . "$d/w/calls")" "0 ${all}2"
 
+    fresh; script -- dry-run --all || true
+    expect "the runtime sources are staged and checked before cargo, and removed after it" "$(tr '\n' ' ' < "$d/w/stage")$(grep -c . "$d/w/calls")" "stage check clean 1"
+    fresh; refused "the runtime sources cannot be staged" "runtime sources of the core package are wrong" STAGE_FAILS=stage -- publish
+    fresh; refused "the staged runtime sources are not the tracked ones" "runtime sources of the core package are wrong" STAGE_FAILS=check -- dry-run --all
     fresh; script UPLOADS=0 -- publish && got=0 || got=$?
     expect "a failing cargo fails the script" "$got" 101
     fresh; have 0.50.0 wj-gpu-worker; script -- dry-run || true
@@ -204,9 +220,9 @@ EOS
     fresh; have 0.50.0 windjammer; sed -i.bak 's/"yanked":false/"yanked":true/' "$d/w/index/windjammer"
     refused "a yanked version" "yanked" -- publish
     fresh; refused "a workspace member in neither list" "must name each workspace member once" \
-        MEMBERS="windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj-new wj_gpu wj-gpu-worker" -- publish
+        MEMBERS="windjammer windjammer-lsp windjammer-mcp windjammer-runtime windjammer-shared wj-new wj_gpu wj-gpu-worker" -- publish
     fresh; refused "a listed crate that is no member" "must name each workspace member once" \
-        MEMBERS="windjammer windjammer-lsp windjammer-mcp wj_gpu wj-gpu-worker" -- publish
+        MEMBERS="windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu wj-gpu-worker" -- publish
     fresh; refused "an unknown command" "usage" -- upload
 
     if [ "$failures" -ne 0 ]; then echo "publish_crates selftest: $failures case(s) wrong"; exit 1; fi

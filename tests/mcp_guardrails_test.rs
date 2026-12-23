@@ -57,6 +57,8 @@ const CORE_PACKAGE_CHECK: &str = "scripts/ci/check_core_package.sh";
 /// The one script that publishes the crates, all of them: `publish` uploads, `dry-run` does not. It leaves out the versions
 /// that are on crates.io, so a run that stopped halfway can be run again (its planted cases: `--selftest`).
 const PUBLISH_SCRIPT: &str = "scripts/ci/publish_crates.sh";
+/// Puts the runtime sources that `wj` embeds into the core package, and compares them with the tracked ones.
+const STAGE_SCRIPT: &str = "scripts/ci/stage_runtime_source.sh";
 
 /// The one workflow that publishes crates. A second one races it on the same tag.
 const PUBLISHER: &str = "publish.yml";
@@ -155,7 +157,7 @@ fn workflows() -> Vec<(String, String)> {
 #[test]
 fn one_step_publishes_the_crates_after_the_package_check() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for script in [CORE_PACKAGE_CHECK, PUBLISH_SCRIPT] {
+    for script in [CORE_PACKAGE_CHECK, PUBLISH_SCRIPT, STAGE_SCRIPT] {
         assert!(root.join(script).is_file(), "{script} is missing");
     }
     assert_eq!(publish_problems(&workflows()), Vec::<String>::new());
@@ -233,12 +235,11 @@ fn a_workflow_that_breaks_the_publishing_rules_is_caught() {
     }
 }
 
-/// The script's own cases, among them a publish that stops after two crates and is run again. Must-fail: with the lookup of
-/// what crates.io has taken out, the second run stops at the first crate that is there, and the self-test says so.
+/// Must-fail harness for a script with a `--selftest`: it passes as it is, and fails with `find` replaced by `fault`, naming
+/// the case `caught_by`.
 #[cfg(unix)]
-#[test]
-fn a_publish_that_stopped_halfway_can_be_run_again() {
-    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(PUBLISH_SCRIPT);
+fn selftest_catches(script: &str, find: &str, fault: &str, caught_by: &str) {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(script);
     let dir = tempfile::tempdir().unwrap();
     let selftest = |script: &std::path::Path| {
         let out = std::process::Command::new("bash")
@@ -256,22 +257,67 @@ fn a_publish_that_stopped_halfway_can_be_run_again() {
     assert!(passed, "{text}");
 
     let source = fs::read_to_string(&script).unwrap();
-    let blind = source.replacen(
-        "if on_crates_io \"$name\" \"$version\"; then",
-        "if false; then",
-        1,
-    );
+    let blind = source.replacen(find, fault, 1);
     assert_ne!(
         blind, source,
-        "the lookup moved: plant the fault where it is now"
+        "`{find}` moved: plant the fault where it is now"
     );
     let planted = dir.path().join("planted.sh");
     fs::write(&planted, blind).unwrap();
     let (passed, text) = selftest(&planted);
-    assert!(
-        !passed && text.contains("FAIL   the second run uploads them, and nothing twice"),
-        "{text}"
+    assert!(!passed && text.contains(caught_by), "{text}");
+}
+
+/// The script's own cases, among them a publish that stops after two crates and is run again. Must-fail: with the lookup of
+/// what crates.io has taken out, the second run stops at the first crate that is there, and the self-test says so.
+#[cfg(unix)]
+#[test]
+fn a_publish_that_stopped_halfway_can_be_run_again() {
+    selftest_catches(
+        PUBLISH_SCRIPT,
+        "if on_crates_io \"$name\" \"$version\"; then",
+        "if false; then",
+        "FAIL   the second run uploads them, and nothing twice",
     );
+}
+
+/// The runtime sources in the core package are the tracked ones. Must-fail: without the byte comparison a changed copy goes
+/// through; without the look at `cargo package --list` a file that `include` leaves out does.
+#[cfg(unix)]
+#[test]
+fn the_staged_runtime_sources_are_compared_with_the_tracked_ones() {
+    selftest_catches(
+        STAGE_SCRIPT,
+        "cmp -s \"$file\" \"$copy\"",
+        "test -f \"$copy\"",
+        "FAIL a staged file changed",
+    );
+    selftest_catches(
+        STAGE_SCRIPT,
+        "grep -qxF -- \"$copy\" <<<\"$packaged\"",
+        "true",
+        "FAIL a file the package leaves out",
+    );
+}
+
+/// The script stages what build.rs embeds: the runtime crate's entry in build_support/watched.rs.
+#[test]
+fn the_staged_parts_are_the_embedded_ones() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let watched = fs::read_to_string(root.join("build_support/watched.rs")).unwrap();
+    let entry = &watched[watched.find("\"RUNTIME_CRATE\"").unwrap()..];
+    let roots = &entry[entry.find("&[").unwrap() + 2..entry.find(']').unwrap()];
+    let embedded: Vec<&str> = roots
+        .split(',')
+        .map(|r| r.trim().trim_matches('"'))
+        .filter(|r| !r.is_empty())
+        .collect();
+    let script = fs::read_to_string(root.join(STAGE_SCRIPT)).unwrap();
+    let staged = script
+        .lines()
+        .find_map(|l| l.strip_prefix("PARTS=(")?.strip_suffix(')'))
+        .unwrap();
+    assert_eq!(staged.split_whitespace().collect::<Vec<_>>(), embedded);
 }
 
 /// MCP serves the index rendered now; a built `agent_index/*.json` (gitignored, kept current by nothing) is read only when

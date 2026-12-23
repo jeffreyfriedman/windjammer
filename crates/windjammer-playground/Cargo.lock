@@ -1657,6 +1657,7 @@ dependencies = [
  "toml",
  "typed-arena",
  "url",
+ "windjammer-shared",
  "windows-sys 0.61.2",
 ]
 
@@ -1668,6 +1669,14 @@ dependencies = [
  "getrandom 0.3.4",
  "serde_json",
  "windjammer",
+]
+
+[[package]]
+name = "windjammer-shared"
+version = "0.50.0"
+dependencies = [
+ "libc",
+ "serde_json",
 ]
 
 [[package]]

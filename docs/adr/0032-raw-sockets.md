@@ -8,7 +8,7 @@ last_verified: 6dfc1aa49
 - **Date:** 2026-11-08
 - **Related:** [ADR-0021](0021-effects-and-capabilities.md) (effects, capabilities, the effect port, fd-verified sinks),
   [ADR-0008](0008-stdlib-portability.md), [ADR-0022](0022-interpret-by-default.md), `std/net/mod.wj`,
-  `crates/windjammer-runtime/src/platform/native/net.rs`, `crates/windjammer-runtime/src/net_core/mod.rs`,
+  `crates/windjammer-runtime/src/platform/native/net.rs`, `crates/windjammer-runtime/shared/src/net_core/mod.rs`,
   `src/interpreter/builtins/std_net.rs`, `src/ir/effect_facts/sinks.rs`, `src/interpreter/effect_port/`,
   `tests/std_net_sockets_test.rs`, `tests/drift_corpus/net/`
 
@@ -109,9 +109,9 @@ So a test of a line protocol runs a server and a client in one program (or two t
 without touching the network, and the same test passes live on loopback and compiled.
 
 ### 4. One implementation, two runtimes
-`crates/windjammer-runtime/src/net_core/mod.rs` is the only code that touches `std::net` for these types: buffering,
+`crates/windjammer-runtime/shared/src/net_core/mod.rs` is the only code that touches `std::net` for these types: buffering,
 timeouts, resolution, error vocabulary. The compiled runtime's `platform/native/net.rs` wraps it with `caps::` checks;
-the interpreter includes the same file (`#[path]`, the pattern of `caps_core` and `durable_core`) behind its gate and
+the interpreter uses the same module (of the crate `windjammer-shared`, like `caps_core` and `durable_core`) behind its gate and
 port. Codegen needs no special case: `use std::net::TcpStream` already maps to
 `windjammer_runtime::platform::native::net::TcpStream`. The runtime methods take `impl AsRef<str>`, `impl AsRef<[u8]>`
 and `impl NetInt` (any integer width, owned or borrowed), the convention `http::ClientRequest` already uses, so

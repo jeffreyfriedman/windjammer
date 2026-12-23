@@ -4,7 +4,7 @@
 //! `Unsupported` error that an `unwrap` turns into a panic (`std::fs`, `Command`, sockets in `std::net`).
 //! Nothing but a browser run shows it, so this gate makes each such site a decision.
 //!
-//! `tests/wasm_panic_sites.txt` lists, per file under `src/`, how many ungated sites it has
+//! `tests/wasm_panic_sites.txt` lists, per file under `src/` and `shared/src/` (the windjammer-shared crate), how many ungated sites it has
 //! (`FILE PANIC UNSUPPORTED`); the test fails when a count grows, a file gains a first site, or a count shrinks
 //! without the list being lowered (shrink-only). A site is counted once per line and class. It is not counted when
 //!   - `target_arch` and `wasm32` appear on the same line or one of the two lines before it (a cfg or `cfg!`),
@@ -91,6 +91,7 @@ fn measured() -> BTreeMap<String, (usize, usize)> {
     let gated_mods = feature_gated_modules(&fs::read_to_string(root.join("src/lib.rs")).unwrap());
     let mut files = Vec::new();
     rust_files(&root.join("src"), &mut files);
+    rust_files(&root.join("shared/src"), &mut files);
     files
         .iter()
         .filter_map(|p| {
@@ -99,7 +100,7 @@ fn measured() -> BTreeMap<String, (usize, usize)> {
                 return None;
             }
             let top = rel.trim_start_matches("src/").split('/').next().unwrap().trim_end_matches(".rs");
-            if gated_mods.iter().any(|m| m == top) {
+            if rel.starts_with("src/") && gated_mods.iter().any(|m| m == top) {
                 return None;
             }
             let n = ungated_sites(&fs::read_to_string(p).ok()?);

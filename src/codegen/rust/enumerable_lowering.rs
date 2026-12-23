@@ -6,17 +6,15 @@
 //! (the closure is an ordinary closure); nothing here inspects argument types.
 
 use crate::codegen::rust::CodeGenerator;
+use crate::embedded_assets;
 use crate::parser::{Expression, Type};
 use crate::stdlib_surface::enumerable::{self, Ret};
 
-const RUNTIME_SOURCE: &str = include_str!("../../../crates/windjammer-runtime/src/enumerable.rs");
-
 /// `mod wj_enumerable { .. }`: the runtime source without its unit tests.
 pub(super) fn inline_module() -> String {
-    let src = RUNTIME_SOURCE
-        .split("#[cfg(test)]")
-        .next()
-        .unwrap_or(RUNTIME_SOURCE);
+    let source = embedded_assets::text(embedded_assets::Asset::RuntimeCrate, "src/enumerable.rs")
+        .expect("the embedded runtime has enumerable.rs");
+    let src = source.split("#[cfg(test)]").next().unwrap_or(source);
     format!(
         "#[allow(dead_code, clippy::all)]\nmod {} {{\n{}}}\n",
         enumerable::RUST_MODULE,

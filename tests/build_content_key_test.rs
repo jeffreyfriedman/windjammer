@@ -29,6 +29,8 @@ fn tree(at: &Path) -> PathBuf {
         ("stdlib_meta/string.wj.meta", "{}\n"),
         ("crates/windjammer-runtime/Cargo.toml", "[package]\nname = \"rt\"\n"),
         ("crates/windjammer-runtime/src/lib.rs", "pub fn rt() {}\n"),
+        ("crates/windjammer-runtime/shared/Cargo.toml", "[package]\nname = \"sh\"\n"),
+        ("crates/windjammer-runtime/shared/src/lib.rs", "pub fn sh() {}\n"),
         ("Cargo.toml", "[package]\nname = \"x\"\n"),
         ("Cargo.lock", "version = 4\n"),
         ("build.rs", "fn main() {}\n"),
@@ -53,7 +55,30 @@ fn the_same_inputs_at_two_paths_have_one_key() {
     let a = tree(&d.path().join("checkout-a"));
     let b = tree(&d.path().join("elsewhere/checkout-b"));
     assert_eq!(key(&a), key(&b));
-    assert_eq!(content_key::input_files(&a).len(), 10, "every input class is hashed, nothing else");
+    assert_eq!(content_key::input_files(&a).len(), 12, "every input class is hashed, nothing else");
+}
+
+/// A published package has no `crates/windjammer-runtime` (cargo packs no nested package): the build reads the copy the
+/// publish scripts staged. A checkout has the crate, and then a staged copy left behind is never read.
+#[test]
+fn the_staged_runtime_is_read_only_where_the_crate_is_missing() {
+    let d = tempfile::tempdir().unwrap();
+    let t = tree(d.path());
+    let checkout = key(&t);
+    std::fs::create_dir_all(t.join("runtime_source")).unwrap();
+    std::fs::write(t.join("runtime_source/Cargo.toml.staged"), "an old copy\n").unwrap();
+    assert_eq!(checkout, key(&t), "a staged copy in a checkout must not enter the build");
+    std::fs::remove_dir_all(t.join("runtime_source")).unwrap();
+    std::fs::rename(t.join("crates/windjammer-runtime"), t.join("runtime_source")).unwrap();
+    for dir in ["runtime_source", "runtime_source/shared"] {
+        std::fs::rename(t.join(dir).join("Cargo.toml"), t.join(dir).join("Cargo.toml.staged")).unwrap();
+    }
+    let files = content_key::input_files(&t);
+    assert_eq!(files.len(), 12, "a package has every input class too: {files:?}");
+    assert!(files.contains(&"runtime_source/Cargo.toml.staged".to_string()) && files.contains(&"runtime_source/shared/Cargo.toml.staged".to_string()));
+    let packaged = key(&t);
+    std::fs::write(t.join("runtime_source/shared/src/lib.rs"), "changed\n").unwrap();
+    assert_ne!(packaged, key(&t), "the staged runtime is a build input");
 }
 
 #[test]
@@ -102,7 +127,7 @@ fn a_content_change_to_any_input_changes_the_key() {
 #[test]
 fn build_rs_watches_exactly_the_hashed_inputs() {
     let build = std::fs::read_to_string(root().join("build.rs")).unwrap();
-    assert!(build.contains("for rel in content_key::INPUTS {") && build.contains("cargo:rerun-if-changed={rel}"));
+    assert!(build.contains("for rel in content_key::INPUTS {") && build.contains("cargo:rerun-if-changed={}\", content_key::on_disk("));
     for rel in content_key::INPUTS {
         assert!(root().join(rel).exists(), "{rel} is listed as a build input but does not exist");
     }

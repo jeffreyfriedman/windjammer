@@ -13,7 +13,7 @@ repository = "https://github.com/jeffreyfriedman/windjammer"
 # `base`: the dependencies of the modules most programs never touch (json, url, uuid, encoding, random, arena, durable,
 # platform, ...). A program whose generated code names only io/fs/env/process/thread/sync builds the runtime with no
 # feature and no third-party crate except libc (docs/economics C2). Every other feature implies `base`.
-base = ["dep:serde", "dep:serde_json", "dep:serde_path_to_error", "dep:mime_guess", "dep:async-trait", "dep:anyhow", "dep:thiserror", "dep:once_cell", "dep:url", "dep:uuid", "dep:base64", "dep:hex", "dep:urlencoding", "dep:dirs", "dep:rand", "dep:getrandom", "dep:bumpalo"]
+base = ["windjammer-shared/durable", "dep:serde", "dep:serde_json", "dep:serde_path_to_error", "dep:mime_guess", "dep:async-trait", "dep:anyhow", "dep:thiserror", "dep:once_cell", "dep:url", "dep:uuid", "dep:base64", "dep:hex", "dep:urlencoding", "dep:dirs", "dep:rand", "dep:getrandom", "dep:bumpalo"]
 default = ["db", "full", "base"]
 full = ["base", "net", "async", "cli", "crypto", "datetime", "jwt", "regex", "parallel", "yaml", "compress", "csv", "log"]
 server = ["base", "tower", "tower-http"]
@@ -35,6 +35,10 @@ wasm = ["base", "wasm-bindgen", "web-sys", "js-sys", "console_error_panic_hook",
 tracy = ["base", "dep:tracy-client"]
 
 [dependencies]
+# What the runtime and the compiler share (caps_core, net_core, platform_core, durable_core); needs only std and libc.
+# It lives inside this directory, so a copy of the directory is a complete runtime.
+windjammer-shared = { path = "shared", version = "0.50.0" }
+
 # HTTP Client & Server (axum/tokio always included for std::http server)
 axum = { version = "0.8", features = ["macros"], optional = true }
 tokio = { version = "1", features = ["full"], optional = true }
@@ -128,10 +132,6 @@ web-sys = { version = "0.3", features = [
 ], optional = true }
 js-sys = { version = "0.3", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
-
-# Platform-specific dependencies
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # uuid has no randomness source on wasm32-unknown-unknown unless told to use the browser's.

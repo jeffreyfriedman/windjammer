@@ -42,6 +42,11 @@ pub(crate) fn find_windjammer_runtime_path_with(override_path: Option<&Path>) ->
         .unwrap_or_else(|e| panic!("cannot materialize embedded windjammer-runtime: {e}"))
 }
 
+/// Make a copy of the runtime crate at `dir` a package outside any workspace (`wj test` keeps one beside its harness).
+pub(crate) fn make_runtime_copy_standalone(dir: &Path) -> std::io::Result<()> {
+    crate::embedded_assets::make_runtime_copy_standalone(dir)
+}
+
 pub(crate) fn dep_spec_to_cargo_line_with_base(
     name: &str,
     spec: &crate::config::DependencySpec,
