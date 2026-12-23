@@ -699,12 +699,12 @@ fn exec(
             let here = it
                 .current_dir_io()
                 .map_err(|e| process_core::start_error(program, e))?;
-            let mut cmd = std::process::Command::new(process_core::program_from(&here, program));
+            let mut cmd = std::process::Command::new(process_core::program_to_run(Some(&here), program, args)?);
             cmd.current_dir(here.join(dir));
             cmd
         }
         None => {
-            let mut cmd = std::process::Command::new(program);
+            let mut cmd = std::process::Command::new(process_core::program_to_run(it.current_dir_io().ok().as_deref(), program, args)?);
             it.start_in_cwd(&mut cmd);
             cmd
         }

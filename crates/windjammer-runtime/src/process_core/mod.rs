@@ -9,6 +9,10 @@
 
 use std::path::{Path, PathBuf};
 
+/// How Windows reads a program string (trailing dots, batch files, `PATH`-only lookup); one source with the grant.
+#[path = "../caps_core/program.rs"]
+pub mod program;
+
 /// The file to execute for `program` when the child starts in another directory (`ProcessCommand::cwd`). A relative
 /// path names a file under `here`, the running program's own directory. Unix would look it up in the child's directory
 /// and Windows in the parent's, so a `process = ["./tool"]` grant would also cover the `./tool` of any directory
@@ -19,6 +23,36 @@ pub fn program_from(here: &Path, program: &str) -> PathBuf {
     } else {
         PathBuf::from(program)
     }
+}
+
+/// The one file to execute for `program`, and the check of its arguments, before anything starts. Every spawn goes
+/// through here, so the file that runs is the file the grant decided on:
+/// - on Windows a bare name is looked up on `PATH` here, in absolute directories only, and the absolute result is what
+///   runs: the standard library would also try the directory of the running program, so a program planted beside it
+///   could stand in for a granted name; a name that is not on `PATH` is an `Err`, never a bare name left to the OS;
+/// - on Windows a path is made absolute, so the child's own working directory cannot change which file it names;
+/// - on Windows a batch file or `cmd.exe` is refused any argument that `cmd.exe` would read as syntax (`program::check_cmd_args`);
+/// - elsewhere the program is passed as it is (`program_from` for a path under `cwd`).
+pub fn program_to_run(here: Option<&Path>, program: &str, args: &[String]) -> Result<PathBuf, String> {
+    program_to_run_as(cfg!(windows), here, program, args, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+/// `program_to_run` with the OS and `PATH` given, so every OS can test the Windows rules.
+pub fn program_to_run_as(windows: bool, here: Option<&Path>, program: &str, args: &[String], path_var: &std::ffi::OsStr) -> Result<PathBuf, String> {
+    let is_path = program.contains(['/', '\', ':']);
+    let named = match here {
+        Some(h) => program_from(h, program),
+        _ => PathBuf::from(program),
+    };
+    if !windows {
+        return Ok(named);
+    }
+    program::check_cmd_args(program, args).map_err(|e| start_error(program, e))?;
+    if is_path {
+        return std::path::absolute(&named).map_err(|e| start_error(program, e));
+    }
+    program::resolve_on_path(program, path_var, &|p| p.is_file())
+        .ok_or_else(|| start_error(program, "not found in any absolute directory of PATH"))
 }
 
 /// The `Err` of a program that could not start.

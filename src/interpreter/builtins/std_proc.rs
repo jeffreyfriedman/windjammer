@@ -83,7 +83,11 @@ pub fn register(r: &mut Registry) {
             .iter()
             .map(|v| if let Value::Str(s) = v { (**s).clone() } else { String::new() })
             .collect();
-        let mut cmd = std::process::Command::new(program.as_str());
+        let exe = match crate::interpreter::process_core::program_to_run(it.current_dir_io().ok().as_deref(), program.as_str(), &args) {
+            Ok(p) => p,
+            Err(e) => return Ok(Value::err(Value::str(format!("spawn {}: {}", program, e)))),
+        };
+        let mut cmd = std::process::Command::new(exe);
         it.start_in_cwd(&mut cmd);
         let spawned = cmd
             .args(&args)

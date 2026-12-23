@@ -43,16 +43,21 @@ impl ProcessCommand {
     /// when its stdout or stderr is not valid UTF-8; the text says which one and names the stream.
     pub fn run(self) -> Result<ProcessOutput, String> {
         crate::caps::process(&self.program);
-        let mut cmd = match &self.cwd {
-            Some(dir) => {
-                let here = std::env::current_dir()
-                    .map_err(|e| process_core::start_error(&self.program, e))?;
-                let mut cmd = Command::new(process_core::program_from(&here, &self.program));
-                cmd.current_dir(here.join(dir));
-                cmd
-            }
-            None => Command::new(&self.program),
+        let here = match &self.cwd {
+            Some(_) => Some(
+                std::env::current_dir()
+                    .map_err(|e| process_core::start_error(&self.program, e))?,
+            ),
+            None => None,
         };
+        let mut cmd = Command::new(process_core::program_to_run(
+            here.as_deref(),
+            &self.program,
+            &self.args,
+        )?);
+        if let (Some(here), Some(dir)) = (&here, &self.cwd) {
+            cmd.current_dir(here.join(dir));
+        }
         cmd.args(&self.args);
         let output = cmd
             .output()
@@ -75,7 +80,8 @@ pub fn run_with_args(program: &str, args: &[String]) -> Result<ProcessOutput, St
 /// Run a command that shares this process's stdout, stderr and stdin; the result is its exit status
 pub fn run_inherit(program: &str, args: &[String]) -> Result<i32, String> {
     crate::caps::process(program);
-    let status = Command::new(program)
+    let exe = process_core::program_to_run(None, program, args)?;
+    let status = Command::new(exe)
         .args(args)
         .status()
         .map_err(|e| e.to_string())?;

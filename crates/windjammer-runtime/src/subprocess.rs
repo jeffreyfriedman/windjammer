@@ -102,7 +102,8 @@ fn pop_line(lines: &LineQueue) -> Result<String, String> {
 /// A background thread drains stdout so game init logs cannot deadlock the pipe.
 pub fn spawn(program: &str, args: &[String]) -> Result<SubprocessHandle, String> {
     crate::caps::process(program);
-    let mut child = Command::new(program)
+    let exe = crate::process_core::program_to_run(None, program, args)?;
+    let mut child = Command::new(exe)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

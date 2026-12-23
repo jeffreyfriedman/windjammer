@@ -261,7 +261,12 @@ fn register_misc(r: &mut Registry) {
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
         it.flush();
-        let mut cmd = std::process::Command::new(arg_str(&a, 0, "run_inherit")?.as_str());
+        let program = arg_str(&a, 0, "run_inherit")?;
+        let exe = match crate::interpreter::process_core::program_to_run(it.current_dir_io().ok().as_deref(), program.as_str(), &args) {
+            Ok(p) => p,
+            Err(e) => return Ok(Value::err(s(&e))),
+        };
+        let mut cmd = std::process::Command::new(exe);
         it.start_in_cwd(&mut cmd);
         Ok(match cmd.args(&args).status() {
             Ok(st) => Value::ok(Value::Int(st.code().unwrap_or(-1) as i128, IntTy::I32)),
