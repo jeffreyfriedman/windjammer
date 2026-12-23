@@ -1461,6 +1461,25 @@ mod tests {
     }
 
     #[test]
+    fn a_target_key_with_a_combining_accent_is_written_as_a_valid_toml_key() {
+        // `{:?}` would write the combining accent as `\u{301}`, which TOML does not accept
+        let key = "cfg(target_os = \"e\u{301}\")";
+        let tmp = seed_vf(
+            "mod vf;",
+            &format!("[target.'{key}'.dependencies]\nwin_only = {{ path = \"win_only\", optional = true }}\n"),
+        );
+        write(
+            &tmp.path().join("win_only/Cargo.toml"),
+            "[package]\nname = \"win_only\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        let halves = collect(tmp.path());
+        let toml = &halves.crates[0].cargo_toml;
+        let doc: toml::Value = toml::from_str(toml).unwrap_or_else(|e| panic!("{e}: {toml}"));
+        let deps = doc["target"][key]["dependencies"].as_table().unwrap();
+        assert!(deps.contains_key("win_only"), "{toml}");
+    }
+
+    #[test]
     fn the_feature_allowlist_drops_implicit_features_of_dep_forms_and_dep_forms_of_plain_dependencies(
     ) {
         let cargo: toml::Value = toml::from_str(
