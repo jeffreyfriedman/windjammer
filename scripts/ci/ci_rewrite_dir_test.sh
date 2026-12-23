@@ -1,6 +1,6 @@
 #!/bin/sh
 # Gate for where scripts/wj/ci.wj finds the private history-rewrite directory (selftest case rw1): only WJ_CI_REWRITE names it.
-# A scratch checkout gets a planted [consumer]/history-rewrite BESIDE it whose scripts leave a mark when they run. With
+# A scratch checkout gets a planted internal-docs/history-rewrite BESIDE it whose scripts leave a mark when they run. With
 # WJ_CI_REWRITE unset, the cases that need the real scripts (m12, m12b, m14, p1-p9) must SKIP, say why and never run the
 # planted ones (a fresh clone has no sibling repos). A run where every case SKIPs has 0 PASS, so trunk's z1 rule makes ci.wj exit 1
 # with "no case passed ... 0 PASS": the all-SKIP checks below assert that nonzero exit and message, never exit 0. With WJ_CI_REWRITE naming a directory that lacks a script, they SKIP and say so;
@@ -31,7 +31,7 @@ plant() { # DIR MARK: stand-in history-rewrite scripts that write MARK when run
     done
     printf 'marker-one\nmarker-two\n' > "$1/selftest-markers.txt"
 }
-plant "$d/[consumer]/history-rewrite" "$d/sibling-used"
+plant "$d/internal-docs/history-rewrite" "$d/sibling-used"
 plant "$d/named" "$d/named-used"
 mkdir -p "$d/empty" "$d/bin"
 printf '#!/bin/sh\necho "git-filter-repo stand-in"\n' > "$d/bin/git-filter-repo" && chmod +x "$d/bin/git-filter-repo"
