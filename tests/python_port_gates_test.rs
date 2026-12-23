@@ -92,6 +92,11 @@ fn number_masking_covers_every_number_form() {
     fs::copy(root().join("tests/py_ports/ORIGIN"), tmp.path().join("ORIGIN")).unwrap();
     let case = tmp.path().join("rust_parity_run/number-forms");
     fs::create_dir_all(&case).unwrap();
+    // the json-report case of bench_effects_overhead (t-9568c1) must use the same full pattern
+    assert_eq!(
+        fs::read(root().join("tests/py_ports/bench_effects_overhead/json-report/normalize")).unwrap(),
+        fs::read(root().join("tests/py_ports/rust_parity_run/two-kernels/normalize")).unwrap(),
+    );
     let forms = ["0.25", "-0.25", "1.5e-05", "2.0E+10", "-3e5", "1e-7", "inf", "-inf", "NaN", "nan", "Infinity"];
     let lines: String = forms.iter().map(|f| format!("\"v\": {f},\\n")).collect();
     fs::write(case.join("cmd"), format!("printf '{lines}'\n")).unwrap();
@@ -105,72 +110,49 @@ fn number_masking_covers_every_number_form() {
     assert!(out.status.success(), "a number form escaped the mask:\n{stdout}");
 }
 
-/// t-9568c1: `bench_effects_overhead --json` printed a near-zero `overhead_pct` as `1.2e-14`; the case's `sed` mask
-/// turns `1.2` into `#` and leaves `e-14`, so the gate failed only when two arms tied under load. The script now
-/// declares fixed-point output (`fixed_json`). This pins the other half: the gate still FAILS on an exponent-form
-/// number in that field (the case's mask is not widened) and passes the fixed-point form the script prints.
-#[test]
-fn an_exponent_form_overhead_pct_fails_the_gate() {
-    if !ecosystem_present() {
-        return;
-    }
-    let src = root().join("tests/py_ports/bench_effects_overhead/json-report");
-    let run = |printed: &str| {
-        let tmp = tempfile::TempDir::new().unwrap();
-        fs::copy(root().join("tests/py_ports/ORIGIN"), tmp.path().join("ORIGIN")).unwrap();
-        let case = tmp.path().join("bench_effects_overhead/overhead-form");
-        fs::create_dir_all(&case).unwrap();
-        // the same mask the real case applies in its cmd, over the one field under test
-        let cmd = format!(
-            "printf '   \"overhead_pct\": {printed},\\n' | sed -E \"s/[-+]?[0-9]+\\.[0-9]+/#/g\"\n"
-        );
-        fs::write(case.join("cmd"), &cmd).unwrap();
-        fs::write(case.join("cmd.record"), &cmd).unwrap();
-        fs::copy(src.join("normalize"), case.join("normalize")).unwrap();
-        fs::write(case.join("expected.stdout"), "   \"overhead_pct\": #,\n").unwrap();
-        fs::write(case.join("expected.stderr"), "").unwrap();
-        fs::write(case.join("expected.code"), "0\n").unwrap();
-        gate(tmp.path(), &[])
-    };
-    for fixed in ["0.0", "-0.0", "0.001", "-0.001", "1000000000.0"] {
-        let ok = run(fixed);
-        assert!(ok.status.success(), "fixed-point {fixed} must pass:\n{}", String::from_utf8_lossy(&ok.stdout));
-    }
-    for exp in ["1.2e-14", "-1.2e-14", "1.0e9", "2.5e+10"] {
-        let bad = run(exp);
-        assert!(!bad.status.success(), "exponent form {exp} must fail the gate");
-        assert!(String::from_utf8_lossy(&bad.stdout).contains("FAIL bench_effects_overhead/overhead-form"));
-    }
-}
-
-/// The report formatter stays declared fixed-point: `overhead_pct` must go through `fixed_json`, never raw `from_float`.
-#[test]
-fn bench_effects_overhead_declares_fixed_point_overhead() {
-    let src = fs::read_to_string(root().join("scripts/wj/bench_effects_overhead.wj")).unwrap();
-    assert!(src.contains("\"overhead_pct\", fixed_json(overhead, 3)"), "overhead_pct must use fixed_json");
-    assert!(!src.contains("\"overhead_pct\", from_float"), "raw from_float can print scientific notation");
-}
-
 /// The mask lives in each case's `normalize` file, applied to what the port printed. A `sed` digit mask inside a
 /// `cmd` runs first and hides forms it does not know (`#e-05`), so no case may carry one.
 #[test]
 fn no_case_masks_numbers_inside_its_cmd() {
+    let offenders = cmds_masking_numbers(&root().join("tests/py_ports"));
+    assert!(offenders.is_empty(), "digit-masking sed inside cmd (use a `normalize` file): {offenders:?}");
+}
+
+/// Every `cmd` / `cmd.record` under `dir` with a `sed` that uses a digit class (`[0-9]`, `[-+]?[0-9]`, `\d`, ...),
+/// whatever its spelling: such a mask runs before `normalize` and hides number forms it does not know (`#e-14`).
+fn cmds_masking_numbers(dir: &Path) -> Vec<String> {
     let mut offenders = Vec::new();
-    let mut stack = vec![root().join("tests/py_ports")];
-    while let Some(dir) = stack.pop() {
-        for e in fs::read_dir(&dir).unwrap() {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(&d).unwrap() {
             let p = e.unwrap().path();
             if p.is_dir() {
                 stack.push(p);
             } else if matches!(p.file_name().and_then(|n| n.to_str()), Some("cmd" | "cmd.record")) {
                 let text = fs::read_to_string(&p).unwrap();
-                if text.contains("s/[0-9]") {
-                    offenders.push(p.strip_prefix(root()).unwrap().display().to_string());
+                if text.contains("sed") && (text.contains("[0-9]") || text.contains("\\d")) {
+                    offenders.push(p.strip_prefix(dir).unwrap().display().to_string());
                 }
             }
         }
     }
-    assert!(offenders.is_empty(), "digit-masking sed inside cmd (use a `normalize` file): {offenders:?}");
+    offenders
+}
+
+/// Must-fail for the scan above: the json-report `cmd` as it stood when `overhead_pct` flaked (t-9568c1) used a
+/// `[-+]?`-prefixed mask that the old literal `s/[0-9]` search missed. The scan must flag it.
+#[test]
+fn the_cmd_mask_scan_flags_a_signed_digit_sed() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let case = tmp.path().join("bench_effects_overhead/json-report");
+    fs::create_dir_all(&case).unwrap();
+    let old = "$WJ run $ALLOW $SCRIPTS/bench_effects_overhead.wj --wj $W/bin/fakewj --runs 2 --max-load 100000 --json out.json; sed -E \"s/[-+]?[0-9]+\\.[0-9]+/#/g\" out.json; rm -f out.json\n";
+    fs::write(case.join("cmd"), old).unwrap();
+    fs::write(case.join("cmd.record"), old).unwrap();
+    assert_eq!(cmds_masking_numbers(tmp.path()).len(), 2, "a signed digit-class sed must be flagged");
+    fs::write(case.join("cmd"), "cat out.json\n").unwrap();
+    fs::write(case.join("cmd.record"), "cat out.json\n").unwrap();
+    assert!(cmds_masking_numbers(tmp.path()).is_empty(), "a plain cat is not a mask");
 }
 
 fn copy_dir(from: &Path, to: &Path) {

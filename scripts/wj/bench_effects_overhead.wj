@@ -132,7 +132,7 @@ fn main() {
         let mb = median(base_t)
         let mt = median(test_t)
         let overhead = 100.0 * (mt / mb - 1.0)
-        let entry = with(with(with(with(with(object(), "workload", from_str(names[w])), "off_s", from_float(mb)), "on_s", from_float(mt)), "overhead_pct", fixed_json(overhead, 3)), "runs_per_arm", from_int((2 * runs) as i64))
+        let entry = with(with(with(with(with(object(), "workload", from_str(names[w])), "off_s", from_float(mb)), "on_s", from_float(mt)), "overhead_pct", from_float(overhead)), "runs_per_arm", from_int((2 * runs) as i64))
         results = push(results, entry)
         lines.push("${names[w]}: off ${fixed(mb, 3)}s on ${fixed(mt, 3)}s overhead ${signed(overhead, 1)}% (${2 * runs} runs per arm)")
         w = w + 1
@@ -170,12 +170,6 @@ fn main() {
         None => {},
     }
     process.exit(if valid { 0 } else { 3 })
-}
-
-// A report number is printed in fixed point, never scientific notation: a near-zero overhead (1e-14 when the arms
-// tie exactly) must read 0.0 in the JSON, the same text on every run, so the recorded-original gate compares it.
-fn fixed_json(x: f64, decimals: int) -> Json {
-    from_float(fixed(x, decimals).parse::<f64>() ?? 0.0)
 }
 
 fn load_json(r: Result<f64, string>) -> Json {
