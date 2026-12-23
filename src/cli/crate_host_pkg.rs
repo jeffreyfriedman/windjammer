@@ -243,6 +243,12 @@ fn written_deps(pkg_dir: &Path, cargo: &toml::Value) -> BTreeMap<String, bool> {
     out
 }
 
+/// The `windjammer-runtime` dependency line: this compiler's runtime at `rt` with the features the sources need.
+fn runtime_line<S: AsRef<str>>(rt: &Path, feats: &[S]) -> String {
+    let feats = feats.iter().map(|f| format!("{:?}", f.as_ref())).collect::<Vec<_>>().join(", ");
+    format!("windjammer-runtime = {{ path = {:?}, default-features = false, features = [{feats}] }}", rt.display().to_string())
+}
+
 /// The package's Cargo `[dependencies]` for the generated crate (see `table_lines`), and this compiler's runtime when
 /// the sources use it.
 fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> Vec<String> {
@@ -255,8 +261,7 @@ fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> 
         let rt = crate::cargo_toml::dependency_management::find_windjammer_runtime_path_with(None);
         let map = crate::cargo_toml::runtime_features::FeatureMap::load(&rt);
         let feats = crate::cargo_toml::runtime_features::runtime_features(map.as_ref(), sources.iter().map(|s| s.as_str()));
-        let feats = feats.iter().map(|f| format!("{f:?}")).collect::<Vec<_>>().join(", ");
-        lines.push(format!("windjammer-runtime = {{ path = {:?}, default-features = false, features = [{feats}] }}", rt.display().to_string()));
+        lines.push(runtime_line(&rt, &feats));
     }
     lines
 }
@@ -1483,6 +1488,15 @@ mod tests {
         let doc: toml::Value = toml::from_str(toml).unwrap_or_else(|e| panic!("{e}: {toml}"));
         let deps = doc["target"][key]["dependencies"].as_table().unwrap();
         assert!(deps.contains_key("win_only"), "{toml}");
+    }
+
+    #[test]
+    fn the_runtime_line_is_valid_toml_for_a_path_with_a_combining_accent() {
+        let line = runtime_line(Path::new("/rt/e\u{301}/runtime"), &["web", "fs\\x"]);
+        let doc: toml::Value = toml::from_str(&line).unwrap_or_else(|e| panic!("{e}: {line}"));
+        let dep = &doc["windjammer-runtime"];
+        assert_eq!(dep["path"].as_str(), Some("/rt/e\u{301}/runtime"), "{line}");
+        assert_eq!(dep["features"][1].as_str(), Some("fs\\x"), "{line}");
     }
 
     #[test]
