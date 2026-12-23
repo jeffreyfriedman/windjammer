@@ -12,27 +12,39 @@
 
 //! Memory gate for repeated parsing (the LSP re-parses on every keystroke): the AST arenas must be freed
 //! when the last `Program` that borrows them is dropped. The counting allocator is independent of the
-//! parser's own bookkeeping. A mutation test re-introduces the old leak and requires the gate to fire.
+//! parser's own bookkeeping, and counts per thread: this file is part of the consolidated test binary, whose other tests
+//! allocate on parallel threads, and one process-wide counter blamed their memory on the parser (ticket t-4726dc). The
+//! measured code runs on the test's own thread, so its growth is exactly what that thread's counter sees. A mutation
+//! test re-introduces the old leak and requires the gate to fire.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::cell::Cell;
 use windjammer::lexer::Lexer;
 use windjammer::parser::Parser;
 
 struct Counting;
-static LIVE: AtomicIsize = AtomicIsize::new(0);
+
+thread_local! {
+    /// Bytes this thread has allocated minus bytes it has freed. A `const` initializer with no destructor: the
+    /// allocator may touch it at any point of a thread's life, including its first allocation and its teardown.
+    static LIVE: Cell<isize> = const { Cell::new(0) };
+}
+
+fn add_live(delta: isize) {
+    LIVE.with(|c| c.set(c.get() + delta));
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        LIVE.fetch_add(l.size() as isize, Ordering::Relaxed);
+        add_live(l.size() as isize);
         System.alloc(l)
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        LIVE.fetch_sub(l.size() as isize, Ordering::Relaxed);
+        add_live(-(l.size() as isize));
         System.dealloc(p, l)
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        LIVE.fetch_add(n as isize - l.size() as isize, Ordering::Relaxed);
+        add_live(n as isize - l.size() as isize);
         System.realloc(p, l, n)
     }
 }
@@ -65,14 +77,14 @@ fn growth(leak: bool, n: usize) -> isize {
     for _ in 0..20 {
         parse_and_drop(leak); // warm up lazily initialized statics
     }
-    let before = LIVE.load(Ordering::SeqCst);
+    let before = LIVE.with(Cell::get);
     for _ in 0..n {
         parse_and_drop(leak);
     }
-    LIVE.load(Ordering::SeqCst) - before
+    LIVE.with(Cell::get) - before
 }
 
-/// Both measurements live in one test: the counter is process-global and tests run on parallel threads.
+/// Both measurements run on this test's thread, so no other test's allocations can reach either of them.
 #[test]
 fn repeated_parses_do_not_grow_memory_and_the_gate_detects_a_leak() {
     const LIMIT: isize = 1024 * 1024; // 1 MB over 1000 parses
