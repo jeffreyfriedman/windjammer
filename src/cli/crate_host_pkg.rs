@@ -643,7 +643,7 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     let target = Target::host();
     let env = Env {
         features: &features,
-        target,
+        target: target.as_ref(),
     };
     let ext_crates: BTreeSet<String> = ["std", "core", "alloc"]
         .into_iter()
