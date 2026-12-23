@@ -306,7 +306,7 @@ fn gate_accepts_a_labeled_audit_config() {
     }
 }
 
-/// CI sets `CARGO_TERM_COLOR=always`; cargo-audit then colours its output and the verdict lines must still be found.
+/// CI sets `CARGO_TERM_COLOR=always`; cargo-audit then colors its output and the verdict lines must still be found.
 #[test]
 fn gate_reaches_its_verdicts_with_cargo_term_color_always() {
     require_cargo_audit();
