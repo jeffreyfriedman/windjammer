@@ -468,4 +468,87 @@ mod tests {
         assert_eq!(halves.crates[0].inputs.len(), 2, "{:?}", halves.crates[0].inputs);
         assert_eq!(halves.sigs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["trace::frame_count"]);
     }
+
+    const VF_WJ: &str = "use crate::vf::make\n\npub fn three() -> i64 {\n    make(3)\n}\n";
+
+    /// The `lib.rs` of the one host crate `collect` writes for the package at `root`.
+    fn host_lib_rs(root: &Path) -> String {
+        let halves = collect(root);
+        assert_eq!(halves.crates.len(), 1, "{:?}", halves.notes);
+        halves.crates[0].lib_rs.clone()
+    }
+
+    #[test]
+    fn a_rust_module_used_by_a_mounted_one_is_mounted_too() {
+        let tmp = package("pub mod simple_vnode;\npub mod vf;\n");
+        write(
+            &tmp.path().join("src/simple_vnode.rs"),
+            "pub struct V(pub u32);\n",
+        );
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "use crate::simple_vnode::V;\npub fn make(n: u32) -> u32 {\n    V(n).0\n}\n",
+        );
+        write(&tmp.path().join("src/vf_test.wj"), VF_WJ);
+        let lib_rs = host_lib_rs(tmp.path());
+        assert!(
+            lib_rs.contains("pub mod vf;") && lib_rs.contains("pub mod simple_vnode;"),
+            "{lib_rs}"
+        );
+    }
+
+    #[test]
+    fn the_closure_follows_groups_globs_renames_and_chains() {
+        let tmp = package("mod a;\nmod b;\nmod c;\nmod d;\nmod e;\nmod f;\n");
+        write(
+            &tmp.path().join("src/vf.wj"),
+            "use crate::a::make\n\npub fn three() -> i64 {\n    make(3)\n}\n",
+        );
+        write(
+            &tmp.path().join("src/a.rs"),
+            "use crate::{b::X, c as cc};\npub fn make(n: i64) -> i64 {\n    n + X\n}\n",
+        );
+        write(
+            &tmp.path().join("src/b.rs"),
+            "pub use crate::d::*;\npub const X: i64 = 1;\n",
+        );
+        write(
+            &tmp.path().join("src/c.rs"),
+            "pub fn c() -> i64 {\n    crate::e::e()\n}\n",
+        );
+        write(&tmp.path().join("src/d.rs"), "pub fn d() {}\n");
+        write(
+            &tmp.path().join("src/e.rs"),
+            "pub fn e() -> i64 {\n    1\n}\n",
+        );
+        write(&tmp.path().join("src/f.rs"), "pub fn f() {}\n");
+        let lib_rs = host_lib_rs(tmp.path());
+        for m in ["a", "b", "c", "d", "e"] {
+            assert!(lib_rs.contains(&format!("pub mod {m};")), "{m}: {lib_rs}");
+        }
+        assert!(!lib_rs.contains("pub mod f;"), "{lib_rs}");
+    }
+
+    #[test]
+    fn a_mention_in_a_comment_or_string_mounts_nothing() {
+        let tmp = package("mod simple_vnode;\nmod clock;\nmod vf;\n");
+        write(
+            &tmp.path().join("src/simple_vnode.rs"),
+            "pub struct V(pub u32);\n",
+        );
+        write(
+            &tmp.path().join("src/clock.rs"),
+            "pub fn ticks() -> i64 {\n    2\n}\n",
+        );
+        // `.wj`: `crate::simple_vnode` only in a comment, `crate::clock` only in a string
+        write(&tmp.path().join("src/vf_test.wj"), &format!("// crate::simple_vnode is not imported\n{VF_WJ}\npub fn s() -> string {{\n    \"use crate::clock::ticks\"\n}}\n"));
+        // `.rs`: the same two mentions, in a comment and a string
+        write(&tmp.path().join("src/vf.rs"), "// use crate::simple_vnode::V;\npub fn make(n: u32) -> u32 {\n    let _ = \"crate::clock::ticks\";\n    n\n}\n");
+        let lib_rs = host_lib_rs(tmp.path());
+        assert!(lib_rs.contains("pub mod vf;"), "{lib_rs}");
+        assert!(
+            !lib_rs.contains("simple_vnode") && !lib_rs.contains("clock"),
+            "{lib_rs}"
+        );
+    }
 }
