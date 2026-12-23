@@ -390,6 +390,15 @@ impl SignatureRegistry {
             .and_then(|g| g.runtime_rust_stem(wj_name))
     }
 
+    /// Every scanned WJ runtime std module name and every WJ name with a runtime file stem (this layer and the global one).
+    pub fn runtime_std_module_names(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.runtime_std_modules.iter().chain(self.runtime_std_rust_stems.keys()).cloned().collect();
+        if let Some(g) = &self.global_fallback {
+            out.extend(g.runtime_std_module_names());
+        }
+        out
+    }
+
     /// True when `name` is a scanned WJ runtime std module (not a user module).
     pub fn has_runtime_std_module(&self, name: &str) -> bool {
         if self.runtime_std_modules.contains(name) {

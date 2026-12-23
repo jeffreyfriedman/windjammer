@@ -284,11 +284,25 @@ fn every_kind_of_windjammer_dependency_is_read() {
 fn an_unknown_std_module_is_an_error() {
     let s = Scratch::new("caps-internal-unknown");
     let dir = s.path();
-    write(&dir.join("main.wj"), "use std::no_such_std_module\n\nfn main() {\n    println(\"ran\")\n}\n");
-    for args in [&["check", "main.wj"][..], &["run", "--interpret", "--no-lint", "main.wj"]] {
-        let o = wj(args, dir);
-        let t = text(&o);
-        assert!(!o.status.success() && t.contains("WJ0006") && t.contains("no_such_std_module") && !t.contains("ran\n"), "`wj {}`:\n{t}", args.join(" "));
+    // a lowercase name, a name that is not lowercase, and one inside a group: each judged against the one table
+    for (file, name, body) in [
+        ("main.wj", "no_such_std_module", "use std::no_such_std_module\n"),
+        ("upper.wj", "NoSuchStdModule", "use std::NoSuchStdModule\n"),
+        ("group.wj", "no_such_std_module", "use std::{fs, no_such_std_module}\n"),
+    ] {
+        write(&dir.join(file), &format!("{body}\nfn main() {{\n    println(\"ran\")\n}}\n"));
+        let out = dir.join(format!("out-{file}"));
+        for args in [
+            &["check", file][..],
+            &["run", "--interpret", "--no-lint", file],
+            &["run", "--compiled", file],
+            &["build", file, "-o", out.to_str().unwrap(), "--no-cargo"],
+        ] {
+            let o = wj(args, dir);
+            let t = text(&o);
+            assert!(!o.status.success() && t.contains("WJ0006") && t.contains(name) && !t.contains("ran\n"), "`wj {}`:\n{t}", args.join(" "));
+        }
+        assert!(!out.join("src/main.rs").exists() && !out.join("main.rs").exists(), "{file}: Rust was generated");
     }
     // a real std module, a Rust std module and the capability values are still fine
     write(&dir.join("ok.wj"), "use std::fs\nuse std::cap\nuse std::fmt\n\nfn main() {\n    println(\"ran\")\n}\n");
