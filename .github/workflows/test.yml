@@ -650,18 +650,16 @@ jobs:
             ${{ runner.os }}-cargo-publish-
             ${{ runner.os }}-cargo-registry-
       
-      # The check publish.yml and release.yml run before they publish the core: its planted cases must fail and the clean one pass.
+      # The check publish.yml runs before it publishes the core: its planted cases must fail and the clean one pass.
       - name: Self-test the core package check
         run: scripts/ci/check_core_package.sh --selftest
 
+      - name: Self-test the publish script
+        run: scripts/ci/publish_crates.sh --selftest
+
+      # The crates are packaged and built against each other, so this passes before any of them is on crates.io.
       - name: Validate publish readiness (dry-run)
-        run: |
-          echo "Dry-run: windjammer (core)"
-          cargo publish --dry-run 2>&1
-          echo "✅ windjammer: publish dry-run passed"
-          echo "Dry-run: windjammer-runtime"
-          cargo publish --dry-run -p windjammer-runtime 2>&1
-          echo "✅ windjammer-runtime: publish dry-run passed"
+        run: scripts/ci/publish_crates.sh dry-run --all
 
       - name: Validate CHANGELOG is publish-ready
         run: |

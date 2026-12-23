@@ -7,6 +7,9 @@
 //! `the_gate_selftest_plants_go_red` runs the script's own `--selftest`: the shared-core plants (logic in either
 //! adapter, an interpreter-local copy of a `_core` module, logic in a listed conversion, and the rest) must each fail, and the clean shape must pass.
 //! They run a copy of the script outside scripts/wj, so none of them needs the windjammer-ecosystem packages.
+//! Bodies are measured in significant tokens, not lines: the `format_*` and `real_statement_*` tests pin that a
+//! rustfmt-style rewrap (line breaks, trailing commas, braces around a closure body), a comment or a string's text
+//! cannot move a body past its baseline, while one real added statement does.
 #![cfg(unix)]
 
 use std::fs;
@@ -127,13 +130,144 @@ fn planted_duplicate_with_logic_is_counted_and_fails() {
 fn removing_a_baseline_entry_whose_duplicate_still_exists_fails() {
     let t = planted();
     let p = ledger(t.path(), "prims.txt", "");
-    let with = ledger(t.path(), "with.txt", "m::dup | 10\n");
+    let with = ledger(t.path(), "with.txt", "m::dup | 1000\n");
     let (ok, out) = gate(t.path(), &with, &p);
     assert!(ok, "a recorded duplicate passes: {out}");
     let without = ledger(t.path(), "without.txt", "# entry removed\n");
     let (ok, out) = gate(t.path(), &without, &p);
     assert!(!ok, "{out}");
     assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
+}
+
+const NATIVE_PATH: &str = "src/interpreter/builtins/m.rs";
+
+/// The size the gate measures for the planted `m::dup` (interpreter body + runtime body), read from the NEW row.
+fn planted_size(t: &Path) -> usize {
+    let b = ledger(t, "measure_baseline.txt", "");
+    let p = ledger(t, "measure_prims.txt", "");
+    let (_, out) = gate(t, &b, &p);
+    let at = out.find("NEW duplicate with logic: m::dup (").expect(&out) + "NEW duplicate with logic: m::dup (".len();
+    out[at..].split_whitespace().next().unwrap().parse().expect(&out)
+}
+
+fn set_native(t: &Path, body: &str) {
+    fs::write(t.join(NATIVE_PATH), body).unwrap();
+}
+
+#[test]
+fn format_only_changes_do_not_move_a_body_past_its_baseline() {
+    let t = planted();
+    let size = planted_size(t.path());
+    let p = ledger(t.path(), "prims.txt", "");
+    let b = ledger(t.path(), "baseline.txt", &format!("m::dup | {size}\n"));
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(ok, "baseline at the measured size passes: {out}");
+    // the rustfmt-style expansion: every call split over lines, trailing commas, braces around the closure body and a
+    // `;`-less tail turned into a block
+    set_native(
+        t.path(),
+        "pub fn register(r: &mut Registry) {\n    r.func(\n        \"m::dup\",\n        |_, a| {\n            let x = int(\n                &a,\n                0,\n            )?;\n            let b = (\n                x + 1\n            ) * 2;\n            Ok(Value::int(\n                b - 2,\n            ))\n        },\n    );\n}\n",
+    );
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(ok, "an expanded body is the same size: {out}");
+    // and the reverse: the whole body squeezed onto one line
+    set_native(
+        t.path(),
+        "pub fn register(r: &mut Registry) { r.func(\"m::dup\", |_, a| { let x = int(&a, 0)?; let b = (x + 1) * 2; Ok(Value::int(b - 2)) }); }\n",
+    );
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(ok, "a squeezed body is the same size: {out}");
+    // comments and the text of a string literal are not logic
+    set_native(
+        t.path(),
+        "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n        // a long explanation\n        let x = int(&a, 0)?;\n        /* more */\n        let b = (x + 1) * 2;\n        Ok(Value::int(b - 2))\n    });\n}\n",
+    );
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(ok, "comments do not count: {out}");
+}
+
+#[test]
+fn one_real_added_statement_grows_a_body_and_fails() {
+    let t = planted();
+    let size = planted_size(t.path());
+    let p = ledger(t.path(), "prims.txt", "");
+    let b = ledger(t.path(), "baseline.txt", &format!("m::dup | {size}\n"));
+    set_native(
+        t.path(),
+        "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n        let x = int(&a, 0)?;\n        let b = (x + 1) * 2;\n        let c = b + 0;\n        Ok(Value::int(c - 2))\n    });\n}\n",
+    );
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(!ok, "{out}");
+    assert!(out.contains("GREW: m::dup"), "{out}");
+    // a real statement in the runtime body grows the pair too
+    set_native(t.path(), &fs::read_to_string(t.path().join(NATIVE_PATH)).unwrap().replace("let c = b + 0;\n        ", "").replace("c - 2", "b - 2"));
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(ok, "{out}");
+    fs::write(
+        t.path().join("crates/windjammer-runtime/src/m.rs"),
+        "pub fn dup(x: i64) -> i64 {\n    let a = x + 1;\n    let b = a * 2;\n    let c = b + 0;\n    c - 2\n}\n",
+    )
+    .unwrap();
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(!ok, "{out}");
+    assert!(out.contains("GREW: m::dup"), "{out}");
+}
+
+#[test]
+fn a_new_real_duplicate_is_new_even_next_to_recorded_ones() {
+    let t = planted();
+    let size = planted_size(t.path());
+    // a second declared std function with a runtime body and a native that has real logic
+    fs::write(t.path().join("std/m.wj"), "fn dup(x: int) -> int {\n}\nfn extra(x: int) -> int {\n}\n").unwrap();
+    fs::write(
+        t.path().join("crates/windjammer-runtime/src/m.rs"),
+        "pub fn dup(x: i64) -> i64 {\n    let a = x + 1;\n    let b = a * 2;\n    b - 2\n}\npub fn extra(x: i64) -> i64 {\n    let y = x * 3;\n    y + 1\n}\n",
+    )
+    .unwrap();
+    let native = fs::read_to_string(t.path().join(NATIVE_PATH)).unwrap();
+    set_native(
+        t.path(),
+        &native.replace("}\n", "    r.func(\"m::extra\", |_, a| {\n        let x = int(&a, 0)?;\n        let y = x * 3;\n        Ok(Value::int(y + 1))\n    });\n}\n"),
+    );
+    let p = ledger(t.path(), "prims.txt", "");
+    let b = ledger(t.path(), "baseline.txt", &format!("m::dup | {size}\n"));
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(!ok, "{out}");
+    assert!(out.contains("NEW duplicate with logic: m::extra"), "{out}");
+    assert!(!out.contains("GREW"), "{out}");
+}
+
+#[test]
+fn string_text_counts_so_a_grown_string_fails_but_a_reflowed_one_does_not() {
+    let t = planted();
+    let with_sql = |sql: &str, wrap: bool| {
+        let call = if wrap {
+            format!("run(\n            &x,\n            \"{sql}\",\n        )?")
+        } else {
+            format!("run(&x, \"{sql}\")?")
+        };
+        format!(
+            "pub fn register(r: &mut Registry) {{\n    r.func(\"m::dup\", |_, a| {{\n        let x = int(&a, 0)?;\n        let b = {call};\n        Ok(Value::int(b - 2))\n    }});\n}}\n"
+        )
+    };
+    set_native(t.path(), &with_sql("SELECT id, name FROM t WHERE id = ?", false));
+    let size = planted_size(t.path());
+    let p = ledger(t.path(), "prims.txt", "");
+    let b = ledger(t.path(), "baseline.txt", &format!("m::dup | {size}\n"));
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(ok, "{out}");
+    // the same string and call, rewrapped: same size
+    set_native(t.path(), &with_sql("SELECT id, name FROM t WHERE id = ?", true));
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(ok, "a reflowed body with a string is the same size: {out}");
+    // a multi-line string that grew by real text
+    set_native(
+        t.path(),
+        &with_sql("SELECT id, name FROM t WHERE id = ?\n        AND deleted = 0\n        ORDER BY name", false),
+    );
+    let (ok, out) = gate(t.path(), &b, &p);
+    assert!(!ok, "{out}");
+    assert!(out.contains("GREW: m::dup"), "{out}");
 }
 
 #[test]
@@ -152,9 +286,9 @@ fn a_baseline_entry_may_cite_one_tracker_id() {
     let t = planted();
     let p = ledger(t.path(), "prims.txt", "");
     for (entry, needle) in [
-        ("m::dup | 10 | t-1a2b3c\n", "std_onebody_gate: ok"),
+        ("m::dup | 1000 | t-1a2b3c\n", "std_onebody_gate: ok"),
         ("m::dup | 3 | t-1a2b3c\n", "GREW: m::dup"),
-        ("m::dup | 10 | later\n", "not one tracker id"),
+        ("m::dup | 1000 | later\n", "not one tracker id"),
     ] {
         let b = ledger(t.path(), "baseline.txt", entry);
         let (ok, out) = gate(t.path(), &b, &p);
@@ -176,7 +310,7 @@ fn a_baseline_entry_may_cite_one_tracker_id() {
 fn a_stale_baseline_entry_fails_so_the_ratchet_only_goes_down() {
     let t = planted();
     let p = ledger(t.path(), "prims.txt", "m::dup | host primitive\n");
-    let b = ledger(t.path(), "baseline.txt", "m::dup | 10\nm::gone | 5\n");
+    let b = ledger(t.path(), "baseline.txt", "m::dup | 1000\nm::gone | 5\n");
     let (ok, out) = gate(t.path(), &b, &p);
     assert!(!ok, "{out}");
     assert!(out.contains("STALE baseline entry"), "{out}");
