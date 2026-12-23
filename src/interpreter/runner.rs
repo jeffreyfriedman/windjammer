@@ -656,7 +656,8 @@ fn run_specs_debugged(
     let share = std::sync::Arc::new(WidthShare::new());
     let parse = std::sync::Arc::new(ParseShare::new());
     let debug = switches.jit_debug || crate::debug_env::enabled("WJ_JIT_DEBUG");
-    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches, watch, progress);
+    let shares = Shares { width: Some(share.clone()), parse: Some(parse.clone()), switches, watch, ..Default::default() };
+    let (results, fast) = run_specs_core(specs, sim, crates, shares, progress);
     if debug {
         eprintln!("{}", fast.line());
         eprintln!("{}", parse.line());
@@ -674,13 +675,9 @@ fn run_specs_core(
     specs: Vec<TestSpec>,
     sim: Option<SimRun>,
     crates: Option<super::crate_host::CrateHost>,
-    width: Option<std::sync::Arc<WidthShare>>,
-    parse: Option<std::sync::Arc<ParseShare>>,
-    switches: JitSwitches,
-    watch: Option<Watch>,
+    shares: Shares,
     mut progress: Option<Progress>,
 ) -> (Vec<TestResult>, super::engine::FastHits) {
-    let shares = Shares { width, parse, switches, fast: Default::default(), watch, programs: Default::default() };
     with_big_stack(move || {
         let crates = crates.map(std::rc::Rc::new);
         let share = &shares;

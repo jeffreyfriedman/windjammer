@@ -225,14 +225,6 @@ fn roots_first(entry: &Path) -> PathBuf {
     entry.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
 }
 
-pub(crate) fn canon(p: &Path) -> PathBuf {
-    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
-}
-
-pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    a == b || canon(a) == canon(b)
-}
-
 /// The module path of `file` under the innermost of `roots` that holds it.
 pub fn path_under(roots: &[PathBuf], file: &Path) -> Vec<String> {
     path_under_in(roots, file, &FsMemo::new())
