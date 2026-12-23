@@ -6,6 +6,6 @@ use std::process
 fn main() {
     let name = fs.read_to_string("user.txt").unwrap_or("")
     let out = process.run_with_args("whoami ${name}", []) //~ WJ0173
-//~@23+3 ERROR WJ0173 data from file contents
+//~@23+13 ERROR WJ0173 data from file contents
     println("${out}")
 }
