@@ -65,6 +65,84 @@ pub(crate) fn names_module(texts: &[String], module: &str) -> bool {
     })
 }
 
+/// The top-level modules of the crate a Rust file reaches through `crate::<module>` paths: `use crate::a::{B, C}`,
+/// `use crate::a::*`, `use crate::{a, b::c}`, `pub use`, renames, and `crate::a::f()` path expressions. Decided from
+/// the parsed items, so comments and string literals do not count. A file that does not parse names nothing.
+pub(crate) fn crate_modules_used(file: &Path) -> BTreeSet<String> {
+    use syn::visit::Visit;
+    struct Uses(BTreeSet<String>);
+    impl Uses {
+        fn tree(&mut self, t: &syn::UseTree, in_crate: bool) {
+            match t {
+                syn::UseTree::Path(p) if !in_crate && p.ident == "crate" => {
+                    self.tree(&p.tree, true)
+                }
+                syn::UseTree::Path(p) if in_crate => {
+                    self.0.insert(p.ident.to_string());
+                }
+                syn::UseTree::Name(n) if in_crate => {
+                    self.0.insert(n.ident.to_string());
+                }
+                syn::UseTree::Rename(r) if in_crate => {
+                    self.0.insert(r.ident.to_string());
+                }
+                syn::UseTree::Group(g) => g.items.iter().for_each(|i| self.tree(i, in_crate)),
+                _ => {}
+            }
+        }
+    }
+    impl<'ast> Visit<'ast> for Uses {
+        fn visit_item_use(&mut self, i: &'ast syn::ItemUse) {
+            self.tree(&i.tree, false);
+        }
+        fn visit_path(&mut self, p: &'ast syn::Path) {
+            if p.segments.len() >= 2 && p.segments[0].ident == "crate" {
+                self.0.insert(p.segments[1].ident.to_string());
+            }
+            syn::visit::visit_path(self, p);
+        }
+    }
+    let mut v = Uses(BTreeSet::new());
+    if let Some(parsed) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| syn::parse_file(&t).ok())
+    {
+        v.visit_file(&parsed);
+    }
+    v.0
+}
+
+/// The modules a `.wj` use path names as `crate::<module>`: `["crate", "m", "f"]` or `["crate::m::{A, B}"]`.
+pub(crate) fn wj_use_module(path: &[String]) -> Vec<String> {
+    let ident = |s: &str| -> Option<String> {
+        let id: String = s
+            .trim()
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        (!id.is_empty()).then_some(id)
+    };
+    let (first, rest) = match path {
+        [first, rest @ ..] => (first.as_str(), rest),
+        [] => return Vec::new(),
+    };
+    if first == "crate" {
+        return rest.first().and_then(|m| ident(m)).into_iter().collect();
+    }
+    let Some(tail) = first.strip_prefix("crate::") else {
+        return Vec::new();
+    };
+    match tail.strip_prefix('{') {
+        // `crate::{a, b::c}`: the leading name of each member
+        Some(group) => group
+            .trim_end_matches('}')
+            .split(',')
+            .filter_map(ident)
+            .collect(),
+        None => ident(tail).into_iter().collect(),
+    }
+}
+
 /// The Rust half of one package, if it has one the program reaches.
 /// The surfaces of the Rust modules (`crate::<module>`) of the package at `dir`, by module name: what the compiled
 /// build needs to type the `.wj` call sites. Modules that cannot be generated are left out.
