@@ -501,6 +501,46 @@ fn log_range(cfg: Cfg, lane: string, shas: Vec<string>, opts: string) -> Out {
     run("printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " log --stdin " + opts)
 }
 
+// Anchored mirror (lane submit under the public history anchor): refs/public/* record what the public repository already holds.
+// The commit each such ref names; empty when the mirror has no refs/public/ (a non-anchored build).
+fn anchor_shas(cfg: Cfg) -> Vec<string> {
+    let o = run("git -C " + quote(cfg.mirror) + " for-each-ref --format='%(objectname)' refs/public/ | while read r; do git -C " + quote(cfg.mirror) + " rev-parse --verify -q \"$r^0\"; done | sort -u")
+    let mut v: Vec<string> = Vec::new()
+    for l in strings.split_lines(o.out) {
+        if is_sha40(strings.trim(l)) {
+            v.push(strings.trim(l))
+        }
+    }
+    v
+}
+
+// THE enumeration of what an anchored G1c scans: `rev-list --objects <lane> --not <refs/public/*>`, fed by the same revs as log_range
+// (git's --stdin takes no --not/--glob, so the public commits go in as ^sha). Blob, path and message scans all read this one set.
+// One "<sha> <path>" line per commit/tree/blob of the delta; an object already reachable from refs/public never appears.
+fn delta_objects(cfg: Cfg, lane: string, shas: Vec<string>) -> Out {
+    let mut revs = lane + "\n"
+    for s in shas {
+        revs = revs + "^" + s + "\n"
+    }
+    run("printf '%b' " + quote(revs) + " | git -C " + quote(cfg.mirror) + " rev-list --objects --stdin")
+}
+
+// first path (or "") of the delta that matches `re`, and the delta blobs matching `re` (text_only: skip blobs holding a NUL byte).
+// Prints "path <p>" or "blob <short sha> <path>" lines. Content is read by blob id, so the same blob under two commits is read once.
+fn delta_scan(cfg: Cfg, lane: string, shas: Vec<string>, re: string, text_only: bool) -> Out {
+    let d = delta_objects(cfg, lane, shas)
+    if d.status != 0 {
+        return d
+    }
+    let m = quote(cfg.mirror)
+    let script = "set -o pipefail; hit() { perl -e '$re=qr/$ENV{WJ_SCAN_RE}/i; while(<STDIN>){exit 0 if /$re/} exit 1'; }; while read -r sha path; do "
+        + "if [ -n \"$path\" ] && printf '%s\\n' \"$path\" | hit; then echo \"path $path\"; fi; "
+        + "t=$(git -C " + m + " cat-file -t \"$sha\"); [ \"$t\" = blob ] || continue; "
+        + (if text_only { "if git -C " + m + " cat-file blob \"$sha\" | perl -e 'undef $/; $_=<STDIN>; exit(/\\0/ ? 0 : 1)'; then continue; fi; " } else { "" })
+        + "if git -C " + m + " cat-file blob \"$sha\" | hit; then echo \"blob $(printf %.10s \"$sha\") $path\"; fi; done"
+    run("printf '%s\\n' " + quote(d.out) + " | WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
+}
+
 // The matcher of diff_scan: one process over the whole diff stream. rg (PCRE2) when installed, perl otherwise; both compile the
 // alternation ONCE and keep every commit header plus every +/- line that matches (anywhere in the line, the +/- included, lookbehinds
 // seeing the real context). --no-unicode = byte semantics: in PCRE2's invalid-UTF mode `.` cannot step over an invalid byte, so a match
@@ -554,9 +594,15 @@ fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary:
 // G1c: in lane minus the public refs, no commit has a trailer line or a forbidden pattern in its message or idents, no
 // commit ADDS or REMOVES a forbidden string anywhere in its diff (intermediate blobs included), and no blob of the head matches
 fn gate_scan(cfg: Cfg, lane: string) -> Gate {
-    let shas = match public_shas(cfg) {
-        Ok(v) => v,
-        Err(e) => return refuse(10, e),
+    let anchored = anchor_shas(cfg)
+    let is_anchored = anchored.len() > 0
+    let shas = if is_anchored {
+        anchored
+    } else {
+        match public_shas(cfg) {
+            Ok(v) => v,
+            Err(e) => return refuse(10, e),
+        }
     }
     let r = "-C " + quote(cfg.mirror)
     let trailer = "^\\W*(co-" + "authored-by|cla" + "ude-session|generated[ -](with|by))"
@@ -593,6 +639,29 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     // every blob the push carries: each commit's diff (-m: merges against every parent), scanned line by line with PCRE-style
     // regexes by jq (git's own -G is POSIX ERE and cannot read the lookbehinds of forbidden-patterns.txt). Plain patterns also read
     // binary diffs (--text); `text:` patterns skip them.
+    // anchored: exactly the objects not reachable from refs/public/* (blobs, paths; the messages above use the same range). The
+    // per-commit -m diffs and the head-tree grep below would re-report a public blob that a merge brings in, so they are not used.
+    if is_anchored {
+        if plain.len() > 0 {
+            let o = delta_scan(cfg, lane, shas, alternation(plain), false)
+            if o.status != 0 {
+                return refuse(10, "G1c: delta scan failed: " + strings.trim(o.err))
+            }
+            if strings.trim(o.out).len() > 0 {
+                return refuse(10, "G1c: a forbidden pattern in the anchored delta: " + strings.replace(strings.trim(o.out), "\n", " "))
+            }
+        }
+        if texty.len() > 0 {
+            let o = delta_scan(cfg, lane, shas, alternation(texty), true)
+            if o.status != 0 {
+                return refuse(10, "G1c: delta text scan failed: " + strings.trim(o.err))
+            }
+            if strings.trim(o.out).len() > 0 {
+                return refuse(10, "G1c: a forbidden text pattern in the anchored delta: " + strings.replace(strings.trim(o.out), "\n", " "))
+            }
+        }
+        return pass()
+    }
     if plain.len() > 0 {
         let o = diff_scan(cfg, lane, shas, alternation(plain), true)
         if o.status != 0 {
@@ -2404,8 +2473,67 @@ fn gap_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return a && b
     }
+    if name == "g8a" || name == "g8b" || name == "g8c" || name == "g8d" {
+        return g8_case(real, name)
+    }
     say("unknown gap case " + name)
     false
+}
+
+// G1c under anchoring (t-618972). Fixture in the scrub mirror: public commit P holds leak.txt (a forbidden blob) and is published
+// (pushed to the remote; refs/public/main names it when anchored); side commit S; the lane is the MERGE of S and P, which carries
+// P's blob in through a merge commit (the shape of the real false refusal). g8a/g8b put the pattern in a NEW blob / commit message
+// on top of the merge. g8c: anchored, only the public blob is forbidden -> pass. g8d: the same mirror without refs/public -> refuse.
+fn g8_world(real: Cfg, name: string, anchored: bool, extra: string) -> World {
+    let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+    let m = w.cfg.mirror
+    let lane = "refs/heads/" + w.lane
+    let script = "set -e; export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid GIT_INDEX_FILE=" + quote(w.dir + "/g8.idx") + "; cd " + quote(m)
+        + "; L0=$(git rev-parse " + lane + ")"
+        + "; blob() { printf '%s\\n' \"$1\" > " + quote(w.dir + "/g8.f") + "; git hash-object -w " + quote(w.dir + "/g8.f") + "; }"
+        + "; git read-tree $L0; git update-index --add --cacheinfo 100644,$(blob zz-forbidden-zz),leak.txt; tp=$(git write-tree); P=$(git commit-tree $tp -p $L0 -m public-leak)"
+        + "; git read-tree $L0; git update-index --add --cacheinfo 100644,$(blob fine),side.txt; ts=$(git write-tree); S=$(git commit-tree $ts -p $L0 -m side)"
+        + "; git read-tree $tp; git update-index --add --cacheinfo 100644,$(blob fine),side.txt; tm=$(git write-tree); MG=$(git commit-tree $tm -p $S -p $P -m merge)"
+        + "; git push -q " + quote(w.cfg.remote) + " $P:refs/heads/main"
+        + (if anchored { "; git update-ref refs/public/main $P" } else { "" })
+        + "; TOP=$MG; " + (if extra == "" { ":" } else { extra })
+        + "; git update-ref " + lane + " $TOP"
+    let r = run(script)
+    if r.status != 0 {
+        say("FAIL " + name + "  fixture: " + strings.trim(r.err))
+    }
+    w
+}
+
+fn g8_gate(w: World) -> Gated {
+    Gated { gate: gate_scan(w.cfg, w.lane), mirror_sha: "", mirror_j: "" }
+}
+
+fn g8_case(real: Cfg, name: string) -> bool {
+    let top_blob = "git read-tree $MG; git update-index --add --cacheinfo 100644,$(blob delta-zz-forbidden-zz),delta.txt; TOP=$(git commit-tree $(git write-tree) -p $MG -m delta)"
+    let top_msg = "TOP=$(git commit-tree $tm -p $MG -m 'note zz-forbidden-zz')"
+    if name == "g8a" {
+        let w = g8_world(real, name, true, top_blob)
+        let ok = gate_case(name, "anchored: a forbidden pattern planted in a delta blob still refuses", g8_gate(w), 10, "anchored delta")
+        drop_world(w)
+        return ok
+    }
+    if name == "g8b" {
+        let w = g8_world(real, name, true, top_msg)
+        let ok = gate_case(name, "anchored: a forbidden pattern planted in a delta commit message still refuses", g8_gate(w), 10, "commit(s)")
+        drop_world(w)
+        return ok
+    }
+    if name == "g8c" {
+        let w = g8_world(real, name, true, "")
+        let ok = gate_case(name, "anchored: a forbidden blob reachable from refs/public, merged in through a merge commit, is not reported", g8_gate(w), 0, "")
+        drop_world(w)
+        return ok
+    }
+    let w = g8_world(real, name, false, "")
+    let ok = gate_case(name, "not anchored: the same fixture without refs/public still scans everything and refuses", g8_gate(w), 10, "G1c")
+    drop_world(w)
+    ok
 }
 
 // The cases that run the real history-rewrite scripts read them only from WJ_CI_REWRITE (never from a directory beside the clone):
@@ -2853,7 +2981,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "c1" || name == "c2" || name == "c3" || name == "c3p" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g5" || name == "g6" || name == "g7" || name == "c1" || name == "c2" || name == "c3" || name == "c3p" || name == "o1" || name == "o3" || name == "z1" || name == "e1" || name == "m12" || name == "m12b" || name == "m12c" || name == "m14" || name == "m13" || name == "a1" || name == "r2" || name == "r3" || name == "g8a" || name == "g8b" || name == "g8c" || name == "g8d" {
         return gap_case(real, name)
     }
     if name == "p1" || name == "p2" || name == "p3" || name == "p4" || name == "p5" || name == "p6" || name == "p7" || name == "p8" || name == "p9" {
@@ -3506,7 +3634,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
