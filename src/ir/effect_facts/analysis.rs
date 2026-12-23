@@ -429,7 +429,7 @@ pub(super) fn sink_uses(path: &str, c: &crate::resolve::CallResolution) -> Vec<(
                     _ => Resource::Computed,
                 },
                 SinkRes::CmdArg(n) => match c.str_args.get(n) {
-                    Some(Some(s)) => Resource::Lit(super::scope_match::program_name(&super::scope_match::parse_command(s).0)),
+                    Some(Some(s)) => Resource::Lit(super::scope_match::parse_command(s).0),
                     _ => Resource::Computed,
                 },
             };

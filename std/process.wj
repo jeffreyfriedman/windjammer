@@ -27,14 +27,11 @@ pub fn run(command: string) -> Result<string, string> {
 /// Execute a command with arguments
 /// Returns Result<string, string>
 ///
-/// With a non-empty `args`, `program` is executed as one literal name or path, never through a shell. With an empty
-/// `args` the interpreter splits `program` on whitespace into a program and its arguments (the compiled build still runs
-/// it as one literal name).
+/// `program` is one literal name or path: it is never split on whitespace and never reaches a shell, whatever `args` is.
 ///
-/// Under a narrowed `process` grant (anything but `process = ["*"]`), which matches a program by its first word, the
-/// interpreter returns `Err` for a program string that contains whitespace (or NUL), and for shell syntax when `args` is
-/// empty, so `process = ["echo"]` never covers `echo /../bin/sh`. Under `process = ["*"]` or with no capability gate
-/// (`WJ_CAPS=off`), a path with a space in it (`C:\Program Files\..`) runs normally.
+/// A `process` grant is matched against `program` exactly as it is executed. A name covers only that name; a path (any
+/// program with a `/`, `\` or `:` in it) needs a grant that names that exact path, so `process = ["echo"]` never covers
+/// `./echo` or `echo /../bin/sh`. A program outside the grant stops the run, interpreted and compiled.
 pub fn run_with_args(program: string, args: Vec<string>) -> Result<string, string> {
     let output = std::process::Command::new(program)
         .args(args)

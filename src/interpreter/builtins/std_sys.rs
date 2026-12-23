@@ -364,7 +364,10 @@ fn register_process_and_random(r: &mut Registry) {
         Ok(Value::Int(std::process::id() as i128, IntTy::I64))
     });
     r.func("process::run", |it, a| {
-        run_command(it, arg_str(&a, 0, "run")?.as_str(), &[], true)
+        // the same parse the capability gate used to decide which program this is
+        let line = arg_str(&a, 0, "run")?;
+        let (program, args) = crate::ir::effect_facts::scope_match::parse_command(&line);
+        run_program(it, &program, &args)
     });
     r.func("process::run_with_args", |it, a| {
         let args: Vec<String> = it
@@ -372,7 +375,7 @@ fn register_process_and_random(r: &mut Registry) {
             .iter()
             .filter_map(|v| if let Value::Str(x) = v { Some((**x).clone()) } else { None })
             .collect();
-        run_command(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args, false)
+        run_program(it, arg_str(&a, 0, "run_with_args")?.as_str(), &args)
     });
 
     r.func("random::range", |it, a| {
@@ -633,53 +636,10 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     segs(&segments(pattern), &segments(path))
 }
 
-/// A narrowed `process` grant matches a program by its first whitespace-separated word, so under one a program string
-/// that is executed as one literal name must not contain whitespace (or NUL): `echo /../../bin/sh` names a directory
-/// `echo ` that a program can create itself, and would otherwise run under a `process = ["echo"]` grant (t-3c3e65).
-/// Under `process = ["*"]` or with no gate every program is allowed, so a path with a space in it (`C:\Program Files\..`)
-/// runs as it does in the compiled runtime. Used by every entry that executes arg 0 literally: `run_with_args` with
-/// arguments, `run_with_output`, `run_inherit` and `subprocess::spawn`. The compiled runtime has the same first-word
-/// match and no refusal yet (t-dfa8c1).
-pub(crate) fn exec_program_refusal(it: &Interpreter, program: &str) -> Option<Value> {
-    if !it.cap_process_narrowed() {
-        return None;
-    }
-    if program.is_empty() || program.contains(char::is_whitespace) || program.contains('\0') {
-        return Some(Value::err(Value::str(format!(
-            "process program must be a single name or path without whitespace under a narrowed process grant: {program:?}"
-        ))));
-    }
-    None
-}
-
-/// `shell_ok` is true only for `process::run`, whose capability gate checks the parsed program (`sh` for shell syntax).
-/// `run_with_args` is gated on the program's first word, so under a narrowed `process` grant shell syntax in it is
-/// refused: `cd . && x` must not run under a `process = ["cd"]` grant. With an empty `args` the interpreter splits
-/// `program` on whitespace (the compiled runtime executes it as one literal name: t-dfa8c1).
-fn run_command(it: &Interpreter, program: &str, args: &[String], shell_ok: bool) -> R {
-    // the same parse the capability gate used to decide which program this is (scope_match::parse_command)
-    let mut cmd = if args.is_empty() {
-        let (prog, argv) = crate::ir::effect_facts::scope_match::parse_command(program);
-        if !shell_ok
-            && it.cap_process_narrowed()
-            && !argv.is_empty()
-            && prog == "sh"
-            && argv.first().map(String::as_str) == Some("-c")
-            && argv.get(1).map(String::as_str) == Some(program)
-        {
-            return Ok(Value::err(Value::str(format!("shell syntax is not allowed in run_with_args (use process::run under a `sh` grant): {program}"))));
-        }
-        let mut cmd = std::process::Command::new(prog);
-        cmd.args(argv);
-        cmd
-    } else {
-        if let Some(e) = exec_program_refusal(it, program) {
-            return Ok(e);
-        }
-        let mut cmd = std::process::Command::new(program);
-        cmd.args(args);
-        cmd
-    };
+/// Execute one literal program (a name or a path, never split, never a shell) and give back its standard output.
+fn run_program(it: &Interpreter, program: &str, args: &[String]) -> R {
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(args);
     // in the program's directory, like run_with_output, run_inherit and subprocess::spawn
     it.start_in_cwd(&mut cmd);
     let out = cmd.output();

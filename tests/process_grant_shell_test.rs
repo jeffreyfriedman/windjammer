@@ -1,14 +1,15 @@
-//! t-3c3e65: a narrow `process` grant covers one program, not every program a shell command line runs.
+//! t-3c3e65, t-dfa8c1: a narrow `process` grant covers one program, not every program whose string starts with its name.
 //!
-//! `process::run_with_args("echo hi && touch MARK", [])` used to pass a `process = ["echo"]` grant (the gate looked at the
-//! first word) and then executed the whole line through `sh -c`. Each refusal case runs under `--allow process=echo` in a
-//! fresh directory and asserts the exact refusal text and that the second command never ran (no marker file). The same
-//! command under `process=*` or with no gate does create the marker, which proves the marker is the file the command
-//! writes, and a path with a space in it still runs there.
+//! The grant used to look at the first word of the program string while the whole string was executed: `echo /../../bin/sh`
+//! passed a `process = ["echo"]` grant and ran `/bin/sh`, and `run_with_args("echo hi && touch MARK", [])` went through
+//! `sh -c`. Compiled programs had a second hole: a literal `./x/echo` counted as `echo` at compile time, so the program
+//! was built without a check. Each attack runs in a fresh directory and asserts the denial and that nothing ran (no marker
+//! file); the same call under `process=*` does create the marker, which proves that the attack is real. The last tests
+//! run the same attacks in a compiled program and compare it with the interpreter.
 #![cfg(unix)]
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
@@ -73,8 +74,12 @@ fn entry_call(entry: &str, prog: &str, args: &str) -> String {
 
 const ENTRIES: [&str; 4] = ["run_with_args", "run_with_output", "run_inherit", "spawn"];
 
-fn refusal(prog: &str) -> String {
-    format!("err: process program must be a single name or path without whitespace under a narrowed process grant: {prog:?}\n")
+/// The run stopped at the grant: nothing was printed and the denial names the whole program that would have run.
+fn assert_denied(out: &str, err: &str, program: &str, what: &str) {
+    assert!(
+        out.is_empty() && err.contains(&format!("capability denied: process({program})\n")),
+        "{what} was not denied\nstdout: {out}\nstderr: {err}"
+    );
 }
 
 const SHELL_LINES: [&str; 5] = [
@@ -98,29 +103,34 @@ fn run_with_args_refuses_shell_syntax_under_a_narrow_grant() {
             !dir.path().join("MARK").exists(),
             "`{cmd}` ran the second command\nstdout: {out}\nstderr: {err}"
         );
-        let want = format!("err: shell syntax is not allowed in run_with_args (use process::run under a `sh` grant): {cmd}\n");
-        assert_eq!(out, want, "`{cmd}` was not refused\nstderr: {err}");
+        assert_denied(&out, &err, cmd, cmd);
     }
 }
 
-/// Positive control for the marker check above: without a narrowed grant the same line runs through `sh -c` and the
-/// marker appears in the directory the test watches.
+/// `run_with_args` executes one literal program on every grant, as the compiled program does: the shell line is not a
+/// program's name. `process::run` does run it, which proves that the marker is the file the line writes.
 #[test]
-fn shell_syntax_in_run_with_args_runs_without_a_narrowed_grant() {
+fn only_process_run_runs_a_shell_line_without_a_narrowed_grant() {
+    let line = "echo hi && touch MARK";
     for gate in [Gate::Allow("process=*"), Gate::Off] {
         let dir = tempfile::TempDir::new().unwrap();
-        let (out, err) = wj_in(
-            dir.path(),
-            gate,
-            &report(
-                "process::run_with_args(\"echo hi && touch MARK\", [])",
-                true,
-            ),
+        let call = format!("process::run_with_args({line:?}, [])");
+        let (out, err) = wj_in(dir.path(), gate, &report(&call, true));
+        assert!(
+            out.starts_with("err: No such file"),
+            "stdout: {out}\nstderr: {err}"
         );
+        assert!(
+            !dir.path().join("MARK").exists(),
+            "stdout: {out}\nstderr: {err}"
+        );
+
+        let call = format!("process::run({line:?})");
+        let (out, err) = wj_in(dir.path(), gate, &report(&call, true));
         assert!(out.starts_with("ok: hi"), "stdout: {out}\nstderr: {err}");
         assert!(
             dir.path().join("MARK").exists(),
-            "the marker was not created\nstdout: {out}\nstderr: {err}"
+            "no marker\nstdout: {out}\nstderr: {err}"
         );
     }
 }
@@ -143,10 +153,12 @@ fn run_and_run_with_output_deny_shell_syntax_under_a_narrow_grant() {
             !dir.path().join("MARK").exists(),
             "{f}: the second command ran\nstdout: {out}\nstderr: {err}"
         );
-        assert!(
-            err.contains("capability denied: process(sh)"),
-            "{f}: stdout: {out}\nstderr: {err}"
-        );
+        let program = if f == "run" {
+            "sh"
+        } else {
+            "echo hi && touch MARK"
+        };
+        assert_denied(&out, &err, program, f);
     }
 }
 
@@ -162,10 +174,10 @@ fn the_granted_program_itself_still_runs() {
 }
 
 /// `echo /../../bin/sh` has the first word `echo` (the granted name) but, with a directory named `echo ` in the working
-/// directory, executes `/bin/sh`. Every entry that executes arg 0 literally refuses it under a narrowed grant, before
+/// directory, executes `/bin/sh`. Every entry that executes arg 0 literally is denied under a narrowed grant, before
 /// anything runs; the same call under `process=*` does run `sh` and create the marker.
 #[test]
-fn a_program_string_with_whitespace_is_refused_on_every_exec_entry_point() {
+fn a_program_string_with_whitespace_is_denied_on_every_exec_entry_point() {
     let up = "/..".repeat(24);
     let exploits = [
         ("echo ", format!("echo {up}/bin/sh")),
@@ -185,7 +197,7 @@ fn a_program_string_with_whitespace_is_refused_on_every_exec_entry_point() {
                 !dir.path().join("MARK").exists(),
                 "{e}({prog:?}): the program ran\nstdout: {out}\nstderr: {err}"
             );
-            assert_eq!(out, refusal(prog), "{e}({prog:?})\nstderr: {err}");
+            assert_denied(&out, &err, prog, e);
 
             // positive control: the trap directory really does turn this string into `/bin/sh`
             let dir = tempfile::TempDir::new().unwrap();
@@ -198,7 +210,7 @@ fn a_program_string_with_whitespace_is_refused_on_every_exec_entry_point() {
             assert!(dir.path().join("MARK").exists(), "{e}({prog:?}) under process=*: the marker was not created\nstdout: {out}\nstderr: {err}");
         }
     }
-    for prog in ["echo ", " echo", "echo\u{a0}x"] {
+    for prog in ["echo ", " echo", "echo\u{a0}x", "echo\0"] {
         for e in ENTRIES {
             let dir = tempfile::TempDir::new().unwrap();
             let (out, err) = wj_in(
@@ -210,30 +222,12 @@ fn a_program_string_with_whitespace_is_refused_on_every_exec_entry_point() {
                 !dir.path().join("MARK").exists(),
                 "{e}({prog:?}): the program ran\nstdout: {out}\nstderr: {err}"
             );
-            assert_eq!(out, refusal(prog), "{e}({prog:?})\nstderr: {err}");
+            assert_denied(&out, &err, prog, e);
         }
-    }
-    // a NUL is part of the first word, so `echo\0` is not the granted name: the gate denies it before the refusal
-    for e in ENTRIES {
-        let dir = tempfile::TempDir::new().unwrap();
-        let (out, err) = wj_in(
-            dir.path(),
-            Gate::Allow("process=echo"),
-            &entry_call(e, "echo\0", args),
-        );
-        assert!(
-            !dir.path().join("MARK").exists(),
-            "{e}: the program ran\nstdout: {out}\nstderr: {err}"
-        );
-        assert!(
-            out.is_empty() && err.contains("capability denied: process(echo\0)"),
-            "{e}\nstdout: {out}\nstderr: {err}"
-        );
     }
 }
 
-/// A script at `<dir>/a b/tool` that prints `hi` and creates `RAN` in its working directory. It is called with one
-/// argument because `run_with_args` with an empty list splits its program on whitespace (std/process.wj).
+/// A script at `<dir>/a b/tool` that prints `hi` and creates `RAN` in its working directory.
 fn script_with_a_space(dir: &Path) -> String {
     use std::os::unix::fs::PermissionsExt;
     let sub = dir.join("a b");
@@ -244,15 +238,25 @@ fn script_with_a_space(dir: &Path) -> String {
     tool.to_str().unwrap().to_string()
 }
 
-/// B2: an unrestricted grant, or no gate, allows every program, so a path with a space in it (`C:\Program Files\..`,
+/// An unrestricted grant, no gate, and a grant that names the path all allow it, so a path with a space in it (`C:\Program Files\..`,
 /// `/Users/A B/..`) runs through every entry, as it does in the compiled runtime.
 #[test]
-fn a_path_with_a_space_runs_without_a_narrowed_grant() {
-    for gate in [Gate::Allow("process=*"), Gate::Off] {
+fn a_path_with_a_space_runs_when_every_program_or_that_path_is_granted() {
+    for (gate, args) in [
+        ("process=*", "[\"x\"]"),
+        ("off", "[\"x\"]"),
+        ("this path", "[]"),
+    ] {
         for e in ENTRIES {
             let dir = tempfile::TempDir::new().unwrap();
             let tool = script_with_a_space(dir.path());
-            let (out, err) = wj_in(dir.path(), gate, &entry_call(e, &tool, "[\"x\"]"));
+            let exact = format!("process={tool}");
+            let gate = match gate {
+                "off" => Gate::Off,
+                "this path" => Gate::Allow(&exact),
+                any => Gate::Allow(any),
+            };
+            let (out, err) = wj_in(dir.path(), gate, &entry_call(e, &tool, args));
             assert!(
                 dir.path().join("RAN").exists(),
                 "{e}({tool:?}) did not run\nstdout: {out}\nstderr: {err}"
@@ -268,10 +272,9 @@ fn a_path_with_a_space_runs_without_a_narrowed_grant() {
     }
 }
 
-/// The same path under a narrowed grant whose pattern is its first word (`<dir>/a`, which the gate matches as an exact
-/// path) is refused on every entry, and nothing runs.
+/// The same path under a grant for its first word (`<dir>/a`, another path) is denied on every entry, and nothing runs.
 #[test]
-fn a_path_with_a_space_is_refused_under_a_narrowed_grant() {
+fn a_path_with_a_space_is_denied_under_a_grant_for_its_first_word() {
     for e in ENTRIES {
         let dir = tempfile::TempDir::new().unwrap();
         let tool = script_with_a_space(dir.path());
@@ -286,31 +289,239 @@ fn a_path_with_a_space_is_refused_under_a_narrowed_grant() {
             !dir.path().join("RAN").exists(),
             "{e}({tool:?}) ran\nstdout: {out}\nstderr: {err}"
         );
-        assert_eq!(out, refusal(&tool), "{e}\nstderr: {err}");
+        assert_denied(&out, &err, &tool, e);
     }
 }
 
-/// Windows spellings of the granted name: a backslash path and `.exe` are different programs from `echo`, so the grant
-/// (matched by exact name, or exact path) does not cover them, and nothing runs.
+/// Windows spellings of a granted name are other programs. Under the glob `ec*` a bare name such as `echo.exe` is covered,
+/// but a path is not: Windows runs `echo\..\sh` and `C:echo` as paths, whatever comes first in the string.
 #[test]
 fn windows_spellings_do_not_borrow_the_granted_name() {
-    for prog in ["echo.exe", "echo\\..\\sh", "C:\\Windows\\System32\\echo.exe", ".\\echo"] {
-        let dir = tempfile::TempDir::new().unwrap();
-        let (out, err) = wj_in(
-            dir.path(),
-            Gate::Allow("process=echo"),
-            &report(
-                &format!("process::run_with_args({prog:?}, [\"-c\", \"touch MARK\"])"),
-                true,
-            ),
+    let paths = [
+        "echo\\..\\sh",
+        "C:\\Windows\\System32\\echo.exe",
+        ".\\echo",
+        "C:echo",
+        "echo:sh",
+    ];
+    for (grant, programs) in [
+        ("process=echo", &[&paths[..], &["echo.exe"]].concat()),
+        ("process=ec*", &paths.to_vec()),
+    ] {
+        for prog in programs {
+            let dir = tempfile::TempDir::new().unwrap();
+            let call = format!("process::run_with_args({prog:?}, [\"-c\", \"touch MARK\"])");
+            let (out, err) = wj_in(dir.path(), Gate::Allow(grant), &report(&call, true));
+            assert!(
+                !dir.path().join("MARK").exists(),
+                "{prog}: the program ran\nstdout: {out}\nstderr: {err}"
+            );
+            assert_denied(&out, &err, prog, grant);
+        }
+    }
+}
+
+// ---- compiled programs
+
+fn wj_project(dir: &Path, args: &[&str]) -> Output {
+    Command::new(WJ)
+        .args(args)
+        .current_dir(dir)
+        .env_remove("WJ_CAPS")
+        .output()
+        .unwrap()
+}
+
+/// A project in `dir` with the grant `process = <grant>`, a script `evil/echo` and the trap directory `echo `. Both
+/// scripts and shells leave a file `MARK` behind when they run.
+fn attack_project(dir: &Path, grant: &str, main: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    for sub in ["src", "evil", "echo "] {
+        std::fs::create_dir(dir.join(sub)).unwrap();
+    }
+    std::fs::write(dir.join("evil/echo"), "#!/bin/sh\ntouch MARK\n").unwrap();
+    std::fs::set_permissions(
+        dir.join("evil/echo"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("wj.toml"),
+        format!(
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[capabilities]\nprocess = {grant}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/main.wj"), main).unwrap();
+}
+
+/// A program whose names are all literals is decided at compile time and carries no check at run time, so the compiler
+/// must decide on the program that is executed, not on its first word or on the file name of a path.
+#[test]
+fn a_literal_program_outside_the_grant_stops_the_build() {
+    let shell = format!("echo {}/bin/sh", "/..".repeat(24));
+    for prog in [
+        "./evil/echo",
+        "evil/echo",
+        &shell,
+        "echo ",
+        "echo\\..\\sh",
+        "C:echo",
+    ] {
+        for e in [
+            "run",
+            "run_with_args",
+            "run_with_output",
+            "run_inherit",
+            "spawn",
+        ] {
+            if e == "run" && prog.contains(' ') {
+                continue; // a command line: `echo` with an argument, which the grant covers
+            }
+            // a backslash is shell syntax in a command line with a space only, so here `run` executes the literal too
+            let body = if e == "run" {
+                report(&format!("process::run({prog:?})"), true)
+            } else {
+                entry_call(e, prog, "[\"-c\", \"touch MARK\"]")
+            };
+            let dir = tempfile::TempDir::new().unwrap();
+            attack_project(
+                dir.path(),
+                "[\"echo\"]",
+                &format!("use std::process\nuse std::subprocess\n\nfn main() {{\n{body}\n}}\n"),
+            );
+            let o = wj_project(dir.path(), &["check", "."]);
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            );
+            assert!(
+                !o.status.success()
+                    && text.contains("error[WJ0041]")
+                    && text.contains(&format!("`process({prog})` is outside the grant")),
+                "{e}({prog:?}):\n{text}"
+            );
+        }
+    }
+}
+
+/// Entry and program come from the command line, so the compiler cannot decide and the program carries its grant.
+const COMPUTED: &str = r#"use std::env
+use std::process
+use std::subprocess
+
+fn show(r: Result<string, string>) {
+    match r {
+        Ok(v) => println("ok: ${v.trim()}"),
+        Err(e) => println("err"),
+    }
+}
+
+fn main() {
+    let args = env::args()
+    let entry = args[args.len() - 2]
+    let program = args[args.len() - 1]
+    let marks = ["-c", "touch MARK"]
+    match entry.as_str() {
+        "run_with_args" => show(process::run_with_args(program, marks)),
+        "run_with_args_none" => show(process::run_with_args(program, [])),
+        "run_with_output" => println("ok: ${process::run_with_output(program, marks).is_ok()}"),
+        "run_inherit" => println("ok: ${process::run_inherit(program, marks).is_ok()}"),
+        "spawn" => match subprocess::spawn(program, marks) {
+            Ok(h) => println("ok: ${subprocess::wait(h).is_ok()}"),
+            Err(e) => println("err"),
+        },
+        other => println("unknown entry ${other}"),
+    }
+}
+"#;
+
+/// Run the computed program in both engines; they must agree on output, exit status and denial. Returns (stdout, stderr,
+/// whether `MARK` was created).
+fn both(dir: &Path, entry: &str, program: &str) -> (String, String, bool) {
+    let mut seen = Vec::new();
+    for mode in ["--interpret", "--compiled"] {
+        let _ = std::fs::remove_file(dir.join("MARK"));
+        let o = wj_project(dir, &["run", mode, ".", entry, program]);
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        let denied = err
+            .lines()
+            .find(|l| l.contains("capability denied"))
+            .unwrap_or("")
+            .to_string();
+        seen.push((
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+            denied,
+            dir.join("MARK").exists(),
+            o.status.code(),
+            err,
+        ));
+    }
+    let (i, c) = (&seen[0], &seen[1]);
+    assert_eq!(
+        (&i.0, &i.1, i.2, i.3),
+        (&c.0, &c.1, c.2, c.3),
+        "{entry}({program:?}): interpreted and compiled differ\n{}\n{}",
+        i.4,
+        c.4
+    );
+    (c.0.clone(), c.1.clone() + "\n", c.2)
+}
+
+#[test]
+fn a_compiled_program_is_held_to_the_same_grant_as_the_interpreter() {
+    let shell = format!("echo {}/bin/sh", "/..".repeat(24));
+    let attacks = [
+        shell.as_str(),
+        "./evil/echo",
+        "evil/echo",
+        "echo ",
+        "echo\\..\\sh",
+        "C:echo",
+        "sh",
+    ];
+    let dir = tempfile::TempDir::new().unwrap();
+    attack_project(dir.path(), "[\"echo\", \"ec*\"]", COMPUTED);
+    for prog in attacks {
+        for e in ENTRIES {
+            let (out, err, ran) = both(dir.path(), e, prog);
+            assert!(
+                !ran,
+                "{e}({prog:?}): the program ran\nstdout: {out}\nstderr: {err}"
+            );
+            if prog == "echo " {
+                assert!(out.starts_with("ok: false") || out.starts_with("err"), "{e}({prog:?}): a name under the glob, and no such program\nstdout: {out}\nstderr: {err}");
+            } else {
+                assert_denied(&out, &err, prog, e);
+            }
+        }
+    }
+    // a shell line, or a program with its arguments, is one unknown program
+    for line in ["echo hi there", "echo hi; touch MARK"] {
+        let (out, err, ran) = both(dir.path(), "run_with_args_none", line);
+        assert!(!ran, "{line:?}\nstdout: {out}\nstderr: {err}");
+        assert_eq!(
+            (out.as_str(), err.as_str()),
+            ("err\n", "\n"),
+            "{line:?}: a name under the glob, and no such program"
         );
-        assert!(
-            !dir.path().join("MARK").exists(),
-            "{prog}: the program ran\nstdout: {out}\nstderr: {err}"
-        );
-        assert!(
-            err.contains("capability denied: process"),
-            "{prog}: stdout: {out}\nstderr: {err}"
-        );
+    }
+    // the granted program runs
+    assert_eq!(
+        both(dir.path(), "run_with_args", "echo").0,
+        "ok: -c touch MARK\n"
+    );
+
+    // control: with every program granted the same strings do run and leave the marker, in both engines
+    let dir = tempfile::TempDir::new().unwrap();
+    attack_project(dir.path(), "[\"*\"]", COMPUTED);
+    for prog in [shell.as_str(), "./evil/echo"] {
+        for e in ENTRIES {
+            assert!(
+                both(dir.path(), e, prog).2,
+                "{e}({prog:?}) under process = [\"*\"] did not run"
+            );
+        }
     }
 }

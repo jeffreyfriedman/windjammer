@@ -248,10 +248,11 @@ pub fn parse_command(cmd: &str) -> (String, Vec<String>) {
     (prog, words.collect())
 }
 
-/// Program name for a grant: the file name of the program path (`/usr/bin/git` -> `git`).
-pub fn program_name(cmd: &str) -> String {
-    let first = cmd.split_whitespace().next().unwrap_or("");
-    Path::new(first).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| first.to_string())
+/// Is `program` a path rather than a bare name that is looked up on PATH? `\` and `:` count on every OS: on Windows
+/// `git\..\..\cmd.exe` and `C:cmd.exe` are paths, and a grant must decide the same way wherever it is checked. Elsewhere
+/// this can only deny more (a glob such as `git*` no longer covers a file name with a backslash or a colon in it).
+pub fn is_program_path(program: &str) -> bool {
+    program.contains(['/', '\\', ':'])
 }
 
 #[cfg(test)]
@@ -432,8 +433,12 @@ mod tests {
     fn names_and_programs() {
         assert!(name_matches("AWS_*", "AWS_KEY"));
         assert!(!name_matches("AWS_*", "HOME"));
-        assert_eq!(program_name("/usr/bin/git status"), "git");
-        assert_eq!(program_name("ls"), "ls");
+        for path in ["/usr/bin/git", "./git", "git/../sh", "git\\..\\..\\cmd.exe", ".\\git", "C:cmd.exe", "git /../bin/sh"] {
+            assert!(is_program_path(path), "{path}");
+        }
+        for name in ["git", "git.exe", "git status", ""] {
+            assert!(!is_program_path(name), "{name}");
+        }
     }
 }
 

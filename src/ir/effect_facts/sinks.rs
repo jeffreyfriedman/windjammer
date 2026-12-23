@@ -14,7 +14,7 @@ pub enum Res {
     None,
     /// Argument `n` (path, URL or address, variable name, program).
     Arg(usize),
-    /// Argument `n` is a command line; the resource is its first word.
+    /// Argument `n` is a command line (`process::run`); the resource is the program it runs (`scope_match::parse_command`).
     CmdArg(usize),
     /// A fixed resource (`HOME`, `RUST_LOG`).
     Fixed(&'static str),
@@ -86,8 +86,8 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("log::init_with_level", &[u(EnvRead, Res::Fixed("RUST_LOG"))]),
     // processes
     ("process::run", &[u(Process, Res::CmdArg(0))]),
-    ("process::run_with_output", &[u(Process, Res::CmdArg(0))]),
-    ("process::run_inherit", &[u(Process, Res::CmdArg(0))]),
+    ("process::run_with_output", &[u(Process, P0)]),
+    ("process::run_inherit", &[u(Process, P0)]),
     ("process::run_with_args", &[u(Process, P0)]),
     ("subprocess::spawn", &[u(Process, P0)]),
     // network

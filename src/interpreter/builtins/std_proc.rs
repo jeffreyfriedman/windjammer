@@ -83,9 +83,6 @@ pub fn register(r: &mut Registry) {
             .iter()
             .map(|v| if let Value::Str(s) = v { (**s).clone() } else { String::new() })
             .collect();
-        if let Some(e) = super::std_sys::exec_program_refusal(it, program.as_str()) {
-            return Ok(e);
-        }
         let mut cmd = std::process::Command::new(program.as_str());
         it.start_in_cwd(&mut cmd);
         let spawned = cmd
