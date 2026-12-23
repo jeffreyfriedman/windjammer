@@ -87,7 +87,7 @@ struct Shares {
 impl Shares {
     /// The program `file`'s tests run in: found on the first of them, reused by the rest. A file whose program cannot
     /// be found is asked again by each test (each reports the error).
-    fn test_program(&self, file: &Path) -> Result<std::sync::Arc<super::loader::TestProgram>, RuntimeError> {
+    fn test_program(&self, file: &Path) -> Result<std::sync::Arc<super::loader::TestProgram>, Box<RuntimeError>> {
         if let Some(p) = self.programs.borrow().get(file) {
             return Ok(p.clone());
         }
@@ -783,7 +783,7 @@ fn run_one_test(
             path.extend(spec.mods.iter().cloned());
             it.run_test(&path, spec.assoc.as_deref(), &spec.name)
         }
-        Err(e) => Err(e),
+        Err(e) => Err(*e),
     };
     if let Some(w) = &share.watch {
         // the test ended: a watchdog that fired on it counts only if the test was stopped (`Tracker::end`)

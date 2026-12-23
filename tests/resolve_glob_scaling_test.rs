@@ -46,8 +46,10 @@ fn work(k: usize) -> usize {
 fn glob_lookup_work_is_polynomial_in_the_globs_of_a_module() {
     let small = work(4);
     let large = work(8);
-    // twice the globs: at most four times the work (quadratic) plus slack; the factorial walk did 1,680 times more
-    assert!(large <= 5 * small, "4 globs: {small} lookups; 8 globs: {large} lookups, more than 5x");
+    // twice the globs: at most four times the work (quadratic) plus slack; the factorial walk did 1,680 times more.
+    // Measured: clean 4 globs 76, 8 globs 340 (ratio 4.47); memo mutant 376 to 3340 (ratio 8.9). The limit, 6.5x
+    // (`2 * large <= 13 * small`), sits between the two.
+    assert!(2 * large <= 13 * small, "4 globs: {small} lookups; 8 globs: {large} lookups, more than 6.5x");
 }
 
 #[test]
