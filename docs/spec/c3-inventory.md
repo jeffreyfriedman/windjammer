@@ -53,7 +53,7 @@ Per file (top of the list; C/Q/D/E as above, T+other last). Every file in the li
 | `src/codegen/rust/signature_promotion.rs` and `signature_promotion/` | 26 | 7 | 9 | 0 | 9 | 1 |
 | `src/codegen/rust/function_generation_prepare/` | 26 | 9 | 15 | 2 | 0 | 0 |
 | `src/codegen/rust/generator.rs` and `generator/` | 23 | 9 | 6 | 8 | 0 | 0 |
-| `src/codegen/rust/call_signature_resolution.rs` | 23 | 1 | 6 | 2 | 13 | 1 |
+| `src/codegen/rust/call_signature_resolution.rs` and `call_signature_resolution/` | 23 | 1 | 6 | 2 | 13 | 1 |
 | `src/codegen/rust/stdlib_method_traits.rs` | 21 | 3 | 8 | 0 | 8 | 2 |
 | `src/compiler/multipass_bare_pass_demotion.rs` and `multipass_bare_pass_demotion/` | 17 | 0 | 15 | 0 | 2 | 0 |
 | `src/codegen/rust/call_expression_generation/function_call_generation.rs` | 14 | 2 | 5 | 7 | 0 | 0 |
