@@ -983,24 +983,348 @@ mod tests {
             mount_attrs(&lib_rs, "plat").contains(&"#[cfg(target_os = \"linux\")]".to_string()),
             "{lib_rs}"
         );
-        assert!(
-            mount_attrs(&lib_rs, "vf").is_empty()
-                || !mount_attrs(&lib_rs, "vf").iter().any(|a| a.contains("cfg")),
-            "{lib_rs}"
+        // a module without a gate gets only its `#[path]`
+        let vf = mount_attrs(&lib_rs, "vf");
+        assert_eq!(vf.len(), 1, "{lib_rs}");
+        assert!(vf[0].starts_with("#[path = "), "{lib_rs}");
+    }
+
+    /// The package's Cargo.toml with `extra` (`[features]`, `[dependencies]`) after the package table.
+    fn with_cargo(tmp: &tempfile::TempDir, extra: &str) {
+        write(
+            &tmp.path().join("Cargo.toml"),
+            &format!(
+                "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n{extra}"
+            ),
         );
     }
 
-    #[test]
-    fn a_cfg_on_a_seed_module_is_carried_onto_the_mount() {
-        let tmp = package("#[cfg(feature = \"web\")]\nmod vf;\n");
+    /// `vf` as the seed module (the `.wj` imports it), declared with `decl`.
+    fn seed_vf(decl: &str, cargo_extra: &str) -> tempfile::TempDir {
+        let tmp = package(&format!("{decl}\n"));
+        with_cargo(&tmp, cargo_extra);
         write(&tmp.path().join("src/vf_test.wj"), VF_WJ);
         write(
             &tmp.path().join("src/vf.rs"),
             "pub fn make(n: u32) -> u32 {\n    n\n}\n",
         );
+        tmp
+    }
+
+    #[test]
+    fn a_seed_module_whose_cfg_is_off_has_no_signatures_and_a_note() {
+        // `web` is not a default feature: the module is compiled out, so a signature for it could not build
+        let tmp = seed_vf(
+            "#[cfg(feature = \"web\")]\nmod vf;",
+            "[features]\ndefault = []\nweb = []\n",
+        );
+        let halves = collect(tmp.path());
+        let sigs: Vec<&str> = halves.sigs.iter().map(|s| s.name.as_str()).collect();
+        assert!(sigs.is_empty() && halves.crates.is_empty(), "{sigs:?}");
+        assert!(
+            halves
+                .notes
+                .iter()
+                .any(|n| n.contains("`crate::vf`") && n.contains("#[cfg(feature = \"web\")]")),
+            "{:?}",
+            halves.notes
+        );
+    }
+
+    #[test]
+    fn a_seed_module_whose_cfg_is_on_is_gated_and_the_host_gets_the_features() {
+        let tmp = seed_vf(
+            "#[cfg(feature = \"web\")]\nmod vf;",
+            "[features]\ndefault = [\"web\"]\nweb = []\n",
+        );
+        let halves = collect(tmp.path());
+        assert!(halves.notes.is_empty(), "{:?}", halves.notes);
+        let krate = &halves.crates[0];
+        assert!(
+            mount_attrs(&krate.lib_rs, "vf").contains(&"#[cfg(feature = \"web\")]".to_string()),
+            "{}",
+            krate.lib_rs
+        );
+        assert!(
+            krate.cargo_toml.contains("[features]"),
+            "{}",
+            krate.cargo_toml
+        );
+        assert!(
+            krate.cargo_toml.contains("default = [\"web\"]")
+                && krate.cargo_toml.contains("web = []"),
+            "{}",
+            krate.cargo_toml
+        );
+        assert_eq!(
+            halves
+                .sigs
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["vf::make"]
+        );
+    }
+
+    #[test]
+    fn a_seed_cfg_is_decided_by_the_default_features_and_the_target_of_the_binary() {
+        let cases = [
+            ("feature = \"web\"", true),
+            ("feature = \"gone\"", false),
+            ("target_os = \"no_such_os\"", false),
+            ("not(target_os = \"no_such_os\")", true),
+            ("any(unix, windows)", true),
+            ("all(unix, windows)", false),
+            ("not(test)", true),
+            ("test", false),
+            (
+                "all(feature = \"web\", not(target_os = \"no_such_os\"))",
+                true,
+            ),
+        ];
+        for (cfg, on) in cases {
+            let tmp = seed_vf(
+                &format!("#[cfg({cfg})]\nmod vf;"),
+                "[features]\ndefault = [\"web\"]\nweb = []\n",
+            );
+            let halves = collect(tmp.path());
+            assert_eq!(
+                !halves.sigs.is_empty(),
+                on,
+                "cfg({cfg}): {:?}",
+                halves.notes
+            );
+        }
+    }
+
+    #[test]
+    fn the_host_features_leave_out_what_names_a_windjammer_dependency() {
+        let tmp = seed_vf(
+            "mod vf;",
+            "[dependencies]\nsibling = { path = \"sibling\", optional = true }\n\n[features]\ndefault = [\"web\"]\nweb = [\"dep:sibling\", \"extra\"]\nextra = []\nfast = [\"sibling/fast\", \"extra\"]\nonly = [\"sibling\"]\n",
+        );
+        write(
+            &tmp.path().join("sibling/wj.toml"),
+            "[package]\nname = \"sibling\"\nversion = \"0.1.0\"\n",
+        );
+        let halves = collect(tmp.path());
+        let toml = &halves.crates[0].cargo_toml;
+        assert!(!toml.contains("sibling"), "{toml}");
+        for line in [
+            "default = [\"web\"]",
+            "web = [\"extra\"]",
+            "extra = []",
+            "fast = [\"extra\"]",
+            "only = []",
+        ] {
+            assert!(toml.lines().any(|l| l == line), "{line}: {toml}");
+        }
+    }
+
+    #[test]
+    fn same_name_declarations_are_all_mounted_each_with_its_gate_and_its_uses_followed() {
+        // `vf.rs` reaches `crate::sys`, declared once per platform; each file uses a module of its own
+        let tmp = vf_package(
+            "mod vf;\nmod ua;\nmod ub;\n#[cfg(unix)]\nmod sys;\n#[cfg(windows)]\n#[path = \"sys_win.rs\"]\nmod sys;\n",
+            "use crate::sys::id;\n",
+        );
+        write(
+            &tmp.path().join("src/sys.rs"),
+            "use crate::ua::A;\npub fn id() -> i64 {\n    1\n}\n",
+        );
+        write(
+            &tmp.path().join("src/sys_win.rs"),
+            "use crate::ub::B;\npub fn id() -> i64 {\n    2\n}\n",
+        );
+        write(&tmp.path().join("src/ua.rs"), "pub struct A;\n");
+        write(&tmp.path().join("src/ub.rs"), "pub struct B;\n");
+        let halves = collect(tmp.path());
+        let krate = &halves.crates[0];
+        let lib_rs = &krate.lib_rs;
+        assert_eq!(
+            lib_rs.lines().filter(|l| *l == "pub mod sys;").count(),
+            2,
+            "{lib_rs}"
+        );
+        assert!(
+            lib_rs.contains("#[cfg(unix)]\n#[path = ")
+                && lib_rs.contains("#[cfg(windows)]\n#[path = "),
+            "{lib_rs}"
+        );
+        assert!(
+            lib_rs.contains("sys.rs\"") && lib_rs.contains("sys_win.rs\""),
+            "{lib_rs}"
+        );
+        assert!(mounted(lib_rs, "ua") && mounted(lib_rs, "ub"), "{lib_rs}");
+        for f in ["sys.rs", "sys_win.rs", "ua.rs", "ub.rs"] {
+            assert_eq!(
+                krate.inputs.iter().filter(|i| i.ends_with(f)).count(),
+                1,
+                "{f}: {:?}",
+                krate.inputs
+            );
+        }
+    }
+
+    #[test]
+    fn same_name_seed_declarations_give_one_set_of_signatures() {
+        // the second declaration is the one whose gate is on; the first is compiled out
+        let tmp = package("mod vf;\n#[cfg(target_os = \"no_such_os\")]\nmod sys;\n#[cfg(not(target_os = \"no_such_os\"))]\n#[path = \"sys_b.rs\"]\nmod sys;\n");
+        write(
+            &tmp.path().join("src/sys_test.wj"),
+            "use crate::sys::id\n\npub fn one() -> i64 {\n    id()\n}\n",
+        );
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "pub fn make(n: u32) -> u32 {\n    n\n}\n",
+        );
+        write(
+            &tmp.path().join("src/sys.rs"),
+            "pub fn id() -> i64 {\n    1\n}\n",
+        );
+        write(
+            &tmp.path().join("src/sys_b.rs"),
+            "pub fn id() -> i64 {\n    2\n}\n",
+        );
+        let halves = collect(tmp.path());
+        assert!(halves.notes.is_empty(), "{:?}", halves.notes);
+        assert_eq!(
+            halves
+                .sigs
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["sys::id"]
+        );
+        assert_eq!(
+            halves.crates[0]
+                .lib_rs
+                .lines()
+                .filter(|l| *l == "pub mod sys;")
+                .count(),
+            2,
+            "{}",
+            halves.crates[0].lib_rs
+        );
+
+        // one file declared twice (a gate each): the signatures are written once
+        write(&tmp.path().join("src/lib.rs"), "mod vf;\n#[cfg(unix)]\n#[path = \"sys_b.rs\"]\nmod sys;\n#[cfg(not(unix))]\n#[path = \"sys_b.rs\"]\nmod sys;\n");
+        let halves = collect(tmp.path());
+        assert_eq!(
+            halves
+                .sigs
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["sys::id"]
+        );
+        assert_eq!(
+            halves.crates[0]
+                .inputs
+                .iter()
+                .filter(|i| i.ends_with("sys_b.rs"))
+                .count(),
+            1,
+            "{:?}",
+            halves.crates[0].inputs
+        );
+    }
+
+    #[test]
+    fn a_glob_of_the_crate_root_is_a_note_and_a_root_glob_does_not_hide_the_item_note() {
+        for glob in ["use crate::*;", "use super::*;", "use super::{*};"] {
+            let tmp = vf_package("mod vf;\n", glob);
+            let halves = collect(tmp.path());
+            assert!(
+                halves
+                    .notes
+                    .iter()
+                    .any(|n| n.contains("vf.rs") && n.contains("glob")),
+                "{glob}: {:?}",
+                halves.notes
+            );
+        }
+        // `super::*` two modules deep is not the crate root
+        let tmp = vf_package("mod vf;\nmod foo;\n", "use crate::foo::F;\n");
+        write(
+            &tmp.path().join("src/foo/mod.rs"),
+            "mod bar;\npub struct F;\n",
+        );
+        write(&tmp.path().join("src/foo/bar.rs"), "use super::*;\n");
+        let halves = collect(tmp.path());
+        assert!(
+            !halves.notes.iter().any(|n| n.contains("glob")),
+            "{:?}",
+            halves.notes
+        );
+
+        // `Config` is an item of `lib.rs`; the glob re-export `pub use error::*` may or may not provide it
+        let tmp = vf_package(
+            "mod error;\nmod vf;\npub use error::*;\npub struct Config;\n",
+            "use crate::Config;\n",
+        );
+        write(&tmp.path().join("src/error.rs"), "pub struct Error;\n");
+        let halves = collect(tmp.path());
+        assert!(
+            halves.crates[0].lib_rs.contains("pub use crate::error::*;"),
+            "{}",
+            halves.crates[0].lib_rs
+        );
+        assert!(
+            halves
+                .notes
+                .iter()
+                .any(|n| n.contains("`crate::Config`") && n.contains("vf.rs")),
+            "{:?}",
+            halves.notes
+        );
+    }
+
+    #[test]
+    fn a_root_reexport_of_a_dependency_is_reexported_and_an_unknown_one_is_a_note() {
+        let tmp = vf_package(
+            "mod vf;\npub use serde_like::Thing;\npub use serde_like::{Other as Renamed};\n",
+            "use crate::Thing;\nuse crate::Renamed;\n",
+        );
+        with_cargo(&tmp, "[dependencies]\nserde-like = \"1\"\n");
+        let halves = collect(tmp.path());
+        let lib_rs = &halves.crates[0].lib_rs;
+        assert!(lib_rs.contains("pub use ::serde_like::Thing;"), "{lib_rs}");
+        assert!(
+            lib_rs.contains("pub use ::serde_like::Other as Renamed;"),
+            "{lib_rs}"
+        );
+        assert!(halves.notes.is_empty(), "{:?}", halves.notes);
+
+        let tmp = vf_package("mod vf;\npub use missing::Thing;\n", "use crate::Thing;\n");
+        let halves = collect(tmp.path());
+        assert!(
+            !halves.crates[0].lib_rs.contains("missing"),
+            "{}",
+            halves.crates[0].lib_rs
+        );
+        assert!(
+            halves
+                .notes
+                .iter()
+                .any(|n| n.contains("`Thing`") && n.contains("`missing`")),
+            "{:?}",
+            halves.notes
+        );
+    }
+
+    #[test]
+    fn super_in_an_inline_module_is_that_module_and_one_more_super_is_the_root() {
+        // in `vf.rs` (a module of the root) `inner` is `crate::vf::inner`: its `super` is `vf`, and `deeper`'s third `super` is the root
+        let tmp = vf_package(
+            "mod vf;\nmod clock;\nmod shape;\n",
+            "mod inner {\n    use super::clock::C;\n    mod deeper {\n        use super::super::super::shape::S;\n    }\n}\n",
+        );
+        write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
+        write(&tmp.path().join("src/shape.rs"), "pub struct S;\n");
         let lib_rs = host_lib_rs(tmp.path());
         assert!(
-            mount_attrs(&lib_rs, "vf").contains(&"#[cfg(feature = \"web\")]".to_string()),
+            !mounted(&lib_rs, "clock") && mounted(&lib_rs, "shape"),
             "{lib_rs}"
         );
     }
