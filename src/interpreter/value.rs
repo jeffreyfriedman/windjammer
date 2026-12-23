@@ -347,6 +347,10 @@ impl Value {
     pub fn hash_map(m: BTreeMap<Key, Value>) -> Value {
         Value::Map(Rc::new(KMap::hash_map(m)))
     }
+    /// A hash map of string keys and values (a header map, a decoded query string); a repeated key keeps its last value.
+    pub fn string_map(pairs: impl IntoIterator<Item = (String, String)>) -> Value {
+        Value::hash_map(pairs.into_iter().map(|(k, v)| (Key(Value::str(k)), Value::str(v))).collect())
+    }
     pub fn btree_set(m: BTreeMap<Key, Value>) -> Value {
         Value::Set(Rc::new(KMap::from(m)))
     }

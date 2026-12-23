@@ -165,7 +165,7 @@ impl Packages {
     /// Refuse a call whose path starts at a module the calling package does not provide ([`Self::provides`]). The
     /// compiled build fails to link such a call, so the interpreter refuses the program before it runs, naming the
     /// package that makes the call, its dependency chain and the manifest that would declare the module.
-    pub(crate) fn check_calls(&self, resolved: &ResolvedProgram<'_>, project_crates: &[&str], std_module: &dyn Fn(&str) -> bool) -> Result<(), RuntimeError> {
+    pub(crate) fn check_calls(&self, resolved: &ResolvedProgram<'_>, project_crates: &[&str], std_module: &dyn Fn(&str) -> bool) -> Result<(), Box<RuntimeError>> {
         if self.list.is_empty() {
             return Ok(()); // no manifest: nothing declares anything
         }
@@ -206,7 +206,7 @@ impl Packages {
             };
             let mut e = semantic(format!("module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why}", p.name, self.chain(pkg)));
             e.span = call.location.as_ref().map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
-            return Err(e);
+            return Err(Box::new(e));
         }
         Ok(())
     }
