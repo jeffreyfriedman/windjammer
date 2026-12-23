@@ -174,7 +174,7 @@ fn every_spelling_of_a_missing_item_has_the_code_of_the_compiled_program() {
             "g::nope(1)",
             function("crate::geo"),
         ),
-        ("mod geo\n", "geo::nope(1)", function("crate::geo")),
+        ("mod math\n", "math::nope(1)", function("crate::math")),
         (
             "use crate::geo\n",
             "geo::inner::nope(1)",
@@ -212,6 +212,7 @@ fn every_spelling_of_a_missing_item_has_the_code_of_the_compiled_program() {
             &dir,
             &[
                 ("wj.toml", "[package]\nname = \"rp\"\nversion = \"0.1.0\"\n"),
+                ("src/math.wj", "pub fn yes() -> int { 1 }\n"),
                 (
                     "src/geo/mod.wj",
                     "pub mod inner\npub fn yes() -> int { 1 }\n",
@@ -263,6 +264,29 @@ fn a_module_named_like_its_package_is_that_module() {
     assert!(wj(&dir, &["run", "--interpret", "src/main.wj"])
         .1
         .starts_with("error: cannot find function `nope` in `crate::geo` (WJ0002)\n"));
+}
+
+/// `Shape` is declared, so `Shape::nope` may be an item only the compiled program has (a derive, a blanket impl).
+#[test]
+fn a_function_of_a_declared_type_is_not_called_missing() {
+    let dir = Scratch::new("crate-path-declared");
+    write(
+        &dir,
+        &[
+            ("wj.toml", "[package]\nname = \"rp\"\nversion = \"0.1.0\"\n"),
+            ("src/geo.wj", "pub struct Shape { pub x: int }\n"),
+            (
+                "src/main.wj",
+                "fn main() {\n    let _ = crate::geo::Shape::nope(1)\n}\n",
+            ),
+        ],
+    );
+    let (code, text) = wj(&dir, &["run", "--interpret", "src/main.wj"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(
+        text.contains("cannot resolve `crate::geo::Shape::nope`"),
+        "{text}"
+    );
 }
 
 /// `crate::native::twice` is hand-written Rust the package's Cargo library declares: the item exists, and without a
