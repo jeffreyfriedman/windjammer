@@ -25,6 +25,10 @@ pub trait Visitor {
     /// block declares (`use` inside a function).
     fn block_enter(&mut self, _stmts: &[&Statement<'_>]) {}
     fn block_exit(&mut self) {}
+    /// Entering / leaving what a closure, a match or select arm or a `for` loop binds (`closure`, `pattern`): the names
+    /// are known in between, and nowhere after.
+    fn bindings_enter(&mut self) {}
+    fn bindings_exit(&mut self) {}
     /// A path written where a type is (`std::fs::File`, `T`, `Vec`), one per name a type mentions (generic arguments
     /// and bounds included); `loc` is the nearest location the AST keeps for it.
     fn type_path(&mut self, _path: &str, _loc: &Option<Location>) {}
@@ -311,11 +315,13 @@ pub fn walk_stmt<V: Visitor>(v: &mut V, s: &Statement<'_>) {
         Statement::Match { value, arms, .. } => {
             walk_expr(v, value);
             for a in arms {
+                v.bindings_enter();
                 walk_pattern(v, &a.pattern);
                 if let Some(g) = a.guard {
                     walk_expr(v, g);
                 }
                 walk_expr(v, a.body);
+                v.bindings_exit();
             }
         }
         Statement::For {
@@ -325,8 +331,10 @@ pub fn walk_stmt<V: Visitor>(v: &mut V, s: &Statement<'_>) {
             ..
         } => {
             walk_expr(v, iterable);
+            v.bindings_enter();
             walk_pattern(v, pattern);
             walk_block(v, body);
+            v.bindings_exit();
         }
         Statement::Loop { body, .. } => walk_block(v, body),
         Statement::While {
@@ -343,7 +351,13 @@ pub fn walk_stmt<V: Visitor>(v: &mut V, s: &Statement<'_>) {
 pub fn walk_expr<V: Visitor>(v: &mut V, e: &Expression<'_>) {
     v.expr(e);
     match e {
-        Expression::Literal { .. } | Expression::Identifier { .. } => {}
+        Expression::Literal { .. } => {}
+        // a turbofish is part of the name: `Vec::<std::fs::File>::new`
+        Expression::Identifier { name, location } => {
+            if let Some(at) = name.find('<') {
+                walk_type_text(v, &name[at..], location);
+            }
+        }
         Expression::Binary { left, right, .. } => {
             walk_expr(v, left);
             walk_expr(v, right);
@@ -381,11 +395,13 @@ pub fn walk_expr<V: Visitor>(v: &mut V, e: &Expression<'_>) {
             walk_expr(v, start);
             walk_expr(v, end);
         }
-        Expression::Closure {
-            parameters, body, ..
-        } => {
+        Expression::Closure { parameters, body, location } => {
+            // an annotated parameter is kept as text: `c: std::fs::File`
+            parameters.iter().filter_map(|p| p.split_once(':')).for_each(|(_, t)| walk_type_text(v, t, location));
+            v.bindings_enter();
             v.closure(parameters);
             walk_expr(v, body);
+            v.bindings_exit();
         }
         Expression::Cast { expr, type_, location } => {
             walk_type(v, type_, location);
@@ -401,8 +417,10 @@ pub fn walk_expr<V: Visitor>(v: &mut V, e: &Expression<'_>) {
                 if let Some(s) = a.source {
                     walk_expr(v, s);
                 }
+                v.bindings_enter();
                 walk_pattern(v, &a.pattern);
                 walk_expr(v, a.body);
+                v.bindings_exit();
             }
         }
         Expression::Index { object, index, .. } => {

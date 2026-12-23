@@ -61,6 +61,7 @@ fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) 
             gate,
             std_source: is_std_source(&p.file),
             shadowed: HashSet::new(),
+            outer_shadowed: Vec::new(),
             loc: Locator::new(&six),
             macro_locs: Vec::new(),
             import_edit_emitted: false,
@@ -167,8 +168,10 @@ struct Calls<'a, 'o> {
     gate: bool,
     /// The file is one of std's own sources (`is_std_source`): its paths are not judged.
     std_source: bool,
-    /// Names bound in the current function (parameters, `let`, closure parameters): they hide a module alias.
+    /// Names bound here in the current function (parameters, `let`, closure parameters): they hide a module alias.
     shadowed: HashSet<String>,
+    /// `shadowed` outside each enclosing block, closure, arm and loop (`bindings_enter`): what a scope binds ends with it.
+    outer_shadowed: Vec<HashSet<String>>,
     loc: Locator<'a>,
     macro_locs: Vec<Option<Location>>,
     /// The `use std::encoding` edit rides on the first removed-decode fix of a file.
@@ -632,10 +635,22 @@ impl Visitor for Calls<'_, '_> {
             .flatten()
             .collect();
         self.blocks.push(uses);
+        self.bindings_enter();
     }
 
     fn block_exit(&mut self) {
         self.blocks.pop();
+        self.bindings_exit();
+    }
+
+    fn bindings_enter(&mut self) {
+        self.outer_shadowed.push(self.shadowed.clone());
+    }
+
+    fn bindings_exit(&mut self) {
+        if let Some(outer) = self.outer_shadowed.pop() {
+            self.shadowed = outer;
+        }
     }
 
     fn expr(&mut self, e: &Expression<'_>) {
@@ -695,7 +710,8 @@ impl Visitor for Calls<'_, '_> {
     }
 
     fn closure(&mut self, params: &[String]) {
-        self.shadowed.extend(params.iter().cloned());
+        // `name` or `name: type`
+        self.shadowed.extend(params.iter().map(|p| p.split(':').next().unwrap_or(p).trim().to_string()));
     }
 
     fn macro_enter(&mut self, e: &Expression<'_>) {
