@@ -63,10 +63,14 @@ const C3_MARKER: string = "mutant(\"inlplacenone\")"
 const C3_PATH: string = "src/interpreter/resolved/jit"
 // The tracker label that marks an open interpreter-correctness bug.
 const INTERP_BUG_LABEL: string = "interp-correctness"
-// ib_runtime_vs_rust thresholds: the owner sets them (decision 2026-12-14). Below zero means not set, and the row shows
-// MISSING "target not set by owner" whatever the measurement says. Never fill these in without the owner's number.
-const RUST_RUNTIME_GREEN: f64 = -1.0
-const RUST_RUNTIME_AMBER: f64 = -1.0
+// Interpreted speed as a share of compiled Rust (rust_time / interp_time, higher is better). GREEN is the owner's bar:
+// compute kernels after warmup at least 50% (2026-12-22; the tiered JIT is the last beta item), library and I/O
+// workloads at least 80% (2026-12-14). The AMBER bands are ours, not the owner's; the doc says so. 80% for compute is a
+// post-beta stretch and is not a row.
+const COMPUTE_VS_RUST_GREEN: f64 = 0.5
+const COMPUTE_VS_RUST_AMBER: f64 = 0.4
+const IO_VS_RUST_GREEN: f64 = 0.8
+const IO_VS_RUST_AMBER: f64 = 0.7
 
 @derive(Clone)
 struct Metric {
@@ -194,7 +198,8 @@ fn specs() -> Vec<Metric> {
     s.push(m("ib_fix_coverage", BETA, "Error codes seen with a machine fix", "ratio", "min", 0.8, 0.4, "file docs/generated/measured.json"))
     s.push(m("ib_friction_open", BETA, "Open agent-friction events", "events", "max", 0.0, 5.0, "file docs/generated/measured.json"))
     s.push(m("ib_f32_vs_python3", BETA, "f32 kernel x size pairs where the interpreter's steady time is slower than python3", "pairs", "max", 0.0, 1.0, "file bench/interp/scaling-node.json"))
-    s.push(m("ib_runtime_vs_rust", BETA, "Interpreted run time over compiled Rust on the benchmark suite", "x", "max", RUST_RUNTIME_GREEN, RUST_RUNTIME_AMBER, "results interp-vs-rust.json"))
+    s.push(m("ib_compute_vs_rust", BETA, "Compute kernels after warmup: interpreted speed as a share of compiled Rust (rust time / interpreter time)", "ratio", "min", COMPUTE_VS_RUST_GREEN, COMPUTE_VS_RUST_AMBER, "results interp-vs-rust.json"))
+    s.push(m("ib_io_vs_rust", BETA, "Library and I/O workloads: interpreted speed as a share of compiled Rust (rust time / interpreter time)", "ratio", "min", IO_VS_RUST_GREEN, IO_VS_RUST_AMBER, "results interp-vs-rust.json"))
     s.push(m("ib_switches_off", BETA, "Qualified switches (--for-mut-lower, --jit-inline-step) not on by default", "switches", "max", 0.0, 1.0, "file src/interpreter/runner.rs"))
     s.push(m("ib_switch_parity", BETA, "Switch qualification: ecosystem, game and tool kernels where the walker and the switched-on engine disagree", "kernels", "max", 0.0, 2.0, "results interp-switch-qual.json"))
     s.push(m("ib_switch_timing", BETA, "Switch qualification: kernels slower with the switches on than off", "kernels", "max", 0.0, 1.0, "results interp-switch-qual.json"))
@@ -303,7 +308,7 @@ fn status(x: Metric) -> string {
     "RED"
 }
 
-// A row whose thresholds are below zero has no target yet (only ib_runtime_vs_rust, see RUST_RUNTIME_GREEN).
+// A row whose thresholds are below zero has no target yet (none today; a row added without an owner number uses -1).
 fn target_unset(x: Metric) -> bool {
     x.green < 0.0 || x.amber < 0.0
 }
@@ -1298,19 +1303,54 @@ fn beta_f32(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     }
 }
 
-// Interpreted over compiled-Rust run time on the benchmark suite, judged against the thresholds given (the owner's
-// RUST_RUNTIME_GREEN/AMBER in a real run). Unset thresholds make the row MISSING "target not set by owner".
-fn beta_runtime_vs_rust(ms: Vec<Metric>, c: Ctx, green: f64, amber: f64) -> Vec<Metric> {
-    let id = "ib_runtime_vs_rust"
-    let mut r = ratio(ms, id, load_rfile(c, "interp-vs-rust.json", true), "interp_total_s", "rust_total_s")
-    let i = find(r, id) as usize
-    r[i].green = green
-    r[i].amber = amber
-    if target_unset(r[i]) && r[i].state == "ok" {
-        let measured_s = fmt(r[i].value)
-        r = unavailable(r, id, "missing", "target not set by owner (measured ${measured_s}x; ${r[i].note})")
+// A speed share is a measurement only from a quiet machine: the file must say it was a valid measurement run
+// (`valid` true, `mode` "measurement"), on a named `machine`, with `quiet` true. A missing key is MISSING and names the key,
+// the same status an invalid or smoke run gets in load_rfile; a loaded or anonymous run never reads GREEN.
+// The harness's quiet bar for the 1-minute load average (LOAD_QUIET in interp_vs_rust.wj); --selftest reads that script and
+// fails when the two differ, so there is one number in effect.
+const VS_RUST_LOAD_QUIET: f64 = 1.5
+
+fn vs_rust_provenance(doc: Json) -> string {
+    match get(doc, "valid") {
+        Some(j) => if as_bool(j) != Some(true) { return "has valid not true (not a valid measurement)" },
+        None => return "lacks the key valid",
     }
-    r
+    match get(doc, "mode") {
+        Some(j) => if as_str(j).unwrap_or("") != "measurement" { return "has mode other than measurement" },
+        None => return "lacks the key mode",
+    }
+    match get(doc, "quiet") {
+        Some(j) => if as_bool(j) != Some(true) { return "has quiet not true (the machine was loaded)" },
+        None => return "lacks the key quiet",
+    }
+    match get(doc, "machine") {
+        Some(j) => if as_str(j).unwrap_or("") == "" { return "has an empty machine" },
+        None => return "lacks the key machine",
+    }
+    for key in ["load_avg_start", "load_avg_end"] {
+        match get(doc, key) {
+            Some(j) => match num(j) {
+                Some(v) => if v > VS_RUST_LOAD_QUIET { return "has ${key} ${fmt(v)} above the quiet bar ${fmt(VS_RUST_LOAD_QUIET)} (the machine was loaded)" },
+                None => return "has ${key} that is not a number",
+            },
+            None => return "lacks the key ${key}",
+        }
+    }
+    ""
+}
+
+// Interpreted speed as a share of compiled Rust, one row per class (results/README.md, interp-vs-rust.json): the class
+// totals are summed seconds over the class's kernels, after the harness's warm-up runs. The thresholds are the specs' own.
+fn beta_vs_rust(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
+    let mut f = load_rfile(c, "interp-vs-rust.json", true)
+    if f.state == "ok" {
+        let why = vs_rust_provenance(f.doc)
+        if why != "" {
+            f = RFile { state: "missing", note: "results/interp-vs-rust.json ${why}", epoch: f.epoch, commit: f.commit, values: f.values, doc: f.doc }
+        }
+    }
+    let r = ratio(ms, "ib_compute_vs_rust", f, "compute_rust_s", "compute_interp_s")
+    ratio(r, "ib_io_vs_rust", f, "io_rust_s", "io_interp_s")
 }
 
 // Switch qualification (walker parity on the ecosystem, game and tool kernels, and no timing regression with the
@@ -1345,7 +1385,7 @@ fn collect_beta(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     r = beta_measured(r, c, "ib_fix_coverage", "cost.diag.fix_coverage")
     r = beta_measured(r, c, "ib_friction_open", "cost.friction.events_open")
     r = beta_f32(r, c)
-    r = beta_runtime_vs_rust(r, c, RUST_RUNTIME_GREEN, RUST_RUNTIME_AMBER)
+    r = beta_vs_rust(r, c)
     r = beta_switches(r, c)
     r = beta_switch_qual(r, c)
     let hs = load_rfile(c, "interp-heuristics.json", true)
@@ -1941,13 +1981,19 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
         fails = expect(status(rx) == "RED", "${x.id}: RED fixture gave ${status(rx)} (${rx.note})", fails)
         fails = expect(status(gx) == "GREEN", "${x.id}: GREEN fixture gave ${status(gx)} (${gx.note})", fails)
     }
-    // once the owner sets a target, a value over it is RED and one under it GREEN (1.0 / 1.5 stand in for that number)
-    let rr = beta_runtime_vs_rust(specs(), fixture_ctx(red_dir, t, ""), 1.0, 1.5)
-    let gr = beta_runtime_vs_rust(specs(), fixture_ctx(green_dir, t, ""), 1.0, 1.5)
-    fails = expect(status(rr[find(rr, "ib_runtime_vs_rust") as usize]) == "RED", "ib_runtime_vs_rust over a set target is not RED", fails)
-    fails = expect(status(gr[find(gr, "ib_runtime_vs_rust") as usize]) == "GREEN", "ib_runtime_vs_rust under a set target is not GREEN", fails)
-    // must-fail fixture: a run that is not a valid measurement (invalid, smoke, partial) never reads GREEN or AMBER, even with a
-    // target set and numbers that would pass; the same file marked valid and a measurement still reads GREEN
+    // the two Rust-share rows read their own class keys: a planted value under the bar is RED, over it GREEN, and the
+    // two classes are independent (compute under its bar with I/O over its bar leaves only compute RED)
+    let rr = collect(fixture_ctx(red_dir, t, ""))
+    for id in ["ib_compute_vs_rust", "ib_io_vs_rust"] {
+        fails = expect(status(rr[find(rr, id) as usize]) == "RED", "${id}: planted value under the bar is not RED", fails)
+        fails = expect(status(green[find(green, id) as usize]) == "GREEN", "${id}: value over the bar is not GREEN", fails)
+    }
+    let cr = rr[find(rr, "ib_compute_vs_rust") as usize]
+    fails = expect(cr.value > 0.2499 && cr.value < 0.2501, "ib_compute_vs_rust RED fixture value ${fmt(cr.value)}, want 0.25 (10 s Rust over 40 s interpreted)", fails)
+    let ir = rr[find(rr, "ib_io_vs_rust") as usize]
+    fails = expect(ir.value > 0.4999 && ir.value < 0.5001, "ib_io_vs_rust RED fixture value ${fmt(ir.value)}, want 0.5", fails)
+    // must-fail fixture: a run that is not a valid measurement (invalid, smoke, partial) never reads GREEN or AMBER, even with
+    // numbers that would pass; the same file marked valid and a measurement still reads GREEN
     let inv_dir = green_dir + "-invalid"
     let rpath = inv_dir + "/results/interp-vs-rust.json"
     // the harness's own producer and a commit of the fixture checkout: only valid/mode may decide these rows
@@ -1955,13 +2001,62 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
         Ok(o) => strings.trim(o.stdout),
         Err(_) => "",
     }
-    let base_text = "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {\"interp_total_s\": 9, \"rust_total_s\": 10}"
-    for (label, extra, want) in [("valid measurement", ", \"valid\": true, \"mode\": \"measurement\"}", "GREEN"), ("valid:false", ", \"valid\": false, \"mode\": \"measurement\"}", "MISSING"), ("smoke mode", ", \"valid\": true, \"mode\": \"smoke\"}", "MISSING"), ("valid not a bool", ", \"valid\": \"yes\"}", "MISSING")] {
+    let good_vals = "\"values\": {\"compute_interp_s\": 18, \"compute_rust_s\": 10, \"io_interp_s\": 11, \"io_rust_s\": 10}"
+    let head_text = "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", " + good_vals
+    let ok_tail = ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"fixture-host\", \"load_avg_start\": 0.4, \"load_avg_end\": 0.6}"
+    for (label, tail, want) in [
+        ("all four keys", ok_tail, "GREEN"),
+        ("valid:false", ", \"valid\": false, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("smoke mode", ", \"valid\": true, \"mode\": \"smoke\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("valid not a bool", ", \"valid\": \"yes\", \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("quiet:false", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": false, \"machine\": \"h\"}", "MISSING"),
+        ("no valid", ", \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("no mode", ", \"valid\": true, \"quiet\": true, \"machine\": \"h\"}", "MISSING"),
+        ("no quiet", ", \"valid\": true, \"mode\": \"measurement\", \"machine\": \"h\"}", "MISSING"),
+        ("no machine", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true}", "MISSING"),
+        ("loaded start", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 1.5001, \"load_avg_end\": 0.4}", "MISSING"),
+        ("loaded end", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 0.4, \"load_avg_end\": 3.0}", "MISSING"),
+        ("loads exactly 1.5", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 1.5, \"load_avg_end\": 1.5}", "GREEN"),
+        ("no load_avg_start", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_end\": 0.5}", "MISSING"),
+        ("no load_avg_end", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"h\", \"load_avg_start\": 0.5}", "MISSING"),
+        ("empty machine", ", \"valid\": true, \"mode\": \"measurement\", \"quiet\": true, \"machine\": \"\"}", "MISSING"),
+    ] {
         let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
-        let _ = fs.write(rpath, base_text + extra)
-        let iv = beta_runtime_vs_rust(specs(), fixture_ctx(inv_dir, t, ""), 1.0, 1.5)
-        let got = status(iv[find(iv, "ib_runtime_vs_rust") as usize])
-        fails = expect(got == want, "ib_runtime_vs_rust with a ${label} results file gave ${got}, want ${want}", fails)
+        let _ = fs.write(rpath, head_text + tail)
+        let iv = collect(fixture_ctx(inv_dir, t, ""))
+        for id in ["ib_compute_vs_rust", "ib_io_vs_rust"] {
+            let x = iv[find(iv, id) as usize]
+            let got = status(x)
+            fails = expect(got == want, "${id} with a ${label} results file gave ${got}, want ${want}", fails)
+            if want == "MISSING" && strings.starts_with(label, "no ") {
+                fails = expect(strings.contains(x.note, "lacks the key " + strings.replace(label, "no ", "")), "${id} with a ${label} results file did not name the key: ${x.note}", fails)
+            }
+        }
+    }
+    // one quiet bar: the scorecard's constant equals the harness's own LOAD_QUIET
+    let harness_src = match read("scripts/wj/interp_vs_rust.wj") {
+        Some(x) => x,
+        None => "",
+    }
+    fails = expect(strings.contains(harness_src, "const LOAD_QUIET: f64 = ${fmt(VS_RUST_LOAD_QUIET)}\n"), "VS_RUST_LOAD_QUIET (${fmt(VS_RUST_LOAD_QUIET)}) differs from LOAD_QUIET in scripts/wj/interp_vs_rust.wj", fails)
+    // the bar itself: exactly 0.50 (compute) and 0.80 (io) are GREEN, just below each is not (`>=`, not `>`)
+    for (label, ci, ii, cw, iw) in [("exactly on both bars", "20", "12.5", "GREEN", "GREEN"), ("just below both bars", "20.0001", "12.50001", "AMBER", "AMBER"), ("compute below, io on", "20.0001", "12.5", "AMBER", "GREEN"), ("compute on, io below", "20", "12.50001", "GREEN", "AMBER")] {
+        let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
+        let _ = fs.write(rpath, "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {\"compute_interp_s\": ${ci}, \"compute_rust_s\": 10, \"io_interp_s\": ${ii}, \"io_rust_s\": 10}" + ok_tail)
+        let bv = collect(fixture_ctx(inv_dir, t, ""))
+        let gc = status(bv[find(bv, "ib_compute_vs_rust") as usize])
+        let gi = status(bv[find(bv, "ib_io_vs_rust") as usize])
+        fails = expect(gc == cw && gi == iw, "bar fixture ${label}: compute ${gc} (want ${cw}), io ${gi} (want ${iw})", fails)
+    }
+    // a file with only one class's keys (or the old two-total keys) leaves the other row MISSING, never GREEN
+    for (label, vals) in [("no compute keys", "\"io_interp_s\": 11, \"io_rust_s\": 10"), ("old totals only", "\"interp_total_s\": 9, \"rust_total_s\": 10"), ("zero interpreter time", "\"compute_interp_s\": 0, \"compute_rust_s\": 10, \"io_interp_s\": 0, \"io_rust_s\": 10")] {
+        let _ = sh("rm -rf " + quote(inv_dir) + " && cp -R " + quote(green_dir) + " " + quote(inv_dir))
+        let _ = fs.write(rpath, "{\"schema\": 1, \"producer\": \"${VS_RUST_HARNESS}\", \"generated_epoch\": ${t}, \"commit\": \"${inv_head}\", \"values\": {" + vals + "}" + ok_tail)
+        let pv = collect(fixture_ctx(inv_dir, t, ""))
+        let a = status(pv[find(pv, "ib_compute_vs_rust") as usize])
+        let b = status(pv[find(pv, "ib_io_vs_rust") as usize])
+        let want_io = if label == "no compute keys" { "GREEN" } else { "MISSING" }
+        fails = expect(a == "MISSING" && b == want_io, "vs-rust results with ${label}: compute ${a} (want MISSING), io ${b} (want ${want_io})", fails)
     }
     // exact RED values: every key of a multi-key results file has its own value, so reading the wrong key is caught
     for (id, want) in [("ib_dogfood_ecosystem", 4.0), ("ib_dogfood_game", 10.0), ("ib_dogfood_tool", 20.0), ("ib_switch_parity", 7.0), ("ib_switch_timing", 3.0), ("ib_bug_issues_open", 4.0), ("ib_correctness_bugs", 4.0), ("ib_test_linux", 10.0), ("ib_test_macos", 11.0), ("ib_test_windows", 12.0), ("ib_f32_vs_python3", F32_RED), ("interp_f32_vs_python3", F32_RED), ("ib_node_rows_lost", NODE_RED), ("interp_kernels_slower_than_node", NODE_RED_PAIRS)] {
