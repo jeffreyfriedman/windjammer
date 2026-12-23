@@ -76,7 +76,7 @@ struct Stored {
     method_index: StrMap<Vec<String>>,
     trait_method_keys: Vec<String>,
     trait_impl_method_keys: StrSet,
-    runtime_std_modules: StrSet,
+    runtime_std_modules: BTreeSet<String>,
     runtime_std_rust_stems: StrMap<String>,
     runtime_type_modules: StrMap<String>,
     runtime_exported_types: StrMap<Vec<String>>,
@@ -95,8 +95,8 @@ impl Stored {
         r.method_index = self.method_index;
         r.trait_method_keys = self.trait_method_keys.into_iter().collect();
         r.trait_impl_method_keys = self.trait_impl_method_keys;
-        r.runtime_std_modules = self.runtime_std_modules.into_iter().collect();
-        r.runtime_std_rust_stems = self.runtime_std_rust_stems;
+        r.runtime_std_modules = self.runtime_std_modules;
+        r.runtime_std_rust_stems = self.runtime_std_rust_stems.into_iter().collect();
         r.runtime_type_modules = self.runtime_type_modules;
         r.runtime_exported_types = self.runtime_exported_types;
         r.runtime_type_fields = self.runtime_type_fields;
