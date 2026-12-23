@@ -17,7 +17,7 @@ pub mod wgsl;
 #[cfg(feature = "device")]
 mod run;
 #[cfg(feature = "device")]
-pub use run::{run, Lowered};
+pub use run::{run, run_over, Lowered};
 
 use crate::kir::{guard, FOp, Kernel, Op, Width};
 
@@ -348,5 +348,16 @@ mod tests {
             s.source
         );
         assert!(s.source.contains("@workgroup_size(64)"));
+    }
+
+    /// The modeled inexact division really replaces the helpers' native `x / y`, at both widths, and nothing else.
+    #[test]
+    fn the_inexact_native_division_model_replaces_the_native_division() {
+        let (e32, e64) = wgsl::helpers(kir::Native::Exact);
+        let (m32, m64) = wgsl::helpers(kir::Native::Div25Ulp);
+        assert!(e32.contains(wgsl::NATIVE_DIV32) && e64.contains(wgsl::NATIVE_DIV64));
+        assert!(!m32.contains(wgsl::NATIVE_DIV32) && !m64.contains(wgsl::NATIVE_DIV64));
+        assert_eq!(m32.replace(wgsl::DIV25ULP_DIV32, wgsl::NATIVE_DIV32), e32);
+        assert_eq!(m64.replace(wgsl::DIV25ULP_DIV64, wgsl::NATIVE_DIV64), e64);
     }
 }

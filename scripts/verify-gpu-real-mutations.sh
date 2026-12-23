@@ -9,9 +9,9 @@
 #   lowernoload     the load guard dropped from the lowering's plan: killed on lavapipe (lower_exact) AND on the fake
 #   lowernobarrier  products no longer pinned against contraction: killed by the fake's Contract fault
 #   modeldivnaive   division without the residual step in the model: killed by the fake's Div25Ulp fault
-#   lowerdivnaive   ex32_div / ex64_div replaced by native `/`: needs hardware whose native division is not correctly
-#                   rounded (a T4, say). Set WJ_REAL_GPU=1 on such a machine; elsewhere it is reported as skipped,
-#                   because a correctly rounded software division (lavapipe) cannot see it.
+#   lowerdivnaive   ex32_div / ex64_div replaced by the native division `ex32_ndiv` / `ex64_ndiv` alone (no residual
+#                   repair): killed on any adapter by lower_exact's run over a modeled inexact native division
+#                   (Native::Div25Ulp, swapped in for the helpers' `x / y`), and on a T4 at f32 by its own division too.
 #
 # Device runs use the software adapter (--features software-adapter-for-tests, lavapipe in CI) unless
 # WJ_REAL_GPU=1, which uses `--features device` and the real adapter. WJ_REQUIRE_GPU=1 is always set, so a missing
@@ -61,8 +61,8 @@ trap 'rm -f "$TMPF"; for f in $L/*.mutbak $C/src/*.mutbak; do [ -e "$f" ] && mv 
 NOLOAD='s/Op::Load\(\.\.\) \| Op::UniF\(_\) \| Op::ConstF\(_\) => LOAD,/Op::UniF(_) | Op::ConstF(_) => LOAD,/'
 NOBARRIER='s/pub const BARRIER_MUL: bool = true;/pub const BARRIER_MUL: bool = false;/'
 MODELDIV='s/(pub fn div\(a: F, b: F, n: Native\) -> F \{\n)/$1                if true {\n                    return ndiv(a, b, n);\n                }\n/'
-DIV32='s/fn ex32_div\(a: f32, b: f32, z: u32\) -> f32 \{/fn ex32_div(a: f32, b: f32, z: u32) -> f32 {\n    return a \/ b;\n}\n\nfn ex32_div_unused(a: f32, b: f32, z: u32) -> f32 {/'
-DIV64='s/fn ex64_div\(a: f64, b: f64, z: u64\) -> f64 \{/fn ex64_div(a: f64, b: f64, z: u64) -> f64 {\n    return a \/ b;\n}\n\nfn ex64_div_unused(a: f64, b: f64, z: u64) -> f64 {/'
+DIV32='s/fn ex32_div\(a: f32, b: f32, z: u32\) -> f32 \{/fn ex32_div(a: f32, b: f32, z: u32) -> f32 {\n    return ex32_ndiv(a, b);\n}\n\nfn ex32_div_unused(a: f32, b: f32, z: u32) -> f32 {/'
+DIV64='s/fn ex64_div\(a: f64, b: f64, z: u64\) -> f64 \{/fn ex64_div(a: f64, b: f64, z: u64) -> f64 {\n    return ex64_ndiv(a, b);\n}\n\nfn ex64_div_unused(a: f64, b: f64, z: u64) -> f64 {/'
 
 one() {
     case $1 in
@@ -74,12 +74,8 @@ one() {
         modeldivnaive)
             run_kill $L/model.rs "$MODELDIV" modeldivnaive --lib fake:: ;;
         lowerdivnaive)
-            if [ "${WJ_REAL_GPU:-}" != 1 ]; then
-                echo "skipped      lowerdivnaive  (needs WJ_REAL_GPU=1 on hardware with an inexact native division, e.g. a T4)"
-                return
-            fi
-            run_kill $L/exact.wgsl "$DIV32" lowerdivnaive-f32 --features device --test lower_exact -- every_op
-            run_kill $L/exact64.wgsl "$DIV64" lowerdivnaive-f64 --features device --test lower_exact -- every_op ;;
+            run_kill $L/exact.wgsl "$DIV32" lowerdivnaive-f32 --features "$DEV_FEATURES" --test lower_exact -- every_op
+            run_kill $L/exact64.wgsl "$DIV64" lowerdivnaive-f64 --features "$DEV_FEATURES" --test lower_exact -- every_op ;;
         *) echo "unknown mutant '$1' (lower, lowernoload, lowernobarrier, modeldivnaive, lowerdivnaive)" >&2; exit 4 ;;
     esac
 }

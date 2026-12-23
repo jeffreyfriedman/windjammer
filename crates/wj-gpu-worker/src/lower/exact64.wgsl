@@ -106,6 +106,12 @@ fn ex64_dn(x: f64) -> f64 {
     return bitcast<f64>(bitcast<u64>(x) - 1lu);
 }
 
+// The device's native division: the one inexact primitive the residual steps repair. The lowering swaps this
+// definition for a modeled inexact division under test (`wgsl::emit_over`), so the repair is proven on any adapter.
+fn ex64_ndiv(x: f64, y: f64) -> f64 {
+    return x / y;
+}
+
 fn ex64_div(a: f64, b: f64, z: u64) -> f64 {
     let s: u64 = (bitcast<u64>(a) ^ bitcast<u64>(b)) & 0x8000000000000000lu;
     let x: f64 = bitcast<f64>(bitcast<u64>(a) & 0x7FFFFFFFFFFFFFFFlu);
@@ -113,9 +119,9 @@ fn ex64_div(a: f64, b: f64, z: u64) -> f64 {
     if (x == f64(0.0)) {
         return bitcast<f64>(s);
     }
-    var q: f64 = x / y;
-    q = ex64_opq(q + ex64_resid(x, y, q, z) / y, z);
-    q = ex64_opq(q + ex64_resid(x, y, q, z) / y, z);
+    var q: f64 = ex64_ndiv(x, y);
+    q = ex64_opq(q + ex64_ndiv(ex64_resid(x, y, q, z), y), z);
+    q = ex64_opq(q + ex64_ndiv(ex64_resid(x, y, q, z), y), z);
     let r: f64 = ex64_resid(x, y, q, z);
     let up: f64 = ex64_up(q);
     let dn: f64 = ex64_dn(q);
@@ -136,8 +142,8 @@ fn ex64_sqrt(x: f64, z: u64) -> f64 {
         return x;
     }
     var c: f64 = sqrt(x);
-    c = ex64_opq(c + ex64_resid(x, c, c, z) / ex64_opq(c + c, z), z);
-    c = ex64_opq(c + ex64_resid(x, c, c, z) / ex64_opq(c + c, z), z);
+    c = ex64_opq(c + ex64_ndiv(ex64_resid(x, c, c, z), ex64_opq(c + c, z)), z);
+    c = ex64_opq(c + ex64_ndiv(ex64_resid(x, c, c, z), ex64_opq(c + c, z)), z);
     let up: f64 = ex64_up(c);
     let dn: f64 = ex64_dn(c);
     let pu: f64 = ex64_opq(c * up, z);

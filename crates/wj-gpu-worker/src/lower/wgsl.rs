@@ -16,7 +16,7 @@
 //!   permits reassociation of any float op not decorated NoContraction.
 
 use super::{bound_buffers, plan, BARRIER_MUL, EXACT64_WGSL, EXACT_WGSL};
-use crate::kir::{guard, BufKind, CmpOp, FOp, Kernel, Op, Width};
+use crate::kir::{guard, BufKind, CmpOp, FOp, Kernel, Native, Op, Width};
 use std::fmt::Write;
 
 /// A kernel's shader.
@@ -31,8 +31,66 @@ fn pair(v: u64) -> String {
     format!("vec2<u32>({}u, {}u)", v as u32, (v >> 32) as u32)
 }
 
+/// The helpers' native division as `exact.wjsl` / `exact64.wgsl` define it: the device's own `/`.
+pub const NATIVE_DIV32: &str = "fn ex32_ndiv(x: f32, y: f32) -> f32 {\n    return x / y;\n}\n";
+pub const NATIVE_DIV64: &str = "fn ex64_ndiv(x: f64, y: f64) -> f64 {\n    return x / y;\n}\n";
+
+/// The `kir::Native::Div25Ulp` model in WGSL, the same as `model.rs`'s `ndiv`: a finite nonzero quotient is moved
+/// `(bits(x) ^ bits(y)) % 5 - 2` ULP, so 4 in 5 quotients are wrong by 1 or 2 ULP. That is an error a real device
+/// may make: WGSL allows 2.5 ULP for f32 division, and for f64 neither WGSL (whose core has no f64) nor Vulkan
+/// ("the precision of double-precision instructions is at least that of single precision") requires a correctly
+/// rounded division.
+pub const DIV25ULP_DIV32: &str = "fn ex32_ndiv(x: f32, y: f32) -> f32 {
+    let q: f32 = x / y;
+    let b: u32 = bitcast<u32>(q);
+    if (q == 0.0 || (b & 0x7F800000u) == 0x7F800000u) {
+        return q;
+    }
+    return bitcast<f32>(b + (bitcast<u32>(x) ^ bitcast<u32>(y)) % 5u - 2u);
+}
+";
+pub const DIV25ULP_DIV64: &str = "fn ex64_ndiv(x: f64, y: f64) -> f64 {
+    let q: f64 = x / y;
+    let b: u64 = bitcast<u64>(q);
+    if (q == f64(0.0) || (b & 0x7FF0000000000000lu) == 0x7FF0000000000000lu) {
+        return q;
+    }
+    return bitcast<f64>(b + (bitcast<u64>(x) ^ bitcast<u64>(y)) % 5lu - 2lu);
+}
+";
+
+/// The helpers with their native division as `native` models it. Only `Exact` (the device as it is) and `Div25Ulp`
+/// have a WGSL model; the other faults are modeled by the fake device alone.
+pub fn helpers(native: Native) -> (String, String) {
+    // A checkout with CRLF line ends must swap the same text.
+    let lf = |src: &str| src.replace("\r\n", "\n");
+    let swap = |src: &str, exact: &str, model: &str| {
+        let src = lf(src);
+        assert_eq!(
+            src.matches(exact).count(),
+            1,
+            "the helpers define their native division once, as `x / y`"
+        );
+        src.replace(exact, model)
+    };
+    match native {
+        Native::Exact => (lf(EXACT_WGSL), lf(EXACT64_WGSL)),
+        Native::Div25Ulp => (
+            swap(EXACT_WGSL, NATIVE_DIV32, DIV25ULP_DIV32),
+            swap(EXACT64_WGSL, NATIVE_DIV64, DIV25ULP_DIV64),
+        ),
+        other => panic!("no WGSL model of the native fault {other:?}"),
+    }
+}
+
 /// Emit the shader for a validated kernel.
 pub fn emit(k: &Kernel) -> Shader {
+    emit_over(k, Native::Exact)
+}
+
+/// Emit the shader over a modeled native division (`helpers`): a test proves on any adapter, a correctly rounded
+/// one included, that the residual steps repair an inexact native division bit for bit.
+pub fn emit_over(k: &Kernel, native: Native) -> Shader {
     let w = k.width;
     let (p, z) = match w {
         Width::F32 => ("ex32", "z"),
@@ -51,10 +109,11 @@ pub fn emit(k: &Kernel) -> Shader {
         Width::F64 => "vec2<u32>",
     };
     let mut s = String::new();
-    s.push_str(EXACT_WGSL);
+    let (exact32, exact64) = helpers(native);
+    s.push_str(&exact32);
     s.push('\n');
     if w == Width::F64 {
-        s.push_str(EXACT64_WGSL);
+        s.push_str(&exact64);
         s.push('\n');
     }
     s.push_str("@group(0) @binding(0) var<storage, read> kmeta: array<u32>;\n");

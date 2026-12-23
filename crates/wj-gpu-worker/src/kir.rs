@@ -457,7 +457,10 @@ pub enum Native {
     /// IEEE, correctly rounded: the reference.
     #[default]
     Exact,
-    /// Native division up to 2 ULP off (WGSL allows 2.5); the lowering's residual step must repair it.
+    /// Native division up to 2 ULP off; the lowering's residual step must repair it. A real device may do this: WGSL
+    /// allows 2.5 ULP for f32 division, and for f64 neither WGSL nor Vulkan requires a correctly rounded division
+    /// (Vulkan: "the precision of double-precision instructions is at least that of single precision"). The fake
+    /// device runs it through `lower::model`; `lower::wgsl::emit_over` runs the same model on a real adapter.
     Div25Ulp,
     /// Native square root 1 ULP off; the lowering's residual step must repair it.
     Sqrt1Ulp,

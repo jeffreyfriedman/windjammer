@@ -97,6 +97,12 @@ fn ex32_dn(x: f32) -> f32 {
     return bitcast<f32>(bitcast<u32>(x) - 1u);
 }
 
+// The device's native division: the one inexact primitive the residual steps repair. The lowering swaps this
+// definition for a modeled inexact division under test (`wgsl::emit_over`), so the repair is proven on any adapter.
+fn ex32_ndiv(x: f32, y: f32) -> f32 {
+    return x / y;
+}
+
 fn ex32_div(a: f32, b: f32, z: u32) -> f32 {
     let s: u32 = (bitcast<u32>(a) ^ bitcast<u32>(b)) & 0x80000000u;
     let x: f32 = bitcast<f32>(bitcast<u32>(a) & 0x7FFFFFFFu);
@@ -104,9 +110,9 @@ fn ex32_div(a: f32, b: f32, z: u32) -> f32 {
     if (x == 0.0) {
         return bitcast<f32>(s);
     }
-    var q: f32 = x / y;
-    q = ex32_opq(q + ex32_resid(x, y, q, z) / y, z);
-    q = ex32_opq(q + ex32_resid(x, y, q, z) / y, z);
+    var q: f32 = ex32_ndiv(x, y);
+    q = ex32_opq(q + ex32_ndiv(ex32_resid(x, y, q, z), y), z);
+    q = ex32_opq(q + ex32_ndiv(ex32_resid(x, y, q, z), y), z);
     let r: f32 = ex32_resid(x, y, q, z);
     let up: f32 = ex32_up(q);
     let dn: f32 = ex32_dn(q);
@@ -127,8 +133,8 @@ fn ex32_sqrt(x: f32, z: u32) -> f32 {
         return x;
     }
     var c: f32 = sqrt(x);
-    c = ex32_opq(c + ex32_resid(x, c, c, z) / ex32_opq(c + c, z), z);
-    c = ex32_opq(c + ex32_resid(x, c, c, z) / ex32_opq(c + c, z), z);
+    c = ex32_opq(c + ex32_ndiv(ex32_resid(x, c, c, z), ex32_opq(c + c, z)), z);
+    c = ex32_opq(c + ex32_ndiv(ex32_resid(x, c, c, z), ex32_opq(c + c, z)), z);
     let up: f32 = ex32_up(c);
     let dn: f32 = ex32_dn(c);
     let pu: f32 = ex32_opq(c * up, z);

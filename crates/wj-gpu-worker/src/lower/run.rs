@@ -1,7 +1,7 @@
 //! One launch of a lowered kernel on a `wj_gpu::Device`.
 
 use super::{check, default_flag_cap, float_bytes, grid, meta_words, wgsl, DeviceLimits, Refused};
-use crate::kir::{Data, Kernel, Width};
+use crate::kir::{Data, Kernel, Native, Width};
 
 /// What one launch produced: the written buffers' lanes `lo..lo+n` in buffer order (as `Output::outs`),
 /// how many lanes were flagged, and the flagged lanes the list could hold (0-based, sorted).
@@ -51,10 +51,21 @@ pub fn run(
     k: &Kernel,
     flag_cap: Option<u32>,
 ) -> Result<Lowered, Refused> {
+    run_over(dev, k, flag_cap, Native::Exact)
+}
+
+/// `run` with the helpers' native division replaced by the model of `native` (`wgsl::emit_over`), so a test can
+/// prove the residual repair on a device whose own division is correctly rounded.
+pub fn run_over(
+    dev: &mut wj_gpu::Device,
+    k: &Kernel,
+    flag_cap: Option<u32>,
+    native: Native,
+) -> Result<Lowered, Refused> {
     let cap = flag_cap.unwrap_or_else(|| default_flag_cap(k.n));
     check(k, &DeviceLimits::of(dev), cap)?;
     let mut held: Vec<wj_gpu::Handle> = Vec::new();
-    let r = launch(dev, k, cap, &mut held);
+    let r = launch(dev, k, cap, native, &mut held);
     for h in held.into_iter().rev() {
         let _ = dev.release(h);
     }
@@ -65,9 +76,10 @@ fn launch(
     dev: &mut wj_gpu::Device,
     k: &Kernel,
     cap: u32,
+    native: Native,
     held: &mut Vec<wj_gpu::Handle>,
 ) -> Result<Lowered, String> {
-    let shader = wgsl::emit(k);
+    let shader = wgsl::emit_over(k, native);
     let g = grid(k.n);
     let mut storage = |dev: &mut wj_gpu::Device, w: &[u32]| -> Result<wj_gpu::Handle, String> {
         let h = dev.create_buffer("storage", (w.len().max(1) * 4) as u64)?;

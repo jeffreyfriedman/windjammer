@@ -7,7 +7,7 @@
 //! `--features device`. `WJ_REQUIRE_GPU=1` turns a missing adapter, or an adapter without f64 + int64, into a failure.
 
 use wj_gpu_worker::caps::Caps;
-use wj_gpu_worker::kir::{self, Buf, CmpOp, Data, EvalMode, FOp, Guards, Kernel, Op, Uni, Width};
+use wj_gpu_worker::kir::{self, Buf, CmpOp, Data, EvalMode, FOp, Guards, Kernel, Native, Op, Uni, Width};
 use wj_gpu_worker::lower::{self, Lowered, Refused};
 
 fn required() -> bool {
@@ -77,7 +77,7 @@ fn normal(r: &mut Rng, w: Width, lo: i32, hi: i32) -> f64 {
 
 /// Hand-picked operand pairs: signed zeros, subnormals, infinities, NaN, the normal-range and window edges, exact
 /// and near-exact quotients and squares, round-half cases, cancellation into the subnormal range, and products at
-/// the underflow guard's edge.
+/// the underflow guard's edge, and the divisions a reciprocal-based native division is likeliest to round wrong.
 fn hard_cases(w: Width, r: &mut Rng) -> Vec<(f64, f64)> {
     let (mn, mx, den, inf, nan, bias, mbits) = match w {
         Width::F32 => (f32::MIN_POSITIVE as f64, f32::MAX as f64, f32::from_bits(1) as f64, f64::INFINITY, f64::NAN, 127, 23),
@@ -93,6 +93,11 @@ fn hard_cases(w: Width, r: &mut Rng) -> Vec<(f64, f64)> {
         vals.push(ulp_step(w, p2(e), 1));
         vals.push(ulp_step(w, p2(e), -1));
         vals.push(-p2(e) * 1.5);
+    }
+    // Fractions all ones or nearly empty: the divisors and dividends a reciprocal-based division rounds worst.
+    for e in [0, 1, wlo / 2, whi / 2] {
+        vals.push(ulp_step(w, p2(e + 1), -1));
+        vals.push(ulp_step(w, p2(e), 1));
     }
     let vals: Vec<f64> = vals.into_iter().map(|x| from_bits(w, kir::bits_at(w, x))).collect();
     let mut out = Vec::new();
@@ -127,6 +132,18 @@ fn hard_cases(w: Width, r: &mut Rng) -> Vec<(f64, f64)> {
         let eb = -bias + 2 - ea + (r.next() % 5) as i32 - 2;
         let y = normal(r, w, eb, -bias + 4 - ea);
         out.push((x, y));
+    }
+    for _ in 0..1024 {
+        // Quotients next to a rounding boundary with the divisor or the quotient at an edge of the residual window,
+        // where a reciprocal of the divisor is near the subnormal or overflow range.
+        let edges = [(whi - 4, whi, -4, 4), (wlo, wlo + 4, -4, 4), (whi - 4, whi, wlo, wlo + 4), (wlo, wlo + 4, whi - 4, whi)];
+        for (bl, bh, ql, qh) in edges {
+            let (b, q) = (normal(r, w, bl, bh), normal(r, w, ql, qh));
+            let p = f(FOp::Mul, b, q);
+            for d in [-1, 0, 1] {
+                out.push((ulp_step(w, p, d), b));
+            }
+        }
     }
     out
 }
@@ -186,8 +203,13 @@ fn oracle(k: &Kernel) -> (Vec<Vec<f64>>, Vec<u32>) {
 }
 
 fn check(d: &mut wj_gpu::Device, k: &Kernel, what: &str) -> Lowered {
+    check_over(d, k, what, Native::Exact)
+}
+
+/// `check` with the shader's native division replaced by the model of `native` (`lower::run_over`).
+fn check_over(d: &mut wj_gpu::Device, k: &Kernel, what: &str, native: Native) -> Lowered {
     kir::validate(k, &Caps::default()).unwrap_or_else(|e| panic!("{what}: invalid kernel: {e:?}"));
-    let got = lower::run(d, k, Some(k.n)).unwrap_or_else(|e| panic!("{what}: {e}"));
+    let got = lower::run_over(d, k, Some(k.n), native).unwrap_or_else(|e| panic!("{what}: {e}"));
     let (want, flags) = oracle(k);
     assert_eq!(got.flagged as usize, flags.len(), "{what}: flagged count");
     if got.flags != flags {
@@ -224,6 +246,29 @@ fn every_op_is_bit_exact_or_flagged_at_both_widths() {
             let answered = k.n - got.flagged;
             assert!(answered as usize > LANES / 4, "{w:?} {f:?}: only {answered} of {LANES} lanes answered on the device");
             eprintln!("{w:?} {f:?}: {answered} of {LANES} lanes answered, {} flagged", got.flagged);
+        }
+    }
+}
+
+/// Division and square root again, over a modeled inexact native division (`Native::Div25Ulp`: 4 in 5 quotients 1 or
+/// 2 ULP off, as the fake device models it). A real device may divide like that: WGSL allows 2.5 ULP for f32, and for
+/// f64 neither WGSL nor Vulkan requires a correctly rounded division. A device whose own division is correctly
+/// rounded (lavapipe, the T4 at f64) cannot tell a lowering that skips the residual repair from one that does it; this
+/// test can, on any adapter, so the `lowerdivnaive` mutants die everywhere.
+#[test]
+fn every_op_that_divides_is_bit_exact_over_an_inexact_native_division() {
+    let Some(mut d) = device() else { return };
+    for w in [Width::F32, Width::F64] {
+        if !runs(&d, w) {
+            continue;
+        }
+        for (i, f) in [FOp::Div, FOp::Sqrt].iter().enumerate() {
+            let (a, b) = operands(w, LANES, 0x5EED_D1F0 + i as u64 * 7 + w as u64);
+            let k = op_kernel(w, *f, a, b);
+            let got = check_over(&mut d, &k, &format!("{w:?} {f:?} over Div25Ulp"), Native::Div25Ulp);
+            let answered = k.n - got.flagged;
+            assert!(answered as usize > LANES / 4, "{w:?} {f:?}: only {answered} of {LANES} lanes answered on the device");
+            eprintln!("{w:?} {f:?} over Div25Ulp: {answered} of {LANES} lanes answered, {} flagged", got.flagged);
         }
     }
 }
