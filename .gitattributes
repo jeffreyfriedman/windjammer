@@ -3,3 +3,5 @@ bench/interp/probes/** text eol=lf
 # (`contains("...\n")`, golden files), so they must be LF on every OS. text=auto leaves
 # real binaries (e.g. .gz) alone. Gate: tests/gitattributes_fixture_eol_test.rs
 tests/** text=auto eol=lf
+# The lexer must see CRLF in this file: keep its stored bytes untouched.
+tests/diagnostics_oracle/lex_crlf_error.wj -text

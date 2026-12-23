@@ -1,77 +1,57 @@
-//! Gate: every tracked file under `tests/` that tests may read as text resolves to `eol=lf`
-//! through `.gitattributes`. Without it a Windows checkout (core.autocrlf) turns fixtures into
-//! CRLF and byte-exact asserts such as `src.contains("    let at = 0\n")` fail there.
-//! Uses `git check-attr`, so it runs the same on Linux, macOS and Windows.
+//! Gate: tracked files under `tests/` are stored with LF and resolve to `eol=lf` through
+//! `.gitattributes`, except files that opt out with `-text` (e.g. the CRLF lexer fixture).
+//! Without it a Windows checkout (core.autocrlf) turns fixtures into CRLF and byte-exact asserts
+//! such as `src.contains("    let at = 0\n")` fail there. Uses `git ls-files --eol`, so it runs the
+//! same on Linux, macOS and Windows.
 //! Run: `cargo test --test gitattributes_fixture_eol`
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
-
-/// Extensions that are real binaries: no text rule is required for them.
-const BINARY_EXT: &[&str] = &["gz", "png", "jpg", "jpeg", "gif", "wasm", "bin", "ico", "zip"];
-
-fn git(args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("git")
-        .args(args)
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .ok()?;
-    out.status.success().then_some(out.stdout)
-}
+use std::process::Command;
 
 #[test]
-fn every_tests_fixture_resolves_to_eol_lf() {
-    let Some(listing) = git(&["ls-files", "-z", "--", "tests"]) else {
-        eprintln!("not a git checkout (or no git); gate skipped");
+fn every_tests_fixture_is_lf_or_opted_out() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Skip only for a source tarball: no .git and not running in CI.
+    if !root.join(".git").exists() && std::env::var_os("CI").is_none() {
+        eprintln!("no .git and CI unset; gate skipped");
         return;
-    };
-    let files: Vec<String> = listing
-        .split(|b| *b == 0)
-        .filter(|s| !s.is_empty())
-        .map(|s| String::from_utf8_lossy(s).into_owned())
-        .filter(|f| {
-            let ext = Path::new(f).extension().and_then(|e| e.to_str()).unwrap_or("");
-            !BINARY_EXT.contains(&ext.to_ascii_lowercase().as_str())
-        })
-        .collect();
-    assert!(files.len() > 100, "expected many tracked tests/ files, got {}", files.len());
-
-    let mut child = Command::new("git")
-        .args(["check-attr", "-z", "--stdin", "eol"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("spawn git check-attr");
-    let mut stdin = child.stdin.take().unwrap();
-    let input: Vec<u8> = files.iter().flat_map(|f| f.bytes().chain([0u8])).collect();
-    let writer = std::thread::spawn(move || {
-        stdin.write_all(&input).unwrap();
-    });
-    let out = child.wait_with_output().expect("git check-attr");
-    writer.join().unwrap();
-    assert!(out.status.success(), "git check-attr failed");
-
-    // -z output: path NUL attr NUL value NUL, repeated.
-    let parts: Vec<&[u8]> = out.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).collect();
-    let mut missing: Vec<String> = Vec::new();
-    for chunk in parts.chunks(3) {
-        if chunk.len() == 3 && chunk[2] != b"lf" {
-            missing.push(String::from_utf8_lossy(chunk[0]).into_owned());
+    }
+    let out = Command::new("git")
+        .args(["ls-files", "--eol", "--", "tests"])
+        .current_dir(root)
+        .output()
+        .expect("spawn git");
+    assert!(
+        out.status.success(),
+        "git ls-files --eol failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let mut seen = 0usize;
+    let mut bad: Vec<String> = Vec::new();
+    for line in text.lines() {
+        // "i/lf    w/lf    attr/text=auto eol=lf \tpath"
+        let Some((meta, path)) = line.split_once('\t') else { continue };
+        seen += 1;
+        let index = meta.split_whitespace().next().unwrap_or("");
+        let opted_out = meta.contains("attr/-text");
+        if opted_out || index == "i/-text" || index == "i/none" {
+            continue; // explicit -text, binary, or empty: no text rule needed
+        }
+        let work = meta.split_whitespace().nth(1).unwrap_or("");
+        if index == "i/crlf" || index == "i/mixed" {
+            bad.push(format!("{path}: stored {index} (add a -text rule or convert to LF)"));
+        } else if work == "w/crlf" || work == "w/mixed" {
+            bad.push(format!("{path}: checked out {work} under an eol=lf rule (stale or unnormalized)"));
+        } else if !meta.contains("eol=lf") {
+            bad.push(format!("{path}: no eol=lf rule (add one to .gitattributes)"));
         }
     }
-    if !missing.is_empty() {
-        let mut dirs: Vec<String> = missing
-            .iter()
-            .map(|f| f.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default())
-            .collect();
-        dirs.sort();
-        dirs.dedup();
-        panic!(
-            "{} tests/ files do not resolve to eol=lf; add a `<dir>/** text eol=lf` rule to .gitattributes. Directories: {:?}",
-            missing.len(),
-            dirs.iter().take(20).collect::<Vec<_>>()
-        );
-    }
+    assert!(seen > 100, "expected many tracked tests/ files, got {seen}");
+    assert!(
+        bad.is_empty(),
+        "{} tests/ files violate the eol policy; first 20:\n{}",
+        bad.len(),
+        bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+    );
 }
