@@ -39,7 +39,7 @@ pub fn program_to_run(here: Option<&Path>, program: &str, args: &[String]) -> Re
 
 /// `program_to_run` with the OS and `PATH` given, so every OS can test the Windows rules.
 pub fn program_to_run_as(windows: bool, here: Option<&Path>, program: &str, args: &[String], path_var: &std::ffi::OsStr) -> Result<PathBuf, String> {
-    let is_path = program.contains(['/', '\', ':']);
+    let is_path = program.contains(['/', '\\', ':']);
     let named = match here {
         Some(h) => program_from(h, program),
         _ => PathBuf::from(program),
