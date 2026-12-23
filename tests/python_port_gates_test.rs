@@ -105,6 +105,52 @@ fn number_masking_covers_every_number_form() {
     assert!(out.status.success(), "a number form escaped the mask:\n{stdout}");
 }
 
+/// t-9568c1: `bench_effects_overhead --json` printed a near-zero `overhead_pct` as `1.2e-14`; the case's `sed` mask
+/// turns `1.2` into `#` and leaves `e-14`, so the gate failed only when two arms tied under load. The script now
+/// declares fixed-point output (`fixed_json`). This pins the other half: the gate still FAILS on an exponent-form
+/// number in that field (the case's mask is not widened) and passes the fixed-point form the script prints.
+#[test]
+fn an_exponent_form_overhead_pct_fails_the_gate() {
+    if !ecosystem_present() {
+        return;
+    }
+    let src = root().join("tests/py_ports/bench_effects_overhead/json-report");
+    let run = |printed: &str| {
+        let tmp = tempfile::TempDir::new().unwrap();
+        fs::copy(root().join("tests/py_ports/ORIGIN"), tmp.path().join("ORIGIN")).unwrap();
+        let case = tmp.path().join("bench_effects_overhead/overhead-form");
+        fs::create_dir_all(&case).unwrap();
+        // the same mask the real case applies in its cmd, over the one field under test
+        let cmd = format!(
+            "printf '   \"overhead_pct\": {printed},\\n' | sed -E \"s/[-+]?[0-9]+\\.[0-9]+/#/g\"\n"
+        );
+        fs::write(case.join("cmd"), &cmd).unwrap();
+        fs::write(case.join("cmd.record"), &cmd).unwrap();
+        fs::copy(src.join("normalize"), case.join("normalize")).unwrap();
+        fs::write(case.join("expected.stdout"), "   \"overhead_pct\": #,\n").unwrap();
+        fs::write(case.join("expected.stderr"), "").unwrap();
+        fs::write(case.join("expected.code"), "0\n").unwrap();
+        gate(tmp.path(), &[])
+    };
+    for fixed in ["0.0", "-0.0", "0.001", "-0.001", "1000000000.0"] {
+        let ok = run(fixed);
+        assert!(ok.status.success(), "fixed-point {fixed} must pass:\n{}", String::from_utf8_lossy(&ok.stdout));
+    }
+    for exp in ["1.2e-14", "-1.2e-14", "1.0e9", "2.5e+10"] {
+        let bad = run(exp);
+        assert!(!bad.status.success(), "exponent form {exp} must fail the gate");
+        assert!(String::from_utf8_lossy(&bad.stdout).contains("FAIL bench_effects_overhead/overhead-form"));
+    }
+}
+
+/// The report formatter stays declared fixed-point: `overhead_pct` must go through `fixed_json`, never raw `from_float`.
+#[test]
+fn bench_effects_overhead_declares_fixed_point_overhead() {
+    let src = fs::read_to_string(root().join("scripts/wj/bench_effects_overhead.wj")).unwrap();
+    assert!(src.contains("\"overhead_pct\", fixed_json(overhead, 3)"), "overhead_pct must use fixed_json");
+    assert!(!src.contains("\"overhead_pct\", from_float"), "raw from_float can print scientific notation");
+}
+
 /// The mask lives in each case's `normalize` file, applied to what the port printed. A `sed` digit mask inside a
 /// `cmd` runs first and hides forms it does not know (`#e-05`), so no case may carry one.
 #[test]
