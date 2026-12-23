@@ -34,20 +34,10 @@ const RUST_STD: &[&str] = &[
     "println", "stringify", "thread_local", "todo", "unimplemented", "unreachable", "write", "writeln",
 ];
 
-/// Is `std::<module>` something a program can import: a Windjammer std module (internal ones included: refusing those is
-/// [`is_internal`]'s job) or a Rust `std` module or macro?
-pub fn exists(module: &str) -> bool {
-    if RUST_STD.contains(&module) || super::std_functions::module(module).is_some() || super::std_functions::items(module).is_some() {
-        return true;
-    }
-    let in_std_dir = crate::embedded_assets::files(crate::embedded_assets::Asset::StdWj).iter().any(|(rel, _)| {
-        let first = rel.split('/').next().unwrap_or(rel);
-        first == module || first.strip_suffix(".wj").or_else(|| first.strip_suffix(".wji")) == Some(module)
-    });
-    in_std_dir || {
-        let registry = crate::analyzer::SignatureRegistry::stdlib();
-        registry.has_runtime_std_module(module) || registry.runtime_rust_stem(module).is_some()
-    }
+/// Is `std::<module>` a Rust `std` module or macro, or one the portable std surface declares? The caller adds the lookups
+/// that live above this layer (the embedded `std/` files and the runtime signature registry).
+pub fn is_surface_module(module: &str) -> bool {
+    RUST_STD.contains(&module) || super::std_functions::module(module).is_some() || super::std_functions::items(module).is_some()
 }
 
 #[cfg(test)]
@@ -61,13 +51,5 @@ mod tests {
         assert_eq!(internal_in("std", "caps"), Some("caps"));
         assert_eq!(internal_in("windjammer_runtime", "caps"), Some("caps"));
         assert_eq!(internal_in("app", "caps"), None);
-    }
-
-    #[test]
-    fn known_and_unknown_modules() {
-        for m in ["fs", "strings", "collections", "fmt", "cap", "test", "arena", "async_runtime", "println"] {
-            assert!(exists(m), "{m}");
-        }
-        assert!(!exists("no_such_std_module"));
     }
 }

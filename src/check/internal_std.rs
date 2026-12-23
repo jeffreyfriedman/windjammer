@@ -27,6 +27,22 @@ use crate::stdlib_surface::std_modules;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// Is `std::<module>` something a program can import: a Windjammer std module (internal ones included: refusing those is
+/// `std_modules::is_internal`'s job) or a Rust `std` module or macro?
+pub(super) fn std_module_exists(module: &str) -> bool {
+    if std_modules::is_surface_module(module) {
+        return true;
+    }
+    let in_std_dir = crate::embedded_assets::files(crate::embedded_assets::Asset::StdWj).iter().any(|(rel, _)| {
+        let first = rel.split('/').next().unwrap_or(rel);
+        first == module || first.strip_suffix(".wj").or_else(|| first.strip_suffix(".wji")) == Some(module)
+    });
+    in_std_dir || {
+        let registry = crate::analyzer::SignatureRegistry::stdlib();
+        registry.has_runtime_std_module(module) || registry.runtime_rust_stem(module).is_some()
+    }
+}
+
 /// Does `text` mention an internal module by name? Every spelling that reaches one names it, so only such a file can
 /// (a cheap filter before parsing).
 pub(super) fn mentions_internal(text: &str) -> bool {
@@ -281,7 +297,7 @@ impl Judge<'_, '_> {
         if self.own {
             for m in modules_under(&full, "std") {
                 let judged = m.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if judged && m != "self" && !std_modules::exists(m) {
+                if judged && m != "self" && !std_module_exists(m) {
                     self.unknown(m, loc);
                 }
             }
@@ -440,8 +456,16 @@ fn in_use(toks: &[TokenWithLocation], i: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{in_use, modules_under, path_at};
+    use super::{in_use, modules_under, path_at, std_module_exists};
     use crate::lexer::Lexer;
+
+    #[test]
+    fn known_and_unknown_modules() {
+        for m in ["fs", "strings", "collections", "fmt", "cap", "test", "arena", "async_runtime", "println"] {
+            assert!(std_module_exists(m), "{m}");
+        }
+        assert!(!std_module_exists("no_such_std_module"));
+    }
 
     /// The paths of two or more segments in `text`, in order, and whether each sits in a `use`.
     fn paths(text: &str) -> Vec<(String, bool)> {
