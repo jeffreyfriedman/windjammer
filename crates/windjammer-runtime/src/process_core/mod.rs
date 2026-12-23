@@ -4,7 +4,22 @@
 //! engines cannot disagree:
 //! - a program that cannot start is an `Err` that says so;
 //! - output that is not valid UTF-8 is an `Err` that names the stream: nothing is replaced;
+//! - a program given as a relative path is the file that path names here, whatever directory the child starts in;
 //! - for `cap::Process::run`, a child that exits 0 is `Ok(stdout)` and any other exit is `Err(stderr)`.
+
+use std::path::{Path, PathBuf};
+
+/// The file to execute for `program` when the child starts in another directory (`ProcessCommand::cwd`). A relative
+/// path names a file under `here`, the running program's own directory. Unix would look it up in the child's directory
+/// and Windows in the parent's, so a `process = ["./tool"]` grant would also cover the `./tool` of any directory
+/// passed to `cwd`. A bare name is still looked up on PATH.
+pub fn program_from(here: &Path, program: &str) -> PathBuf {
+    if program.contains(std::path::is_separator) {
+        here.join(program)
+    } else {
+        PathBuf::from(program)
+    }
+}
 
 /// The `Err` of a program that could not start.
 pub fn start_error(program: &str, why: impl std::fmt::Display) -> String {
@@ -36,7 +51,21 @@ pub fn run_result(status: i32, stdout: String, stderr: String) -> Result<String,
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_output, run_result, start_error};
+    use super::{decode_output, program_from, run_result, start_error};
+    use std::path::Path;
+
+    #[test]
+    fn a_relative_path_is_the_file_it_names_here() {
+        let here = std::env::current_dir().unwrap();
+        assert_eq!(program_from(&here, "./tool"), here.join("./tool"));
+        assert_eq!(program_from(&here, "bin/tool"), here.join("bin/tool"));
+        assert_eq!(program_from(&here, "tool"), Path::new("tool"), "a name");
+        let absolute = here.join("tool");
+        assert_eq!(
+            program_from(Path::new("elsewhere"), absolute.to_str().unwrap()),
+            absolute
+        );
+    }
 
     #[test]
     fn output_that_is_not_utf8_is_an_error_naming_the_stream() {

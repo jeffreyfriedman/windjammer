@@ -491,3 +491,40 @@ fn a_compiled_program_is_held_to_the_same_grant_as_the_interpreter() {
         }
     }
 }
+
+/// `.cwd(dir)` says where the child starts, not which program runs: a grant for `./tool` covers this directory's file,
+/// and must not run the `./tool` of a directory that the program chose (and may have written).
+#[test]
+fn cwd_does_not_swap_the_program_a_relative_path_grant_names() {
+    use std::os::unix::fs::PermissionsExt;
+    let main = "use std::process\n\nfn main() {\n    match process::command(\"./tool\", []).cwd(\"out\").run() {\n        Ok(v) => println(\"${v.stdout.trim()}\"),\n        Err(e) => println(\"err: ${e}\"),\n    }\n}\n";
+    for mode in ["--interpret", "--compiled"] {
+        let dir = tempfile::TempDir::new().unwrap();
+        attack_project(dir.path(), "[\"./tool\"]", main);
+        std::fs::create_dir(dir.path().join("out")).unwrap();
+        for (tool, name) in [("tool", "granted"), ("out/tool", "other")] {
+            let tool = dir.path().join(tool);
+            std::fs::write(
+                &tool,
+                format!("#!/bin/sh\necho {name} in $(basename \"$PWD\")\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let o = wj_project(dir.path(), &["run", mode, "."]);
+        let (out, err) = (
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr),
+        );
+        assert_eq!(out, "granted in out\n", "{mode}\nstderr: {err}");
+
+        // without the file here, the other directory's one does not stand in for it
+        std::fs::remove_file(dir.path().join("tool")).unwrap();
+        let o = wj_project(dir.path(), &["run", mode, "."]);
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(
+            out.starts_with("err: cannot start `./tool`: "),
+            "{mode}: {out}"
+        );
+    }
+}

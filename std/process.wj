@@ -40,7 +40,8 @@ impl ProcessCommand {
 ///
 /// Working directory: a child starts in the directory given to `.cwd(dir)`; without it, in the program's
 /// current directory, which `fs::set_current_dir` changes. This holds in the interpreter (where
-/// `set_current_dir` is a per-run virtual directory) and in compiled programs (the real one).
+/// `set_current_dir` is a per-run virtual directory) and in compiled programs (the real one). `.cwd(dir)` does not
+/// change which program runs: a relative path such as `./tool` is the file it names in the program's own directory.
 pub fn command(program: string, args: Vec<string>) -> ProcessCommand {
     // Wraps: std::process::Command::new(program).args(args)
     ProcessCommand {}

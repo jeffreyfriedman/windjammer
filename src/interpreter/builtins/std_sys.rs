@@ -692,16 +692,24 @@ fn exec(
     args: &[String],
     cwd: Option<&str>,
 ) -> Result<(i32, String, String), String> {
-    let mut cmd = std::process::Command::new(program);
+    let mut cmd = match cwd {
+        // a relative directory, and a program given as a relative path, are relative to the program's working directory,
+        // as in the compiled runtime
+        Some(dir) => {
+            let here = it
+                .current_dir_io()
+                .map_err(|e| process_core::start_error(program, e))?;
+            let mut cmd = std::process::Command::new(process_core::program_from(&here, program));
+            cmd.current_dir(here.join(dir));
+            cmd
+        }
+        None => {
+            let mut cmd = std::process::Command::new(program);
+            it.start_in_cwd(&mut cmd);
+            cmd
+        }
+    };
     cmd.args(args);
-    it.start_in_cwd(&mut cmd);
-    if let Some(dir) = cwd {
-        // a relative directory is relative to the program's working directory, as in the compiled runtime
-        match it.current_dir_io() {
-            Ok(base) => cmd.current_dir(base.join(dir)),
-            Err(_) => cmd.current_dir(dir),
-        };
-    }
     let o = cmd
         .output()
         .map_err(|e| process_core::start_error(program, e))?;
