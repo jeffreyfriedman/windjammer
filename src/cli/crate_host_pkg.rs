@@ -1372,8 +1372,8 @@ mod tests {
         for cfg in [
             "some_unmodeled_flag",
             "debug_assertions",
-            "all(unix, some_unmodeled_flag)",
-            "any(windows, some_unmodeled_flag)",
+            "all(not(target_os = \"no_such_os\"), some_unmodeled_flag)",
+            "any(target_os = \"no_such_os\", some_unmodeled_flag)",
         ] {
             let tmp = seed_vf(&format!("#[cfg({cfg})]\nmod vf;"), "");
             let halves = collect(tmp.path());
@@ -1444,6 +1444,29 @@ mod tests {
             assert!(toml.lines().any(|l| l == line), "{line}: {toml}");
         }
         assert!(!toml.contains("ghost"), "{toml}");
+    }
+
+    #[test]
+    fn the_feature_allowlist_drops_implicit_features_of_dep_forms_and_dep_forms_of_plain_dependencies(
+    ) {
+        let cargo: toml::Value = toml::from_str(
+            "[features]\nuses_dep = [\"dep:opt\"]\nimplicit = [\"opt\"]\nimplicit2 = [\"opt2\"]\nplain = [\"dep:plain_dep\"]\nunwritten = [\"dep:gone\"]\n",
+        )
+        .unwrap();
+        let written = BTreeMap::from([
+            ("opt".to_string(), true),
+            ("opt2".to_string(), true),
+            ("plain_dep".to_string(), false),
+        ]);
+        let table = feature_table(&cargo, &written);
+        // `dep:opt` exists, so `opt` is no longer an implicit feature and the bare entry is dropped;
+        // `opt2` has no `dep:` form, so its implicit feature stays
+        assert_eq!(table["uses_dep"], ["dep:opt"]);
+        assert!(table["implicit"].is_empty(), "{table:?}");
+        assert_eq!(table["implicit2"], ["opt2"]);
+        // `dep:` needs an optional, written dependency
+        assert!(table["plain"].is_empty(), "{table:?}");
+        assert!(table["unwritten"].is_empty(), "{table:?}");
     }
 
     #[test]

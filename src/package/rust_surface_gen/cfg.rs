@@ -45,10 +45,12 @@ impl Target {
     pub fn host() -> Option<&'static Target> {
         static HOST: std::sync::OnceLock<Option<Target>> = std::sync::OnceLock::new();
         HOST.get_or_init(|| {
-            let out = std::process::Command::new("rustc")
-                .args(["--print", "cfg"])
-                .output()
-                .ok()?;
+            let out = std::process::Command::new(
+                std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()),
+            )
+            .args(["--print", "cfg"])
+            .output()
+            .ok()?;
             out.status
                 .success()
                 .then(|| Target::parse(&String::from_utf8_lossy(&out.stdout)))
