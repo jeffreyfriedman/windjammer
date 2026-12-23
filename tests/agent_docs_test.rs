@@ -371,6 +371,6 @@ fn skill_and_templates_describe_the_real_loop() {
     for f in ["templates/AGENTS.md", "templates/cursor-windjammer.mdc", "templates/GENERIC_AGENT_INSTRUCTIONS.md"] {
         let t = fs::read_to_string(docs_dir().join(f)).unwrap_or_else(|_| panic!("missing {}", f));
         assert!(t.contains("wj check --json") && t.contains("wj run --interpret"), "{} must state the loop", f);
-        assert!(!t.to_lowercase().contains("[consumer]"), "{} must not embed vendor attribution", f);
+        assert!(!t.to_lowercase().contains(concat!("co-", "authored-by")), "{} must not embed vendor attribution", f);
     }
 }
