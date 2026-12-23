@@ -318,7 +318,10 @@ fn feature_lines(table: &BTreeMap<String, Vec<String>>) -> Vec<String> {
             } else {
                 toml::Value::String(name.clone()).to_string()
             };
-            let entries: Vec<String> = entries.iter().map(|e| toml::Value::String(e.clone()).to_string()).collect();
+            let entries: Vec<String> = entries
+                .iter()
+                .map(|e| toml::Value::String(e.clone()).to_string())
+                .collect();
             format!("{key} = [{}]", entries.join(", "))
         })
         .collect()
