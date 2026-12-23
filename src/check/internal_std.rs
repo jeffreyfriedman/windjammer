@@ -357,7 +357,7 @@ impl Judge<'_, '_> {
             d = d.at(sp.with_label("internal std module"));
         }
         self.out.push(d.with_help(format!(
-            "`std::{module}` is the run-time capability gate; programs and packages cannot use it. To hand a library scoped access, pass it a capability value from `std::cap`"
+            "`std::{module}` is the runtime's own capability machinery; programs and packages cannot use it. To hand a library scoped access, pass it a capability value from `std::cap`"
         )));
     }
 

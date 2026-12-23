@@ -19,8 +19,10 @@
 use super::front::Parsed;
 use super::locate::Locator;
 use super::semantic::{walk_items, Visitor};
+use crate::embedded_assets::{self, Asset};
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
 use crate::ir::effect_facts::sinks;
+use crate::module_system::project::{dependency_crate_names, own_lib_name};
 use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
 use crate::parser::EnumPatternBinding;
 use crate::resolve::{self, Binding, DefId, Found, Ns, ParsedFile, UseDecl};
@@ -47,7 +49,7 @@ pub fn refusals(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
 /// grant, so a path std does not declare is refused there too. A file that does not parse is left to the dependency's build.
 pub fn dependency_refusals(root: &Path, out: &mut Vec<Diagnostic>) {
     let Some(dir) = super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf)) else { return };
-    for files in super::dep_sources::source_files(&dir) {
+    for (package, files) in super::dep_sources::source_files(&dir) {
         let texts: Vec<_> = files.into_iter().filter_map(|f| Some((std::fs::read_to_string(&f.file).ok()?, f))).collect();
         // every path into std names it somewhere in the package
         if !texts.iter().any(|(text, _)| text.contains("std")) {
@@ -58,15 +60,19 @@ pub fn dependency_refusals(root: &Path, out: &mut Vec<Diagnostic>) {
             .filter_map(|(text, f)| Some((f.module_path, super::front::parse(&f.file.display().to_string(), &text, &mut Vec::new())?)))
             .collect();
         let inputs: Vec<_> = parsed.iter().map(|(module, p)| ParsedFile::new(module.clone(), PathBuf::from(&p.file), &p.program)).collect();
-        walk_inputs(&inputs, &parsed.iter().map(|(_, p)| p).collect::<Vec<_>>(), true, out);
+        walk_inputs(&package, &inputs, &parsed.iter().map(|(_, p)| p).collect::<Vec<_>>(), true, out);
     }
 }
 
 fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
-    walk_inputs(&super::effects::resolver_inputs(root, parsed), parsed, gate, out);
+    let package = super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf));
+    walk_inputs(package.as_deref().unwrap_or(root), &super::effects::resolver_inputs(root, parsed), parsed, gate, out);
 }
 
-fn walk_inputs(inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
+/// `package` is the folder of the `wj.toml` the files belong to.
+fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
+    let mut crates = dependency_crate_names(package);
+    crates.extend(own_lib_name(package));
     let scopes = resolve::collect_scopes(inputs);
     for (p, input) in parsed.iter().zip(inputs) {
         let aliases = std_imports(&p.program.items);
@@ -74,6 +80,7 @@ fn walk_inputs(inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &
         let mut v = Calls {
             aliases,
             scopes: &scopes,
+            crates: &crates,
             module: scopes.module_at(&input.module_path).unwrap_or(scopes.root),
             modules: Vec::new(),
             blocks: Vec::new(),
@@ -81,7 +88,7 @@ fn walk_inputs(inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &
             too_deep: Cell::new(false),
             reported: HashSet::new(),
             gate,
-            std_source: is_std_source(&p.file),
+            std_source: is_std_source(&p.text),
             shadowed: HashSet::new(),
             outer_shadowed: Vec::new(),
             loc: Locator::new(&six),
@@ -116,19 +123,23 @@ pub fn std_path_refused(segs: &[&str]) -> bool {
             None => !std_modules::declares_type(module, name),
         },
         // a Rust module with authority std does not wrap, or no std module at all; a Windjammer-only module without a
-        // surface table (`arena`) lowers to the runtime, not to Rust's std
-        None => std_modules::is_rust(module) || !std_modules::exists(module),
+        // surface table (`arena`) lowers to the runtime, not to Rust's std; `platform` holds the native and wasm bodies of
+        // std modules, which are named through those modules
+        None => (std_modules::is_rust(module) || !std_modules::exists(module) || *module == "platform") && !std_modules::declares_type(module, name),
     }
 }
 
-/// Whether `file` is one of std's own sources (`std/process.wj`): std implements what it declares with the Rust it lowers to,
-/// so its paths are not judged against its own surface.
-fn is_std_source(file: &str) -> bool {
-    let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
-    match (std::fs::canonicalize(file), std::fs::canonicalize(&std_dir)) {
-        (Ok(f), Ok(d)) => f.starts_with(d),
-        _ => false,
-    }
+/// The heads a std path can be written under: `std`, and the crate std lowers to, whose modules are the std modules they
+/// implement.
+fn is_std_root(head: &str) -> bool {
+    std_modules::INTERNAL_HEADS.contains(&head)
+}
+
+/// Whether `text` is one of std's own sources (`std/process.wj`): std implements what it declares with the Rust it lowers to,
+/// so its paths are not judged against its own surface. Compared with the sources baked into this compiler, wherever the
+/// file is: an installed `wj` has no checkout to look in.
+fn is_std_source(text: &str) -> bool {
+    embedded_assets::files(Asset::StdWj).iter().any(|(_, std)| *std == text.as_bytes())
 }
 
 /// The std module whose items `use std::<module>::..` imports, when this check can judge them: the module lowers to
@@ -172,6 +183,8 @@ struct Calls<'a, 'o> {
     /// The program's module scopes (items, `use`, aliases, globs, `pub use` re-exports, across files): a path is judged by
     /// what it resolves to through them, never by how its first segment is spelled.
     scopes: &'a resolve::Collected<'a>,
+    /// The crates a path can start with besides std's: the package's dependencies, and its own library.
+    crates: &'a HashSet<String>,
     /// The module the walk is in: the file's own module, or a `mod` declared in it.
     module: DefId,
     /// The modules `walk_items` is inside of, outermost first (`module_enter`).
@@ -227,21 +240,60 @@ impl Calls<'_, '_> {
     /// `use` declarations, innermost first, then through the module's scope, which follows imports, aliases, globs and
     /// `pub use` re-exports across the program's modules and files (`resolve::Collected`). A written `std` is the std root.
     fn std_targets(&self, segs: &[String]) -> Vec<Vec<String>> {
-        let written_std = segs.first().is_some_and(|h| h == "std");
+        let written_std = segs.first().is_some_and(|h| is_std_root(h));
         let mut out = Vec::new();
         for f in self.resolve(segs, 0) {
             let Found::External(p) = f else { continue };
-            let Some(("std", target)) = p.split_first().map(|(h, t)| (h.as_str(), t)) else { continue };
+            let Some(target) = p.split_first().filter(|(h, _)| is_std_root(h)).map(|(_, t)| t) else { continue };
             // std's members are its declared modules: a name reached through an import of the std root (`use std::*`,
             // `use std as x`) that is not one (`Vec`, `String`) is the prelude's or the program's, not a std path
             if !written_std && !target.first().is_some_and(|m| std_modules::exists(m)) {
                 continue;
             }
-            if !out.iter().any(|t: &Vec<String>| t.as_slice() == target) {
-                out.push(target.to_vec());
+            let judged = if written_std { Some(target.to_vec()) } else { self.through_glob(target) };
+            if let Some(t) = judged.filter(|t| !out.contains(t)) {
+                out.push(t);
             }
         }
         out
+    }
+
+    /// The std path to judge where a path that is not written from the std root resolved to `target`. A glob import of a
+    /// std module (`use std::http::*`) makes every name not bound otherwise resolve through it (`HashMap::new`, `helper::go`
+    /// and `json::parse` as `std::http::json::parse`), whether or not the module has it. A name the module does not declare
+    /// is what the language, the manifest or another glob says it is; with none of them it stays a path into the module, and
+    /// is refused.
+    fn through_glob(&self, target: &[String]) -> Option<Vec<String>> {
+        let refused = |path: &[String]| std_path_refused(&path.iter().map(String::as_str).collect::<Vec<_>>());
+        let Some((_, rest @ [head, ..])) = target.split_first().filter(|_| refused(target)) else { return Some(target.to_vec()) };
+        if self.crates.contains(head) || resolve::is_prelude_type(head) {
+            return None;
+        }
+        if std_modules::exists(head) {
+            return Some(rest.to_vec());
+        }
+        let mut globs = self.scopes.external_globs(self.module);
+        for u in self.blocks.iter().flatten().filter(|u| u.binding == Binding::Glob) {
+            globs.extend(self.resolve(&u.segments, 0).into_iter().filter_map(|f| match f {
+                Found::External(p) => Some(p),
+                Found::Def(_) => None,
+            }));
+        }
+        for glob in &globs {
+            match glob.split_first() {
+                // (`use helper::*` next to `use std::http::*` is `std::http::helper` to the resolver)
+                Some((root, module)) if is_std_root(root) && !module.get(1).is_some_and(|m| self.crates.contains(m)) => {
+                    let full = [module, rest].concat();
+                    if !module.is_empty() && !refused(&full) {
+                        return Some(full);
+                    }
+                }
+                // a crate's glob: its names are not known here, and what is generated for a std module's glob brings in
+                // only what the runtime module exports
+                _ => return None,
+            }
+        }
+        Some(target.to_vec())
     }
 
     /// `std_targets`, refusing the path when what it reaches cannot be known (an import chain past `MAX_IMPORT_DEPTH`).
@@ -273,7 +325,7 @@ impl Calls<'_, '_> {
 
     fn resolve(&self, segs: &[String], depth: u8) -> Vec<Found> {
         let Some(head) = segs.first() else { return Vec::new() };
-        if head == "std" {
+        if is_std_root(head) {
             return vec![Found::External(segs.to_vec())];
         }
         if depth > MAX_IMPORT_DEPTH {
@@ -467,7 +519,7 @@ impl Calls<'_, '_> {
         }
         let root = std::slice::from_ref(&chain[0]);
         // `std`, or a name bound to std (`use std as s`) or to a std module (`use std::fs`, `use std::*`)
-        let rooted = self.resolve(root, 0).iter().any(|f| matches!(f, Found::External(p) if p.len() <= 2 && p[0] == "std"));
+        let rooted = self.resolve(root, 0).iter().any(|f| matches!(f, Found::External(p) if p.len() <= 2 && is_std_root(&p[0])));
         if rooted {
             self.judge_path(&chain, loc, false);
         }

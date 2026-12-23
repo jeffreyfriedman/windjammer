@@ -182,6 +182,23 @@ impl<'a> Collected<'a> {
         out
     }
 
+    /// The modules outside the program that `module` (and the crate root, whose scope is searched next) imports with a glob.
+    /// A path through such a glob resolves to the last of them (`lookup_globs`), whichever provides the name.
+    pub fn external_globs(&self, module: DefId) -> Vec<Vec<String>> {
+        let scopes = if module == self.root { vec![module] } else { vec![module, self.root] };
+        let mut out = Vec::new();
+        for m in scopes {
+            for u in self.modules[&m].uses.iter().filter(|u| u.binding == Binding::Glob) {
+                for f in self.resolve_use_path(m, &u.segments, Ns::Type, &mut Vec::new()) {
+                    if let Found::External(p) = f {
+                        out.push(p);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn lookup_globs(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
         let mut out = Vec::new();
         let mut external_glob: Option<Vec<String>> = None;

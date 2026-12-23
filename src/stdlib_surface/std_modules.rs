@@ -76,6 +76,7 @@ const MODULES: &[(&str, u8)] = &[
     ("dialog", WINDJAMMER),
     ("doc_test", WINDJAMMER),
     ("durable", WINDJAMMER),
+    ("durable_core", INTERNAL),
     ("encoding", WINDJAMMER),
     ("enumerable", WINDJAMMER),
     ("env", WINDJAMMER | RUST),
@@ -127,6 +128,7 @@ const MODULES: &[(&str, u8)] = &[
     ("mock_interface", WINDJAMMER),
     ("module_path", RUST_MACRO),
     ("net", WINDJAMMER | RUST),
+    ("net_core", INTERNAL),
     ("num", RUST | PURE),
     ("ops", RUST | PURE),
     ("option", RUST | PURE),
@@ -137,6 +139,7 @@ const MODULES: &[(&str, u8)] = &[
     ("path", WINDJAMMER | RUST),
     ("pin", RUST | PURE),
     ("platform", WINDJAMMER),
+    ("platform_core", INTERNAL),
     ("prelude", RUST | PURE),
     ("primitive", RUST | PURE),
     ("print", RUST_MACRO),
@@ -193,11 +196,34 @@ const MODULES: &[(&str, u8)] = &[
 /// module has no runtime file whose exports can all be read (`net`, `time`), or it declares none (`async`). Together with the
 /// function table this is every name `check::std_calls` accepts under such a module, so the decision is a lookup and never
 /// a guess from how a name is spelled. Each module's names are sorted; a type with calls that carry authority
-/// (`TcpStream::connect`) is also a row of the effect table, which the grant checks.
+/// (`TcpStream::connect`) is also a row of the effect table, which the grant checks. `io` has no `std/` file, so no function
+/// table either: its row is the functions the runtime module exports, which take a handle or use the console.
 const TYPES: &[(&str, &[&str])] = &[
     ("async", &[]),
     ("compute", &["Future"]),
     ("dialog", &["DialogResult"]),
+    (
+        "io",
+        &[
+            "buf_reader",
+            "buf_writer",
+            "eprint",
+            "eprintln",
+            "flush",
+            "is_terminal",
+            "print",
+            "println",
+            "read_all",
+            "read_line",
+            "read_lines",
+            "read_to_string",
+            "stderr",
+            "stdin",
+            "stdout",
+            "write_all",
+            "write_str",
+        ],
+    ),
     ("mcp", &[]),
     (
         "net",
@@ -262,7 +288,8 @@ pub fn is_internal(name: &str) -> bool {
     lookup(name).is_some_and(|k| k & INTERNAL != 0)
 }
 
-/// The modules internal to the runtime (today `caps`).
+/// The modules internal to the runtime: the capability gate (`caps`, `caps_core`) and the bodies that run behind it
+/// (`net_core`, `durable_core`, `platform_core`), which check nothing themselves.
 pub fn internal() -> impl Iterator<Item = &'static str> {
     MODULES.iter().filter(|(_, k)| k & INTERNAL != 0).map(|(n, _)| *n)
 }
@@ -291,7 +318,7 @@ mod tests {
         assert_eq!(internal_in("std", "caps"), Some("caps"));
         assert_eq!(internal_in("windjammer_runtime", "caps"), Some("caps"));
         assert_eq!(internal_in("app", "caps"), None);
-        assert_eq!(internal().collect::<Vec<_>>(), vec!["caps", "caps_core"]);
+        assert_eq!(internal().collect::<Vec<_>>(), vec!["caps", "caps_core", "durable_core", "net_core", "platform_core"]);
     }
 
     #[test]
