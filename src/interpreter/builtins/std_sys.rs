@@ -633,6 +633,18 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     segs(&segments(pattern), &segments(path))
 }
 
+/// The grant matches a program by its first whitespace-separated word, so a program string that is executed as one
+/// literal name must not contain whitespace (or NUL): `echo /../../bin/sh` names a directory `echo ` that a program can
+/// create itself, and would otherwise run under a `process = ["echo"]` grant (t-3c3e65). Fail closed.
+pub(crate) fn exec_program_refusal(program: &str) -> Option<Value> {
+    if program.is_empty() || program.contains(char::is_whitespace) || program.contains('\0') {
+        return Some(Value::err(Value::str(format!(
+            "process program must be a single name or path without whitespace: {program:?}"
+        ))));
+    }
+    None
+}
+
 /// `shell_ok` is true only for `process::run`, whose capability gate checks the parsed program (`sh` for shell syntax).
 /// `run_with_args` is gated on the program's first word, so shell syntax in it is refused (fail closed): `cd . && x`
 /// must not run under a `process = ["cd"]` grant.
@@ -650,6 +662,9 @@ fn run_command(program: &str, args: &[String], shell_ok: bool) -> R {
         }
         std::process::Command::new(prog).args(argv).output()
     } else {
+        if let Some(e) = exec_program_refusal(program) {
+            return Ok(e);
+        }
         std::process::Command::new(program).args(args).output()
     };
     Ok(match out {

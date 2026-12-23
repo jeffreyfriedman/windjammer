@@ -26,6 +26,10 @@ pub fn run(command: string) -> Result<string, string> {
 
 /// Execute a command with arguments
 /// Returns Result<string, string>
+///
+/// `program` is executed as one literal name or path, never through a shell. Under a `process` grant the interpreter
+/// refuses a program string that contains whitespace (or NUL), and refuses shell syntax when `args` is empty; the grant
+/// is matched on the exact program that is executed, so `process = ["echo"]` never covers `echo /../bin/sh`.
 pub fn run_with_args(program: string, args: Vec<string>) -> Result<string, string> {
     let output = std::process::Command::new(program)
         .args(args)
