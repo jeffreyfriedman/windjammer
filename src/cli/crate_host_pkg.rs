@@ -640,4 +640,454 @@ mod tests {
         let lib_rs = host_lib_rs(tmp.path());
         assert!(lib_rs.contains("pub mod clock;") && !lib_rs.contains("pub mod vf;"), "{lib_rs}");
     }
+
+    const CLOCK_RS: &str = "pub fn ticks() -> i64 {\n    2\n}\n";
+
+    /// A package whose `vf.wj` calls `crate::vf::make`, with the Cargo `lib.rs` `lib` and `vf.rs` = `body` + `make`.
+    fn vf_package(lib: &str, body: &str) -> tempfile::TempDir {
+        let tmp = package(lib);
+        write(&tmp.path().join("src/vf_test.wj"), VF_WJ);
+        write(
+            &tmp.path().join("src/vf.rs"),
+            &format!("{body}\npub fn make(n: u32) -> u32 {{\n    n\n}}\n"),
+        );
+        tmp
+    }
+
+    /// The attribute lines directly above `pub mod {m};` in a generated `lib.rs`.
+    fn mount_attrs(lib_rs: &str, m: &str) -> Vec<String> {
+        let lines: Vec<&str> = lib_rs.lines().collect();
+        let i = lines
+            .iter()
+            .position(|l| *l == format!("pub mod {m};"))
+            .unwrap_or_else(|| panic!("{m} is not mounted: {lib_rs}"));
+        lines[..i]
+            .iter()
+            .rev()
+            .take_while(|l| l.starts_with("#["))
+            .map(|l| l.to_string())
+            .collect()
+    }
+
+    fn mounted(lib_rs: &str, m: &str) -> bool {
+        lib_rs.lines().any(|l| l == format!("pub mod {m};"))
+    }
+
+    #[test]
+    fn a_use_in_a_wj_body_mounts_the_module() {
+        let tmp = package("mod clock;\nmod vf;\n");
+        write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "pub fn make(n: u32) -> u32 {\n    n\n}\n",
+        );
+        write(
+            &tmp.path().join("src/a_test.wj"),
+            "pub fn three() -> i64 {\n    use crate::clock::ticks\n    ticks()\n}\n",
+        );
+        let lib_rs = host_lib_rs(tmp.path());
+        assert!(
+            mounted(&lib_rs, "clock") && !mounted(&lib_rs, "vf"),
+            "{lib_rs}"
+        );
+    }
+
+    #[test]
+    fn a_mod_rs_brings_its_declared_children_and_not_stray_files() {
+        let tmp = package("mod trace;\n");
+        write(
+            &tmp.path().join("src/report.wj"),
+            "use crate::trace::frame_count\n\npub fn frames() -> i64 {\n    frame_count()\n}\n",
+        );
+        write(
+            &tmp.path().join("src/trace/mod.rs"),
+            "mod counter;\npub fn frame_count() -> i64 {\n    counter::COUNT\n}\n",
+        );
+        write(
+            &tmp.path().join("src/trace/counter.rs"),
+            "pub const COUNT: i64 = 3;\n",
+        );
+        write(
+            &tmp.path().join("src/trace/stray.rs"),
+            "pub const STRAY: i64 = 4;\n",
+        );
+        let halves = collect(tmp.path());
+        let names: Vec<String> = halves.crates[0]
+            .inputs
+            .iter()
+            .map(|f| f.file_name().unwrap().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(
+            names,
+            ["mod.rs", "counter.rs"],
+            "{:?}",
+            halves.crates[0].inputs
+        );
+        assert!(!halves.key_text().contains("STRAY"));
+    }
+
+    #[test]
+    fn the_closure_skips_ffi_wj_backed_and_build_output_modules_with_a_note_each() {
+        let tmp = vf_package(
+            "mod ffi;\nmod wjmod;\nmod built;\nmod vf;\n",
+            "use crate::ffi::f;\nuse crate::wjmod::g;\nuse crate::built::h;\n",
+        );
+        write(&tmp.path().join("src/ffi/mod.rs"), "pub fn f() {}\n");
+        write(&tmp.path().join("src/wjmod.rs"), "pub fn g() {}\n");
+        write(&tmp.path().join("src/wjmod.wj"), "pub fn g() {\n}\n");
+        write(&tmp.path().join("src/built/mod.rs"), &built_mod_rs("h"));
+        let halves = collect(tmp.path());
+        let lib_rs = &halves.crates[0].lib_rs;
+        for m in ["ffi", "wjmod", "built"] {
+            assert!(!mounted(lib_rs, m), "{m}: {lib_rs}");
+            let note = halves
+                .notes
+                .iter()
+                .find(|n| n.contains(&format!("`crate::{m}`")));
+            let note = note.unwrap_or_else(|| panic!("no note for {m}: {:?}", halves.notes));
+            assert!(note.contains("vf.rs"), "{note}");
+        }
+        assert_eq!(halves.notes.len(), 3, "{:?}", halves.notes);
+    }
+
+    #[test]
+    fn a_cycle_of_uses_mounts_each_module_once() {
+        let tmp = package("mod a;\nmod b;\nmod vf;\n");
+        write(&tmp.path().join("src/vf_test.wj"), VF_WJ);
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "use crate::a::A;\npub fn make(n: u32) -> u32 {\n    n\n}\n",
+        );
+        write(
+            &tmp.path().join("src/a.rs"),
+            "use crate::b::B;\npub struct A;\n",
+        );
+        write(
+            &tmp.path().join("src/b.rs"),
+            "use crate::a::A;\npub struct B;\n",
+        );
+        let lib_rs = host_lib_rs(tmp.path());
+        for m in ["vf", "a", "b"] {
+            assert_eq!(
+                lib_rs.matches(&format!("pub mod {m};")).count(),
+                1,
+                "{m}: {lib_rs}"
+            );
+        }
+    }
+
+    #[test]
+    fn closure_files_are_inputs_of_the_host_key() {
+        let tmp = vf_package("mod clock;\nmod vf;\n", "use crate::clock::ticks;\n");
+        write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
+        let before = collect(tmp.path());
+        assert!(
+            before.crates[0]
+                .inputs
+                .iter()
+                .any(|f| f.ends_with("clock.rs")),
+            "{:?}",
+            before.crates[0].inputs
+        );
+        write(
+            &tmp.path().join("src/clock.rs"),
+            "pub fn ticks() -> i64 {\n    3\n}\n",
+        );
+        let after = collect(tmp.path());
+        assert_ne!(before.key_text(), after.key_text());
+    }
+
+    #[test]
+    fn a_cfg_on_the_mod_item_is_carried_onto_the_mount() {
+        let tmp = vf_package(
+            "mod vf;\n#[cfg(feature = \"web\")]\nmod web;\n#[cfg(target_os = \"linux\")]\nmod plat;\n",
+            "use crate::web::w;\nuse crate::plat::p;\n",
+        );
+        write(&tmp.path().join("src/web.rs"), "pub fn w() {}\n");
+        write(&tmp.path().join("src/plat.rs"), "pub fn p() {}\n");
+        let lib_rs = host_lib_rs(tmp.path());
+        assert!(
+            mount_attrs(&lib_rs, "web").contains(&"#[cfg(feature = \"web\")]".to_string()),
+            "{lib_rs}"
+        );
+        assert!(
+            mount_attrs(&lib_rs, "plat").contains(&"#[cfg(target_os = \"linux\")]".to_string()),
+            "{lib_rs}"
+        );
+        assert!(
+            mount_attrs(&lib_rs, "vf").is_empty()
+                || !mount_attrs(&lib_rs, "vf").iter().any(|a| a.contains("cfg")),
+            "{lib_rs}"
+        );
+    }
+
+    #[test]
+    fn a_cfg_on_a_seed_module_is_carried_onto_the_mount() {
+        let tmp = package("#[cfg(feature = \"web\")]\nmod vf;\n");
+        write(&tmp.path().join("src/vf_test.wj"), VF_WJ);
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "pub fn make(n: u32) -> u32 {\n    n\n}\n",
+        );
+        let lib_rs = host_lib_rs(tmp.path());
+        assert!(
+            mount_attrs(&lib_rs, "vf").contains(&"#[cfg(feature = \"web\")]".to_string()),
+            "{lib_rs}"
+        );
+    }
+
+    #[test]
+    fn a_use_under_cfg_test_mounts_nothing() {
+        let tmp = vf_package(
+            "mod vf;\nmod t1;\nmod t2;\nmod t3;\nmod t4;\nmod t5;\nmod prod;\n",
+            "#[cfg(test)]\nuse crate::t1::A;\n\
+             #[cfg(test)]\nmod tests {\n    use crate::t2::B;\n}\n\
+             #[cfg(all(test, feature = \"x\"))]\nfn only_in_tests() {\n    crate::t3::f();\n}\n\
+             struct S;\n#[cfg(test)]\nimpl S {\n    fn y() {\n        crate::t4::f();\n    }\n}\n\
+             fn body() {\n    #[cfg(test)]\n    use crate::t5::C;\n}\n\
+             #[cfg(not(test))]\nuse crate::prod::P;\n",
+        );
+        for m in ["t1", "t2", "t3", "t4", "t5", "prod"] {
+            write(&tmp.path().join(format!("src/{m}.rs")), "pub fn f() {}\n");
+        }
+        let lib_rs = host_lib_rs(tmp.path());
+        for m in ["t1", "t2", "t3", "t4", "t5"] {
+            assert!(!mounted(&lib_rs, m), "{m}: {lib_rs}");
+        }
+        assert!(mounted(&lib_rs, "prod"), "{lib_rs}");
+    }
+
+    #[test]
+    fn a_nested_module_is_followed_and_is_a_host_key_input() {
+        // `foo/mod.rs` declares `bar` (found next to it) and `baz` (by `#[path]`); both use other modules
+        let tmp = vf_package(
+            "mod vf;\nmod foo;\nmod clock;\nmod shape;\n",
+            "use crate::foo::F;\n",
+        );
+        write(
+            &tmp.path().join("src/foo/mod.rs"),
+            "mod bar;\n#[path = \"../other/baz.rs\"]\nmod baz;\npub struct F;\n",
+        );
+        write(
+            &tmp.path().join("src/foo/bar.rs"),
+            "use crate::clock::ticks;\n",
+        );
+        write(
+            &tmp.path().join("src/other/baz.rs"),
+            "use super::super::shape::S;\n",
+        );
+        write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
+        write(&tmp.path().join("src/shape.rs"), "pub struct S;\n");
+        let halves = collect(tmp.path());
+        let lib_rs = &halves.crates[0].lib_rs;
+        assert!(
+            mounted(lib_rs, "clock") && mounted(lib_rs, "shape"),
+            "{lib_rs}"
+        );
+        let inputs = &halves.crates[0].inputs;
+        for f in ["bar.rs", "baz.rs", "clock.rs", "shape.rs"] {
+            assert!(inputs.iter().any(|i| i.ends_with(f)), "{f}: {inputs:?}");
+        }
+    }
+
+    #[test]
+    fn a_path_attribute_in_a_rs_file_is_followed() {
+        let tmp = vf_package(
+            "mod vf;\nmod clock;\n",
+            "#[path = \"inner/deep.rs\"]\nmod deep;\n",
+        );
+        write(
+            &tmp.path().join("src/inner/deep.rs"),
+            "use crate::clock::ticks;\n",
+        );
+        write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
+        let halves = collect(tmp.path());
+        assert!(
+            mounted(&halves.crates[0].lib_rs, "clock"),
+            "{}",
+            halves.crates[0].lib_rs
+        );
+        assert!(
+            halves.crates[0]
+                .inputs
+                .iter()
+                .any(|i| i.ends_with("deep.rs")),
+            "{:?}",
+            halves.crates[0].inputs
+        );
+    }
+
+    #[test]
+    fn super_from_a_crate_root_module_is_the_crate_root() {
+        let tmp = vf_package(
+            "mod vf;\nmod clock;\nmod other;\n",
+            "use super::clock::ticks;\nuse super::{other::O};\n",
+        );
+        write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
+        write(&tmp.path().join("src/other.rs"), "pub struct O;\n");
+        let lib_rs = host_lib_rs(tmp.path());
+        assert!(
+            mounted(&lib_rs, "clock") && mounted(&lib_rs, "other"),
+            "{lib_rs}"
+        );
+    }
+
+    #[test]
+    fn super_inside_a_nested_module_is_not_the_crate_root() {
+        // `foo/mod.rs` is depth 1; `foo/bar.rs` is depth 2, so its `super::clock` is `foo::clock`, not `crate::clock`
+        let tmp = vf_package("mod vf;\nmod foo;\nmod clock;\n", "use crate::foo::F;\n");
+        write(
+            &tmp.path().join("src/foo/mod.rs"),
+            "mod bar;\npub mod clock {}\npub struct F;\n",
+        );
+        write(&tmp.path().join("src/foo/bar.rs"), "use super::clock::C;\n");
+        write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
+        let lib_rs = host_lib_rs(tmp.path());
+        assert!(!mounted(&lib_rs, "clock"), "{lib_rs}");
+    }
+
+    #[test]
+    fn a_crate_path_in_a_macro_is_a_use_of_the_module() {
+        let tmp = vf_package(
+            "mod vf;\nmod clock;\nmod fmt2;\nmod mac;\n",
+            "fn show() {\n    println!(\"{}\", crate::clock::ticks());\n}\nmacro_rules! m {\n    () => { crate::mac::M };\n}\nthread_local! {\n    static T: i64 = crate::fmt2::f();\n}\n",
+        );
+        write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
+        write(
+            &tmp.path().join("src/fmt2.rs"),
+            "pub fn f() -> i64 {\n    1\n}\n",
+        );
+        write(&tmp.path().join("src/mac.rs"), "pub struct M;\n");
+        let lib_rs = host_lib_rs(tmp.path());
+        for m in ["clock", "fmt2", "mac"] {
+            assert!(mounted(&lib_rs, m), "{m}: {lib_rs}");
+        }
+    }
+
+    #[test]
+    fn a_root_reexport_is_followed_and_is_not_a_module() {
+        let tmp = vf_package(
+            "mod error;\nmod vf;\npub use error::Error;\npub struct Config;\n",
+            "use crate::Error;\nuse crate::Config;\n",
+        );
+        write(&tmp.path().join("src/error.rs"), "pub struct Error;\n");
+        let halves = collect(tmp.path());
+        let lib_rs = &halves.crates[0].lib_rs;
+        assert!(
+            mounted(lib_rs, "error") && lib_rs.contains("pub use crate::error::Error;"),
+            "{lib_rs}"
+        );
+        assert!(
+            !mounted(lib_rs, "Error") && !mounted(lib_rs, "Config"),
+            "{lib_rs}"
+        );
+        // `Config` is an item of lib.rs itself: the host cannot mount it, and says so
+        assert!(
+            halves
+                .notes
+                .iter()
+                .any(|n| n.contains("`crate::Config`") && n.contains("vf.rs")),
+            "{:?}",
+            halves.notes
+        );
+    }
+
+    #[test]
+    fn a_root_reexport_chain_is_followed() {
+        let tmp = vf_package(
+            "mod error;\nmod kinds;\nmod vf;\npub use error::Error;\n",
+            "use crate::Error;\n",
+        );
+        write(
+            &tmp.path().join("src/error.rs"),
+            "pub use crate::kinds::Kind as Error;\n",
+        );
+        write(&tmp.path().join("src/kinds.rs"), "pub struct Kind;\n");
+        let lib_rs = host_lib_rs(tmp.path());
+        assert!(
+            mounted(&lib_rs, "error") && mounted(&lib_rs, "kinds"),
+            "{lib_rs}"
+        );
+    }
+
+    #[test]
+    fn a_wj_that_does_not_parse_is_a_note_naming_the_file_and_the_rest_still_counts() {
+        let tmp = package("mod clock;\nmod vf;\n");
+        write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "pub fn make(n: u32) -> u32 {\n    n\n}\n",
+        );
+        write(
+            &tmp.path().join("src/a_test.wj"),
+            "use crate::clock::ticks\n\npub fn t() -> i64 {\n    ticks()\n}\n",
+        );
+        // invalid on purpose (a fixture); it mentions `extern`, which a second parse would also hit
+        write(&tmp.path().join("fixtures/bad.wj"), "extern fn ((( {{{ \n");
+        let halves = collect(tmp.path());
+        assert!(
+            mounted(&halves.crates[0].lib_rs, "clock"),
+            "{}",
+            halves.crates[0].lib_rs
+        );
+        let bad: Vec<&String> = halves
+            .notes
+            .iter()
+            .filter(|n| n.contains("bad.wj"))
+            .collect();
+        assert_eq!(bad.len(), 1, "{:?}", halves.notes);
+    }
+
+    /// One `.wj` file whose only `crate::<module>` mention is `body`; the module `m` is a plain Rust module.
+    fn wj_mounts(body: &str, m: &str) {
+        let tmp = package(&format!("mod {m};\nmod vf;\n"));
+        write(
+            &tmp.path().join(format!("src/{m}.rs")),
+            "pub fn f() -> i64 {\n    1\n}\npub struct S {\n    pub a: i64,\n}\n",
+        );
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "pub fn make(n: u32) -> u32 {\n    n\n}\n",
+        );
+        write(&tmp.path().join("src/a_test.wj"), body);
+        let lib_rs = host_lib_rs(tmp.path());
+        assert!(
+            mounted(&lib_rs, m) && !mounted(&lib_rs, "vf"),
+            "{body}: {lib_rs}"
+        );
+    }
+
+    #[test]
+    fn a_trait_default_body_in_a_wj_is_walked() {
+        wj_mounts(
+            "trait Tick {\n    fn two(self) -> i64 {\n        crate::clock::f()\n    }\n}\n",
+            "clock",
+        );
+    }
+
+    #[test]
+    fn a_const_initializer_in_a_wj_is_walked() {
+        wj_mounts("const LIMIT: i64 = crate::clock::f()\n", "clock");
+    }
+
+    #[test]
+    fn a_static_initializer_in_a_wj_is_walked() {
+        wj_mounts("static COUNT: i64 = crate::clock::f()\n", "clock");
+    }
+
+    #[test]
+    fn a_struct_literal_path_in_a_wj_is_walked() {
+        wj_mounts(
+            "pub fn make() -> i64 {\n    let s = crate::shape::S { a: 1 }\n    s.a\n}\n",
+            "shape",
+        );
+    }
+
+    #[test]
+    fn an_item_macro_in_a_wj_is_walked() {
+        wj_mounts(
+            "thread_local! {\n    static T: i64 = crate::clock::f()\n}\n",
+            "clock",
+        );
+    }
 }
