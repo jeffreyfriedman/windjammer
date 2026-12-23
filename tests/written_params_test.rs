@@ -282,7 +282,19 @@ fn no_fix_touches(p: &Path, files: &[PathBuf]) -> Result<(), String> {
             .collect::<Vec<_>>()
     };
     let before = bytes();
+    let unchanged = |by: &str| {
+        let after = bytes();
+        if after == before {
+            return Ok(());
+        }
+        let after: Vec<_> = after.iter().map(|b| String::from_utf8_lossy(b)).collect();
+        Err(format!(
+            "{by} changed the files to\n{}",
+            after.join("\n---\n")
+        ))
+    };
     let fix = wj(&["fix"], p);
+    unchanged("`wj fix`")?;
     let said = text(&fix);
     if !fix.status.success()
         || !said.contains("0 rewrite(s)")
@@ -299,12 +311,7 @@ fn no_fix_touches(p: &Path, files: &[PathBuf]) -> Result<(), String> {
     if wj(&["check", "--fix"], p).status.success() {
         return Err("`wj check --fix` accepts the program".to_string());
     }
-    let after = bytes();
-    if after != before {
-        let after: Vec<_> = after.iter().map(|b| String::from_utf8_lossy(b)).collect();
-        return Err(format!("a fix changed the files to\n{}", after.join("\n---\n")));
-    }
-    Ok(())
+    unchanged("`wj check --fix`")
 }
 
 /// Write into `file` the rewrite that `wj check --json` suggests for it: the edits of its one WJ0211 fix, which must not
