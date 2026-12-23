@@ -91,6 +91,10 @@ fn ex32_ndiv(x: f32, y: f32) -> f32 {
     return x / y;
 }
 
+fn ex32_nsqrt(x: f32) -> f32 {
+    return sqrt(x);
+}
+
 fn ex32_div(a: f32, b: f32, z: u32) -> f32 {
     let s: u32 = (bitcast<u32>(a) ^ bitcast<u32>(b)) & 0x80000000u;
         let x: f32 = bitcast<f32>(bitcast<u32>(a) & 0x7FFFFFFFu);
@@ -120,7 +124,7 @@ fn ex32_sqrt(x: f32, z: u32) -> f32 {
     if (x == 0.0) {
             return x;
         }
-        var c: f32 = sqrt(x);
+        var c: f32 = ex32_nsqrt(x);
         c = ex32_opq(c + ex32_ndiv(ex32_resid(x, c, c, z), ex32_opq(c + c, z)), z);
         c = ex32_opq(c + ex32_ndiv(ex32_resid(x, c, c, z), ex32_opq(c + c, z)), z);
         let up: f32 = ex32_up(c);

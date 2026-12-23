@@ -97,10 +97,17 @@ fn ex32_dn(x: f32) -> f32 {
     return bitcast<f32>(bitcast<u32>(x) - 1u);
 }
 
-// The device's native division: the one inexact primitive the residual steps repair. The lowering swaps this
-// definition for a modeled inexact division under test (`wgsl::emit_over`), so the repair is proven on any adapter.
+// The device's native division and square root: the inexact primitives the residual steps repair, and the only
+// float `/` and `sqrt` in the helpers (the test `only_the_native_wrappers_divide_or_take_roots` holds that). The
+// lowering swaps both definitions for a modeled inexact device under test (`wgsl::emit_over`, `kir::Bound`), so the
+// repair is proven on any adapter. Inside the window (`ex32_outside`) every divisor stays in [2^-126, 2^126], the
+// range where WGSL bounds division at 2.5 ULP, and every operand and result stays normal.
 fn ex32_ndiv(x: f32, y: f32) -> f32 {
     return x / y;
+}
+
+fn ex32_nsqrt(x: f32) -> f32 {
+    return sqrt(x);
 }
 
 fn ex32_div(a: f32, b: f32, z: u32) -> f32 {
@@ -132,7 +139,7 @@ fn ex32_sqrt(x: f32, z: u32) -> f32 {
     if (x == 0.0) {
         return x;
     }
-    var c: f32 = sqrt(x);
+    var c: f32 = ex32_nsqrt(x);
     c = ex32_opq(c + ex32_ndiv(ex32_resid(x, c, c, z), ex32_opq(c + c, z)), z);
     c = ex32_opq(c + ex32_ndiv(ex32_resid(x, c, c, z), ex32_opq(c + c, z)), z);
     let up: f32 = ex32_up(c);

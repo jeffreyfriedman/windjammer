@@ -106,10 +106,42 @@ fn ex64_dn(x: f64) -> f64 {
     return bitcast<f64>(bitcast<u64>(x) - 1lu);
 }
 
-// The device's native division: the one inexact primitive the residual steps repair. The lowering swaps this
-// definition for a modeled inexact division under test (`wgsl::emit_over`), so the repair is proven on any adapter.
+// The device's native division and square root: the inexact primitives the residual steps repair, and the only
+// float `/` and `sqrt` in the helpers (the test `only_the_native_wrappers_divide_or_take_roots` holds that). The
+// lowering swaps both definitions for a modeled inexact device under test (`wgsl::emit_over`, `kir::Bound`), so the
+// repair is proven on any adapter.
 fn ex64_ndiv(x: f64, y: f64) -> f64 {
     return x / y;
+}
+
+fn ex64_nsqrt(x: f64) -> f64 {
+    return sqrt(x);
+}
+
+// The native ops are only bounded for operands and results in single precision's normal range (WGSL "Floating Point
+// Accuracy": division is 2.5 ULP "for |y| in the range [2^-126, 2^126]", and "the accuracy is undefined for input
+// values outside that range"; Vulkan spirvenv-precision-operation gives f64 only "at least" single precision). f64
+// lanes run out to 2^992, so `ex64_sdiv` and `ex64_ssqrt` hand the device operands in [1, 2) and [1, 4) only: an
+// exponent-field edit scales each operand by an exact power of two, and a second edit scales the result back.
+// Inside the window every operand and result is normal, so both edits are exact.
+fn ex64_scale(x: f64, e: i32) -> f64 {
+    return bitcast<f64>((bitcast<u64>(x) & 0x800FFFFFFFFFFFFFlu) | (u64(e + 1023) << 52u));
+}
+
+fn ex64_sdiv(x: f64, y: f64) -> f64 {
+    if (x == f64(0.0)) {
+        return x;
+    }
+    let d: i32 = ex64_ebits(x) - ex64_ebits(y);
+    let q: f64 = ex64_ndiv(ex64_scale(x, 0), ex64_scale(y, 0));
+    return bitcast<f64>(bitcast<u64>(q) + (u64(i64(d)) << 52u));
+}
+
+fn ex64_ssqrt(x: f64) -> f64 {
+    let e: i32 = ex64_ebits(x) - 1023;
+    let k: i32 = e >> 1u;
+    let c: f64 = ex64_nsqrt(ex64_scale(x, e - 2 * k));
+    return bitcast<f64>(bitcast<u64>(c) + (u64(i64(k)) << 52u));
 }
 
 fn ex64_div(a: f64, b: f64, z: u64) -> f64 {
@@ -119,9 +151,9 @@ fn ex64_div(a: f64, b: f64, z: u64) -> f64 {
     if (x == f64(0.0)) {
         return bitcast<f64>(s);
     }
-    var q: f64 = ex64_ndiv(x, y);
-    q = ex64_opq(q + ex64_ndiv(ex64_resid(x, y, q, z), y), z);
-    q = ex64_opq(q + ex64_ndiv(ex64_resid(x, y, q, z), y), z);
+    var q: f64 = ex64_sdiv(x, y);
+    q = ex64_opq(q + ex64_sdiv(ex64_resid(x, y, q, z), y), z);
+    q = ex64_opq(q + ex64_sdiv(ex64_resid(x, y, q, z), y), z);
     let r: f64 = ex64_resid(x, y, q, z);
     let up: f64 = ex64_up(q);
     let dn: f64 = ex64_dn(q);
@@ -141,9 +173,9 @@ fn ex64_sqrt(x: f64, z: u64) -> f64 {
     if (x == f64(0.0)) {
         return x;
     }
-    var c: f64 = sqrt(x);
-    c = ex64_opq(c + ex64_ndiv(ex64_resid(x, c, c, z), ex64_opq(c + c, z)), z);
-    c = ex64_opq(c + ex64_ndiv(ex64_resid(x, c, c, z), ex64_opq(c + c, z)), z);
+    var c: f64 = ex64_ssqrt(x);
+    c = ex64_opq(c + ex64_sdiv(ex64_resid(x, c, c, z), ex64_opq(c + c, z)), z);
+    c = ex64_opq(c + ex64_sdiv(ex64_resid(x, c, c, z), ex64_opq(c + c, z)), z);
     let up: f64 = ex64_up(c);
     let dn: f64 = ex64_dn(c);
     let pu: f64 = ex64_opq(c * up, z);

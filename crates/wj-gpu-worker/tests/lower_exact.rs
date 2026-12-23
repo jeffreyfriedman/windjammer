@@ -7,7 +7,7 @@
 //! `--features device`. `WJ_REQUIRE_GPU=1` turns a missing adapter, or an adapter without f64 + int64, into a failure.
 
 use wj_gpu_worker::caps::Caps;
-use wj_gpu_worker::kir::{self, Buf, CmpOp, Data, EvalMode, FOp, Guards, Kernel, Native, Op, Uni, Width};
+use wj_gpu_worker::kir::{self, Bound, Buf, CmpOp, Data, EvalMode, FOp, Guards, Kernel, Native, Op, Uni, Width};
 use wj_gpu_worker::lower::{self, Lowered, Refused};
 
 fn required() -> bool {
@@ -269,6 +269,34 @@ fn every_op_that_divides_is_bit_exact_over_an_inexact_native_division() {
             let answered = k.n - got.flagged;
             assert!(answered as usize > LANES / 4, "{w:?} {f:?}: only {answered} of {LANES} lanes answered on the device");
             eprintln!("{w:?} {f:?} over Div25Ulp: {answered} of {LANES} lanes answered, {} flagged", got.flagged);
+        }
+    }
+}
+
+/// Division and square root again, over native ops wrong by anything the specs allow (`Native::Bounded` at
+/// `Bound::spec`: division 2.5 ULP, WGSL §"Floating Point Accuracy" and Vulkan `spirvenv-precision-core-table`;
+/// square root inherited from 1.0 / inverseSqrt, at most 9.01 ULP, modeled as 10; a ULP measured at single precision
+/// at both widths, Vulkan `spirvenv-precision-operation`). Each seed picks a different error for every call, from
+/// the lowest float the bound allows to the highest, so the residual steps are proven against the bound itself, not
+/// one device's errors, on any adapter.
+#[test]
+fn every_op_that_divides_is_bit_exact_over_native_errors_at_the_spec_bound() {
+    let Some(mut d) = device() else { return };
+    const N: usize = LANES / 4;
+    for w in [Width::F32, Width::F64] {
+        if !runs(&d, w) {
+            continue;
+        }
+        for seed in [1, 2, 0x5EED_B0B0] {
+            let native = Native::Bounded(Bound::spec(seed));
+            for (i, f) in [FOp::Div, FOp::Sqrt].iter().enumerate() {
+                let (a, b) = operands(w, N, 0x5EED_B0D0 + seed as u64 * 13 + i as u64 * 7 + w as u64);
+                let k = op_kernel(w, *f, a, b);
+                let got = check_over(&mut d, &k, &format!("{w:?} {f:?} over {native:?}"), native);
+                let answered = k.n - got.flagged;
+                assert!(answered as usize > N / 4, "{w:?} {f:?}: only {answered} of {N} lanes answered on the device");
+                eprintln!("{w:?} {f:?} over {native:?}: {answered} of {N} lanes answered, {} flagged", got.flagged);
+            }
         }
     }
 }

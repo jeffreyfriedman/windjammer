@@ -464,10 +464,63 @@ pub enum Native {
     Div25Ulp,
     /// Native square root 1 ULP off; the lowering's residual step must repair it.
     Sqrt1Ulp,
+    /// Native division and square root anywhere the specs allow, picked by a seeded hash (`Bound`): the error model
+    /// the lowering is proven against. `lower::model` runs it on the fake device, and `lower::wgsl::emit_over` runs
+    /// the same model inside the shader on a real adapter.
+    Bounded(Bound),
     /// Multiply-add contraction: a product feeding an add or subtract is fused unless the lowering barriers it.
     Contract,
     /// f64 results below the normal range flush to zero; the lowering's guards must flag every lane it touches.
     FtzF64,
+}
+
+/// The error model of a device's native division and square root, at the bounds the specs give.
+///
+/// The specs (cited at `Bound::spec`) bound a native quotient or square root by a number of ULP of the exact result
+/// t, where ULP(t) is the gap between the two floats around t (WGSL §"Floating Point Accuracy", Vulkan
+/// `spirvenv-ulp`), measured at single precision for both widths. At an exact power of two that gap is the smaller
+/// one below t (`spirvenv-ulp` takes the minimum distance between floats around t). The model returns, for every
+/// call, one float within that bound of t, chosen by a hash of the seed and the operands' bits: 1 call in 4 returns
+/// the lowest float the bound allows, 1 in 4 the highest, and the rest any float in between, binade crossings
+/// included. Every choice is computed in integer arithmetic (the exact quotient or root to 3 extra bits plus a
+/// sticky bit), so the model itself never relies on a float operation.
+///
+/// Outside the range the specs bound (`|y|` in [2^-126, 2^126] for division, and single precision's normal range for
+/// every operand and result, the narrower limit used at both widths), WGSL leaves the accuracy undefined, and the
+/// model returns an arbitrary float: the numerator (or the square root's operand) with its top 23 fraction bits
+/// scrambled by the hash, and a negative square root operand is treated the same way. The lowering never calls the
+/// native ops there: f32 lanes stay inside the window `kir::window`, and f64 operands are moved into [1, 4) by exact
+/// exponent edits first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bound {
+    /// Picks each call's result.
+    pub seed: u32,
+    /// The division's bound, in half ULP.
+    pub div_half_ulps: u32,
+    /// The square root's bound, in half ULP.
+    pub sqrt_half_ulps: u32,
+    /// The significand bits, implicit bit included, that a ULP is measured at (24, single precision, at both widths).
+    pub precision: u32,
+}
+
+impl Bound {
+    /// The bounds the specs give a device, with `seed` picking each call's error.
+    ///
+    /// - Division, 2.5 ULP: WGSL §"Floating Point Accuracy" (`x / y`: "2.5 ULP for |y| in the range [2^-126, 2^126]")
+    ///   and Vulkan `spirvenv-precision-core-table` (OpFDiv, the same bound and range).
+    /// - Square root, 10 ULP: both specs give `sqrt` "Inherited from 1.0 / inverseSqrt(x)", with inverseSqrt 2 ULP.
+    ///   inverseSqrt's error is at most 2^-22 relative and the division's at most 2.5 * 2^-23, so the inherited
+    ///   error is at most 4.5 * 2^-23 * sqrt(x) / (1 - 2^-22) < 9.01 ULP(sqrt(x)); 10 ULP covers it.
+    /// - Precision 24 at f64 too: Vulkan `spirvenv-precision-operation` says only "The precision of double-precision
+    ///   instructions is at least that of single precision", and WGSL has no f64.
+    pub const fn spec(seed: u32) -> Bound {
+        Bound {
+            seed,
+            div_half_ulps: 5,
+            sqrt_half_ulps: 20,
+            precision: 24,
+        }
+    }
 }
 
 /// Guard bits (`spec_guards`, `lower::plan`).

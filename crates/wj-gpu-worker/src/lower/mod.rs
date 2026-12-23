@@ -360,4 +360,31 @@ mod tests {
         assert_eq!(m32.replace(wgsl::DIV25ULP_DIV32, wgsl::NATIVE_DIV32), e32);
         assert_eq!(m64.replace(wgsl::DIV25ULP_DIV64, wgsl::NATIVE_DIV64), e64);
     }
+
+    /// The spec-bound error model replaces both native ops, division and square root, at both widths, and nothing
+    /// else.
+    #[test]
+    fn the_spec_bound_model_replaces_the_native_division_and_square_root() {
+        let (e32, e64) = wgsl::helpers(kir::Native::Exact);
+        let b = kir::Bound::spec(7);
+        let (m32, m64) = wgsl::helpers(kir::Native::Bounded(b));
+        let [d32, s32, d64, s64] = wgsl::bounded_models(b);
+        assert!(e32.contains(wgsl::NATIVE_SQRT32) && e64.contains(wgsl::NATIVE_SQRT64));
+        for (m, native) in [
+            (&m32, wgsl::NATIVE_DIV32),
+            (&m32, wgsl::NATIVE_SQRT32),
+            (&m64, wgsl::NATIVE_DIV64),
+            (&m64, wgsl::NATIVE_SQRT64),
+        ] {
+            assert!(!m.contains(native), "{native} survived the swap");
+        }
+        let back32 = m32
+            .replace(&d32, wgsl::NATIVE_DIV32)
+            .replace(&s32, wgsl::NATIVE_SQRT32);
+        let back64 = m64
+            .replace(&d64, wgsl::NATIVE_DIV64)
+            .replace(&s64, wgsl::NATIVE_SQRT64);
+        assert_eq!(back32, e32);
+        assert_eq!(back64, e64);
+    }
 }

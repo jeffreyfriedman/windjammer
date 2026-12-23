@@ -28,6 +28,9 @@ pub enum Fault {
     Div25Ulp,
     /// The exact lowering over a native square root 1 ULP off.
     Sqrt1Ulp,
+    /// The exact lowering over a native division and square root off by anything the specs allow (`kir::Bound::spec`
+    /// with this seed): the residual steps must give CPU-identical lanes.
+    Bounded(u32),
     /// The exact lowering on a device that fuses `a * b + c` wherever the shader lets it.
     Contract,
     /// The exact lowering on a device that flushes f64 subnormals to zero: the guards must flag every lane it touches.
@@ -49,6 +52,7 @@ impl Fault {
             },
             Fault::Div25Ulp => lowered(kir::Native::Div25Ulp),
             Fault::Sqrt1Ulp => lowered(kir::Native::Sqrt1Ulp),
+            Fault::Bounded(seed) => lowered(kir::Native::Bounded(kir::Bound::spec(seed))),
             Fault::Contract => lowered(kir::Native::Contract),
             Fault::FtzF64 => lowered(kir::Native::FtzF64),
             _ => EvalMode::default(),
@@ -306,6 +310,9 @@ mod tests {
                 for fault in [
                     Fault::Div25Ulp,
                     Fault::Sqrt1Ulp,
+                    Fault::Bounded(1),
+                    Fault::Bounded(2),
+                    Fault::Bounded(0x5EED_B0B0),
                     Fault::Contract,
                     Fault::FtzF64,
                 ] {
