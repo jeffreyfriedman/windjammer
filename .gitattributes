@@ -5,3 +5,4 @@ bench/interp/probes/** text eol=lf
 tests/** text=auto eol=lf
 # The lexer must see CRLF in this file: keep its stored bytes untouched.
 tests/diagnostics_oracle/lex_crlf_error.wj -text
+templates/** text eol=lf
