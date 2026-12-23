@@ -261,7 +261,7 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         let text = crate::package::rust_surface_gen::render(&generated, crate::package::rust_surface_gen::Mode::Cache, None);
         let surface = crate::package::rust_surface::parse_surface(krate, file.clone(), text);
         let bytes = crate::interpreter::crate_host::sig::byte_monomorphs(&surface.text);
-        let scope = Opaque { krate, types: &[], self_ty: None };
+        let scope = Opaque { krate, types: &[], values: &[], self_ty: None };
         for f in &surface.fns {
             match crate_fn_sig_in(&scope, f) {
                 Ok(mut sig) => {
@@ -289,7 +289,7 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         let mut decls = Vec::new();
         let mut extern_sigs = Vec::new();
         for d in externs(&programs) {
-            match crate_fn_sig_in(&Opaque { krate, types: &[], self_ty: None }, d) {
+            match crate_fn_sig_in(&Opaque { krate, types: &[], values: &[], self_ty: None }, d) {
                 Ok(mut sig) => {
                     sig.params.iter_mut().for_each(|(_, p, _)| *p = Pass::Owned);
                     sig.effects = None;

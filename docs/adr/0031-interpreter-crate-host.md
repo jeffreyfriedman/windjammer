@@ -226,6 +226,50 @@ impl Error {
   returned instead of dying with the loop. `resolved/jit/osr.rs` now releases them (`close_body`), and the counter
   test checks it through a crate-side live-object count (`ctr::live()` is 1 interpreted and compiled).
 
+## Value structs (implemented)
+A surface struct **with fields** is a value struct: the program builds it, reads its fields and passes it by value,
+and the crate gets its own Rust struct. A struct with no fields stays an opaque handle (above); the two never mix.
+
+```windjammer
+// rust/vs.wji
+pub struct Pair {
+    a: u32,
+    b: string,
+}
+
+pub struct Nested {
+    p: Pair,
+    v: Vec<Pair>,
+    o: Option<Pair>,
+}
+
+pub fn nest(p: Pair, n: u32) -> Nested
+```
+
+- **Wire:** a tuple (tag 11, `u32` field count, then the fields in declaration order). There is no handle table and no
+  release: a value struct is copied each way, as the compiled build moves or clones it.
+- **Surface:** the fields must be the crate's public fields, one for one, with surface types the wire can carry
+  (`sig.rs`); a field that cannot cross, or a struct that contains itself, is named in the error
+  (`` `Pair.b` ``). A value struct has no `impl` block on the surface (only opaque types have methods there), and a
+  tuple struct or a struct with type parameters is a surface problem.
+- **Host:** `gen.rs` writes `impl Wire for ::krate::T` per value struct reachable from a surfaced signature. `dec`
+  builds the crate's struct with an exhaustive struct literal and `enc` reads every field, one line per field marked
+  `// wj-field krate::T.f`. A surface field whose name or type is not the crate's therefore fails rustc on a marked
+  line, and the host build error starts with the fields it names: `` the surface value struct field(s) `vs::Pair.bb`
+  disagree with the crate's struct ``. The crate's own definition is the only source of truth; nothing is guessed.
+- **Interpreter:** attaching the host registers each value struct as a struct of the program under its type name
+  (unless the program declares one of that name), so `Pair { a: 1, b: "x" }`, `p.a` and pattern matches work as on
+  any struct; a decoded value is an ordinary `Value::Struct`.
+- **Compiled build:** the surface metadata publishes the fields as a path dependency publishes its structs, so literals
+  and field reads type as the Rust struct does. Copy follows the existing metadata rule (a struct whose fields are
+  all Copy is treated as Copy), so such a crate struct should derive `Clone, Copy`.
+- **Record/replay and simulate:** the effect log stores a value struct as it stores any struct; a `--simulate` stub
+  cannot build one yet (the stub reader knows only the plain wire shapes).
+- **Must-fail mutants** (`scripts/verify-value-structs.sh`): `valuestruct-order` (the interpreter encodes fields in
+  reverse: `struct_fields` in `wire.rs` iterates `.rev()`) must turn the two-`u32` round trip red by assertion, not by
+  a decode error; `valuestruct-opaque` (a field-less struct is taken as a value: `is_value_struct` in
+  `rust_surface.rs` returns `true`) must turn the opaque handle tests red.
+
 ## Prebuilt shared host cache (design note)
 Goal: the first `wj run` of a popular crate set downloads a host instead of running cargo.
 

@@ -49,7 +49,7 @@ pub fn signatures(project_root: &Path, texts: &[String]) -> (Vec<CrateFnSig>, Ve
             continue;
         }
         use crate::interpreter::crate_host::sig::{crate_fn_sig_in, Opaque};
-        let free = Opaque { krate: &s.crate_name, types: &s.types, self_ty: None };
+        let free = Opaque { krate: &s.crate_name, types: &s.types, values: &s.values, self_ty: None };
         let methods = s.methods.iter().map(|(t, f)| (Opaque { self_ty: Some(t.as_str()), ..free.clone() }, *f));
         let bytes = crate::interpreter::crate_host::sig::byte_monomorphs(&s.text);
         for (scope, f) in s.fns.iter().map(|f| (free.clone(), *f)).chain(methods) {
@@ -178,7 +178,16 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
         return Ok(Some(Prepared { exe, key, sigs, stubs })); // a concurrent run built and moved it
     }
     if !out.status.success() || !built.is_file() {
-        return Err(format!("crate host build failed (in {}):\n{}", dir.display(), String::from_utf8_lossy(&out.stderr)));
+        let err = String::from_utf8_lossy(&out.stderr);
+        // a surface value struct that is not the crate's struct fails on a marked line: say which field
+        let fields = gen::disagreeing_fields(&std::fs::read_to_string(dir.join("src/main.rs")).unwrap_or_default(), &err);
+        let what = if fields.is_empty() {
+            String::new()
+        } else {
+            let named: Vec<String> = fields.iter().map(|f| format!("`{f}`")).collect();
+            format!("the surface value struct field(s) {} disagree with the crate's struct (a field's name or type differs): ", named.join(", "))
+        };
+        return Err(format!("{what}crate host build failed (in {}):\n{err}", dir.display()));
     }
     std::fs::rename(&built, &exe).or_else(|_| std::fs::copy(&built, &exe).map(|_| ())).map_err(|e| format!("{}: {e}", exe.display()))?;
     Ok(Some(Prepared { exe, key, sigs, stubs }))

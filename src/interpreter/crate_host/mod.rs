@@ -44,6 +44,9 @@ pub struct CrateHost {
     type_names: HashMap<String, &'static str>,
     /// `extern fn` name -> host path, for externs a package's `ffi` code provides.
     externs: HashMap<String, String>,
+    /// The value structs the signatures mention (`crate::Type`, fields in declaration order): the program builds and
+    /// reads them as its own structs (ADR-0031 "Value structs").
+    values: Vec<(String, Vec<(String, WireTy)>)>,
 }
 
 impl CrateHost {
@@ -64,8 +67,10 @@ impl CrateHost {
             .filter(|s| s.call.is_some())
             .filter_map(|s| Some((s.name.strip_prefix("extern::")?.to_string(), s.path())))
             .collect();
+        let values = gen::value_structs(&sigs);
         CrateHost {
             externs,
+            values,
             sigs: sigs.into_iter().map(|s| (s.path(), s)).collect(),
             crates,
             process: RefCell::new(process::HostProcess::new(exe, key)),
@@ -116,6 +121,23 @@ impl CrateHost {
     }
 }
 
+/// The program type of a wire type: what a value struct's field is declared as in the program.
+fn wire_type(t: &WireTy) -> crate::parser::Type {
+    use crate::parser::Type;
+    match t {
+        WireTy::Unit => Type::Tuple(Vec::new()),
+        WireTy::Int(n) | WireTy::Float(n) => Type::Custom(n.to_string()),
+        WireTy::Bool => Type::Bool,
+        WireTy::Char => Type::Custom("char".into()),
+        WireTy::Str => Type::String,
+        WireTy::Vec(e) => Type::Vec(Box::new(wire_type(e))),
+        WireTy::Option(e) => Type::Option(Box::new(wire_type(e))),
+        WireTy::Result(a, b) => Type::Result(Box::new(wire_type(a)), Box::new(wire_type(b))),
+        WireTy::Tuple(ts) => Type::Tuple(ts.iter().map(wire_type).collect()),
+        WireTy::Handle(q) | WireTy::Struct { name: q, .. } => Type::Custom(q.rsplit("::").next().unwrap_or(q).to_string()),
+    }
+}
+
 fn fail(kind: ErrorKind, msg: String) -> Ctl {
     Ctl::Err(Box::new(RuntimeError::new(kind, msg)))
 }
@@ -132,12 +154,33 @@ pub(crate) fn gate_requests(sig: &CrateFnSig) -> Vec<(EffectKind, Option<String>
 impl Interpreter {
     /// Attach the crate host before loading the program, so the preflight knows which crate calls run here.
     pub fn attach_crate_host(&mut self, h: CrateHost) {
-        self.crate_host = Some(Rc::new(h));
+        self.attach_shared_crate_host(Rc::new(h));
     }
 
     /// The same host for several interpreters on one thread (one process for a whole `wj test` run).
     pub fn attach_shared_crate_host(&mut self, h: Rc<CrateHost>) {
+        self.register_value_structs(&h.values);
         self.crate_host = Some(h);
+    }
+
+    /// The crates' value structs as structs of the program (`Pair { a: 1, b: "x" }`, `p.a`), under their type name, with
+    /// the surface's fields and types. A struct the program declares itself under the same name keeps its own definition.
+    fn register_value_structs(&mut self, values: &[(String, Vec<(String, WireTy)>)]) {
+        use super::engine::StructDef;
+        for (q, fields) in values {
+            let short: &'static str = Box::leak(q.rsplit("::").next().unwrap_or(q).to_string().into_boxed_str());
+            if self.structs.contains_key(short) {
+                continue;
+            }
+            let fields: Vec<(&'static str, crate::parser::Type)> =
+                fields.iter().map(|(f, t)| (&*Box::leak(f.clone().into_boxed_str()), wire_type(t))).collect();
+            let rc_fields = fields.iter().map(|(n, _)| Rc::from(*n)).collect();
+            let wire: Vec<&'static str> = fields.iter().map(|(n, _)| *n).collect();
+            self.structs.insert(
+                short.to_string(),
+                StructDef { module: 0, fields: fields.into(), rc_name: Rc::from(short), rc_fields, tuple: false, copy: false, wire: wire.into(), allow_unknown: false },
+            );
+        }
     }
 
     /// `crate::Type::method` when `recv` is a handle to an opaque crate value whose surface declares `method`.

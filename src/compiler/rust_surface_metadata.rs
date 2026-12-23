@@ -44,8 +44,14 @@ pub(crate) fn surface_metadata(surface: &Surface) -> CrateMetadata {
     meta
 }
 
-/// Add `surface`'s functions to `meta`, each key prefixed with `prefix` (`"shout_ffi::"` for a module of the package).
+/// Add `surface`'s functions and value structs to `meta`, each key prefixed with `prefix` (`"shout_ffi::"` for a module
+/// of the package). A value struct's fields are published as a path dependency publishes its structs', so literals and
+/// field reads type as the crate's Rust struct does (ADR-0031 "Value structs").
 fn add_surface(meta: &mut CrateMetadata, surface: &Surface, prefix: &str) {
+    for v in &surface.values {
+        let fields = v.fields.iter().map(|(f, t)| (f.clone(), ModuleMetadata::serialize_type(t))).collect();
+        meta.structs.insert(format!("{prefix}{}", v.name), fields);
+    }
     let all = surface.fns.iter().map(|f| (None, *f)).chain(surface.methods.iter().map(|(t, f)| (Some(t.as_str()), *f)));
     for (ty, f) in all {
         let passed: Vec<_> = f.parameters.iter().filter(|p| p.name != "self").map(|p| passing(p)).collect();
@@ -124,6 +130,20 @@ mod tests {
         assert_eq!(back.param_types.len(), 3);
         assert_eq!(back.return_type, Some(crate::parser::Type::Custom("usize".into())));
         assert!(m.functions["g"].params.is_empty() && m.functions["g"].return_type.is_none());
+    }
+
+    #[test]
+    fn value_structs_publish_their_fields() {
+        let s = rust_surface::parse_surface(
+            "demo",
+            PathBuf::from("rust/demo.wji"),
+            "pub struct Pair {\n    a: u32,\n    b: string,\n}\npub struct H {}\npub fn f(p: Pair) -> Pair\n".to_string(),
+        );
+        let m = surface_metadata(&s);
+        assert_eq!(m.structs["Pair"].len(), 2);
+        assert!(m.structs["Pair"].contains_key("a") && m.structs["Pair"].contains_key("b"));
+        assert!(!m.structs.contains_key("H"), "an opaque type has no fields to publish");
+        assert_eq!(m.functions["f"].param_ownership, ["Owned"]);
     }
 
     #[test]

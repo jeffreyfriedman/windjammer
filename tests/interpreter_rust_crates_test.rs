@@ -579,3 +579,144 @@ fn an_unknown_crate_in_the_repl_is_an_error_not_a_stack_overflow() {
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(stdout(&o).contains("alive") && String::from_utf8_lossy(&o.stderr).contains("nosuchcrate::f"), "{}", text(&o));
 }
+
+// ---- value structs (ADR-0031 "Value structs"): copied across as their fields, never handles ----
+
+const VS_LIB: &str = r#"
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pair { pub a: u32, pub b: String }
+#[derive(Clone, Debug, PartialEq)]
+pub struct Nested { pub p: Pair, pub v: Vec<Pair>, pub o: Option<Pair> }
+#[derive(Clone, Debug, PartialEq)]
+pub struct Eight { pub a: u8, pub b: i64, pub c: f64, pub d: bool, pub e: char, pub f: String, pub g: Vec<u32>, pub h: Option<i32> }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Two { pub x: u32, pub y: u32 }
+pub fn echo_pair(p: Pair) -> Pair { p }
+pub fn make_pair(a: u32, b: &str) -> Pair { Pair { a, b: b.to_string() } }
+pub fn nest(p: Pair, n: u32) -> Nested {
+    let v = (0..n).map(|i| Pair { a: p.a + i, b: format!("{}{}", p.b, i) }).collect();
+    let o = if n > 0 { Some(p.clone()) } else { None };
+    Nested { p, v, o }
+}
+pub fn echo_nested(n: Nested) -> Nested { n }
+pub fn describe(n: &Nested) -> String { format!("{:?}", n) }
+pub fn echo_eight(e: Eight) -> Eight { e }
+pub fn eight_text(e: Eight) -> String { format!("{:?}", e) }
+pub fn two_diff(t: Two) -> i64 { t.x as i64 - t.y as i64 }
+pub fn two_make(x: u32, y: u32) -> Two { Two { x, y } }
+"#;
+
+const VS_SURFACE: &str = "\
+pub struct Pair {
+    a: u32,
+    b: string,
+}
+
+pub struct Nested {
+    p: Pair,
+    v: Vec<Pair>,
+    o: Option<Pair>,
+}
+
+pub struct Eight {
+    a: u8,
+    b: i64,
+    c: f64,
+    d: bool,
+    e: char,
+    f: string,
+    g: Vec<u32>,
+    h: Option<i32>,
+}
+
+pub struct Two {
+    x: u32,
+    y: u32,
+}
+
+pub fn echo_pair(p: Pair) -> Pair
+pub fn make_pair(a: u32, b: &str) -> Pair
+pub fn nest(p: Pair, n: u32) -> Nested
+pub fn echo_nested(n: Nested) -> Nested
+pub fn describe(n: &Nested) -> string
+pub fn echo_eight(e: Eight) -> Eight
+pub fn eight_text(e: Eight) -> string
+pub fn two_diff(t: Two) -> i64
+pub fn two_make(x: u32, y: u32) -> Two
+";
+
+const VS_MAIN: &str = "\
+use vs
+use vs::Pair
+use vs::Nested
+use vs::Eight
+
+fn main() {
+    let p = Pair { a: 7, b: \"seven\" }
+    let q = vs::echo_pair(p)
+    println(\"${q.a} ${q.b}\")
+    let m = vs::make_pair(3, \"x\")
+    println(\"${m.a} ${m.b}\")
+    let n = vs::nest(m, 2)
+    println(\"${n.p.a} ${n.p.b} ${n.v.len()} ${n.v[1].a} ${n.v[1].b}\")
+    match n.o {
+        Some(o) => println(\"some ${o.b}\"),
+        None => println(\"none\"),
+    }
+    let empty: Vec<Pair> = Vec::new()
+    let n2 = vs::echo_nested(Nested { p: Pair { a: 1, b: \"\" }, v: empty, o: None })
+    println(\"${n2.v.len()} ${vs::describe(n2)}\")
+    let g: Vec<u32> = [1, 2, 3]
+    let e = Eight { a: 255, b: -9000000000, c: 2.5, d: true, e: 'z', f: \"\u{e9}\", g: g, h: Some(-4) }
+    let e2 = vs::echo_eight(e)
+    println(vs::eight_text(e2))
+}
+";
+
+const VS_EXPECTED: &str = "7 seven\n3 x\n3 x 2 4 x1\nsome x\n0 Nested { p: Pair { a: 1, b: \"\" }, v: [], o: None }\nEight { a: 255, b: -9000000000, c: 2.5, d: true, e: 'z', f: \"\u{e9}\", g: [1, 2, 3], h: Some(-4) }\n";
+
+fn vs_project(main: &str, surface: &str) -> Project {
+    let p = Project::new("vs = { path = \"../vs\" }\n", main);
+    let c = p.root.parent().unwrap().join("vs");
+    std::fs::create_dir_all(c.join("src")).unwrap();
+    std::fs::write(c.join("Cargo.toml"), "[package]\nname = \"vs\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    std::fs::write(c.join("src/lib.rs"), VS_LIB).unwrap();
+    std::fs::create_dir_all(p.root.join("rust")).unwrap();
+    std::fs::write(p.root.join("rust/vs.wji"), surface).unwrap();
+    Project { allow: Some("ffi=vs"), ..p }
+}
+
+#[test]
+fn value_structs_round_trip_byte_exact_and_match_the_compiled_build() {
+    let p = vs_project(VS_MAIN, VS_SURFACE);
+    let i = p.interp(&[]);
+    assert!(i.status.success(), "{}", text(&i));
+    // the crate's own Debug text of what it received: every field arrived, in place, byte for byte
+    assert_eq!(stdout(&i), VS_EXPECTED, "{}", text(&i));
+    equivalent(&i, &p.compiled()).unwrap();
+}
+
+/// Two fields of one type: a crossing in the wrong order still decodes, so only the values can tell
+/// (`valuestruct-order` must-fail mutant).
+#[test]
+fn a_two_u32_value_struct_crosses_in_declaration_order() {
+    let main = "use vs\nuse vs::Two\n\nfn main() {\n    let t = Two { x: 5, y: 2 }\n    println(\"${vs::two_diff(t)}\")\n    let u = vs::two_make(9, 4)\n    println(\"${u.x} ${u.y} ${vs::two_diff(u)}\")\n}\n";
+    let p = vs_project(main, VS_SURFACE);
+    let i = p.interp(&[]);
+    assert!(i.status.success(), "{}", text(&i));
+    assert_eq!(stdout(&i), "3\n9 4 5\n", "{}", text(&i));
+    equivalent(&i, &p.compiled()).unwrap();
+}
+
+#[test]
+fn a_surface_field_that_is_not_the_crates_fails_the_host_build_naming_it() {
+    // `bb` is not a field of the crate's `Pair`; `Two.y` is `u32` in the crate
+    let surface = VS_SURFACE.replace("    b: string,\n}", "    bb: string,\n}").replace("    y: u32,\n}", "    y: string,\n}");
+    assert_ne!(surface, VS_SURFACE);
+    let main = "use vs\nuse vs::Pair\nuse vs::Two\n\nfn main() {\n    let q = vs::echo_pair(Pair { a: 1, bb: \"x\" })\n    println(\"${q.a} ${vs::two_diff(Two { x: 1, y: \"2\" })}\")\n}\n";
+    let p = vs_project(main, &surface).private_cache();
+    let i = p.interp(&[]);
+    assert!(!i.status.success(), "{}", text(&i));
+    let err = String::from_utf8_lossy(&i.stderr);
+    assert!(err.contains("`vs::Pair.bb`") && err.contains("`vs::Two.y`") && err.contains("disagree with the crate's struct"), "{}", text(&i));
+}
