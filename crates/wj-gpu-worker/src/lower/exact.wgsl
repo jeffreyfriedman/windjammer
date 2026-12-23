@@ -6,10 +6,13 @@ fn ex32_ebits(x: f32) -> i32 {
     return i32((bitcast<u32>(x) >> 23u) & 0xFFu);
 }
 
-fn ex32_special(x: f32) -> bool {
-    let b: u32 = bitcast<u32>(x);
-        let e: u32 = (b >> 23u) & 0xFFu;
+fn ex32_special_bits(b: u32) -> bool {
+    let e: u32 = (b >> 23u) & 0xFFu;
         return e == 0xFFu || (e == 0u && (b & 0x7FFFFFu) != 0u);
+}
+
+fn ex32_special(x: f32) -> bool {
+    return ex32_special_bits(bitcast<u32>(x));
 }
 
 fn ex32_outside(e: i32) -> bool {

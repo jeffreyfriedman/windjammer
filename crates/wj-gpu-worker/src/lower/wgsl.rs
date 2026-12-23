@@ -3,7 +3,13 @@
 //! Bindings (group 0): 0 `kmeta` (`meta_words`), 1 `kflags` (`[count, lane...]`), then one `d{b}` per buffer the
 //! kernel loads or stores, in buffer order. f32 floats travel as `array<u32>`, f64 floats and every integer as
 //! `array<vec2<u32>>` (low word first), so no value is ever converted by the binding itself. A lane keeps its
-//! stores in a private shadow and writes them back only if no guard fired; a flagged lane appends its index.
+//! stores in a private shadow of raw words and writes them back only if no guard fired; a flagged lane appends its
+//! index.
+//!
+//! Inputs stay words until their guard has read them (design `interp-gpu-offload-a1.md` §3.1, §3.2). A load, a
+//! float uniform and a float constant are first bound as their raw word(s), the `load` guard is an integer predicate
+//! on those words (`ex32_special_bits`, `ex64_special_bits`), and only then are they bitcast to a float. A device
+//! that flushes subnormals (the T4 flushes f32) cannot flush an input before its guard sees it.
 
 use super::{bound_buffers, plan, BARRIER_MUL, EXACT64_WGSL, EXACT_WGSL};
 use crate::kir::{guard, BufKind, CmpOp, FOp, Kernel, Op, Width};
@@ -24,9 +30,9 @@ fn pair(v: u64) -> String {
 /// Emit the shader for a validated kernel.
 pub fn emit(k: &Kernel) -> Shader {
     let w = k.width;
-    let (p, fty, z) = match w {
-        Width::F32 => ("ex32", "f32", "z"),
-        Width::F64 => ("ex64", "f64", "z64"),
+    let (p, z) = match w {
+        Width::F32 => ("ex32", "z"),
+        Width::F64 => ("ex64", "z64"),
     };
     let bindings = bound_buffers(k);
     let stored: Vec<bool> = (0..k.bufs.len())
@@ -74,17 +80,17 @@ pub fn emit(k: &Kernel) -> Shader {
     );
     s.push_str("    let i0: u32 = kmeta[3] + lane;\n");
     s.push_str("    var bad: bool = false;\n");
-    let load_float = |b: u32, idx: &str| match w {
-        Width::F32 => format!("bitcast<f32>(d{b}[{idx}])"),
-        Width::F64 => format!("ex64_from(d{b}[{idx}])"),
+    let meta_words_at = |at: usize| match w {
+        Width::F32 => format!("kmeta[{at}]"),
+        Width::F64 => format!("vec2<u32>(kmeta[{at}], kmeta[{}])", at + 1),
     };
-    let meta_float = |at: usize| match w {
-        Width::F32 => format!("bitcast<f32>(kmeta[{at}])"),
-        Width::F64 => format!("ex64_from(vec2<u32>(kmeta[{at}], kmeta[{}]))", at + 1),
+    let (wty, from_words, to_words) = match w {
+        Width::F32 => ("u32", "bitcast<f32>", "bitcast<u32>"),
+        Width::F64 => ("vec2<u32>", "ex64_from", "ex64_to"),
     };
     for (b, st) in stored.iter().enumerate() {
         if *st {
-            let _ = writeln!(s, "    var s{b}: {fty} = {};", load_float(b as u32, "i0"));
+            let _ = writeln!(s, "    var s{b}: {wty} = d{b}[i0];");
         }
     }
     let nunis = k.unis.len();
@@ -93,13 +99,24 @@ pub fn emit(k: &Kernel) -> Shader {
         let gs = plan(op);
         let v = |r: u32| format!("v{r}");
         let expr: Option<String> = match *op {
-            Op::Load(b, off) => Some(if stored[b as usize] {
-                format!("s{b}")
-            } else {
-                load_float(b, &idx(off))
-            }),
+            Op::Load(b, off) => {
+                let words = if stored[b as usize] {
+                    format!("s{b}")
+                } else {
+                    format!("d{b}[{}]", idx(off))
+                };
+                let _ = writeln!(s, "    let w{j}: {wty} = {words};");
+                Some(format!("{from_words}(w{j})"))
+            }
             Op::LoadInt(b, off) => Some(format!("d{b}[{}]", idx(off))),
-            Op::UniF(u) => Some(meta_float(8 + 2 * u as usize)),
+            Op::UniF(u) => {
+                let _ = writeln!(
+                    s,
+                    "    let w{j}: {wty} = {};",
+                    meta_words_at(8 + 2 * u as usize)
+                );
+                Some(format!("{from_words}(w{j})"))
+            }
             Op::UniI(u) => {
                 let at = 8 + 2 * u as usize;
                 Some(format!("vec2<u32>(kmeta[{at}], kmeta[{}])", at + 1))
@@ -109,10 +126,14 @@ pub fn emit(k: &Kernel) -> Shader {
                 let at = 8 + 2 * nunis + 2 * b as usize;
                 Some(format!("vec2<u32>(kmeta[{at}], kmeta[{}])", at + 1))
             }
-            Op::ConstF(x) => Some(match w {
-                Width::F32 => format!("bitcast<f32>({}u)", (x as f32).to_bits()),
-                Width::F64 => format!("ex64_from({})", pair(x.to_bits())),
-            }),
+            Op::ConstF(x) => {
+                let words = match w {
+                    Width::F32 => format!("{}u", (x as f32).to_bits()),
+                    Width::F64 => pair(x.to_bits()),
+                };
+                let _ = writeln!(s, "    let w{j}: {wty} = {words};");
+                Some(format!("{from_words}(w{j})"))
+            }
             Op::ConstI(x) => Some(pair(x as u64)),
             Op::ConstB(x) => Some(x.to_string()),
             Op::Counter(off) => Some(format!("exi_add(ii, {})", pair(off as u64))),
@@ -173,7 +194,7 @@ pub fn emit(k: &Kernel) -> Shader {
             Op::Or(a, b) => Some(format!("{} || {}", v(a), v(b))),
             Op::Select(c, a, b) => Some(format!("select({}, {}, {})", v(b), v(a), v(c))),
             Op::Store(b, x) => {
-                let _ = writeln!(s, "    s{b} = {};", v(x));
+                let _ = writeln!(s, "    s{b} = {to_words}({});", v(x));
                 None
             }
         };
@@ -190,7 +211,9 @@ pub fn emit(k: &Kernel) -> Shader {
         };
         for bit in (0..16).map(|i| 1u16 << i).filter(|bit| gs & bit != 0) {
             checks.push(match bit {
-                guard::LOAD | guard::RESULT => format!("{p}_special({r})"),
+                // The load guard reads the input's words (bound above as `w{j}`), never the float.
+                guard::LOAD => format!("{p}_special_bits(w{j})"),
+                guard::RESULT => format!("{p}_special({r})"),
                 guard::MUL_UNDERFLOW => format!("{p}_g_mul({a}, {b})"),
                 guard::ADD_ZERO => format!("{p}_g_add({a}, {b}, {r})"),
                 guard::SUB_ZERO => format!("{p}_g_sub({a}, {b}, {r})"),
@@ -216,10 +239,7 @@ pub fn emit(k: &Kernel) -> Shader {
     s.push_str("        return;\n    }\n");
     for (b, st) in stored.iter().enumerate() {
         if *st {
-            let _ = match w {
-                Width::F32 => writeln!(s, "    d{b}[i0] = bitcast<u32>(s{b});"),
-                Width::F64 => writeln!(s, "    d{b}[i0] = ex64_to(s{b});"),
-            };
+            let _ = writeln!(s, "    d{b}[i0] = s{b};");
         }
     }
     s.push_str("}\n");

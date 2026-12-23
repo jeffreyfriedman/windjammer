@@ -25,6 +25,12 @@ fn ex64_special(x: f64) -> bool {
     return e == 0x7FFlu || (e == 0lu && (b & 0xFFFFFFFFFFFFFlu) != 0lu);
 }
 
+// The same predicate on a value's raw words (low word first), before it is ever an f64.
+fn ex64_special_bits(w: vec2<u32>) -> bool {
+    let e: u32 = (w.y >> 20u) & 0x7FFu;
+    return e == 0x7FFu || (e == 0u && ((w.y & 0xFFFFFu) | w.x) != 0u);
+}
+
 fn ex64_outside(e: i32) -> bool {
     return e < -912 || e > 992;
 }
