@@ -45,3 +45,6 @@ header-question-refused	2	holds ?	header	hdr-question.tsv	a ? outside single quo
 header-tilde-refused	2	holds ~	header	hdr-tilde.tsv	a ~ outside single quotes (the home directory) in the header's reproduce command is refused
 header-quoted-chars-allowed	0	'a (b) * ? ~ c'	header	hdr-quoted-ok.tsv	( ) * ? ~ inside single quotes are part of a reason and stay allowed
 header-inner-hash-kept	0	'# one # two'	header	hdr-hash-kept.tsv	only the leading '# ' of the header line is removed; a '# ' inside the command stays
+header-bracket-refused	2	holds [	header	hdr-bracket.tsv	a [ outside single quotes (a glob) in the header's reproduce command is refused
+header-brace-refused	2	holds {	header	hdr-brace.tsv	a { outside single quotes (brace expansion) in the header's reproduce command is refused
+header-comment-refused	2	holds #	header	hdr-comment.tsv	an unquoted # (a comment that drops the rest of the command) in the header's reproduce command is refused

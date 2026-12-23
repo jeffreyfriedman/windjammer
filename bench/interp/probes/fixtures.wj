@@ -34,14 +34,16 @@ fn quoted(s: string) -> string {
 }
 
 /// wj-taint: sanitizer
-/// The line a header prints as its reproduce command: no backtick, dollar, backslash, double quote, pipe, ampersand,
-/// redirection or newline, no `;` `(` `)` `*` `?` `~` outside single quotes (subshell, glob, home), and its single
-/// quotes balanced.
+/// The line a header prints as its reproduce command. Outside single quotes only ASCII letters, digits, space and
+/// `- _ . / = : , @ +` are allowed (anything else is a glob, a brace or tilde expansion, a comment, a subshell, a
+/// separator or a redirection); inside single quotes everything but backtick, dollar, pipe, ampersand, `<` and `>` is text.
+/// A backslash and a double quote are refused everywhere, and the single quotes must balance.
 fn checked_command(s: string) -> string {
     let mut inq = false
     for ch in s.chars() {
-        let bad = ch == '`' || ch == '$' || ch == '\\' || ch == '"' || ch == '|' || ch == '&' || ch == '<' || ch == '>' || (!inq && (ch == ';' || ch == '(' || ch == ')' || ch == '*' || ch == '?' || ch == '~'))
-        if bad {
+        let always_bad = ch == '`' || ch == '$' || ch == '\\' || ch == '"' || ch == '|' || ch == '&' || ch == '<' || ch == '>'
+        let plain = ch.is_ascii_alphanumeric() || ch == ' ' || ch == '-' || ch == '_' || ch == '.' || ch == '/' || ch == '=' || ch == ':' || ch == ',' || ch == '@' || ch == '+'
+        if always_bad || (!inq && !plain && ch != '\'') {
             eprintln("the header's reproduce command holds ${ch}")
             process::exit(2)
         }
