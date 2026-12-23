@@ -44,10 +44,17 @@ jobs:
         with:
           ref: ${{ matrix.ref }}
 
+      - name: Read the pinned ecosystem commit (scripts/ci/ecosystem.ref)
+        id: eco_pin
+        run: |
+          ref=$(grep -xE '[0-9a-f]{40}' scripts/ci/ecosystem.ref)
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
       - name: Check out the ecosystem packages (the scripts under scripts/wj use them)
         uses: actions/checkout@v6
         with:
           repository: jeffreyfriedman/windjammer-ecosystem
+          ref: ${{ steps.eco_pin.outputs.ref }}
           path: windjammer-ecosystem
 
       - name: Install Rust toolchain
