@@ -12,8 +12,8 @@ use crate::package::own_rust::{
     crate_modules_used, module_files, root_uses, rust_mods, wj_files, wj_use_module, RootUse,
     RustMod,
 };
-use crate::parser::{FunctionDecl, Item, Type};
 use crate::package::rust_surface_gen::cfg::{self, Cfg, Env, Target};
+use crate::parser::{FunctionDecl, Item, Type};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -149,7 +149,7 @@ fn is_string(t: &Type) -> bool {
 /// A TOML value written inline (`{ path = "..", features = [..] }`).
 fn inline(v: &toml::Value) -> String {
     match v {
-        toml::Value::String(s) => format!("{s:?}"),
+        toml::Value::String(s) => toml::Value::String(s.clone()).to_string(),
         toml::Value::Integer(i) => i.to_string(),
         toml::Value::Float(f) => f.to_string(),
         toml::Value::Boolean(b) => b.to_string(),
@@ -341,9 +341,12 @@ fn feature_lines(table: &BTreeMap<String, Vec<String>>) -> Vec<String> {
             {
                 name.clone()
             } else {
-                format!("{name:?}")
+                toml::Value::String(name.clone()).to_string()
             };
-            let entries: Vec<String> = entries.iter().map(|e| format!("{e:?}")).collect();
+            let entries: Vec<String> = entries
+                .iter()
+                .map(|e| toml::Value::String(e.clone()).to_string())
+                .collect();
             format!("{key} = [{}]", entries.join(", "))
         })
         .collect()
@@ -818,7 +821,10 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         cargo_toml.push('\n');
     }
     for (key, lines) in target_dependencies(dir, &cargo) {
-        cargo_toml.push_str(&format!("\n[target.{key:?}.dependencies]\n"));
+        cargo_toml.push_str(&format!(
+            "\n[target.{}.dependencies]\n",
+            toml::Value::String(key.clone())
+        ));
         for line in lines {
             cargo_toml.push_str(&line);
             cargo_toml.push('\n');
@@ -1064,11 +1070,23 @@ mod tests {
     #[test]
     fn a_crate_path_in_a_body_is_a_parsed_use_of_the_module() {
         let tmp = package("mod clock;\nmod vf;\n");
-        write(&tmp.path().join("src/clock.rs"), "pub fn ticks() -> i64 {\n    2\n}\n");
-        write(&tmp.path().join("src/vf.rs"), "pub fn make(n: u32) -> u32 {\n    n\n}\n");
-        write(&tmp.path().join("src/a_test.wj"), "pub fn three() -> i64 {\n    crate::clock::ticks()\n}\n");
+        write(
+            &tmp.path().join("src/clock.rs"),
+            "pub fn ticks() -> i64 {\n    2\n}\n",
+        );
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "pub fn make(n: u32) -> u32 {\n    n\n}\n",
+        );
+        write(
+            &tmp.path().join("src/a_test.wj"),
+            "pub fn three() -> i64 {\n    crate::clock::ticks()\n}\n",
+        );
         let lib_rs = host_lib_rs(tmp.path());
-        assert!(lib_rs.contains("pub mod clock;") && !lib_rs.contains("pub mod vf;"), "{lib_rs}");
+        assert!(
+            lib_rs.contains("pub mod clock;") && !lib_rs.contains("pub mod vf;"),
+            "{lib_rs}"
+        );
     }
 
     const CLOCK_RS: &str = "pub fn ticks() -> i64 {\n    2\n}\n";
@@ -1219,12 +1237,14 @@ mod tests {
             "{:?}",
             before.crates[0].inputs
         );
+        // the key reads the files when asked, so take it before the rewrite
+        let before_key = before.key_text();
         write(
             &tmp.path().join("src/clock.rs"),
             "pub fn ticks() -> i64 {\n    3\n}\n",
         );
         let after = collect(tmp.path());
-        assert_ne!(before.key_text(), after.key_text());
+        assert_ne!(before_key, after.key_text());
     }
 
     #[test]
@@ -1466,6 +1486,25 @@ mod tests {
             assert!(toml.lines().any(|l| l == line), "{line}: {toml}");
         }
         assert!(!toml.contains("ghost"), "{toml}");
+    }
+
+    #[test]
+    fn a_target_key_with_a_combining_accent_is_written_as_a_valid_toml_key() {
+        // `{:?}` would write the combining accent as `\u{301}`, which TOML does not accept
+        let key = "cfg(target_os = \"e\u{301}\")";
+        let tmp = seed_vf(
+            "mod vf;",
+            &format!("[target.'{key}'.dependencies]\nwin_only = {{ path = \"win_only\", optional = true }}\n"),
+        );
+        write(
+            &tmp.path().join("win_only/Cargo.toml"),
+            "[package]\nname = \"win_only\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        let halves = collect(tmp.path());
+        let toml = &halves.crates[0].cargo_toml;
+        let doc: toml::Value = toml::from_str(toml).unwrap_or_else(|e| panic!("{e}: {toml}"));
+        let deps = doc["target"][key]["dependencies"].as_table().unwrap();
+        assert!(deps.contains_key("win_only"), "{toml}");
     }
 
     #[test]
