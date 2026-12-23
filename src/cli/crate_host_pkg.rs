@@ -1241,6 +1241,12 @@ mod tests {
             ("all(unix, windows)", false),
             ("not(test)", true),
             ("test", false),
+            ("doc", false),
+            ("miri", false),
+            ("not(doc)", true),
+            ("target_env = \"no_such_env\"", false),
+            ("target_vendor = \"no_such_vendor\"", false),
+            ("target_family = \"no_such_family\"", false),
             (
                 "all(feature = \"web\", not(target_os = \"no_such_os\"))",
                 true,
@@ -1283,6 +1289,86 @@ mod tests {
         ] {
             assert!(toml.lines().any(|l| l == line), "{line}: {toml}");
         }
+    }
+
+    #[test]
+    fn a_seed_cfg_the_host_cannot_decide_has_no_signatures_and_a_note() {
+        // a flag nothing models, and one that depends on the profile of the build: neither is assumed true
+        for cfg in [
+            "some_unmodeled_flag",
+            "debug_assertions",
+            "all(unix, some_unmodeled_flag)",
+            "any(windows, some_unmodeled_flag)",
+        ] {
+            let tmp = seed_vf(&format!("#[cfg({cfg})]\nmod vf;"), "");
+            let halves = collect(tmp.path());
+            assert!(
+                halves.sigs.is_empty() && halves.crates.is_empty(),
+                "cfg({cfg})"
+            );
+            assert!(
+                halves
+                    .notes
+                    .iter()
+                    .any(|n| n.contains("`crate::vf`") && n.contains("cannot be decided")),
+                "cfg({cfg}): {:?}",
+                halves.notes
+            );
+        }
+        // the same flag in a part that is off anyway is still decided
+        let tmp = seed_vf("#[cfg(all(test, some_unmodeled_flag))]\nmod vf;", "");
+        assert!(collect(tmp.path())
+            .notes
+            .iter()
+            .all(|n| !n.contains("cannot be decided")));
+    }
+
+    #[test]
+    fn the_cfg_of_items_inside_a_seed_module_follows_the_default_features() {
+        let tmp = seed_vf(
+            "mod vf;",
+            "[features]\ndefault = [\"web\"]\nweb = []\nother = []\n",
+        );
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "pub fn make(n: u32) -> u32 {\n    n\n}\n#[cfg(feature = \"web\")]\npub fn on(n: u32) -> u32 {\n    n\n}\n#[cfg(feature = \"other\")]\npub fn off(n: u32) -> u32 {\n    n\n}\n",
+        );
+        let halves = collect(tmp.path());
+        let mut names: Vec<&str> = halves.sigs.iter().map(|s| s.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["vf::make", "vf::on"]);
+    }
+
+    #[test]
+    fn a_feature_naming_a_target_only_dependency_keeps_the_dependency_and_a_dangling_one_is_dropped(
+    ) {
+        let tmp = seed_vf(
+            "mod vf;",
+            "[target.'cfg(windows)'.dependencies]\nwin_only = { path = \"win_only\", optional = true }\n\n[features]\ndefault = []\nwin = [\"dep:win_only\"]\nwin2 = [\"win_only/f\", \"win_only?/g\"]\nbad = [\"dep:ghost\", \"ghost2/f\", \"ghost3?/f\", \"ghost4\", \"win\"]\n",
+        );
+        write(
+            &tmp.path().join("win_only/Cargo.toml"),
+            "[package]\nname = \"win_only\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        let halves = collect(tmp.path());
+        let toml = &halves.crates[0].cargo_toml;
+        assert!(
+            toml.contains("[target.\"cfg(windows)\".dependencies]"),
+            "{toml}"
+        );
+        assert!(
+            toml.lines()
+                .any(|l| l.starts_with("win_only = { ") && l.contains("optional = true")),
+            "{toml}"
+        );
+        for line in [
+            "win = [\"dep:win_only\"]",
+            "win2 = [\"win_only/f\", \"win_only?/g\"]",
+            "bad = [\"win\"]",
+        ] {
+            assert!(toml.lines().any(|l| l == line), "{line}: {toml}");
+        }
+        assert!(!toml.contains("ghost"), "{toml}");
     }
 
     #[test]
@@ -1371,8 +1457,9 @@ mod tests {
             halves.crates[0].lib_rs
         );
 
-        // one file declared twice (a gate each): the signatures are written once
-        write(&tmp.path().join("src/lib.rs"), "mod vf;\n#[cfg(unix)]\n#[path = \"sys_b.rs\"]\nmod sys;\n#[cfg(not(unix))]\n#[path = \"sys_b.rs\"]\nmod sys;\n");
+        // one file declared twice with both gates on (`web` is a default feature): the signatures are written once
+        with_cargo(&tmp, "[features]\ndefault = [\"web\"]\nweb = []\n");
+        write(&tmp.path().join("src/lib.rs"), "mod vf;\n#[cfg(feature = \"web\")]\n#[path = \"sys_b.rs\"]\nmod sys;\n#[cfg(not(feature = \"gone\"))]\n#[path = \"sys_b.rs\"]\nmod sys;\n");
         let halves = collect(tmp.path());
         assert_eq!(
             halves
