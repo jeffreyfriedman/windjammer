@@ -447,6 +447,12 @@ path = "tests/effects_escape_test.rs"
 name = "effects_compiled"
 path = "tests/effects_compiled_test.rs"
 
+# std::caps is internal to the runtime (ADR-0009): every spelling, in a program or a dependency, fails in every engine
+#   cargo test --test caps_internal
+[[test]]
+name = "caps_internal"
+path = "tests/caps_internal_test.rs"
+
 # Reads decide on the open file; checked-only names are stale for at most the TTL (stress against a swapped link)
 #   cargo test --release --test effects_fd_verify
 [[test]]

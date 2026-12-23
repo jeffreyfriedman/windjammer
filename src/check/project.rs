@@ -294,7 +294,8 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
             out.push(d);
         }
     }
-    let _ = parsed;
+    // `std::caps` (internal) under any spelling, here or in a dependency; `use std::<name>` std does not have
+    super::internal_std::run(root, parsed, true, out);
 }
 
 /// Only the unresolved bare module imports of the program at these files (`wj build` and `wj run` stop on them).

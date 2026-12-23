@@ -32,6 +32,17 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
     gate(&super::taint_findings(program), true, emit, |n, _| format!("{n} flow(s) of untrusted data into a command, file path or query (WJ0173)"))
 }
 
+/// Stop a compiled run (`wj run --compiled`, which does not run [`stop`]) of the program at `path` that names a std module
+/// internal to the runtime (`std::caps`), in its own files or a dependency's.
+pub fn stop_internal(path: &Path, emit: &mut dyn FnMut(String)) -> Result<()> {
+    gate(
+        &super::internal_modules(&Program::at(path)?),
+        false,
+        emit,
+        |n, _| format!("{n} use(s) of a std module internal to the runtime"),
+    )
+}
+
 const STOPS: &str = "the build stops before generating code";
 
 fn gate(checked: &super::Checked, warnings: bool, emit: &mut dyn FnMut(String), message: impl Fn(usize, &str) -> String) -> Result<()> {
