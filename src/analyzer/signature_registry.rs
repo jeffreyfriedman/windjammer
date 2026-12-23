@@ -1,6 +1,6 @@
 //! Function signature storage and lookup for ownership inference.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use crate::parser::Type;
@@ -9,6 +9,7 @@ use super::OwnershipMode;
 
 mod derived;
 mod identity;
+mod runtime_std;
 mod snapshot;
 pub use snapshot::{install_layer_store, shared_entry, LayerStore};
 
@@ -160,7 +161,7 @@ pub struct SignatureRegistry {
     pub(super) inherent_method_keys: HashSet<String>,
     /// WJ `std::module` names populated by the runtime scanner (`http`, `csv` from
     /// `csv_mod.rs`, `async` from `async_runtime.rs`) — never a hand-maintained list.
-    runtime_std_modules: HashSet<String>,
+    runtime_std_modules: BTreeSet<String>,
     /// WJ module name → rust file stem (`csv` → `csv_mod`, `http` → `http`).
     /// Only populated from scanned `windjammer-runtime/src/*.rs` files, not `std/*.wj`.
     runtime_std_rust_stems: HashMap<String, String>,
@@ -242,7 +243,7 @@ impl SignatureRegistry {
             overloads: Default::default(),
             dependency: Default::default(),
             inherent_method_keys: HashSet::new(),
-            runtime_std_modules: HashSet::new(),
+            runtime_std_modules: BTreeSet::new(),
             runtime_std_rust_stems: HashMap::new(),
             runtime_type_modules: HashMap::new(),
             runtime_exported_types: HashMap::new(),
@@ -260,21 +261,6 @@ impl SignatureRegistry {
         let mut registry = Self::empty();
         registry.global_fallback = Some(global);
         registry
-    }
-
-    /// Record a scanned WJ `std::module` name (`csv_mod` also registers `csv`).
-    /// Identity only — does not map import paths to `windjammer_runtime::{stem}`.
-    pub fn register_runtime_std_module(&mut self, rust_stem: &str) {
-        if rust_stem.is_empty() {
-            return;
-        }
-        self.runtime_std_modules.insert(rust_stem.to_string());
-        if let Some(short) = rust_stem.strip_suffix("_mod") {
-            self.runtime_std_modules.insert(short.to_string());
-        }
-        if let Some(short) = rust_stem.strip_suffix("_runtime") {
-            self.runtime_std_modules.insert(short.to_string());
-        }
     }
 
     /// Record a runtime `.rs` file stem used for `use windjammer_runtime::{stem}`.
@@ -388,15 +374,6 @@ impl SignatureRegistry {
         self.global_fallback
             .as_ref()
             .and_then(|g| g.runtime_rust_stem(wj_name))
-    }
-
-    /// Every scanned WJ runtime std module name and every WJ name with a runtime file stem (this layer and the global one).
-    pub fn runtime_std_module_names(&self) -> Vec<String> {
-        let mut out: Vec<String> = self.runtime_std_modules.iter().chain(self.runtime_std_rust_stems.keys()).cloned().collect();
-        if let Some(g) = &self.global_fallback {
-            out.extend(g.runtime_std_module_names());
-        }
-        out
     }
 
     /// True when `name` is a scanned WJ runtime std module (not a user module).

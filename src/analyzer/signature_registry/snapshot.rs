@@ -95,7 +95,7 @@ impl Stored {
         r.method_index = self.method_index;
         r.trait_method_keys = self.trait_method_keys.into_iter().collect();
         r.trait_impl_method_keys = self.trait_impl_method_keys;
-        r.runtime_std_modules = self.runtime_std_modules;
+        r.runtime_std_modules = self.runtime_std_modules.into_iter().collect();
         r.runtime_std_rust_stems = self.runtime_std_rust_stems;
         r.runtime_type_modules = self.runtime_type_modules;
         r.runtime_exported_types = self.runtime_exported_types;
