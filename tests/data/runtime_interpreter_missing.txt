@@ -53,17 +53,6 @@ json::get_bool
 json::get_number
 json::get_string
 json::string
-sync::arc
-sync::arc_mutex
-sync::arc_rwlock
-sync::lock
-sync::mutex
-sync::read
-sync::rwlock
-sync::try_lock
-sync::try_read
-sync::try_write
-sync::write
 thread::available_parallelism
 thread::current_id
 thread::current_name
