@@ -75,8 +75,9 @@ fn main() {
 ```
 
 An `edit` parameter is the caller's variable, so the body may not change it and also give its value away (return it,
-store it, or hand it to a function that keeps it). That is `WJ0211`, and `wj fix` rewrites it to the copy above. To do
-both, give away a copy:
+store it, or hand it to a function that keeps it). That is `WJ0211`. `wj check` shows the rewrite to the copy above. It is
+suggested, not applied by `wj fix`, because the caller's variable would stop changing. To do both, keep `edit` and give
+away a copy:
 
 ```wj,run
 fn exclaim(edit s: string) -> string {

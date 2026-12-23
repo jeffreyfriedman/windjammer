@@ -152,7 +152,8 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>, docs: bool) -> Result<()> {
 /// Insert `mut` where a local binding is changed without it (WJ0051) and migrate changed parameters and arguments to
 /// `edit` (WJ0218, WJ0220), in the program at `path` and, with `docs`, in every ```wj code fence of the `.md` files
 /// under it (each fence is its own program). Returns (files, rewrites, manual): a rewrite is one diagnostic's fix (a
-/// fix that renames a reference in five places is one rewrite), and a diagnostic with no fix is a manual migration.
+/// fix that renames a reference in five places is one rewrite), and a diagnostic whose fix is missing or only suggested is a
+/// manual migration.
 fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize, usize)> {
     // 0.50.0 `edit` (WJ0218): declaring `edit n` makes its calls need `edit a`, which makes `let a` need `mut`; each
     // round applies what the previous one made visible
@@ -191,22 +192,32 @@ fn add_missing_mut_round(path: &Path, check: bool, docs: bool) -> Result<MutRoun
     for f in &outcome.files_skipped {
         crate::neprintln!("warning: {f}: adding `mut` would not parse; left unchanged");
     }
-    // only a diagnostic with a fix gets a `mut`: a changed loop copy (WJ0208) is the author's choice of two rewrites
+    // only a diagnostic whose fix `wj fix` applies is a rewrite: a changed loop copy (WJ0208) has no fix, and WJ0211 on an
+    // `edit` parameter only suggests one
     let mut rewrites = 0;
     let mut manual = 0;
     for d in &checked.report.diagnostics {
         let at = d.secondary_spans.first().or(d.primary_span.as_ref());
         let skipped = at.is_some_and(|s| outcome.files_skipped.contains(&s.file));
-        if d.fixes.is_empty() || skipped {
+        let applied = d
+            .fixes
+            .iter()
+            .any(|f| f.applicability == crate::diagnostics::Applicability::MachineApplicable);
+        if !applied || skipped {
             if d.severity == crate::diagnostics::Severity::Error {
                 manual += 1;
                 if let Some(s) = d.primary_span.as_ref() {
                     crate::nprintln!(
-                        "{}:{}: {} ({}, needs a manual migration)",
+                        "{}:{}: {} ({}, needs a manual migration{})",
                         s.file,
                         s.line_start,
                         d.message,
-                        d.code
+                        d.code,
+                        // a rewrite that changes what the program does is the author's choice (WJ0211 on an `edit` parameter)
+                        match d.fixes.first().filter(|_| !applied) {
+                            Some(f) => format!("; suggested, not applied: {}", f.description),
+                            None => String::new(),
+                        }
                     );
                 }
             }

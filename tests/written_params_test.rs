@@ -263,53 +263,172 @@ fn marked(text: &str) -> String {
     )
 }
 
-/// The same programs with `edit` written on the parameter and at the call: refused with the same code, and `wj fix`
-/// drops the marker on both sides, so the program is the one the unmarked form becomes (which the test above runs on
-/// every engine).
+fn wj(args: &[&str], p: &Path) -> Output {
+    Command::new(WJ)
+        .args(args)
+        .arg(p)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// `wj fix` and `wj check --fix` on `p` (a file, or a folder with `files` in it) leave every file byte for byte as it is.
+/// `wj fix` still succeeds, applies nothing, and names each refused parameter with the rewrite it suggests.
+fn no_fix_touches(p: &Path, files: &[PathBuf]) -> Result<(), String> {
+    let bytes = || {
+        files
+            .iter()
+            .map(|f| std::fs::read(f).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let before = bytes();
+    let fix = wj(&["fix"], p);
+    let said = text(&fix);
+    if !fix.status.success()
+        || !said.contains("0 rewrite(s)")
+        || !said.contains(
+            "(WJ0211, needs a manual migration; suggested, not applied: work on a local copy of `",
+        )
+    {
+        return Err(format!("`wj fix` says: {said}"));
+    }
+    let checked = wj(&["fix", "--check"], p);
+    if !checked.status.success() {
+        return Err(format!("`wj fix --check` fails: {}", text(&checked)));
+    }
+    if wj(&["check", "--fix"], p).status.success() {
+        return Err("`wj check --fix` accepts the program".to_string());
+    }
+    let after = bytes();
+    if after != before {
+        let after: Vec<_> = after.iter().map(|b| String::from_utf8_lossy(b)).collect();
+        return Err(format!("a fix changed the files to\n{}", after.join("\n---\n")));
+    }
+    Ok(())
+}
+
+/// Write into `file` the rewrite that `wj check --json` suggests for it: the edits of its one WJ0211 fix, which must not
+/// be offered as one a tool may apply.
+fn apply_the_suggestion(checked: &Path, file: &Path) {
+    let o = wj(&["check", "--json"], checked);
+    let report: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    let fixes: Vec<&serde_json::Value> = report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "WJ0211")
+        .flat_map(|d| d["fixes"].as_array().into_iter().flatten())
+        .collect();
+    assert_eq!(fixes.len(), 1, "{report}");
+    assert_eq!(fixes[0]["applicability"], "maybe_incorrect", "{report}");
+    let mut source = std::fs::read_to_string(file).unwrap();
+    let mut edits: Vec<(usize, usize, &str)> = fixes[0]["edits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            let at = |k: &str| e[k].as_u64().unwrap() as usize;
+            assert!(
+                Path::new(e["file"].as_str().unwrap()).file_name() == file.file_name(),
+                "{e}"
+            );
+            (
+                at("byte_start"),
+                at("byte_end"),
+                e["replacement"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    edits.sort();
+    for (start, end, replacement) in edits.into_iter().rev() {
+        source.replace_range(start..end, replacement);
+    }
+    std::fs::write(file, source).unwrap();
+}
+
+/// `text` with the rewrites that other rules of `wj fix` make in these programs already made, so that any change left is
+/// the one of WJ0211.
+fn settled(text: &str) -> String {
+    [
+        ("    return s\n}", "    s\n}"),
+        ("Option<string>", "string?"),
+        ("Option<int>", "int?"),
+        ("hold(n, o)", "hold(n, edit o)"),
+    ]
+    .iter()
+    .fold(text.to_string(), |t, (from, to)| t.replace(from, to))
+}
+
+/// The same programs with `edit` written on the parameter and at the call: refused with the same code and left alone by
+/// every fix, because the rewrite stops the caller's variable from changing. The suggested rewrite is right all the same:
+/// applied by hand (`wj fix` then drops the markers the calls no longer need), the program is the one the unmarked form
+/// becomes, which the test above runs on every engine.
 #[test]
-fn an_edit_parameter_changed_and_moved_out_is_refused_and_loses_its_marker() {
+fn an_edit_parameter_changed_and_moved_out_is_refused_and_left_for_its_author() {
     let mut bad = Vec::new();
     for (name, function, call) in MOVED {
         let scratch = Scratch::new("written_params_moved_edit");
-        let fixed = |form: &str, text: &str| {
-            let p = scratch.join(form);
-            std::fs::write(&p, text).unwrap();
-            let before = Command::new(WJ)
-                .arg("check")
-                .arg(&p)
-                .stdin(Stdio::null())
-                .output()
-                .unwrap();
-            let fix = Command::new(WJ)
-                .arg("fix")
-                .arg(&p)
-                .stdin(Stdio::null())
-                .output()
-                .unwrap();
-            assert!(fix.status.success(), "{name}: {}", self::text(&fix));
-            (self::text(&before), std::fs::read_to_string(&p).unwrap())
-        };
-        let source = program(&marked(function), &marked(call));
+        let source = settled(&program(&marked(function), &marked(call)));
         assert!(
             source.contains("f(edit ") || source.contains("f(self, edit "),
             "{name}\n{source}"
         );
-        let (before, edit) = fixed("edit.wj", &source);
-        let (_, plain) = fixed("plain.wj", &program(function, call));
-        if !before.contains("error[WJ0211]") || !before.contains("drop `edit` and make `let mut") {
-            bad.push(format!("{name} is not refused: {before}"));
+        let edit = scratch.join("edit.wj");
+        std::fs::write(&edit, &source).unwrap();
+        let before = text(&wj(&["check"], &edit));
+        if !before.contains("error[WJ0211]")
+            || !before.contains("drop `edit` and make `let mut")
+            || !before.contains("suggested, not applied by `wj fix`")
+            || !before.contains("fix (suggested): work on a local copy")
+        {
+            bad.push(format!("{name} is not refused with a suggestion: {before}"));
         }
-        if edit != plain {
+        if let Err(e) = no_fix_touches(&edit, std::slice::from_ref(&edit)) {
+            bad.push(format!("{name}: {e}"));
+            continue;
+        }
+        apply_the_suggestion(&edit, &edit);
+        let plain = scratch.join("plain.wj");
+        std::fs::write(&plain, program(function, call)).unwrap();
+        for p in [&edit, &plain] {
+            let fix = wj(&["fix"], p);
+            assert!(fix.status.success(), "{name}: {}", text(&fix));
+        }
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+        if read(&edit) != read(&plain) {
             bad.push(format!(
-                "{name}: the marked form becomes\n{edit}\nand the unmarked one\n{plain}"
+                "{name}: the suggestion makes\n{}\nand the unmarked form becomes\n{}",
+                read(&edit),
+                read(&plain)
             ));
         }
     }
     assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
 }
 
-/// Where a trait or a function type declares the parameter `edit` too, the marker stays and only the copy is added: the
-/// fixed program checks, and prints the same on every engine.
+/// One marked parameter makes the whole rewrite a suggestion: `t` alone would be fixed, `s` is the caller's variable.
+#[test]
+fn a_marked_and_an_unmarked_parameter_are_left_together() {
+    let scratch = Scratch::new("written_params_mixed_edit");
+    let p = scratch.join("m.wj");
+    std::fs::write(&p, "fn both(edit s: string, t: string) -> (string, string) {\n    s.push_str(\"!\")\n    t.push_str(\"?\")\n    (s, t)\n}\nfn main() {\n    let mut a = \"a\"\n    let b = \"b\"\n    let r = both(edit a, b)\n    println(\"${r.0} ${r.1} ${a} ${b}\")\n}\n").unwrap();
+    let before = text(&wj(&["check"], &p));
+    assert_eq!(
+        before.matches("suggested, not applied by `wj fix`").count(),
+        2,
+        "{before}"
+    );
+    assert!(!before.contains("`wj fix` adds"), "{before}");
+    no_fix_touches(&p, std::slice::from_ref(&p)).unwrap();
+    apply_the_suggestion(&p, &p);
+    assert!(wj(&["fix"], &p).status.success());
+    for (engine, got) in every_engine(&p, &scratch) {
+        assert_eq!(got.as_deref(), Ok("a! b? a b"), "{engine}");
+    }
+}
+
+/// Where a trait or a function type declares the parameter `edit` too, the suggestion keeps the marker and only adds the
+/// copy. No fix applies it; applied by hand, the program checks and prints the same on every engine.
 #[test]
 fn an_edit_parameter_something_else_declares_keeps_its_marker() {
     let programs = [
@@ -320,29 +439,15 @@ fn an_edit_parameter_something_else_declares_keeps_its_marker() {
         let scratch = Scratch::new("written_params_keeps_edit");
         let p = scratch.join("m.wj");
         std::fs::write(&p, source).unwrap();
-        let before = text(
-            &Command::new(WJ)
-                .arg("check")
-                .arg(&p)
-                .stdin(Stdio::null())
-                .output()
-                .unwrap(),
-        );
+        let before = text(&wj(&["check"], &p));
         assert!(
-            before.contains("error[WJ0211]") && before.contains(note),
+            before.contains("error[WJ0211]")
+                && before.contains(note)
+                && before.contains("suggested, not applied by `wj fix`"),
             "{name}: {before}"
         );
-        assert!(
-            Command::new(WJ)
-                .arg("fix")
-                .arg(&p)
-                .stdin(Stdio::null())
-                .output()
-                .unwrap()
-                .status
-                .success(),
-            "{name}"
-        );
+        no_fix_touches(&p, std::slice::from_ref(&p)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        apply_the_suggestion(&p, &p);
         let fixed = std::fs::read_to_string(&p).unwrap();
         assert_eq!(
             fixed.matches("let mut s = s\n").count(),
@@ -360,34 +465,33 @@ fn an_edit_parameter_something_else_declares_keeps_its_marker() {
     }
 }
 
-/// The calls of a refused function lose their marker in every file of the program, also through a renamed import.
+/// A refused function in one file and its calls in another: no fix touches either file. Once the author takes the
+/// suggestion, `wj fix` drops the marker of every call, also through a renamed import.
 #[test]
-fn the_calls_of_a_refused_function_lose_their_marker_in_every_file() {
+fn the_calls_of_a_refused_function_keep_their_marker_until_its_author_drops_it() {
     let scratch = Scratch::new("written_params_two_files");
+    let (words, main) = (scratch.join("words.wj"), scratch.join("main.wj"));
     std::fs::write(
-        scratch.join("words.wj"),
+        &words,
         "pub fn exclaim(edit s: string) -> string {\n    s.push_str(\"!\")\n    s\n}\n",
     )
     .unwrap();
-    std::fs::write(scratch.join("main.wj"), "mod words\nuse words::exclaim\nuse words::exclaim as shout\n\nfn main() {\n    let mut a = \"hi\"\n    println(exclaim(edit a))\n    println(shout(edit a))\n    println(a)\n}\n").unwrap();
-    let fix = Command::new(WJ)
-        .arg("fix")
-        .arg(scratch.join(""))
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+    std::fs::write(&main, "mod words\nuse words::exclaim\nuse words::exclaim as shout\n\nfn main() {\n    let mut a = \"hi\"\n    println(exclaim(edit a))\n    println(shout(edit a))\n    println(a)\n}\n").unwrap();
+    let program = scratch.join("");
+    no_fix_touches(&program, &[words.clone(), main.clone()]).unwrap();
+
+    apply_the_suggestion(&program, &words);
+    let fix = wj(&["fix"], &program);
     assert!(fix.status.success(), "{}", text(&fix));
-    let read = |f: &str| std::fs::read_to_string(scratch.join(f)).unwrap();
+    let read = |p: &Path| std::fs::read_to_string(p).unwrap();
     assert!(
-        !read("words.wj").contains("edit") && !read("main.wj").contains("edit"),
+        !read(&words).contains("edit") && !read(&main).contains("edit"),
         "{}\n{}",
-        read("words.wj"),
-        read("main.wj")
+        read(&words),
+        read(&main)
     );
     assert_eq!(
-        printed(interpreted(&scratch.join("main.wj"), "resolved"))
-            .unwrap()
-            .trim_end(),
+        printed(interpreted(&main, "resolved")).unwrap().trim_end(),
         "hi!\nhi!\nhi"
     );
 }

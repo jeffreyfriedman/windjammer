@@ -227,6 +227,8 @@ enum Keeps {
 struct Marker {
     edit: bool,
     keeps: Option<Keeps>,
+    /// This parameter or another refused one of the function says `edit`, so `wj fix` leaves the rewrite to the author.
+    suggested: bool,
     scalar: bool,
 }
 
@@ -260,7 +262,18 @@ pub fn run(parsed: &[&Parsed], facts: &mut Facts, out: &mut Vec<Diagnostic>) {
                 .map(|(i, _)| f.parameters[*i].name.as_str())
                 .collect();
             let spans = p.parser.span_snapshot();
-            let mut fix = spans.param(&f.parameters, f.parameters.len() - 1).and_then(|s| local_copies(&ix, s.byte_end, &names));
+            // Where the author wrote `edit`, the caller's variable stops changing with the copy: that is the author's call.
+            let suggested = moved
+                .iter()
+                .any(|(i, _)| is_edit_parameter(&f.parameters[*i]));
+            let applicability = if suggested {
+                Applicability::MaybeIncorrect
+            } else {
+                Applicability::MachineApplicable
+            };
+            let mut fix = spans
+                .param(&f.parameters, f.parameters.len() - 1)
+                .and_then(|s| local_copies(&ix, s.byte_end, &names, applicability));
             let receiver = usize::from(f.parameters.first().is_some_and(|p| p.name == "self"));
             for (i, _) in &moved {
                 let marked = is_edit_parameter(&f.parameters[*i]);
@@ -284,6 +297,7 @@ pub fn run(parsed: &[&Parsed], facts: &mut Facts, out: &mut Vec<Diagnostic>) {
                 let marker = Marker {
                     edit: is_edit_parameter(param),
                     keeps,
+                    suggested,
                     scalar: super::facts::is_copy_scalar(&param.type_),
                 };
                 // one fix makes every copy of the function
@@ -313,7 +327,12 @@ fn drop_marker(ix: &SourceIndex<'_>, start: usize) -> Option<Edit> {
 }
 
 /// Insert `let mut name = name` for each name as the first statements of the body that follows the parameter list.
-fn local_copies(ix: &SourceIndex<'_>, after_last_param: usize, names: &[&str]) -> Option<Fix> {
+fn local_copies(
+    ix: &SourceIndex<'_>,
+    after_last_param: usize,
+    names: &[&str],
+    applicability: Applicability,
+) -> Option<Fix> {
     let text = ix.text();
     let masked = crate::check::locate::masked_ranges(text);
     let open = (after_last_param..text.len()).find(|&i| text.as_bytes()[i] == b'{' && !masked.iter().any(|&(s, e)| i >= s && i < e))? + 1;
@@ -329,7 +348,7 @@ fn local_copies(ix: &SourceIndex<'_>, after_last_param: usize, names: &[&str]) -
     let copies: String = names.iter().map(|n| format!("\n{indent}let mut {n} = {n}")).collect();
     Some(Fix {
         description: format!("work on a local copy of {}", names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")),
-        applicability: Applicability::MachineApplicable,
+        applicability,
         edits: vec![Edit { span: ix.span(open, open), replacement: copies + &end }],
     })
 }
@@ -397,10 +416,11 @@ fn diagnostic(
         ));
     }
     let fixed = match (marker.edit, marker.keeps) {
+        (false, _) if marker.suggested => "suggested, not applied by `wj fix`, because the function is also refused for an `edit` parameter: add the local copy",
         (false, _) => "`wj fix` adds the local copy, and the parameter then needs no `edit`",
-        (true, None) => "`wj fix` adds the local copy and drops `edit` from the parameter and its calls",
-        (true, Some(Keeps::Trait)) => "`wj fix` adds the local copy and keeps `edit`, which the trait's method declares too",
-        (true, Some(Keeps::Value)) => "`wj fix` adds the local copy and keeps `edit`, because the function is also used as a value and its type says `edit`",
+        (true, None) => "suggested, not applied by `wj fix`, because the caller's variable would stop changing: add the local copy and drop `edit` from the parameter and its calls",
+        (true, Some(Keeps::Trait)) => "suggested, not applied by `wj fix`, because the caller's variable would stop changing: add the local copy and keep `edit`, which the trait's method declares too",
+        (true, Some(Keeps::Value)) => "suggested, not applied by `wj fix`, because the caller's variable would stop changing: add the local copy and keep `edit`, because the function is also used as a value and its type says `edit`",
     };
     d = d
         .with_help(help)
