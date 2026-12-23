@@ -1,7 +1,7 @@
-//! A `crate::a::b::f` path in a test file that nothing declares (t-278184). The error is a name that does not exist
-//! (WJ0006, as in the compiled build), never "not implemented by the interpreter", and the manifest decides its text:
-//! with no `wj.toml` above it the file is a loose script and is told so, inside a package it is told only that the
-//! package has no such item.
+//! A path into the caller's own package that nothing declares (t-278184). The error is a name that does not exist, never
+//! "not implemented by the interpreter", in every spelling of the path and with the code of the compiled build: WJ0002 for
+//! a function its module doesn't have, WJ0006 for a module or type. The manifest decides the text of a `crate::` path: with
+//! no `wj.toml` above it the file is a loose script and is told so, inside a package it never is.
 
 #[path = "common/scratch.rs"]
 mod scratch;
@@ -118,7 +118,10 @@ fn inside_a_package_the_error_never_asks_for_a_manifest() {
         "",
         "crate::math::vec3::nope(1.0)",
     );
-    assert_error(&direct, &missing("crate::math::vec3::nope", "package `rp`"));
+    assert_error(
+        &direct,
+        "cannot find function `nope` in `crate::math::vec3` (WJ0002)\n",
+    );
     let imported = project(
         "pkg-import",
         Some(PACKAGE),
@@ -141,6 +144,125 @@ fn inside_a_package_the_error_never_asks_for_a_manifest() {
         "nomod::f(1.0)",
     );
     assert_error(&nameless, &missing("crate::nomod::f", "this package"));
+}
+
+/// The first `WJ` code of an error in `text`: `error[WJ0002]: ..` compiled, `error: .. (WJ0002)` interpreted.
+fn code_of(text: &str) -> &str {
+    let line = text
+        .lines()
+        .find(|l| l.starts_with("error"))
+        .unwrap_or_else(|| panic!("no error line:\n{text}"));
+    let at = line
+        .find("WJ")
+        .unwrap_or_else(|| panic!("no code:\n{text}"));
+    &line[at..at + 6]
+}
+
+/// Every spelling of a path into the package, in both engines: the code is the same one, the exit is 1, and the
+/// interpreter names the module it looked in.
+#[test]
+fn every_spelling_of_a_missing_item_has_the_code_of_the_compiled_program() {
+    let function = |owner: &str| format!("cannot find function `nope` in `{owner}` (WJ0002)");
+    let item = |path: &str| {
+        format!("`{path}` cannot be resolved (WJ0006): package `rp` has no item by that path")
+    };
+    let cases = [
+        ("", "crate::geo::nope(1)", function("crate::geo")),
+        ("use crate::geo\n", "geo::nope(1)", function("crate::geo")),
+        (
+            "use crate::geo as g\n",
+            "g::nope(1)",
+            function("crate::geo"),
+        ),
+        ("mod geo\n", "geo::nope(1)", function("crate::geo")),
+        (
+            "use crate::geo\n",
+            "geo::inner::nope(1)",
+            function("crate::geo::inner"),
+        ),
+        (
+            "use crate::geo::inner\n",
+            "inner::up()",
+            function("crate::geo"),
+        ),
+        ("", "crate::nope(1)", function("crate")),
+        ("", "self::nope(1)", function("crate")),
+        (
+            "use crate::geo\n",
+            "geo::outer::f(1)",
+            item("crate::geo::outer::f"),
+        ),
+        (
+            "",
+            "crate::geo::Shape::new(1)",
+            item("crate::geo::Shape::new"),
+        ),
+        ("", "crate::nomod::f(1)", item("crate::nomod::f")),
+        ("use crate::nomod\n", "nomod::f(1)", item("crate::nomod::f")),
+    ];
+    for (i, (imports, call, expected)) in cases.iter().enumerate() {
+        let dir = Scratch::new(&format!("crate-path-spelling-{i}"));
+        // the compiled build checks every module, so the bad call stands in `inner` only when it is the one called
+        let inner = if *call == "inner::up()" {
+            "super::nope(1)"
+        } else {
+            "1"
+        };
+        write(
+            &dir,
+            &[
+                ("wj.toml", "[package]\nname = \"rp\"\nversion = \"0.1.0\"\n"),
+                (
+                    "src/geo/mod.wj",
+                    "pub mod inner\npub fn yes() -> int { 1 }\n",
+                ),
+                (
+                    "src/geo/inner.wj",
+                    &format!("pub fn up() -> int {{ {inner} }}\n"),
+                ),
+                (
+                    "src/main.wj",
+                    &format!("{imports}\nfn main() {{\n    let _ = {call}\n}}\n"),
+                ),
+            ],
+        );
+        let (code, interpreted) = wj(&dir, &["run", "--interpret", "src/main.wj"]);
+        assert_eq!(code, 1, "{call}: {interpreted}");
+        assert!(
+            interpreted.starts_with(&format!("error: {expected}\n")),
+            "{call}: {interpreted}"
+        );
+        let (code, compiled) = wj(&dir, &["run", "--compiled", "src/main.wj"]);
+        assert_eq!(code, 1, "{call}: {compiled}");
+        assert_eq!(
+            code_of(&interpreted),
+            code_of(&compiled),
+            "{call}: {compiled}"
+        );
+    }
+}
+
+/// `geo::f` in a package called `geo` that has a module `geo` is that module, not the package root.
+#[test]
+fn a_module_named_like_its_package_is_that_module() {
+    let dir = Scratch::new("crate-path-same-name");
+    write(
+        &dir,
+        &[
+            (
+                "wj.toml",
+                "[package]\nname = \"geo\"\nversion = \"0.1.0\"\n",
+            ),
+            ("src/geo.wj", "pub fn yes() -> int { 1 }\n"),
+            (
+                "src/main.wj",
+                "use crate::geo\n\nfn main() {\n    let _ = geo::nope(1)\n}\n",
+            ),
+        ],
+    );
+    assert!(wj(&dir, &["run", "--interpret", "src/main.wj"])
+        .1
+        .starts_with("error: cannot find function `nope` in `crate::geo` (WJ0002)\n"));
 }
 
 /// `crate::native::twice` is hand-written Rust the package's Cargo library declares: the item exists, and without a

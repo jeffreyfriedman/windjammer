@@ -641,7 +641,7 @@ impl Interpreter {
         match f {
             Some(f) => f(self, args),
             None => Err(self
-                .unresolved_own_path(path)
+                .unresolved_own_import(path)
                 .unwrap_or_else(|| unsupported(format!("`{}` is not implemented by the interpreter", path)))),
         }
     }

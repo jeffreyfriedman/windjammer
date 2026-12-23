@@ -115,28 +115,100 @@ impl Interpreter {
         Ok(module_path)
     }
 
-    /// The error for a call by a path into the caller's own package (`crate::a::f`, or `app::a::f` in package `app`) that
-    /// nothing declares. It is a name that does not exist (WJ0006, as in the compiled build), not a feature the interpreter
-    /// lacks. The manifest decides the text: a file with no `wj.toml` above it is a loose script and needs one, a file in a
-    /// package has one. `None`: the path is not one of these, or it names hand-written Rust of the package, which exists.
+    /// The module the first name of a path stands for in `module`, when it is one of the caller's own package: a `mod` or
+    /// a `use`, seen through the overlay of a function-body `use`. A dependency's or a std module is `None`.
+    fn own_child(&self, module: usize, name: &str) -> Option<usize> {
+        let mut at = Some(module);
+        while let Some(m) = at {
+            let imported = || match self.modules[m].imports.get(name) {
+                Some(Import::Module(i) | Import::Both(i, ..)) => Some(*i),
+                _ => None,
+            };
+            if let Some(found) = self.modules[m].children.get(name).copied().or_else(imported) {
+                return (self.crate_root_module(found) == self.crate_root_module(module)).then_some(found);
+            }
+            at = self.modules[m].fallback;
+        }
+        None
+    }
+
+    /// `module` as a path from its package's root: `crate`, `crate::math::vec3`.
+    fn own_module_path(&self, module: usize) -> String {
+        let base = |mut m: usize| {
+            while let Some(f) = self.modules[m].fallback {
+                m = f;
+            }
+            m
+        };
+        let (root, mut at, mut names) = (self.crate_root_module(module), base(module), Vec::new());
+        while at != root {
+            names.push(self.modules[at].name.as_str());
+            let Some(parent) = self.modules[at].parent else { break };
+            at = base(parent);
+        }
+        names.push("crate");
+        names.reverse();
+        names.join("::")
+    }
+
+    /// The error for a call by a path into the caller's own package that nothing declares, in any spelling: `crate::a::f`,
+    /// `app::a::f` in package `app`, `a::f` after `use crate::a`, `self::f`, `super::f`. It is a name that does not exist,
+    /// with the code of the compiled build, not a feature the interpreter lacks: WJ0002 for a function a module of the
+    /// package doesn't have, WJ0006 for a module or type nobody declares. A file with no `wj.toml` above it is a loose
+    /// script, whose `crate::` names no package, and is told so. `None`: the path is not one of these, or it names
+    /// hand-written Rust of the package, which exists.
     pub(crate) fn unresolved_own_path(&self, path: &str) -> Option<Ctl> {
         let module = self.scope.module;
-        let (head, item) = path.split_once("::")?;
+        let root = self.crate_root_module(module);
         let own_name = self.crate_name_of(module);
-        if head != "crate" && own_name.as_deref() != Some(head) {
-            return None;
-        }
-        let Some(package) = project::find_manifest_dir(&self.modules[self.crate_root_module(module)].file) else {
+        let (head, item) = path.split_once("::")?;
+        let mut rest: Vec<&str> = item.split("::").collect();
+        // a module called like its package is that module: `math::f` in package `math`
+        let named = self.own_child(module, head);
+        let from_root = head == "crate" || (named.is_none() && own_name.as_deref() == Some(head));
+        let mut at = match head {
+            _ if from_root => root,
+            "self" => module,
+            "super" => self.modules[module].parent.unwrap_or(root),
+            _ => named?,
+        };
+        let package = project::find_manifest_dir(&self.modules[root].file);
+        if from_root && package.is_none() {
             return Some(semantic(format!(
                 "`crate::{item}` cannot be resolved (WJ0006): this file is not in a package (no wj.toml in or above its directory), so `crate::` names only this script and the files beside it; add a wj.toml at the package root"
             )));
-        };
-        let first = item.split("::").next().unwrap_or(item);
-        if crate::package::own_rust::is_rust_module(&package, first) {
+        }
+        while rest.len() > 1 {
+            let next = match rest[0] {
+                "self" => Some(at),
+                "super" => self.modules[at].parent,
+                name => self.own_child(at, name),
+            };
+            let Some(next) = next else { break };
+            at = next;
+            rest.remove(0);
+        }
+        let owner = self.own_module_path(at);
+        if let [function] = rest[..] {
+            return Some(semantic(format!("cannot find function `{function}` in `{owner}` (WJ0002)")));
+        }
+        if at == root && package.as_ref().is_some_and(|p| crate::package::own_rust::is_rust_module(p, rest[0])) {
             return None;
         }
-        let owner = own_name.map_or_else(|| "this package".to_string(), |n| format!("package `{n}`"));
-        Some(semantic(format!("`crate::{item}` cannot be resolved (WJ0006): {owner} has no item by that path")))
+        let holder = match (package, own_name) {
+            (Some(_), Some(n)) => format!("package `{n}`"),
+            (Some(_), None) => "this package".to_string(),
+            (None, _) => "this script".to_string(),
+        };
+        Some(semantic(format!("`{owner}::{}` cannot be resolved (WJ0006): {holder} has no item by that path", rest.join("::"))))
+    }
+
+    /// `unresolved_own_path` for an imported path. The import of the caller's own package arrives by its name (`app::a::f`),
+    /// which is the package even where a module has that name too.
+    pub(crate) fn unresolved_own_import(&self, path: &str) -> Option<Ctl> {
+        let own_name = self.crate_name_of(self.scope.module);
+        let item = own_name.and_then(|own| path.strip_prefix(&own)?.strip_prefix("::"));
+        item.map_or_else(|| self.unresolved_own_path(path), |item| self.unresolved_own_path(&format!("crate::{item}")))
     }
 
     fn module_search_dirs(&self, from: usize) -> Vec<PathBuf> {
