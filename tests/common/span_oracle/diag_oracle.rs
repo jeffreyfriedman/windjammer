@@ -225,7 +225,7 @@ pub fn check_diagnostics(file: &str, src: &str) -> Vec<windjammer::diagnostics::
         (std::path::PathBuf::from("."), vec![(f.clone(), s)], f)
     } else {
         let dir = std::path::Path::new(file).parent().map(std::path::Path::to_path_buf).unwrap_or_default();
-        let rel = |p: &str| std::path::Path::new(p).strip_prefix(&dir).map(|r| rel_key::rel_key(r)).unwrap_or_else(|_| p.to_string());
+        let rel = |p: &str| std::path::Path::new(p).strip_prefix(&dir).map(rel_key::rel_key).unwrap_or_else(|_| p.to_string());
         let main = rel(file);
         let mut v = vec![(main.clone(), s)];
         v.extend(siblings.into_iter().map(|(p, t)| (rel(&p), t)));
