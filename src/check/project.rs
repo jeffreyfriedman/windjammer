@@ -157,6 +157,97 @@ fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedPr
     (resolve::resolve_program(&inputs), base.to_path_buf(), paths)
 }
 
+/// Is some inherent `impl` in `items` on a type the file does not declare (a method a package may add to another's type)?
+fn extends_a_type(items: &[crate::parser::Item<'_>]) -> bool {
+    use crate::parser::Item;
+    let declared: Vec<&str> = items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Struct { decl, .. } => Some(decl.name.as_str()),
+            Item::Enum { decl, .. } => Some(decl.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    items.iter().any(|i| match i {
+        Item::Impl { block, .. } => {
+            block.trait_name.is_none() && !declared.contains(&resolve_base_type(&block.type_name))
+        }
+        Item::Mod { items: inner, .. } => extends_a_type(inner),
+        _ => false,
+    })
+}
+
+fn resolve_base_type(t: &str) -> &str {
+    let head = t.split('<').next().unwrap_or(t).trim();
+    head.rsplit("::").next().unwrap_or(head)
+}
+
+/// WJ0223 and WJ0015 from the extension rule (`resolve::ExtensionCall`): a method call that the methods two imported
+/// packages add to another package's type both answer, or that only a package the module does not import answers. The
+/// types and the extending impls live in the dependencies, so they are resolved with the program, mounted as crates (the
+/// interpreter's loader resolves the same program and refuses the same calls).
+fn extension_call_diagnostics(
+    root: &Path,
+    parsed: &[&Parsed],
+    paths: &[Vec<String>],
+    out: &mut Vec<Diagnostic>,
+) {
+    let Some(dir) =
+        super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf))
+    else {
+        return;
+    };
+    if manifest_deps(root).is_empty() {
+        return;
+    }
+    let deps = super::dep_sources::load(&dir);
+    let dep_extends = deps
+        .iter()
+        .flat_map(|d| &d.files)
+        .any(|f| extends_a_type(&f.program.items));
+    if !dep_extends && !parsed.iter().any(|p| extends_a_type(&p.program.items)) {
+        return;
+    }
+    let mut inputs: Vec<ParsedFile<'_>> = parsed
+        .iter()
+        .zip(paths)
+        .map(|(p, module)| {
+            ParsedFile::new(module.clone(), Path::new(&p.file).to_path_buf(), &p.program)
+        })
+        .collect();
+    inputs.extend(
+        deps.iter()
+            .flat_map(|d| &d.files)
+            .map(|f| ParsedFile::new(f.module_path.clone(), f.file.clone(), f.program)),
+    );
+    let names: Vec<String> = deps.iter().map(|d| d.name.clone()).collect();
+    let own = crate::module_system::project::own_lib_name(&dir);
+    let r = resolve::resolve_program_named(&inputs, &names, own.as_deref());
+    for x in &r.extension_calls {
+        // a call inside a dependency is that package's own check's to report
+        let Some((p, ns)) = parsed
+            .iter()
+            .find_map(|p| p.parser.span_snapshot().expr_at(x.key.0).map(|ns| (p, ns)))
+        else {
+            continue;
+        };
+        let (code, label) = match x.kind {
+            resolve::ExtensionCallKind::Ambiguous => {
+                ("WJ0223", "more than one imported package adds this method")
+            }
+            resolve::ExtensionCallKind::NotImported => {
+                ("WJ0015", "added by a package this module does not import")
+            }
+        };
+        let ix = SourceIndex::new(p.file.clone(), &p.text);
+        out.push(
+            Diagnostic::error(code, x.message())
+                .at(ix.span(ns.byte_start, ns.byte_end).with_label(label))
+                .with_help(x.help()),
+        );
+    }
+}
+
 /// `use state_model` where nothing is named `state_model`: no module of the program, no module file beside the
 /// importing file or in the package, no standard-library module, no declared dependency. (A qualified `use
 /// axum::Router` can name a Rust crate the program's `wj.toml` does not list; a bare module import cannot.)
@@ -404,6 +495,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
         }
         out.push(d.with_help(format!("call the trait you mean: `Trait::{}(x)`", a.method)));
     }
+    extension_call_diagnostics(root, parsed, &paths, out);
     for rd in &r.report.diagnostics {
         if rd.kind == DiagnosticKind::BadImport {
             let word = rd.message.rsplit("::").next().unwrap_or("").trim_matches('`').to_string();

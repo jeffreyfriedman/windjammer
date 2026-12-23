@@ -2,7 +2,9 @@
 //
 //   wj run scripts/wj/release_scorecard.wj                 print the scorecard (text), no files written
 //   wj run scripts/wj/release_scorecard.wj -- --write      also rewrite docs/RELEASE_SCORECARD.md and docs/generated/release_scorecard.json
-//   wj run scripts/wj/release_scorecard.wj -- --check      the page and JSON on disk match the definition and each other (what CI runs)
+//   wj run scripts/wj/release_scorecard.wj -- --check      the generator works: a fresh render into a scratch dir passes the checks below (PR gate)
+//   wj run scripts/wj/release_scorecard.wj -- --check-committed   the committed page and JSON match the definition and each other, and
+//                                                          are at most COMMITTED_MAX_AGE days old (weekly routine and merge train, after --write)
 //   wj run scripts/wj/release_scorecard.wj -- --selftest [--scratch DIR]   fixtures prove every criterion can turn RED, GREEN, STALE and MISSING
 //   wj run scripts/wj/release_scorecard.wj -- --beta       the interpreter beta rows only; exit 1 unless every one is GREEN
 //   With WJ_ECOSYSTEM set, add --allow "fs.read=$WJ_ECOSYSTEM/**" to any of these (the sibling checkout is read).
@@ -1478,7 +1480,7 @@ fn replace_region(text: string, begin: string, end: string, body: string) -> str
 }
 
 fn page_template() -> string {
-    "# Release scorecard\n\nThe answer to \"is it ready?\" is a table of numbers, each against a fixed threshold, produced by\n`scripts/wj/release_scorecard.wj`. Nothing on this page is typed by hand: the definition and the latest run are\ngenerated regions (`wj run scripts/wj/release_scorecard.wj -- --write`), and CI runs `-- --check` to prove the page\nmatches the script and `docs/generated/release_scorecard.json`.\n\nGREEN means the target is met, AMBER means within reach, RED means not yet. Criteria that need a build or a quiet machine\nread `results/*.json` files written by the verification flow (see `results/README.md`); an absent file shows MISSING and\na file older than the age limit shows STALE. Neither is green. The weekly routine is in `docs/ROUTINES.md`.\n\n## Definition\n\n" + BEGIN_DEF + "\n" + END_DEF + "\n\n## Latest run\n\n" + BEGIN_RUN + "\n" + END_RUN + "\n"
+    "# Release scorecard\n\nThe answer to \"is it ready?\" is a table of numbers, each against a fixed threshold, produced by\n`scripts/wj/release_scorecard.wj`. Nothing on this page is typed by hand: the definition and the latest run are\ngenerated regions (`wj run scripts/wj/release_scorecard.wj -- --write`, run by the weekly routine and the merge train,\nwhich then run `-- --check-committed` to prove the page matches the script and `docs/generated/release_scorecard.json`).\nPRs never regenerate it: their gate, `-- --check`, checks a fresh render.\n\nGREEN means the target is met, AMBER means within reach, RED means not yet. Criteria that need a build or a quiet machine\nread `results/*.json` files written by the verification flow (see `results/README.md`); an absent file shows MISSING and\na file older than the age limit shows STALE. Neither is green. The weekly routine is in `docs/ROUTINES.md`.\n\n## Definition\n\n" + BEGIN_DEF + "\n" + END_DEF + "\n\n## Latest run\n\n" + BEGIN_RUN + "\n" + END_RUN + "\n"
 }
 
 fn head_of(c: Ctx) -> string {
@@ -1848,6 +1850,14 @@ fn check_provenance(scratch: string, green_dir: string, t: int, fails: Vec<strin
     let row = ms[find(ms, "eco_sweep_failing") as usize]
     f = expect(status(row) == "GREEN" && strings.contains(row.note, head.substring(0, 12)), "provenance control: eco_sweep_failing gave ${status(row)} (${row.note}), want GREEN showing the commit", f)
     f = expect(results_provenance_problems(dir, dir + "/results", t, Vec::new()).len() == 0, "provenance control: --check reports a results problem for a well-formed file", f)
+    // --check's own shape: the outputs are rendered outside the checkout, and the commits still resolve in the checkout
+    let render = scratch + "/provenance-render"
+    let _ = sh("rm -rf " + quote(render))
+    let c = fixture_ctx(dir, t, "")
+    write_outputs(render, ms, c, head)
+    let apart = check_outputs(render, dir, c.results, c.max_age, t)
+    f = expect(apart.len() == 0, "provenance control: --check on outputs rendered outside the checkout gave ${apart.len()} problems (${strings.join(apart, "; ")}), want 0", f)
+    let _ = sh("rm -rf " + quote(render))
     let _ = sh("rm -rf " + quote(dir))
     f
 }
@@ -2137,7 +2147,7 @@ fn selftest(base_now: int, scratch_in: string) -> bool {
 
 // ---------------------------------------------------------------- check
 
-// What --check verifies: STRUCTURE and EVIDENCE REFERENCES, never live counts. Every row's value is read live when
+// What --check-committed verifies (and --check, on a fresh render): STRUCTURE and EVIDENCE REFERENCES, never live counts. Every row's value is read live when
 // --write generates the page, and other PRs legitimately move those counts (a fixed divergence, a merged stage), so a
 // count that differs from the checkout is not a stale page. Structure: the definition region matches the script, the JSON
 // holds exactly the script's rows in order with the script's criterion, title, unit, direction, thresholds and source,
@@ -2172,6 +2182,13 @@ fn results_provenance_problems(root: string, results: string, now: int, problems
 }
 
 fn check_problems(root: string, results: string, max_age: f64, now: int) -> Vec<string> {
+    check_outputs(root, root, results, max_age, now)
+}
+
+// check_problems on outputs under `root` whose evidence files and results-file commits are looked up under `evidence` (the
+// checkout): --check renders fresh outputs into a scratch directory, which need not be inside any git work tree, and
+// checks them against the checkout.
+fn check_outputs(root: string, evidence: string, results: string, max_age: f64, now: int) -> Vec<string> {
     let mut problems: Vec<string> = Vec::new()
     let page = read(root + "/" + PAGE).unwrap_or("")
     let def = region(page, BEGIN_DEF, END_DEF)
@@ -2214,12 +2231,12 @@ fn check_problems(root: string, results: string, max_age: f64, now: int) -> Vec<
         if x.state == "ok" && strings.starts_with(w.source, "file ") {
             let path = strings.trim(strings.split(w.source, "file ")[1])
             if !strings.contains(path, " ") {
-                problems = expect(fs.is_file(root + "/" + path), "${w.id}: its evidence file ${path} is gone from the checkout", problems)
+                problems = expect(fs.is_file(evidence + "/" + path), "${w.id}: its evidence file ${path} is gone from the checkout", problems)
             }
         }
         i = i + 1
     }
-    problems = results_provenance_problems(root, results, now, problems)
+    problems = results_provenance_problems(evidence, results, now, problems)
     let run = region(page, BEGIN_RUN, END_RUN)
     let want_run = "\n" + run_md(stored, Ctx { root: root, results: results, now: as_i64(get(d, "generated_epoch").unwrap_or(from_int(0))).unwrap_or(0) as int, max_age: max_age, eco: "", siblings: Vec::new(), tasks: "", gh: "", bug_repo: "", docs_metrics: "", docs_error: "" }, as_str(get(d, "commit").unwrap_or(from_str(""))).unwrap_or(""))
     problems = expect(run.is_some() && run.unwrap_or("") == want_run, "${PAGE}: latest-run region differs from ${JSON_OUT} (run --write)", problems)
@@ -2237,6 +2254,16 @@ fn write_outputs(root: string, ms: Vec<Metric>, c: Ctx, head: string) {
 }
 
 // ---------------------------------------------------------------- main
+
+fn exit_on_problems(problems: Vec<string>, what: string) {
+    for p in problems {
+        println("FAIL ${p}")
+    }
+    println("${what}: ${problems.len()} problems")
+    if problems.len() > 0 {
+        process.exit(1)
+    }
+}
 
 fn flag(args: Vec<string>, name: string, default: string) -> string {
     let mut i = 0
@@ -2447,7 +2474,7 @@ fn main() {
     let siblings = discover_siblings(root)
     let eco = resolve_ecosystem(root, env.get_or("WJ_ECOSYSTEM", ""))
     // --check verifies structure and evidence, never live values, so it does not generate the book metrics
-    let docs = if has(args, "--check") { Err("not generated by --check") } else { gen_docs_metrics(root) }
+    let docs = if has(args, "--check") || has(args, "--check-committed") { Err("not generated by --check") } else { gen_docs_metrics(root) }
     let mut docs_metrics = ""
     let mut docs_error = ""
     match docs {
@@ -2457,15 +2484,23 @@ fn main() {
     let c = Ctx { root: root, results: flag(args, "--results", root + "/results"), now: now, max_age: flag(args, "--max-age", "8").parse::<f64>().unwrap_or(8.0), eco: eco, siblings: siblings, tasks: resolve_tasks(root), gh: env.get_or("WJ_GH", "gh"), bug_repo: resolve_bug_repo(root), docs_metrics: docs_metrics, docs_error: docs_error }
     let ms = collect(c)
     let head = head_of(c)
+    if has(args, "--check-committed") {
+        exit_on_problems(check_problems(root, c.results, c.max_age, c.now), "committed release scorecard check")
+        return
+    }
     if has(args, "--check") {
-        let problems = check_problems(root, c.results, c.max_age, c.now)
-        for p in problems {
-            println("FAIL ${p}")
-        }
-        println("release scorecard check: ${problems.len()} problems")
-        if problems.len() > 0 {
-            process.exit(1)
-        }
+        // The PR gate checks the generator, never the committed copy: render the page and JSON from this checkout into a
+        // scratch directory and hold that render to the same structure and evidence rules. The render starts from the
+        // committed page's hand-written text and replaces both generated regions, so a stale or old committed copy cannot
+        // fail a PR; the weekly routine and the merge train regenerate it (--write) and run --check-committed.
+        // a subdirectory: the directory --scratch names belongs to the caller and is left in place
+        let scratch = flag(args, "--scratch", root + "/target/wj-scorecard-check") + "/render"
+        let _ = sh("rm -rf " + quote(scratch) + " && mkdir -p " + quote(scratch + "/docs/generated"))
+        let _ = fs.write(scratch + "/" + PAGE, read(root + "/" + PAGE).unwrap_or(page_template()))
+        write_outputs(scratch, ms, c, head)
+        let problems = check_outputs(scratch, root, c.results, c.max_age, c.now)
+        let _ = sh("rm -rf " + quote(scratch))
+        exit_on_problems(problems, "release scorecard generator check")
         return
     }
     if has(args, "--beta") {

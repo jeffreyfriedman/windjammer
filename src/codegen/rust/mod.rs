@@ -13,6 +13,7 @@
 
 pub mod aosoa_transform;
 pub mod enum_variant_table;
+pub mod extension_trait_lowering;
 pub mod trait_owned_string_write_back;
 pub mod arm_string_analysis;
 pub mod assignment_statement_generation;
@@ -34,7 +35,9 @@ pub mod closure_escape;
 mod function_formal_parameter_post;
 mod int_formal_scan_extra;
 mod let_statement_context;
+mod declared_type_scope;
 mod program_facts;
+mod self_field_get_call;
 mod same_crate_callee;
 mod callee_identity;
 mod binding_identity;
@@ -80,6 +83,7 @@ mod inline_module_items;
 mod int_promotion_type_inference;
 mod ir_call_site;
 mod ir_cutover_config;
+mod ir_cutover_test_api;
 mod slice_arg_to_vec;
 pub mod item_generation;
 pub mod let_statement_generation;

@@ -206,13 +206,7 @@ impl CoreSurface {
         Self::from_source(surface, ROWS, true)
     }
 
-    /// [`Self::parse`] over the texts of a `std/rust_core.wji` and a `std/enumerable.wji` (the gates parse the files on disk,
-    /// so a planted mistake in either is seen without rebuilding the compiler). The examples are kept.
-    pub fn parse_sources(surface: &str, rows: &str) -> Self {
-        Self::from_source(surface, rows, true)
-    }
-
-    fn from_source(surface: &str, rows: &str, examples: bool) -> Self {
+    pub(super) fn from_source(surface: &str, rows: &str, examples: bool) -> Self {
         let mut traits = split_traits(surface, examples, false);
         for (name, chunk) in split_traits(rows, examples, true) {
             assert!(traits.insert(name.clone(), chunk).is_none(), "{ROWS_PATH}: `trait {name}` is declared in {SURFACE_PATH} too");
@@ -685,7 +679,7 @@ mod tests {
                 f();
                 best = best.min(t.elapsed());
             }
-            eprintln!("{label}: {:?}", best);
+            crate::neprintln!("{label}: {:?}", best);
         };
         time("CoreSurface::parse", &mut || {
             std::hint::black_box(CoreSurface::parse());
@@ -710,7 +704,7 @@ mod tests {
             std::hint::black_box(s.clone());
         });
         let json = serde_json::to_string(&s).unwrap();
-        eprintln!("stored form: {} bytes", json.len());
+        crate::neprintln!("stored form: {} bytes", json.len());
         time("to_string", &mut || {
             std::hint::black_box(serde_json::to_string(&s).unwrap());
         });

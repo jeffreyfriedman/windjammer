@@ -10,7 +10,7 @@ you iterate, and compiles to native Rust when you ship, with Go, JavaScript and 
 |---|---|
 | Ownership of parameters and `self` is inferred, and you can always see the result | `wj build --no-cargo FILE`, then read the `.rs` |
 | Instant runs with no build step | `wj run --interpret FILE` |
-| One source, several backends | [reference/targets.md](reference/targets.md) |
+| One source, several backends | [reference/targets.md](https://jeffreyfriedman.github.io/windjammer/reference/targets.md) |
 | Machine-readable diagnostics | `wj check --json FILE` |
 | First-class support for coding agents: MCP server, offline docs search, agent guide | `wj docs <terms>`, `crates/windjammer-mcp` |
 

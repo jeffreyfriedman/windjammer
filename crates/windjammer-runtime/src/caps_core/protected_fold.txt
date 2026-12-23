@@ -1,0 +1,26 @@
+# Characters that stand for a letter of a protected file name (wj.toml, *.wj, *.wj-capabilities.lock): code point (hex), letter.
+# The one table behind the protected-name check of every port. Rust reads this file (grant.rs). The Go and JavaScript runtimes
+# ship as one file inside every emitted program, so wj_std.go and wj_std.mjs carry the same rows, and
+# tests/effects_vectors_test.rs fails when a copy differs or when a row is missing.
+#
+# Rows: every Unicode CaseFolding entry whose result is one of those letters (the ASCII capitals, the long s U+017F, the Kelvin
+# sign U+212A), plus the dotted capital I U+0130 and the dotless i U+0131. No multi-letter folding (ss, st, ff, ..) occurs in a
+# protected name. The check only denies, so a row too many is safe and a missing row is not.
+0041 a
+0042 b
+0043 c
+0045 e
+0049 i
+004A j
+004B k
+004C l
+004D m
+004F o
+0050 p
+0053 s
+0054 t
+0057 w
+0130 i
+0131 i
+017F s
+212A k

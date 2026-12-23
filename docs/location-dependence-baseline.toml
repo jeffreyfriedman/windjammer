@@ -12,7 +12,11 @@
 # ratchet-raise 1: moved unchanged from function_generation_prepare.rs by the module split; the section total is the same
 "src/codegen/rust/function_generation_prepare/runtime_forwarding.rs" = 1
 
-"src/codegen/rust/generator.rs" = 2
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/global_signature_lookup.rs" = 1
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/path_qualification.rs" = 1
 
 "src/codegen/rust/import_generation/mod.rs" = 1
 

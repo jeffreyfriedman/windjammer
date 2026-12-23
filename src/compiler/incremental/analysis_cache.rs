@@ -55,7 +55,7 @@ pub fn compute_reanalysis_set(
     }
 
     if crate::debug_env::truthy("WJ_INCREMENTAL_TRACE") {
-        eprintln!(
+        crate::neprintln!(
             "[wj-incremental] {} direct dirty files before dependents",
             dirty.len()
         );

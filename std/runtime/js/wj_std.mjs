@@ -74,7 +74,8 @@ export const $std_strings_byte_at = (s, i) => {
 // time. Same rules as windjammer-runtime's caps_core (the conformance vectors in tests/effects/vectors.json pin both).
 // Portable programs reach the file system only, so only fs.read / fs.write are matched here.
 let capsGrant = null;
-const capsFold = (s) => (typeof process !== "undefined" && (process.platform === "darwin" || process.platform === "win32") ? s.toLowerCase() : s);
+// ASCII letters only, like caps_core::fold_case: the Kelvin sign U+212A is not "k".
+const capsFold = (s) => (typeof process !== "undefined" && (process.platform === "darwin" || process.platform === "win32") ? s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32)) : s);
 const capsComps = (p) => p.split(/[\\/]/).filter((c) => c !== "").map(capsFold);
 
 function capsCanonical(p, base) {
@@ -119,8 +120,34 @@ function capsPathMatches(pat, target, root) {
   return tail.length === 0 ? rest.length === 0 : capsTail(tail, rest);
 }
 
+// caps_core/protected_fold.txt: the characters that stand for a letter of a protected file name.
+// tests/effects_vectors_test.rs fails when the two differ.
+const capsProtectedFold = new Map([
+  [0x0041, "a"],
+  [0x0042, "b"],
+  [0x0043, "c"],
+  [0x0045, "e"],
+  [0x0049, "i"],
+  [0x004A, "j"],
+  [0x004B, "k"],
+  [0x004C, "l"],
+  [0x004D, "m"],
+  [0x004F, "o"],
+  [0x0050, "p"],
+  [0x0053, "s"],
+  [0x0054, "t"],
+  [0x0057, "w"],
+  [0x0130, "i"],
+  [0x0131, "i"],
+  [0x017F, "s"],
+  [0x212A, "k"],
+]);
+
+// Every case-equivalent spelling is one name, on every OS, like caps_core::grant::protected_name: Unicode included,
+// because APFS folds the Kelvin sign U+212A to "k" and the long s U+017F to "s". Unlike in capsFold, a wider fold can
+// only deny more here.
 const capsProtected = (p) => {
-  const name = nodePath.basename(p);
+  const name = Array.from(nodePath.basename(p), (c) => capsProtectedFold.get(c.codePointAt(0)) ?? c).join("");
   return name === "wj.toml" || name.endsWith(".wj-capabilities.lock") || name.endsWith(".wj");
 };
 

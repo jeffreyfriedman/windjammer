@@ -202,7 +202,7 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
     if !bare.join("HEAD").is_file() {
         // The warning is printed when a cache is first populated, not on every reuse.
         if let Some(w) = cache_ignore_warning(root) {
-            eprintln!("{w}");
+            crate::neprintln!("{w}");
         }
         // Clone into a private temp directory, then rename into place: git writes HEAD before the objects exist,
         // so a concurrent process must never see a half-made repository under the final name.
@@ -734,7 +734,12 @@ fn resolve_table_in(cache_root: &Path, dir: &Path, lock: &mut BTreeMap<String, L
 }
 
 #[cfg(test)]
+#[path = "../../tests/common/plain_paths.rs"]
+mod plain_paths;
+
+#[cfg(test)]
 mod tests {
+    use super::plain_paths::file_url;
     use super::*;
 
     fn write(root: &Path, rel: &str, s: &str) {
@@ -833,7 +838,7 @@ mod tests {
         g(&["-c", "user.email=t@t", "-c", "user.name=t", "add", "."]);
         g(&["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "one"]);
         let first = g(&["rev-parse", "HEAD"]);
-        let url = format!("file://{}", r.join("lib").display());
+        let url = file_url(&r.join("lib"));
         write(r, "app/wj.toml", &format!("[package]\nname = \"app\"\n\n[dependencies]\nlib = {{ git = \"{url}\" }}\n"));
         let n = resolve(&r.join("app")).unwrap();
         assert_eq!(n[0].rev.as_deref(), Some(first.as_str()));
