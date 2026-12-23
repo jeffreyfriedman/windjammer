@@ -1,1 +1,5 @@
 bench/interp/probes/** text eol=lf
+# Test fixtures and expected-output data are read as text and compared byte for byte
+# (`contains("...\n")`, golden files), so they must be LF on every OS. text=auto leaves
+# real binaries (e.g. .gz) alone. Gate: tests/gitattributes_fixture_eol_test.rs
+tests/** text=auto eol=lf
