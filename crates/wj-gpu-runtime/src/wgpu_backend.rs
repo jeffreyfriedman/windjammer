@@ -299,11 +299,13 @@ impl WgpuBackend {
         // Request every optional feature the adapter has among the ones we report, so what `caps()` says is on is on.
         let wanted = wgpu::Features::SHADER_F16
             | wgpu::Features::SHADER_F64
+            | wgpu::Features::SHADER_INT64
             | wgpu::Features::TIMESTAMP_QUERY;
         let enabled = f & wanted;
         let caps = AdapterCaps {
             shader_f16: enabled.contains(wgpu::Features::SHADER_F16),
             shader_f64: enabled.contains(wgpu::Features::SHADER_F64),
+            shader_int64: enabled.contains(wgpu::Features::SHADER_INT64),
             timestamp_query: enabled.contains(wgpu::Features::TIMESTAMP_QUERY),
             max_storage_buffer_binding_size: l.max_storage_buffer_binding_size,
             max_compute_invocations_per_workgroup: l.max_compute_invocations_per_workgroup,

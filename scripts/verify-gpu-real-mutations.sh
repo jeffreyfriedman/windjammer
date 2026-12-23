@@ -1,0 +1,91 @@
+#!/bin/sh
+# Must-fail mutants for the GPU offload's exact lowering (design interp-gpu-offload-a1.md §5 S1). Each mutant below
+# breaks one control; the named tests must then fail, and the tree is restored after every mutant.
+#
+#   sh scripts/verify-gpu-real-mutations.sh lower        every lowering mutant this machine can judge
+#   sh scripts/verify-gpu-real-mutations.sh NAME...      only the named mutants
+#
+# Mutants:
+#   lowernoload     the load guard dropped from the lowering's plan: killed on lavapipe (lower_exact) AND on the fake
+#   lowernobarrier  products no longer pinned against contraction: killed by the fake's Contract fault
+#   modeldivnaive   division without the residual step in the model: killed by the fake's Div25Ulp fault
+#   lowerdivnaive   ex32_div / ex64_div replaced by native `/`: needs hardware whose native division is not correctly
+#                   rounded (a T4, say). Set WJ_REAL_GPU=1 on such a machine; elsewhere it is reported as skipped,
+#                   because a correctly rounded software division (lavapipe) cannot see it.
+#
+# Device runs use the software adapter (--features software-adapter-for-tests, lavapipe in CI) unless
+# WJ_REAL_GPU=1, which uses `--features device` and the real adapter. WJ_REQUIRE_GPU=1 is always set, so a missing
+# adapter fails instead of skipping. Run from the repository root. Prints one line per mutant; exits 1 if a mutant
+# survives, does not apply or does not compile, 3 if a run executed no tests, 4 on a usage error.
+set -u
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+. "$SCRIPT_DIR/lib/test-count.sh"
+TMPF=$(mktemp "${TMPDIR:-/tmp}/gpu-real-mut.XXXXXX") || exit 2
+C=crates/wj-gpu-worker
+L=$C/src/lower
+survivors=0
+notrun=0
+if [ "${WJ_REAL_GPU:-}" = 1 ]; then DEV_FEATURES=device; else DEV_FEATURES=software-adapter-for-tests; fi
+
+# run_kill FILE EXPR LABEL CARGO-TEST-ARGS... : apply EXPR (perl -0pi) to FILE, run the tests, restore FILE.
+run_kill() {
+    file=$1; expr=$2; label=$3; shift 3
+    cp "$file" "$file.mutbak" || exit 2
+    perl -0pi -e "$expr" "$file"
+    if cmp -s "$file" "$file.mutbak"; then
+        echo "NOT APPLIED  $label  $file"
+        mv "$file.mutbak" "$file"; survivors=$((survivors + 1)); return
+    fi
+    if WJ_REQUIRE_GPU=1 cargo test -p wj-gpu-worker --locked "$@" >"$TMPF" 2>&1; then r=passed; else r=failed; fi
+    mv "$file.mutbak" "$file"
+    if [ "$r" = failed ] && grep -qE '^error(\[E[0-9]+\])?:|could not compile' "$TMPF"; then
+        echo "BROKEN (the mutant does not compile, which proves nothing)  $label  ($*)"; tail -20 "$TMPF"
+        survivors=$((survivors + 1)); return
+    fi
+    if [ "$r" = passed ] && [ "$(tc_sum "$TMPF")" -eq 0 ]; then
+        echo "NOT RUN (no tests executed)  $label  ($*)"; notrun=$((notrun + 1)); return
+    fi
+    case $r in
+        failed) echo "killed       $label  ($*)"; grep -E '^test .* FAILED|panicked at' "$TMPF" | head -3 ;;
+        *) echo "SURVIVED     $label  ($*)"; survivors=$((survivors + 1)) ;;
+    esac
+}
+trap 'rm -f "$TMPF"; for f in $L/*.mutbak $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+
+NOLOAD='s/Op::Load\(\.\.\) \| Op::UniF\(_\) \| Op::ConstF\(_\) => LOAD,/Op::UniF(_) | Op::ConstF(_) => LOAD,/'
+NOBARRIER='s/pub const BARRIER_MUL: bool = true;/pub const BARRIER_MUL: bool = false;/'
+MODELDIV='s/(pub fn div\(a: F, b: F, n: Native\) -> F \{\n)/$1                if true {\n                    return ndiv(a, b, n);\n                }\n/'
+DIV32='s/fn ex32_div\(a: f32, b: f32, z: u32\) -> f32 \{/fn ex32_div(a: f32, b: f32, z: u32) -> f32 {\n    return a \/ b;\n}\n\nfn ex32_div_unused(a: f32, b: f32, z: u32) -> f32 {/'
+DIV64='s/fn ex64_div\(a: f64, b: f64, z: u64\) -> f64 \{/fn ex64_div(a: f64, b: f64, z: u64) -> f64 {\n    return a \/ b;\n}\n\nfn ex64_div_unused(a: f64, b: f64, z: u64) -> f64 {/'
+
+one() {
+    case $1 in
+        lowernoload)
+            run_kill $L/mod.rs "$NOLOAD" lowernoload --features "$DEV_FEATURES" --test lower_exact
+            run_kill $L/mod.rs "$NOLOAD" lowernoload-fake --lib fake:: ;;
+        lowernobarrier)
+            run_kill $L/mod.rs "$NOBARRIER" lowernobarrier --lib fake:: ;;
+        modeldivnaive)
+            run_kill $L/model.rs "$MODELDIV" modeldivnaive --lib fake:: ;;
+        lowerdivnaive)
+            if [ "${WJ_REAL_GPU:-}" != 1 ]; then
+                echo "skipped      lowerdivnaive  (needs WJ_REAL_GPU=1 on hardware with an inexact native division, e.g. a T4)"
+                return
+            fi
+            run_kill $L/exact.wgsl "$DIV32" lowerdivnaive-f32 --features device --test lower_exact -- every_op
+            run_kill $L/exact64.wgsl "$DIV64" lowerdivnaive-f64 --features device --test lower_exact -- every_op ;;
+        *) echo "unknown mutant '$1' (lower, lowernoload, lowernobarrier, modeldivnaive, lowerdivnaive)" >&2; exit 4 ;;
+    esac
+}
+
+[ $# -gt 0 ] || { echo "usage: $0 lower | NAME..." >&2; exit 4; }
+for a in "$@"; do
+    if [ "$a" = lower ]; then
+        for m in lowernoload lowernobarrier modeldivnaive lowerdivnaive; do one $m; done
+    else
+        one "$a"
+    fi
+done
+echo "survivors: $survivors  not run: $notrun"
+[ "$survivors" -eq 0 ] || exit 1
+[ "$notrun" -eq 0 ] || exit 3
