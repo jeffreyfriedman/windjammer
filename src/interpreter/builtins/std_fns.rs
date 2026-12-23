@@ -557,7 +557,9 @@ fn register_io_free_fns(r: &mut Registry) {
     // OBSERVED: the port records it and replay answers from the log. Captured output is never a terminal.
     r.func("io::is_terminal", |it, _| {
         use std::io::IsTerminal;
-        Ok(Value::Bool(!it.capture_output && std::io::stdout().is_terminal()))
+        Ok(Value::Bool(
+            !it.capture_output && std::io::stdout().is_terminal(),
+        ))
     });
     fn put(it: &mut Interpreter, w: &Value, b: &[u8], what: &str) -> R<Value> {
         match std_stream(w) {
@@ -573,7 +575,12 @@ fn register_io_free_fns(r: &mut Registry) {
     }
     r.func("io::write_str", |it, a| {
         let s = arg_str(&a, 1, "io::write_str")?;
-        put(it, &arg(&a, 0, "io::write_str")?, s.as_bytes(), "io::write_str")
+        put(
+            it,
+            &arg(&a, 0, "io::write_str")?,
+            s.as_bytes(),
+            "io::write_str",
+        )
     });
     r.func("io::write_all", |it, a| {
         let items = it.to_items(arg(&a, 1, "io::write_all")?)?;
@@ -608,7 +615,10 @@ fn register_io_free_fns(r: &mut Registry) {
     });
     r.func("io::read_all", |_, a| {
         use std::io::Read;
-        if !matches!(std_stream(&arg(&a, 0, "io::read_all")?), Some("Stdin" | "StdinLock")) {
+        if !matches!(
+            std_stream(&arg(&a, 0, "io::read_all")?),
+            Some("Stdin" | "StdinLock")
+        ) {
             return Err(semantic(
                 "`io::read_all` reads io::stdin() in the interpreter",
             ));
