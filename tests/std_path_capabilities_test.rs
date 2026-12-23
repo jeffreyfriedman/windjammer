@@ -14,6 +14,9 @@ const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
 const CAPS: &str = "[capabilities]\nfs.read = [\"data/**\"]\n";
 
+/// Files of a package: name and text.
+type Files<'a> = &'a [(&'a str, &'a str)];
+
 /// The four undeclared paths: each would open, create or run something the grant does not allow.
 const UNDECLARED: &[(&str, &str)] = &[
     ("file_open", "    let f = std::fs::File::open(\"outside.txt\")\n"),
@@ -198,7 +201,7 @@ fn refused_in_every_engine(name: &str, main: &str, files: &[(&str, &str)], code:
 #[test]
 fn a_std_module_re_exported_by_a_program_module_is_judged() {
     let util: &[(&str, &str)] = &[("util.wj", "pub use std::fs\n")];
-    let cases: [(&str, &str, &[(&str, &str)], &str); 3] = [
+    let cases: [(&str, &str, Files<'_>, &str); 3] = [
         (
             "in_file_reexport",
             "mod shim {\n    pub use std::fs\n}\n\nfn main() {\n    let f = shim::fs::File::open(\"outside.txt\")\n}\n",
@@ -563,7 +566,7 @@ fn undeclared_std_paths_in_a_dependency_are_refused() {
     let type_path = "pub fn go() -> bool {\n    std::process::Command::new(\"touch\").arg(\"made.txt\").status().is_ok()\n}\n";
     let function = "pub fn go() -> bool {\n    std::fs::hard_link(\"wj.toml\", \"made.txt\").is_ok()\n}\n";
     let re_export = "mod shim\n\npub fn go() -> bool {\n    shim::p::Command::new(\"touch\").arg(\"made.txt\").status().is_ok()\n}\n";
-    let cases: [(&str, &[(&str, &str)], &str); 3] = [
+    let cases: [(&str, Files<'_>, &str); 3] = [
         ("dep_type_path", &[("lib.wj", type_path)], "WJ0006"),
         ("dep_function", &[("lib.wj", function)], "WJ0002"),
         ("dep_re_export", &[("lib.wj", re_export), ("shim.wj", "pub use std::process as p\n")], "WJ0006"),
