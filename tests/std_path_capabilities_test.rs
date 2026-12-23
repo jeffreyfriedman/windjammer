@@ -306,6 +306,36 @@ fn type_alias_chain() {
     every_case(&cases, |(name, main, item)| refused_everywhere(name, main, item));
 }
 
+/// An alias declaration is judged on its own target: the alias is never used, so nothing but the declaration reaches
+/// the undeclared std type.
+#[test]
+fn type_alias_declaration_target_is_judged_unused() {
+    let cases = [
+        ("unused_alias_of_std_file", "type F = std::fs::File\n\nfn main() {\n    println(\"ran\")\n}\n", "File"),
+        ("unused_alias_of_std_command", "type C = std::process::Command\n\nfn main() {\n    println(\"ran\")\n}\n", "Command"),
+    ];
+    every_case(&cases, |(name, main, item)| refused_everywhere(name, main, item));
+}
+
+/// An alias used only in a type position (a parameter, a field), never called, is refused: the declaration's target is
+/// what is judged.
+#[test]
+fn type_alias_used_only_in_type_position() {
+    let cases = [
+        (
+            "alias_in_parameter_type",
+            "type F = std::fs::File\n\nfn take(f: F) {\n}\n\nfn main() {\n    println(\"ran\")\n}\n",
+            "File",
+        ),
+        (
+            "alias_in_field_type",
+            "type C = std::process::Command\n\nstruct Holder {\n    c: C,\n}\n\nfn main() {\n    println(\"ran\")\n}\n",
+            "Command",
+        ),
+    ];
+    every_case(&cases, |(name, main, item)| refused_everywhere(name, main, item));
+}
+
 /// A contract is emitted as code: its arguments are judged as a body is.
 #[test]
 fn requires_decorator_std_path() {
