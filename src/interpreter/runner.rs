@@ -80,6 +80,21 @@ struct Shares {
     fast: std::cell::RefCell<super::engine::FastHits>,
     /// `wj test --interpret --timeout`: the running test, watched by the timeout thread.
     watch: Option<Watch>,
+    /// The program of each test file, found once for the run (files do not change while it runs, as for `parse`).
+    programs: std::cell::RefCell<std::collections::HashMap<PathBuf, std::sync::Arc<super::loader::TestProgram>>>,
+}
+
+impl Shares {
+    /// The program `file`'s tests run in: found on the first of them, reused by the rest. A file whose program cannot
+    /// be found is asked again by each test (each reports the error).
+    fn test_program(&self, file: &Path) -> Result<std::sync::Arc<super::loader::TestProgram>, RuntimeError> {
+        if let Some(p) = self.programs.borrow().get(file) {
+            return Ok(p.clone());
+        }
+        let p = std::sync::Arc::new(super::loader::TestProgram::find(file, self.parse.as_deref())?);
+        self.programs.borrow_mut().insert(file.to_path_buf(), p.clone());
+        Ok(p)
+    }
 }
 use super::engine::Interpreter;
 
@@ -665,7 +680,7 @@ fn run_specs_core(
     watch: Option<Watch>,
     mut progress: Option<Progress>,
 ) -> (Vec<TestResult>, super::engine::FastHits) {
-    let shares = Shares { width, parse, switches, fast: Default::default(), watch };
+    let shares = Shares { width, parse, switches, fast: Default::default(), watch, programs: Default::default() };
     with_big_stack(move || {
         let crates = crates.map(std::rc::Rc::new);
         let share = &shares;
@@ -766,7 +781,7 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
-    let outcome = match it.load_test_program(&spec.file) {
+    let outcome = match share.test_program(&spec.file).and_then(|p| it.load_found_test_program(&p)) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
             it.run_test(&path, spec.assoc.as_deref(), &spec.name)

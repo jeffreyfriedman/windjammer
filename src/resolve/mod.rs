@@ -2,6 +2,8 @@
 
 mod collect;
 mod def;
+mod globs;
+mod guard;
 mod lookup;
 mod paths;
 mod prelude;

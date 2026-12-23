@@ -59,7 +59,7 @@ pub fn test_programs(files: &[PathBuf]) -> Result<Vec<Program>> {
 }
 
 /// [`test_programs`] with the work it did: every file of the packages is read, parsed and canonicalized once for the
-/// whole run, however many test files reach it (`tests/scaling_test_programs_test.rs`).
+/// whole run, however many test files reach it (`tests/test_programs_scaling_test.rs`).
 pub fn test_programs_counted(files: &[PathBuf]) -> Result<(Vec<Program>, WorkCounts)> {
     use crate::module_system::sources;
     use std::collections::HashSet;

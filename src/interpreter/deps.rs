@@ -11,7 +11,7 @@ use crate::resolve::{Reason, Res, ResolvedProgram};
 use std::path::{Path, PathBuf};
 
 /// Dependencies of the project that contains `entry`.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Dependencies {
     /// `(crate name, files)` for every Windjammer dependency, loaded as source.
     pub windjammer: Vec<(String, Vec<LoadedFile>)>,
@@ -22,11 +22,12 @@ pub struct Dependencies {
 }
 
 /// The packages of the graph: the project first, then every Windjammer package it reaches.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Packages {
     list: Vec<Package>,
 }
 
+#[derive(Clone)]
 struct Package {
     /// Name in the dependency chain: the project's package name, or the name its first dependent declares it by.
     name: String,

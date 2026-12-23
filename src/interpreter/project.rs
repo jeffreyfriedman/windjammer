@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A parsed program file placed in the module tree.
+#[derive(Clone)]
 pub struct LoadedFile {
     pub module_path: Vec<String>,
     pub file: PathBuf,

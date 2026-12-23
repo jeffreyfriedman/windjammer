@@ -6,7 +6,7 @@ use super::collect::{base_type_name, Collected};
 use super::def::{Def, DefId, DefKind};
 use super::uses::Binding;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ns {
     Type,
     Value,
@@ -19,7 +19,7 @@ pub enum Found {
     External(Vec<String>),
 }
 
-type Guard = Vec<(DefId, String, Ns)>;
+use super::guard::{Frame, Guard};
 
 const MAX_ALIAS_DEPTH: u8 = 8;
 
@@ -43,12 +43,18 @@ fn dedupe(v: Vec<Found>) -> Vec<Found> {
 impl<'a> Collected<'a> {
     /// Look `name` up in `module`'s scope (items, imports, globs).
     pub fn lookup(&self, module: DefId, name: &str, ns: Ns) -> Vec<Found> {
-        self.lookup_in_module(module, name, ns, &mut Vec::new())
+        self.lookup_in_module(module, name, ns, &mut Guard::default())
     }
 
     /// Resolve a (possibly qualified) type path as written in `module`.
     pub fn resolve_type_path(&self, module: DefId, segs: &[String]) -> Vec<Found> {
-        self.resolve_use_path(module, segs, Ns::Type, &mut Vec::new())
+        self.resolve_use_path(module, segs, Ns::Type, &mut Guard::default())
+    }
+
+    /// How many scope lookups and glob resolutions this program computed (memo hits not counted): the work the
+    /// glob-scaling gate bounds (tests/resolve_glob_scaling_test.rs).
+    pub fn lookup_work(&self) -> usize {
+        self.lookup_memo.computed.get()
     }
 
     pub fn parent_of(&self, module: DefId) -> Option<DefId> {
@@ -60,10 +66,16 @@ impl<'a> Collected<'a> {
             return if ns == Ns::Type { special } else { Vec::new() };
         }
         let key = (module, name.to_string(), ns);
-        if guard.contains(&key) {
+        if let Some(at) = guard.lookup_at(&key) {
+            guard.cut(at);
             return Vec::new();
         }
-        guard.push(key);
+        let memo_key = (key, self.explicit_only.get());
+        if let Some(found) = self.lookup_memo.found.borrow().get(&memo_key) {
+            return found.clone();
+        }
+        self.lookup_memo.count();
+        let entered = guard.enter(Frame::Lookup(memo_key.0.clone()));
         let mut found = self.lookup_direct(module, name, ns, guard);
         if found.is_empty() {
             found = self.lookup_globs(module, name, ns, guard);
@@ -76,8 +88,12 @@ impl<'a> Collected<'a> {
             // crate sees it: the program root; a module or import of that name above wins, as in Rust
             found = vec![Found::Def(self.root)];
         }
-        guard.pop();
-        dedupe(found)
+        let (_, independent) = guard.leave(entered);
+        let found = dedupe(found);
+        if independent {
+            self.lookup_memo.found.borrow_mut().insert(memo_key, found.clone());
+        }
+        found
     }
 
     /// The root `crate::` names from inside `module`: its dependency crate's root, else the program root.
@@ -182,15 +198,10 @@ impl<'a> Collected<'a> {
     fn lookup_globs(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
         let mut out = Vec::new();
         let mut external_glob: Option<Vec<String>> = None;
-        for u in &self.modules[&module].uses {
-            if u.binding != Binding::Glob {
-                continue;
-            }
-            for target in self.resolve_use_path(module, &u.segments, Ns::Type, guard) {
-                match target {
-                    Found::Def(d) => out.extend(self.member(d, name, ns, guard, 0)),
-                    Found::External(p) => external_glob = Some(p),
-                }
+        for target in self.glob_targets(module, guard) {
+            match target {
+                Found::Def(d) => out.extend(self.member(d, name, ns, guard, 0)),
+                Found::External(p) => external_glob = Some(p),
             }
         }
         if out.is_empty() {
@@ -210,17 +221,24 @@ impl<'a> Collected<'a> {
         ns: Ns,
         guard: &mut Guard,
     ) -> Vec<Found> {
-        let Some((first, rest)) = segs.split_first() else {
+        let Some(first) = segs.first() else {
             return Vec::new();
         };
-        let first_ns = if rest.is_empty() { ns } else { Ns::Type };
+        let first_ns = if segs.len() == 1 { ns } else { Ns::Type };
         let mut cur = self.lookup_in_module(module, first, first_ns, guard);
         if cur.is_empty() && module != self.root {
             cur = self.lookup_in_module(self.root, first, first_ns, guard);
         }
+        self.resolve_rest(cur, segs, ns, guard)
+    }
+
+    /// The rest of `resolve_use_path`: `cur` is what the first segment of `segs` named (empty: nothing in the
+    /// program, so the path is external).
+    pub(super) fn resolve_rest(&self, mut cur: Vec<Found>, segs: &[String], ns: Ns, guard: &mut Guard) -> Vec<Found> {
         if cur.is_empty() {
             return vec![Found::External(segs.to_vec())];
         }
+        let rest = &segs[1..];
         for (i, seg) in rest.iter().enumerate() {
             let is_last = i + 1 == rest.len();
             let seg_ns = if is_last { ns } else { Ns::Type };
@@ -304,6 +322,7 @@ impl<'a> Collected<'a> {
 
     /// Phase 2: bind each `impl` to its self type / trait and index impls by type.
     pub fn link_impls(&mut self) {
+        self.lookup_memo.clear();
         let links: Vec<(Option<DefId>, Option<DefId>)> = self
             .impls
             .iter()
@@ -342,6 +361,6 @@ impl<'a> Collected<'a> {
 impl<'a> Collected<'a> {
     /// Resolve a qualified path whose last segment is in the value namespace.
     pub fn lookup_path_value(&self, module: DefId, segs: &[String]) -> Vec<Found> {
-        self.resolve_use_path(module, segs, Ns::Value, &mut Vec::new())
+        self.resolve_use_path(module, segs, Ns::Value, &mut Guard::default())
     }
 }

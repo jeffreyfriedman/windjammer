@@ -26,14 +26,18 @@ pub struct WorkCounts {
     pub stats: usize,
 }
 
+/// A module asked for: the directory searched and the module path in it.
+type ModuleKey = (PathBuf, Vec<String>);
+
 #[derive(Default)]
 pub struct FsMemo {
     canon: RefCell<HashMap<PathBuf, Option<PathBuf>>>,
     is_file: RefCell<HashMap<PathBuf, bool>>,
     listings: RefCell<HashMap<PathBuf, Rc<HashSet<OsString>>>>,
-    modules: RefCell<HashMap<(PathBuf, Vec<String>), Option<PathBuf>>>,
+    modules: RefCell<HashMap<ModuleKey, Option<PathBuf>>>,
     named: RefCell<HashMap<PathBuf, Rc<ParsedItems>>>,
     whole: RefCell<HashMap<PathBuf, Rc<ParsedItems>>>,
+    texts: RefCell<HashMap<PathBuf, Option<Rc<str>>>>,
     file_reads: Cell<usize>,
     canonicalizes: Cell<usize>,
     stats: Cell<usize>,
@@ -126,7 +130,7 @@ impl FsMemo {
 
     /// `file` read and parsed for the modules it names (not parsed when it names none), once.
     pub fn items(&self, file: &Path) -> Rc<ParsedItems> {
-        self.parsed_once(&self.named, file, |f| ParsedItems::read(f))
+        self.parsed_once(&self.named, file, ParsedItems::read)
     }
 
     /// `file` read and parsed in full, once (the walk's entry, asked whether it declares `fn main`).
@@ -135,6 +139,18 @@ impl FsMemo {
             Ok(text) => ParsedItems::parse(f, text),
             Err(_) => ParsedItems::empty(),
         })
+    }
+
+    /// The text of `file` (`None` when it cannot be read), read once.
+    pub fn text(&self, file: &Path) -> Option<Rc<str>> {
+        let key = self.canon(file);
+        if let Some(t) = self.texts.borrow().get(&key) {
+            return t.clone();
+        }
+        self.file_reads.set(self.file_reads.get() + 1);
+        let text: Option<Rc<str>> = std::fs::read_to_string(file).ok().map(Rc::from);
+        self.texts.borrow_mut().insert(key, text.clone());
+        text
     }
 
     fn parsed_once(&self, cache: &RefCell<HashMap<PathBuf, Rc<ParsedItems>>>, file: &Path, parse: impl FnOnce(&Path) -> ParsedItems) -> Rc<ParsedItems> {
