@@ -1,4 +1,4 @@
-//! `WJ0006` for an internal std module (`stdlib_surface::std_modules::INTERNAL`, today `std::caps`) named anywhere: a
+//! `WJ0006` for an internal std module (`stdlib_surface::std_modules::is_internal`, today `std::caps`) named anywhere: a
 //! `use` of it under any spelling or alias, or a path through it (`std::caps::x()`), in the program or in any of its
 //! Windjammer dependencies. Such a module is the runtime's own machinery (the capability gate); a program that could
 //! reach it could switch its own grant off (ADR-0009). A dependency is judged too: whatever it runs, runs under the
@@ -27,26 +27,10 @@ use crate::stdlib_surface::std_modules;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// Is `std::<module>` something a program can import: a Windjammer std module (internal ones included: refusing those is
-/// `std_modules::is_internal`'s job) or a Rust `std` module or macro?
-pub(super) fn std_module_exists(module: &str) -> bool {
-    if std_modules::is_surface_module(module) {
-        return true;
-    }
-    let in_std_dir = crate::embedded_assets::files(crate::embedded_assets::Asset::StdWj).iter().any(|(rel, _)| {
-        let first = rel.split('/').next().unwrap_or(rel);
-        first == module || first.strip_suffix(".wj").or_else(|| first.strip_suffix(".wji")) == Some(module)
-    });
-    in_std_dir || {
-        let registry = crate::analyzer::SignatureRegistry::stdlib();
-        registry.has_runtime_std_module(module) || registry.runtime_rust_stem(module).is_some()
-    }
-}
-
 /// Does `text` mention an internal module by name? Every spelling that reaches one names it, so only such a file can
 /// (a cheap filter before parsing).
 pub(super) fn mentions_internal(text: &str) -> bool {
-    std_modules::INTERNAL.iter().any(|m| text.contains(m))
+    std_modules::internal().any(|m| text.contains(m))
 }
 
 /// Every file besides the program's own that is judged: the dependencies' sources and surfaces, and the program's
@@ -296,8 +280,8 @@ impl Judge<'_, '_> {
         }
         if self.own {
             for m in modules_under(&full, "std") {
-                let judged = m.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                if judged && m != "self" && !std_module_exists(m) {
+                // every name directly under `std` is judged against the one table; `self` and a glob name `std` itself
+                if m != "self" && m != "*" && !std_modules::exists(m) {
                     self.unknown(m, loc);
                 }
             }
@@ -456,15 +440,38 @@ fn in_use(toks: &[TokenWithLocation], i: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{in_use, modules_under, path_at, std_module_exists};
+    use super::{in_use, modules_under, path_at};
     use crate::lexer::Lexer;
+    use crate::stdlib_surface::{std_functions, std_modules};
+    use std::collections::BTreeSet;
 
     #[test]
     fn known_and_unknown_modules() {
         for m in ["fs", "strings", "collections", "fmt", "cap", "test", "arena", "async_runtime", "println"] {
-            assert!(std_module_exists(m), "{m}");
+            assert!(std_modules::exists(m), "{m}");
         }
-        assert!(!std_module_exists("no_such_std_module"));
+        assert!(!std_modules::exists("no_such_std_module"));
+    }
+
+    /// The Windjammer entries of the one std module table are exactly the modules the std sources define: every `std/`
+    /// file or folder, every runtime module the signature registry scanned, every module of the declared surface. A std
+    /// module added or removed without its table row fails here, so the table stays the only lookup.
+    #[test]
+    fn the_std_module_table_is_every_std_module() {
+        let mut found: BTreeSet<String> = BTreeSet::new();
+        for (rel, _) in crate::embedded_assets::files(crate::embedded_assets::Asset::StdWj).iter() {
+            let first = rel.split('/').next().unwrap_or(rel);
+            if let Some(stem) = first.strip_suffix(".wj").or_else(|| first.strip_suffix(".wji")).or(Some(first).filter(|_| rel.contains('/'))) {
+                found.insert(stem.to_string());
+            }
+        }
+        found.extend(std_functions::modules().map(str::to_string));
+        let registry = crate::analyzer::SignatureRegistry::stdlib();
+        found.extend(registry.runtime_std_module_names());
+        let table: BTreeSet<String> = std_modules::windjammer().map(str::to_string).collect();
+        let missing: Vec<_> = found.difference(&table).collect();
+        let stale: Vec<_> = table.difference(&found).collect();
+        assert!(missing.is_empty() && stale.is_empty(), "std_modules::MODULES is out of date: add {missing:?} (kind::WINDJAMMER), drop {stale:?}");
     }
 
     /// The paths of two or more segments in `text`, in order, and whether each sits in a `use`.

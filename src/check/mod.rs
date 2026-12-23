@@ -224,20 +224,15 @@ fn missing_modules(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::module_imports_only(&program.root, &parse_all(&program.sources)))))
 }
 
-/// Only the `WJ0006` diagnostics for an internal std module (`internal_std`) named by the program or a dependency: the
-/// check `wj run --compiled` runs before it generates code. Only files that mention such a module are parsed.
-fn internal_modules(program: &Program) -> Checked {
-    let mentioning: Vec<(String, String)> = program
-        .sources
-        .iter()
-        .filter(|(_, t)| internal_std::mentions_internal(t))
-        .cloned()
-        .collect();
+/// The `WJ0006` diagnostics of `internal_std`: an internal std module (`std::caps`) named by the program or a dependency,
+/// and `use std::<name>` std does not have (`stdlib_surface::std_modules::exists`) in the program's own files, exactly as
+/// `wj check` reports them: the check `wj run --compiled` runs before it generates code.
+fn std_module_names(program: &Program) -> Checked {
     program.checked(silent(|| {
-        let parsed = parse_all(&mentioning);
-        let refs: Vec<&front::Parsed> = parsed.iter().collect();
+        let parsed = parse_all(&program.sources);
+        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
         let mut out = Vec::new();
-        internal_std::run(&program.root, &refs, false, &mut out);
+        internal_std::run(&program.root, &refs, true, &mut out);
         finish(out)
     }))
 }

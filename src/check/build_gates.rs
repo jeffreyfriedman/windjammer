@@ -33,14 +33,11 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
 }
 
 /// Stop a compiled run (`wj run --compiled`, which does not run [`stop`]) of the program at `path` that names a std module
-/// internal to the runtime (`std::caps`), in its own files or a dependency's.
-pub fn stop_internal(path: &Path, emit: &mut dyn FnMut(String)) -> Result<()> {
-    gate(
-        &super::internal_modules(&Program::at(path)?),
-        false,
-        emit,
-        |n, _| format!("{n} use(s) of a std module internal to the runtime"),
-    )
+/// internal to the runtime (`std::caps`), in its own files or a dependency's, or a std module that does not exist.
+pub fn stop_std_modules(path: &Path, emit: &mut dyn FnMut(String)) -> Result<()> {
+    gate(&super::std_module_names(&Program::at(path)?), false, emit, |n, _| {
+        format!("{n} use(s) of a std module that is internal to the runtime or does not exist")
+    })
 }
 
 const STOPS: &str = "the build stops before generating code";
