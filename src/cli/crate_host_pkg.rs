@@ -8,7 +8,10 @@
 //! functions. The host depends on it and calls the wrappers and module functions like any crate function.
 
 use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
-use crate::package::own_rust::{crate_modules_used, module_files, root_uses, rust_mods, wj_files, wj_use_module, RootUse, RustMod};
+use crate::package::own_rust::{
+    cfg_active, crate_modules_used, module_files, root_uses, rust_mods, wj_files, wj_use_module,
+    RootUse, RustMod,
+};
 use crate::parser::{FunctionDecl, Item, Type};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -155,21 +158,28 @@ fn inline(v: &toml::Value) -> String {
     }
 }
 
+/// Is the Cargo dependency `name` one the generated crate does not carry: a Windjammer package (its Rust is generated)
+/// or `windjammer-runtime` (replaced by this compiler's runtime)?
+fn dep_dropped(pkg_dir: &Path, name: &str, spec: &toml::Value) -> bool {
+    name == "windjammer-runtime"
+        || spec
+            .get("path")
+            .and_then(|p| p.as_str())
+            .is_some_and(|p| pkg_dir.join(p).join("wj.toml").is_file())
+}
+
 /// The package's Cargo `[dependencies]` for the generated crate: paths absolute, Windjammer packages left out (their
 /// Rust is generated), `windjammer-runtime` replaced by this compiler's runtime.
 fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(deps) = cargo.get("dependencies").and_then(|d| d.as_table()) {
         for (name, spec) in deps {
-            if name == "windjammer-runtime" {
+            if dep_dropped(pkg_dir, name, spec) {
                 continue;
             }
             let mut spec = spec.clone();
             if let Some(t) = spec.as_table_mut() {
                 if let Some(p) = t.get("path").and_then(|p| p.as_str()).map(|p| pkg_dir.join(p)) {
-                    if p.join("wj.toml").is_file() {
-                        continue;
-                    }
                     let abs = std::fs::canonicalize(&p).unwrap_or(p);
                     t.insert("path".into(), toml::Value::String(abs.display().to_string()));
                 }
@@ -183,6 +193,72 @@ fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> 
         let feats = crate::cargo_toml::runtime_features::runtime_features(map.as_ref(), sources.iter().map(|s| s.as_str()));
         let feats = feats.iter().map(|f| format!("{f:?}")).collect::<Vec<_>>().join(", ");
         lines.push(format!("windjammer-runtime = {{ path = {:?}, default-features = false, features = [{feats}] }}", rt.display().to_string()));
+    }
+    lines
+}
+
+/// The features that are on when the package is a dependency with default features: `default` and what it enables,
+/// transitively (`"x"`, `"x/f"`; `"dep:x"` enables only the dependency).
+fn default_features(cargo: &toml::Value) -> BTreeSet<String> {
+    let table = cargo.get("features").and_then(|f| f.as_table());
+    let mut on = BTreeSet::new();
+    let mut todo = vec!["default".to_string()];
+    while let Some(f) = todo.pop() {
+        if !on.insert(f.clone()) {
+            continue;
+        }
+        let entries = table.and_then(|t| t.get(&f)).and_then(|v| v.as_array());
+        for e in entries.into_iter().flatten().filter_map(|e| e.as_str()) {
+            match e.split_once('/') {
+                Some((dep, _)) if dep.ends_with('?') => {}
+                Some((dep, _)) => todo.push(dep.to_string()),
+                None if e.starts_with("dep:") => {}
+                None => todo.push(e.to_string()),
+            }
+        }
+    }
+    on
+}
+
+/// The package's `[features]` for the generated crate, as `name = [..]` lines: what names a dependency the generated
+/// crate does not carry (`dep:x`, `x/f`, a bare `x`) is left out, as the dependency is.
+fn feature_lines(pkg_dir: &Path, cargo: &toml::Value) -> Vec<String> {
+    let Some(features) = cargo.get("features").and_then(|f| f.as_table()) else {
+        return Vec::new();
+    };
+    let dropped: BTreeSet<&str> = cargo
+        .get("dependencies")
+        .and_then(|d| d.as_table())
+        .into_iter()
+        .flatten()
+        .filter(|(n, spec)| dep_dropped(pkg_dir, n, spec))
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let mut lines = Vec::new();
+    for (name, entries) in features {
+        let kept: Vec<String> = entries
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.as_str())
+            .filter(|e| match e.split_once('/') {
+                Some((dep, _)) => !dropped.contains(dep.trim_end_matches('?')),
+                None => match e.strip_prefix("dep:") {
+                    Some(dep) => !dropped.contains(dep),
+                    None => features.contains_key(*e) || !dropped.contains(e),
+                },
+            })
+            .map(|e| format!("{e:?}"))
+            .collect();
+        let key = if name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            name.clone()
+        } else {
+            format!("{name:?}")
+        };
+        lines.push(format!("{key} = [{}]", kept.join(", ")));
     }
     lines
 }
@@ -284,10 +360,16 @@ struct Mount<'a> {
     mods: &'a [RustMod],
     root_uses: &'a [RootUse],
     wj_module: &'a dyn Fn(&str) -> bool,
+    /// The crates a root `pub use` may name (the dependencies the generated crate carries, `std`, ..).
+    ext_crates: &'a BTreeSet<String>,
     lib_rs: String,
     inputs: Vec<PathBuf>,
     notes: Vec<String>,
-    mounted: BTreeSet<String>,
+    /// The declarations (indexes into `mods`) already mounted: a name may be declared more than once (one per platform),
+    /// and every declaration is mounted.
+    mounted: BTreeSet<usize>,
+    /// Files already taken as inputs, so a file declared twice is scanned once.
+    files: BTreeSet<PathBuf>,
     emitted: BTreeSet<usize>,
     /// Mounted files not scanned yet, with their module depth.
     queue: Vec<(PathBuf, usize)>,
@@ -305,18 +387,25 @@ impl Mount<'_> {
 
     /// Record a mounted module's files (its declared children too) as inputs and queue them for scanning.
     fn take_files(&mut self, file: &Path) {
+        if !self.files.insert(file.to_path_buf()) {
+            return;
+        }
         let (files, notes) = module_files(file);
         self.notes.extend(notes);
         for (f, depth) in files {
+            self.files.insert(f.clone());
             self.inputs.push(f.clone());
             self.queue.push((f, depth));
         }
     }
 
-    /// Mount a seed module the caller already wrote the mount line of.
-    fn seed(&mut self, m: &RustMod) {
-        self.mounted.insert(m.name.clone());
-        self.take_files(&m.file);
+    /// Mount declaration `i` of `mods`, whose files and uses are then followed.
+    fn mount(&mut self, i: usize) {
+        if self.mounted.insert(i) {
+            let mods = self.mods;
+            self.lib_rs.push_str(&Self::mount_text(&mods[i]));
+            self.take_files(&mods[i].file);
+        }
     }
 
     fn skipped(&mut self, from: &Path, name: &str, why: &str) {
@@ -330,76 +419,98 @@ impl Mount<'_> {
                 this.skipped(f, name, why);
             }
         };
+        if name == "*" {
+            if let Some(f) = from {
+                self.notes.push(format!("`{}` globs the crate root (`use crate::*` or `use super::*`), so the host cannot tell which modules it needs and mounts none for it; name them (`use crate::clock::ticks`)", f.display()));
+            }
+            return;
+        }
         if (self.wj_module)(name) {
             return skip(self, "a Windjammer module of the package");
         }
         let mods = self.mods;
-        if let Some(m) = mods.iter().find(|m| m.name == name) {
+        let decls: Vec<usize> = (0..mods.len()).filter(|&i| mods[i].name == name).collect();
+        if !decls.is_empty() {
             if name == "ffi" {
                 return skip(
                     self,
                     "the package's `ffi` directory, mounted only for its extern fns",
                 );
             }
-            if is_build_output(&m.file) {
-                if let Some(f) = from {
-                    let lost = format!(
-                        "`{}` (which uses `crate::{name}`) may not build in the host",
-                        f.display()
-                    );
-                    self.notes.push(build_output_note(
-                        &m.file,
-                        &lost,
-                        &format!("a Rust module `{name}` without a generated header"),
-                    ));
+            for i in decls {
+                let m = &mods[i];
+                if is_build_output(&m.file) {
+                    if let Some(f) = from {
+                        let lost = format!(
+                            "`{}` (which uses `crate::{name}`) may not build in the host",
+                            f.display()
+                        );
+                        self.notes.push(build_output_note(
+                            &m.file,
+                            &lost,
+                            &format!("a Rust module `{name}` without a generated header"),
+                        ));
+                    }
+                    continue;
                 }
-                return;
-            }
-            if self.mounted.insert(name.to_string()) {
-                self.lib_rs.push_str(&Self::mount_text(m));
-                self.take_files(&m.file);
+                self.mount(i);
             }
             return;
         }
         // a name the library root re-exports (`pub use error::Error;`): the host root re-exports it too
-        let wanted: Vec<usize> = (0..self.root_uses.len())
+        let named: Vec<usize> = (0..self.root_uses.len())
             .filter(|&i| self.root_uses[i].name == name)
             .collect();
-        let wanted = if wanted.is_empty() {
+        let wanted = if named.is_empty() {
+            // a glob re-export (`pub use error::*;`) may provide it, or it is an item of `lib.rs`: the note stays
+            skip(
+                self,
+                "an item of the library root itself (or of a glob re-export of it), not a module",
+            );
             (0..self.root_uses.len())
                 .filter(|&i| self.root_uses[i].glob)
                 .collect()
         } else {
-            wanted
+            named
         };
-        if wanted.is_empty() {
-            if from.is_some() {
-                skip(self, "an item of the library root itself, not a module");
-            }
-            return;
-        }
         for i in wanted {
             let r = self.root_uses[i].clone();
-            let Some(first) = r.path.first() else {
+            let Some(first) = r.path.first().cloned() else {
                 continue;
             };
-            if !self.mods.iter().any(|m| &m.name == first) && !(self.wj_module)(first) {
+            let prefix = if mods.iter().any(|m| m.name == first) {
+                "crate::"
+            } else if self.ext_crates.contains(&first) {
+                "::"
+            } else {
+                if let Some(f) = from {
+                    let what = if (self.wj_module)(&first) {
+                        "a Windjammer module of the package, which the host does not have"
+                    } else {
+                        "neither a Rust module of the package nor a dependency the host carries"
+                    };
+                    let note = format!("the library root re-exports `{}` from `{first}`, which is {what}, so `{}` (which uses `crate::{}`) may not build in the host", r.name, f.display(), r.name);
+                    if !self.notes.contains(&note) {
+                        self.notes.push(note);
+                    }
+                }
                 continue;
-            }
+            };
             if self.emitted.insert(i) {
                 let cfg: String = r.cfg.iter().map(|c| format!("{c}\n")).collect();
                 let target = r.path.join("::");
                 let line = match (r.glob, r.path.last()) {
-                    (true, _) => format!("{cfg}pub use crate::{target}::*;\n"),
+                    (true, _) => format!("{cfg}pub use {prefix}{target}::*;\n"),
                     (false, Some(last)) if *last != r.name => {
-                        format!("{cfg}pub use crate::{target} as {};\n", r.name)
+                        format!("{cfg}pub use {prefix}{target} as {};\n", r.name)
                     }
-                    _ => format!("{cfg}pub use crate::{target};\n"),
+                    _ => format!("{cfg}pub use {prefix}{target};\n"),
                 };
                 self.lib_rs.push_str(&line);
             }
-            let first = first.clone();
-            self.want(&first, from);
+            if prefix == "crate::" {
+                self.want(&first, from);
+            }
         }
     }
 
@@ -440,6 +551,20 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     let mut lib_rs = String::from("// generated by wj (crate host: a package's own Rust half). Do not edit.\n#![allow(dead_code, unused_imports, unused_variables, non_snake_case, clippy::all)]\n");
     let mut sigs = Vec::new();
     let all_modules = rust_mods(&lib);
+    let features = default_features(&cargo);
+    let ext_crates: BTreeSet<String> = ["std", "core", "alloc"]
+        .into_iter()
+        .map(String::from)
+        .chain(
+            cargo
+                .get("dependencies")
+                .and_then(|d| d.as_table())
+                .into_iter()
+                .flatten()
+                .filter(|(n, spec)| !dep_dropped(dir, n, spec))
+                .map(|(n, _)| n.replace('-', "_")),
+        )
+        .collect();
     let lib_uses = root_uses(&lib);
     let is_wj_module = |module: &str| {
         src_root.join(format!("{module}.wj")).is_file()
@@ -449,15 +574,20 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
         mods: &all_modules,
         root_uses: &lib_uses,
         wj_module: &is_wj_module,
+        ext_crates: &ext_crates,
         lib_rs: String::new(),
         inputs: Vec::new(),
         notes: Vec::new(),
         mounted: BTreeSet::new(),
+        files: BTreeSet::new(),
         emitted: BTreeSet::new(),
         queue: Vec::new(),
     };
     // Rust modules the `.wj` sources import as `crate::X` (a Windjammer module of that name wins)
-    for m in &all_modules {
+    let mut sig_decls: BTreeSet<(String, PathBuf)> = BTreeSet::new();
+    let mut gated_off: Vec<&RustMod> = Vec::new();
+    let mut seeded: BTreeSet<&str> = BTreeSet::new();
+    for (idx, m) in all_modules.iter().enumerate() {
         let (module, file) = (&m.name, &m.file);
         if module == "ffi" || is_wj_module(module) || !wanted.contains(module) {
             continue;
@@ -472,6 +602,19 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
                 &lost,
                 &format!("a Rust module `{module}` without a generated header"),
             ));
+            continue;
+        }
+        // compiled out by its own gate (a feature that is not on, another platform): the host has no such module
+        // to call, and the declaration is still mounted, gated as written, so its files and uses are followed
+        if !cfg_active(&m.cfg, &features) {
+            gated_off.push(m);
+            mount.mount(idx);
+            continue;
+        }
+        seeded.insert(module);
+        // a file declared twice (a gate each) has its signatures written once
+        if !sig_decls.insert((module.clone(), file.clone())) {
+            mount.mount(idx);
             continue;
         }
         let source = crate::package::rust_surface_gen::CrateSource {
@@ -506,8 +649,21 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
                 Err(why) => out.skipped.push(why),
             }
         }
-        mount.lib_rs.push_str(&Mount::mount_text(m));
-        mount.seed(m);
+        mount.mount(idx);
+    }
+    // a module every declaration of which is compiled out has no functions the interpreter can call
+    for m in gated_off
+        .iter()
+        .filter(|m| !seeded.contains(m.name.as_str()))
+    {
+        let note = format!(
+            "`crate::{}` of `{krate}` ({}) is compiled out of the host (its default features and the target of this machine turn it off), so the interpreter cannot call its functions",
+            m.name,
+            m.cfg.join(" ")
+        );
+        if !out.notes.contains(&note) {
+            out.notes.push(note);
+        }
     }
     // names the `.wj` sources import that the library root re-exports (`crate::Error`)
     for name in &wanted {
@@ -569,6 +725,14 @@ fn package_half(krate: &str, dir: &Path, out: &mut PkgHalves) {
     for line in dependency_lines(dir, &cargo, &sources) {
         cargo_toml.push_str(&line);
         cargo_toml.push('\n');
+    }
+    let feature_lines = feature_lines(dir, &cargo);
+    if !feature_lines.is_empty() {
+        cargo_toml.push_str("\n[features]\n");
+        for line in feature_lines {
+            cargo_toml.push_str(&line);
+            cargo_toml.push('\n');
+        }
     }
     out.sigs.extend(sigs);
     out.crates.push(PkgCrate { dir_name, cargo_toml, lib_rs, inputs });

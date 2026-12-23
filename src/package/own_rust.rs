@@ -90,6 +90,71 @@ fn is_test_only(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+/// Does the predicate of a `#[cfg(..)]` hold for the host build: the package's default features, and the target values
+/// of this binary (the host runs on the machine that runs `wj`)? A predicate it cannot decide counts as true, so the
+/// mount stays and rustc decides.
+fn cfg_on(m: &syn::Meta, features: &BTreeSet<String>) -> bool {
+    use syn::punctuated::Punctuated;
+    let members = |l: &syn::MetaList| {
+        l.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            .ok()
+    };
+    match m {
+        syn::Meta::Path(p) if p.is_ident("unix") => cfg!(unix),
+        syn::Meta::Path(p) if p.is_ident("windows") => cfg!(windows),
+        syn::Meta::Path(p) if p.is_ident("test") => false,
+        syn::Meta::Path(p) if p.is_ident("debug_assertions") => cfg!(debug_assertions),
+        syn::Meta::NameValue(nv) => {
+            let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(v),
+                ..
+            }) = &nv.value
+            else {
+                return true;
+            };
+            let v = v.value();
+            let Some(key) = nv.path.get_ident().map(|i| i.to_string()) else {
+                return true;
+            };
+            match key.as_str() {
+                "feature" => features.contains(&v),
+                "target_os" => v == std::env::consts::OS,
+                "target_family" => v == std::env::consts::FAMILY,
+                "target_arch" => v == std::env::consts::ARCH,
+                "target_pointer_width" => v == usize::BITS.to_string(),
+                "target_endian" => {
+                    v == if cfg!(target_endian = "little") {
+                        "little"
+                    } else {
+                        "big"
+                    }
+                }
+                _ => true,
+            }
+        }
+        syn::Meta::List(l) if l.path.is_ident("all") => {
+            members(l).is_none_or(|v| v.iter().all(|m| cfg_on(m, features)))
+        }
+        syn::Meta::List(l) if l.path.is_ident("any") => {
+            members(l).is_none_or(|v| v.iter().any(|m| cfg_on(m, features)))
+        }
+        syn::Meta::List(l) if l.path.is_ident("not") => members(l)
+            .and_then(|v| v.first().map(|m| !cfg_on(m, features)))
+            .unwrap_or(true),
+        _ => true,
+    }
+}
+
+/// Do all the `#[cfg(..)]` lines (as `cfg_lines` writes them) hold for the host build?
+pub(crate) fn cfg_active(lines: &[String], features: &BTreeSet<String>) -> bool {
+    lines.iter().all(|l| {
+        l.strip_prefix("#[cfg(")
+            .and_then(|r| r.strip_suffix(")]"))
+            .and_then(|t| syn::parse_str::<syn::Meta>(t).ok())
+            .is_none_or(|m| cfg_on(&m, features))
+    })
+}
+
 /// `mod X;` items of a Cargo library root that are Rust files, with their `cfg` gates.
 pub(crate) fn rust_mods(lib: &Path) -> Vec<RustMod> {
     let Some(file) = parse_rs(lib) else {
@@ -363,7 +428,12 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
                 syn::UseTree::Name(n) => leaf(self, &n.ident),
                 syn::UseTree::Rename(r) => leaf(self, &r.ident),
                 syn::UseTree::Group(g) => g.items.iter().for_each(|i| self.tree(i, b)),
-                syn::UseTree::Glob(_) => {}
+                // `use crate::*;` / `use super::*;` at the root: every name of the root, so no module in particular
+                syn::UseTree::Glob(_) => {
+                    if matches!(b, Base::Crate) || matches!(b, Base::Supers(k) if k == self.depth) {
+                        self.names.insert("*".to_string());
+                    }
+                }
             }
         }
         /// The `crate::a` / `super::a` paths in the tokens of a macro.
@@ -423,7 +493,7 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
             }
         }
         fn visit_impl_item(&mut self, i: &'ast syn::ImplItem) {
-            let attrs = match i {
+            let attrs: &[syn::Attribute] = match i {
                 syn::ImplItem::Const(x) => &x.attrs,
                 syn::ImplItem::Fn(x) => &x.attrs,
                 syn::ImplItem::Type(x) => &x.attrs,
@@ -435,7 +505,7 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
             }
         }
         fn visit_trait_item(&mut self, i: &'ast syn::TraitItem) {
-            let attrs = match i {
+            let attrs: &[syn::Attribute] = match i {
                 syn::TraitItem::Const(x) => &x.attrs,
                 syn::TraitItem::Fn(x) => &x.attrs,
                 syn::TraitItem::Type(x) => &x.attrs,
