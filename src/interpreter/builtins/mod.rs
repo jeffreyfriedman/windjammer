@@ -240,6 +240,19 @@ impl Registry {
         self.types.insert(name);
     }
 
+    /// The registered type a std path names (`std::json::Value` is `json::Value`), found as functions are: by the longest
+    /// registered module-qualified suffix.
+    pub fn std_type(&self, path: &str) -> Option<&'static str> {
+        let mut p = path;
+        while let Some((_, rest)) = p.split_once("::") {
+            if let Some(t) = self.types.get(p) {
+                return Some(*t);
+            }
+            p = rest;
+        }
+        None
+    }
+
     pub fn is_mutating_name(&self, name: &str) -> bool {
         self.mutating.contains(name)
     }

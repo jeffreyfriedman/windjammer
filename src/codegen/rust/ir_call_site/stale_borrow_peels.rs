@@ -54,7 +54,7 @@ impl<'ast> CodeGenerator<'ast> {
         // homonyms (`NoteStore::get`) when deciding owned vs shared-ref peel.
         if type_qualified {
             if let Some(base) = receiver_base {
-                if (crate::type_classification::is_map_type_name(base)
+                if (self.is_std_map_receiver(base)
                     || crate::type_classification::is_set_type_name(base))
                     && (self.is_collection_key_lookup_at_site(&refreshed, arg_index, Some(base))
                         || self.is_collection_key_lookup_at_site(
