@@ -12,6 +12,10 @@
 #   lowerdivnaive   ex32_div / ex64_div replaced by the native division `ex32_ndiv` / `ex64_ndiv` alone (no residual
 #                   repair): killed on any adapter by lower_exact's run over a modeled inexact native division
 #                   (Native::Div25Ulp, swapped in for the helpers' `x / y`), and on a T4 at f32 by its own division too.
+#   lowerdivliteral ex32_div / ex64_div replaced by the literal native division `return a / b;` (the helpers' body
+#                   before the residual lowering): killed with no adapter at all by the structural test
+#                   only_the_native_wrappers_divide_or_take_roots, which allows a float `/` only inside ex32_ndiv /
+#                   ex64_ndiv, the wrappers the error model (kir::Native::Bounded) replaces.
 #
 # Device runs use the software adapter (--features software-adapter-for-tests, lavapipe in CI) unless
 # WJ_REAL_GPU=1, which uses `--features device` and the real adapter. WJ_REQUIRE_GPU=1 is always set, so a missing
@@ -62,6 +66,8 @@ NOLOAD='s/Op::Load\(\.\.\) \| Op::UniF\(_\) \| Op::ConstF\(_\) => LOAD,/Op::UniF
 NOBARRIER='s/pub const BARRIER_MUL: bool = true;/pub const BARRIER_MUL: bool = false;/'
 MODELDIV='s/(pub fn div\(a: F, b: F, n: Native\) -> F \{\n)/$1                if true {\n                    return ndiv(a, b, n);\n                }\n/'
 DIV32='s/fn ex32_div\(a: f32, b: f32, z: u32\) -> f32 \{/fn ex32_div(a: f32, b: f32, z: u32) -> f32 {\n    return ex32_ndiv(a, b);\n}\n\nfn ex32_div_unused(a: f32, b: f32, z: u32) -> f32 {/'
+LIT32='s/fn ex32_div\(a: f32, b: f32, z: u32\) -> f32 \{/fn ex32_div(a: f32, b: f32, z: u32) -> f32 {\n    return a \/ b;\n}\n\nfn ex32_div_unused(a: f32, b: f32, z: u32) -> f32 {/'
+LIT64='s/fn ex64_div\(a: f64, b: f64, z: u64\) -> f64 \{/fn ex64_div(a: f64, b: f64, z: u64) -> f64 {\n    return a \/ b;\n}\n\nfn ex64_div_unused(a: f64, b: f64, z: u64) -> f64 {/'
 DIV64='s/fn ex64_div\(a: f64, b: f64, z: u64\) -> f64 \{/fn ex64_div(a: f64, b: f64, z: u64) -> f64 {\n    return ex64_ndiv(a, b);\n}\n\nfn ex64_div_unused(a: f64, b: f64, z: u64) -> f64 {/'
 
 one() {
@@ -76,14 +82,17 @@ one() {
         lowerdivnaive)
             run_kill $L/exact.wgsl "$DIV32" lowerdivnaive-f32 --features "$DEV_FEATURES" --test lower_exact -- every_op
             run_kill $L/exact64.wgsl "$DIV64" lowerdivnaive-f64 --features "$DEV_FEATURES" --test lower_exact -- every_op ;;
-        *) echo "unknown mutant '$1' (lower, lowernoload, lowernobarrier, modeldivnaive, lowerdivnaive)" >&2; exit 4 ;;
+        lowerdivliteral)
+            run_kill $L/exact.wgsl "$LIT32" lowerdivliteral-f32 --lib lower::tests::only_the_native_wrappers
+            run_kill $L/exact64.wgsl "$LIT64" lowerdivliteral-f64 --lib lower::tests::only_the_native_wrappers ;;
+        *) echo "unknown mutant '$1' (lower, lowernoload, lowernobarrier, modeldivnaive, lowerdivnaive, lowerdivliteral)" >&2; exit 4 ;;
     esac
 }
 
 [ $# -gt 0 ] || { echo "usage: $0 lower | NAME..." >&2; exit 4; }
 for a in "$@"; do
     if [ "$a" = lower ]; then
-        for m in lowernoload lowernobarrier modeldivnaive lowerdivnaive; do one $m; done
+        for m in lowernoload lowernobarrier modeldivnaive lowerdivnaive lowerdivliteral; do one $m; done
     else
         one "$a"
     fi

@@ -387,4 +387,213 @@ mod tests {
         assert_eq!(back32, e32);
         assert_eq!(back64, e64);
     }
+
+    /// `src` without `//` line comments and (nested) `/* */` block comments.
+    fn strip_comments(src: &str) -> String {
+        let b = src.as_bytes();
+        let (mut out, mut i, mut depth) = (Vec::new(), 0, 0usize);
+        while i < b.len() {
+            if depth == 0 && b[i..].starts_with(b"//") {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            } else if b[i..].starts_with(b"/*") {
+                depth += 1;
+                i += 2;
+            } else if depth > 0 && b[i..].starts_with(b"*/") {
+                depth -= 1;
+                i += 2;
+                out.push(b' ');
+            } else {
+                if depth == 0 {
+                    out.push(b[i]);
+                }
+                i += 1;
+            }
+        }
+        assert_eq!(depth, 0, "an unclosed block comment");
+        String::from_utf8(out).expect("comments end on character boundaries")
+    }
+
+    fn ident(c: u8) -> bool {
+        c.is_ascii_alphanumeric() || c == b'_'
+    }
+
+    /// Every top-level `fn` of comment-free `src` as (name, full text), after one ("<top level>", the rest) entry.
+    fn functions(src: &str) -> Vec<(String, String)> {
+        let b = src.as_bytes();
+        let mut out = vec![("<top level>".to_string(), String::new())];
+        let (mut i, mut depth) = (0, 0i32);
+        while i < b.len() {
+            let at_fn = depth == 0
+                && b[i..].starts_with(b"fn")
+                && (i == 0 || !ident(b[i - 1]))
+                && b.get(i + 2).is_some_and(|c| c.is_ascii_whitespace());
+            if at_fn {
+                let name: String = src[i + 2..]
+                    .trim_start()
+                    .bytes()
+                    .take_while(|c| ident(*c))
+                    .map(char::from)
+                    .collect();
+                let start = i;
+                let mut opened = false;
+                while i < b.len() && !(opened && depth == 0) {
+                    match b[i] {
+                        b'{' => {
+                            depth += 1;
+                            opened = true;
+                        }
+                        b'}' => depth -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                assert!(opened && depth == 0, "fn {name}: unbalanced braces");
+                out.push((name, src[start..i].to_string()));
+                continue;
+            }
+            match b[i] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            assert!(depth >= 0, "unbalanced braces at top level");
+            out[0].1.push(char::from(b[i]));
+            i += 1;
+        }
+        out
+    }
+
+    /// The native wrappers whose bodies may divide (`ex*_ndiv`) or take a root (`ex*_nsqrt`).
+    const DIVIDERS: [&str; 2] = ["ex32_ndiv", "ex64_ndiv"];
+    const ROOTS: [&str; 2] = ["ex32_nsqrt", "ex64_nsqrt"];
+
+    /// The functions of `src` that divide or take a root outside the native wrappers, and every function name
+    /// defined twice.
+    fn stray_native_ops(src: &str) -> Vec<String> {
+        let fns = functions(&strip_comments(src));
+        let mut bad = Vec::new();
+        for (k, (name, text)) in fns.iter().enumerate() {
+            if text.contains('/') && !DIVIDERS.contains(&name.as_str()) {
+                bad.push(format!("{name} divides"));
+            }
+            let roots = text
+                .split(|c: char| !ident(c as u8) || !c.is_ascii())
+                .any(|t| t == "sqrt" || t == "inverseSqrt");
+            if roots && !ROOTS.contains(&name.as_str()) {
+                bad.push(format!("{name} takes a native root"));
+            }
+            if k > 0 && fns[..k].iter().any(|(n, _)| n == name) {
+                bad.push(format!("{name} is defined twice"));
+            }
+        }
+        bad
+    }
+
+    fn squeeze(s: &str) -> String {
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// The device's division and square root are trusted only inside `ex32_ndiv` / `ex64_ndiv` and `ex32_nsqrt` /
+    /// `ex64_nsqrt` (WGSL §"Floating Point Accuracy" and Vulkan `spirvenv-precision-core-table` bound them; the
+    /// error model `kir::Native::Bounded` replaces exactly those four, so a float `/` or `sqrt` anywhere else would
+    /// escape the model). Checked on the helper sources, the WJSL they are printed from, and every emitted kernel
+    /// over every modeled native, with comments stripped and each function checked on its own. In the device's own
+    /// helpers the wrappers are the bare native ops and nothing more.
+    #[test]
+    fn only_the_native_wrappers_divide_or_take_roots() {
+        for (what, src) in [
+            ("exact.wgsl", EXACT_WGSL),
+            ("exact64.wgsl", EXACT64_WGSL),
+            ("exact.wjsl", EXACT_WJSL),
+        ] {
+            let bad = stray_native_ops(src);
+            assert!(bad.is_empty(), "{what}: {bad:?}");
+            let fns = functions(&strip_comments(src));
+            for (name, want) in [
+                (
+                    "ex32_ndiv",
+                    "fn ex32_ndiv(x: f32, y: f32) -> f32 { return x / y; }",
+                ),
+                (
+                    "ex32_nsqrt",
+                    "fn ex32_nsqrt(x: f32) -> f32 { return sqrt(x); }",
+                ),
+                (
+                    "ex64_ndiv",
+                    "fn ex64_ndiv(x: f64, y: f64) -> f64 { return x / y; }",
+                ),
+                (
+                    "ex64_nsqrt",
+                    "fn ex64_nsqrt(x: f64) -> f64 { return sqrt(x); }",
+                ),
+            ] {
+                if let Some((_, text)) = fns.iter().find(|(n, _)| n == name) {
+                    assert_eq!(squeeze(text), want, "{what}: {name}");
+                }
+            }
+            let has = |n: &str| fns.iter().any(|(m, _)| m == n);
+            match what {
+                "exact64.wgsl" => assert!(has("ex64_ndiv") && has("ex64_nsqrt"), "{what}"),
+                _ => assert!(has("ex32_ndiv") && has("ex32_nsqrt"), "{what}"),
+            }
+        }
+        for native in [
+            kir::Native::Exact,
+            kir::Native::Div25Ulp,
+            kir::Native::Bounded(kir::Bound::spec(3)),
+        ] {
+            for w in [Width::F32, Width::F64] {
+                for f in FOp::ALL {
+                    let mut ops = vec![Op::Load(0, 0), Op::Load(1, 0)];
+                    ops.push(Op::F(f, 0, f.binary().then_some(1)));
+                    ops.push(Op::Store(2, 2));
+                    let k = Kernel {
+                        width: w,
+                        lo: 0,
+                        n: 4,
+                        bufs: (0..3)
+                            .map(|b| Buf {
+                                data: Data::Float(vec![1.0; 4]),
+                                written: b == 2,
+                            })
+                            .collect(),
+                        unis: vec![],
+                        ops,
+                    };
+                    let src = wgsl::emit_over(&k, native).source;
+                    let bad = stray_native_ops(&src);
+                    assert!(bad.is_empty(), "{native:?} {w:?} {f:?}: {bad:?}");
+                }
+            }
+        }
+    }
+
+    /// The structural test's parser: comments go, nested ones included, and each function is cut out whole.
+    #[test]
+    fn the_structural_parser_strips_comments_and_splits_functions() {
+        let src = "// a / b\nfn f(a: f32) -> f32 { /* x / y /* sqrt(x) */ */ if (a > 0.0) { return a; } return a; }\n\
+                   const k: u32 = 1u;\nfn ex32_ndiv(x: f32, y: f32) -> f32 {\n    return x / y;\n}\n";
+        let fns = functions(&strip_comments(src));
+        let names: Vec<&str> = fns.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["<top level>", "f", "ex32_ndiv"]);
+        assert!(stray_native_ops(src).is_empty());
+        assert_eq!(
+            stray_native_ops("fn g(a: f32) -> f32 { return a / 2.0; }"),
+            ["g divides"]
+        );
+        assert_eq!(
+            stray_native_ops("fn ex32_sqrt(a: f32) -> f32 { return inverseSqrt(a); }"),
+            ["ex32_sqrt takes a native root"]
+        );
+        assert_eq!(
+            stray_native_ops("fn ex32_g_sqrt(a: f32) -> bool { return a < 0.0; }"),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            stray_native_ops("const c: f32 = 1.0 / 3.0;"),
+            ["<top level> divides"]
+        );
+    }
 }
