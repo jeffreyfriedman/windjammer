@@ -6,10 +6,14 @@
 //! stores in a private shadow of raw words and writes them back only if no guard fired; a flagged lane appends its
 //! index.
 //!
-//! Inputs stay words until their guard has read them (design `interp-gpu-offload-a1.md` §3.1, §3.2). A load, a
-//! float uniform and a float constant are first bound as their raw word(s), the `load` guard is an integer predicate
-//! on those words (`ex32_special_bits`, `ex64_special_bits`), and only then are they bitcast to a float. A device
-//! that flushes subnormals (the T4 flushes f32) cannot flush an input before its guard sees it.
+//! Two rules keep a device from changing a result or hiding a guard (design `interp-gpu-offload-a1.md` §3.1, §3.2):
+//! - Inputs stay words until their guard has read them. A load, a float uniform and a float constant are first bound
+//!   as their raw word(s), the `load` guard is an integer predicate on those words (`ex32_special_bits`,
+//!   `ex64_special_bits`), and only then are they bitcast to a float. A device that flushes subnormals (the T4 flushes
+//!   f32) cannot flush an input before its guard sees it.
+//! - Every arithmetic result is opaque. A sum, difference, floor, ceil, round and lane number passes through
+//!   `{ex32,ex64}_opq` (products too, under `BARRIER_MUL`), so no compiler can reassociate across kernel ops: SPIR-V
+//!   permits reassociation of any float op not decorated NoContraction.
 
 use super::{bound_buffers, plan, BARRIER_MUL, EXACT64_WGSL, EXACT_WGSL};
 use crate::kir::{guard, BufKind, CmpOp, FOp, Kernel, Op, Width};
@@ -143,23 +147,23 @@ pub fn emit(k: &Kernel) -> Shader {
                     "    let c{j}: vec2<u32> = exi_add(ii, {});",
                     pair(off as u64)
                 );
-                Some(format!("{p}_lane(c{j})"))
+                Some(format!("{p}_opq({p}_lane(c{j}), {z})"))
             }
             Op::F(f, a, b) => {
                 let (a, b) = (v(a), b.map(v).unwrap_or_default());
                 Some(match f {
-                    FOp::Add => format!("{a} + {b}"),
-                    FOp::Sub => format!("{a} - {b}"),
+                    FOp::Add => format!("{p}_opq({a} + {b}, {z})"),
+                    FOp::Sub => format!("{p}_opq({a} - {b}, {z})"),
                     FOp::Mul if BARRIER_MUL => format!("{p}_opq({a} * {b}, {z})"),
                     FOp::Mul => format!("{a} * {b}"),
                     FOp::Div => format!("{p}_div({a}, {b}, {z})"),
                     FOp::Sqrt => format!("{p}_sqrt({a}, {z})"),
                     FOp::Neg => format!("{p}_neg({a})"),
                     FOp::Abs => format!("{p}_abs({a})"),
-                    FOp::Floor => format!("{p}_floor({a})"),
-                    FOp::Ceil => format!("{p}_ceil({a})"),
+                    FOp::Floor => format!("{p}_opq({p}_floor({a}), {z})"),
+                    FOp::Ceil => format!("{p}_opq({p}_ceil({a}), {z})"),
                     FOp::Trunc => format!("{p}_trunc({a})"),
-                    FOp::Round => format!("{p}_round({a})"),
+                    FOp::Round => format!("{p}_opq({p}_round({a}), {z})"),
                     FOp::Min => format!("{p}_min({a}, {b})"),
                     FOp::Max => format!("{p}_max({a}, {b})"),
                     FOp::Copysign => format!("{p}_copysign({a}, {b})"),

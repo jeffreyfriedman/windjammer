@@ -60,20 +60,23 @@ fn ex32_hi(x: f32) -> f32 {
 
 fn ex32_tperr(a: f32, b: f32, p: f32, z: u32) -> f32 {
     let ah: f32 = ex32_hi(a);
-        let al: f32 = a - ah;
+        let al: f32 = ex32_opq(a - ah, z);
         let bh: f32 = ex32_hi(b);
-        let bl: f32 = b - bh;
+        let bl: f32 = ex32_opq(b - bh, z);
         let hh: f32 = ex32_opq(ah * bh, z);
         let hl: f32 = ex32_opq(ah * bl, z);
         let lh: f32 = ex32_opq(al * bh, z);
         let ll: f32 = ex32_opq(al * bl, z);
-        return (((hh - p) + hl) + lh) + ll;
+        let t1: f32 = ex32_opq(hh - p, z);
+        let t2: f32 = ex32_opq(t1 + hl, z);
+        let t3: f32 = ex32_opq(t2 + lh, z);
+        return ex32_opq(t3 + ll, z);
 }
 
 fn ex32_resid(x: f32, y: f32, q: f32, z: u32) -> f32 {
     let p: f32 = ex32_opq(y * q, z);
         let e: f32 = ex32_tperr(y, q, p, z);
-        return (x - p) - e;
+        return ex32_opq(ex32_opq(x - p, z) - e, z);
 }
 
 fn ex32_up(x: f32) -> f32 {
@@ -92,13 +95,13 @@ fn ex32_div(a: f32, b: f32, z: u32) -> f32 {
             return bitcast<f32>(s);
         }
         var q: f32 = x / y;
-        q = q + ex32_resid(x, y, q, z) / y;
-        q = q + ex32_resid(x, y, q, z) / y;
+        q = ex32_opq(q + ex32_resid(x, y, q, z) / y, z);
+        q = ex32_opq(q + ex32_resid(x, y, q, z) / y, z);
         let r: f32 = ex32_resid(x, y, q, z);
         let up: f32 = ex32_up(q);
         let dn: f32 = ex32_dn(q);
-        let hu: f32 = ex32_opq(y * ex32_opq((up - q) * 0.5, z), z);
-        let hd: f32 = ex32_opq(y * ex32_opq((q - dn) * 0.5, z), z);
+        let hu: f32 = ex32_opq(y * ex32_opq(ex32_opq(up - q, z) * 0.5, z), z);
+        let hd: f32 = ex32_opq(y * ex32_opq(ex32_opq(q - dn, z) * 0.5, z), z);
         var o: f32 = q;
         if (r > hu) {
             o = up;
@@ -114,17 +117,17 @@ fn ex32_sqrt(x: f32, z: u32) -> f32 {
             return x;
         }
         var c: f32 = sqrt(x);
-        c = c + ex32_resid(x, c, c, z) / (c + c);
-        c = c + ex32_resid(x, c, c, z) / (c + c);
+        c = ex32_opq(c + ex32_resid(x, c, c, z) / ex32_opq(c + c, z), z);
+        c = ex32_opq(c + ex32_resid(x, c, c, z) / ex32_opq(c + c, z), z);
         let up: f32 = ex32_up(c);
         let dn: f32 = ex32_dn(c);
         let pu: f32 = ex32_opq(c * up, z);
         let pd: f32 = ex32_opq(c * dn, z);
         var o: f32 = c;
-        if (x - pu > ex32_tperr(c, up, pu, z)) {
+        if (ex32_opq(x - pu, z) > ex32_tperr(c, up, pu, z)) {
             o = up;
         }
-        if (x - pd <= ex32_tperr(c, dn, pd, z)) {
+        if (ex32_opq(x - pd, z) <= ex32_tperr(c, dn, pd, z)) {
             o = dn;
         }
         return o;

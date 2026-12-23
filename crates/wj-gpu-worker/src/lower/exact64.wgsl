@@ -1,6 +1,9 @@
 // The exact lowering's f64 helpers: the same algorithms as the f32 helpers in exact.wjsl, at 53 bits.
 // Hand-written WGSL, not WJSL: WJSL has no 64-bit integer type yet, and WGSL reaches an f64's bits only through
 // bitcast to and from u64 (adapter features shader-f64 and shader-int64). Mirror of src/lower/model.rs.
+// As in exact.wjsl, every product and every sum or difference inside a helper passes through `ex64_opq`, so no
+// compiler can contract or reassociate it (SPIR-V allows both on any op not decorated NoContraction), and the load
+// guard reads a load's raw words (`ex64_special_bits`).
 
 fn ex64_from(w: vec2<u32>) -> f64 {
     return bitcast<f64>((u64(w.y) << 32u) | u64(w.x));
@@ -76,20 +79,23 @@ fn ex64_hi(x: f64) -> f64 {
 
 fn ex64_tperr(a: f64, b: f64, p: f64, z: u64) -> f64 {
     let ah: f64 = ex64_hi(a);
-    let al: f64 = a - ah;
+    let al: f64 = ex64_opq(a - ah, z);
     let bh: f64 = ex64_hi(b);
-    let bl: f64 = b - bh;
+    let bl: f64 = ex64_opq(b - bh, z);
     let hh: f64 = ex64_opq(ah * bh, z);
     let hl: f64 = ex64_opq(ah * bl, z);
     let lh: f64 = ex64_opq(al * bh, z);
     let ll: f64 = ex64_opq(al * bl, z);
-    return (((hh - p) + hl) + lh) + ll;
+    let t1: f64 = ex64_opq(hh - p, z);
+    let t2: f64 = ex64_opq(t1 + hl, z);
+    let t3: f64 = ex64_opq(t2 + lh, z);
+    return ex64_opq(t3 + ll, z);
 }
 
 fn ex64_resid(x: f64, y: f64, q: f64, z: u64) -> f64 {
     let p: f64 = ex64_opq(y * q, z);
     let e: f64 = ex64_tperr(y, q, p, z);
-    return (x - p) - e;
+    return ex64_opq(ex64_opq(x - p, z) - e, z);
 }
 
 fn ex64_up(x: f64) -> f64 {
@@ -108,13 +114,13 @@ fn ex64_div(a: f64, b: f64, z: u64) -> f64 {
         return bitcast<f64>(s);
     }
     var q: f64 = x / y;
-    q = q + ex64_resid(x, y, q, z) / y;
-    q = q + ex64_resid(x, y, q, z) / y;
+    q = ex64_opq(q + ex64_resid(x, y, q, z) / y, z);
+    q = ex64_opq(q + ex64_resid(x, y, q, z) / y, z);
     let r: f64 = ex64_resid(x, y, q, z);
     let up: f64 = ex64_up(q);
     let dn: f64 = ex64_dn(q);
-    let hu: f64 = ex64_opq(y * ex64_opq((up - q) * f64(0.5), z), z);
-    let hd: f64 = ex64_opq(y * ex64_opq((q - dn) * f64(0.5), z), z);
+    let hu: f64 = ex64_opq(y * ex64_opq(ex64_opq(up - q, z) * f64(0.5), z), z);
+    let hd: f64 = ex64_opq(y * ex64_opq(ex64_opq(q - dn, z) * f64(0.5), z), z);
     var o: f64 = q;
     if (r > hu) {
         o = up;
@@ -130,17 +136,17 @@ fn ex64_sqrt(x: f64, z: u64) -> f64 {
         return x;
     }
     var c: f64 = sqrt(x);
-    c = c + ex64_resid(x, c, c, z) / (c + c);
-    c = c + ex64_resid(x, c, c, z) / (c + c);
+    c = ex64_opq(c + ex64_resid(x, c, c, z) / ex64_opq(c + c, z), z);
+    c = ex64_opq(c + ex64_resid(x, c, c, z) / ex64_opq(c + c, z), z);
     let up: f64 = ex64_up(c);
     let dn: f64 = ex64_dn(c);
     let pu: f64 = ex64_opq(c * up, z);
     let pd: f64 = ex64_opq(c * dn, z);
     var o: f64 = c;
-    if (x - pu > ex64_tperr(c, up, pu, z)) {
+    if (ex64_opq(x - pu, z) > ex64_tperr(c, up, pu, z)) {
         o = up;
     }
-    if (x - pd <= ex64_tperr(c, dn, pd, z)) {
+    if (ex64_opq(x - pd, z) <= ex64_tperr(c, dn, pd, z)) {
         o = dn;
     }
     return o;
