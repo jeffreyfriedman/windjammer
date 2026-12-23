@@ -592,6 +592,8 @@ impl<'ast> CodeGenerator<'ast> {
         // Determine if this is a module/type path (::) or field access (.)
         // Check the object to decide:
         let separator = match object {
+            // a declared constant is a value however it is spelled: `ORIGIN.x`, `shapes::ORIGIN.x`
+            Expression::Identifier { name, .. } if self.named_module_const_type(name).is_some() => ".",
             Expression::Identifier { name, .. }
                 if name.contains("::")
                     || (!name.is_empty() && name.chars().next().unwrap().is_uppercase())
@@ -613,6 +615,19 @@ impl<'ast> CodeGenerator<'ast> {
         // unit enum constructors (`None`, `Value::None`) are not bindings.
         if field == "None" || base_expr.ends_with("::None") {
             return base_expr;
+        }
+
+        // `Named { tags: BASE.tags }`: a constant's field is copied out of the `static` that holds the constant
+        let reads_in_place = self.in_field_access_object
+            || self.in_borrow_context
+            || self.in_explicit_clone_call
+            || self.suppress_borrowed_clone
+            || self.generating_assignment_target;
+        if !field_is_copy_by_type
+            && !reads_in_place
+            && self.extract_root_identifier(object).is_some_and(|root| self.names_const_built_once(&root))
+        {
+            return format!("{base_expr}.clone()");
         }
 
         // CLONE-BORROWED-TO-OWNED: a returned field of a parameter is decided by the IR fact alone.

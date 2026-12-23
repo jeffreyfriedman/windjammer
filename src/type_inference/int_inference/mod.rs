@@ -363,9 +363,13 @@ impl IntInference {
 
     /// Library-wide `const` / `static` name → type (merged across multipass files).
     /// Codegen imports these into `module_const_types` so `use crate::m::VIEWER_GRID`
-    /// peers range literals correctly (P3.280).
+    /// peers range literals correctly (P3.280). Another crate's constants are there as `crate::NAME`, imported or not.
     pub fn export_const_types(&self) -> HashMap<String, Type> {
-        self.const_types.agreed()
+        let mut out = self.const_types.agreed();
+        for (krate, consts) in &self.external_crate_consts {
+            out.extend(consts.iter().map(|(name, ty)| (format!("{krate}::{name}"), ty.clone())));
+        }
+        out
     }
 
     /// Imported `const string` (metadata) lowers to `&'static str`.

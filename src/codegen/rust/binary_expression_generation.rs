@@ -542,6 +542,10 @@ impl<'ast> CodeGenerator<'ast> {
             _ => self.generate_value_operand(right),
         };
         self.assignment_int_target_type = prev_bin_int;
+        if is_comparison {
+            left_str = self.compared_const_in_place(left, left_str);
+            right_str = self.compared_const_in_place(right, right_str);
+        }
 
         // TDD FIX: Reset string comparison context flag after generating operands
         if is_string_comparison {

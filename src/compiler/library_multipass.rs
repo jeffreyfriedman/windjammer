@@ -770,6 +770,8 @@ pub(crate) fn build_library_multipass(
     let mut step_done = 0usize;
     let mut step4b_analyzed_count = 0usize;
     let library_consts = std::sync::Arc::new(Analyzer::library_const_types(&parsed_programs));
+    let external_consts = external_paths.iter().flat_map(|(key, dir)| crate::metadata::load_computed_consts(key, dir)).collect();
+    let computed_consts = crate::type_inference::computed_consts::computed_consts(&parsed_programs, external_consts);
     let mut step4b_skipped_count = 0usize;
     {
         let user_in_reanalysis = user_file_indices
@@ -1295,6 +1297,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_extern_submodule_qualifiers((*extern_submodule_qualifiers_arc).clone());
             codegen.set_analyzed_trait_methods(merged_trait_methods);
             codegen.set_shared_numeric_inference(std::sync::Arc::clone(&global_numeric_inference));
+            codegen.set_computed_consts(computed_consts.iter().cloned(), true);
             codegen.set_serde_available(project_has_serde);
             if let Some(ir_functions) = ir_functions_by_index_arc[*i].clone() {
                 codegen.set_ir_functions(ir_functions);
@@ -1433,7 +1436,7 @@ pub(crate) fn build_library_multipass(
         }
         crate_metadata.copy_structs = global_copy_structs.iter().cloned().collect::<Vec<_>>();
         crate_metadata.copy_structs.sort();
-        crate_metadata.collect_program_facts(&parsed_programs);
+        crate_metadata.collect_program_facts(&parsed_programs, &computed_consts);
         crate::metadata::carry_reexports(&mut crate_metadata, &parsed_programs, external_paths);
         if crate_metadata.has_entries() { super::write_crate_metadata_json(output, &crate_metadata)?; }
     }

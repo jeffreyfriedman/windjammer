@@ -549,9 +549,8 @@ impl<'ast> CodeGenerator<'ast> {
                 self.maybe_cast_index_to_usize(&mut idx_str, index);
                 format!("{}[{}]", self.generate_expression_immut(object), idx_str)
             }
-            // For complex expressions, just output a placeholder
-            // Decorators are primarily documentation/runtime checks
-            _ => "true".to_string(),
+            // Never a stand-in value: a decorator argument this renderer has no form for stops the build
+            _ => "compile_error!(\"this expression can't be a decorator argument in a compiled build\")".to_string(),
         }
     }
 

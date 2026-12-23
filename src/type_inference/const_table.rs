@@ -123,7 +123,8 @@ impl ConstTable {
     }
 }
 
-fn module_of_file(file: &str) -> Option<String> {
+/// The module a source file declares: `<module>.wj` or `<module>/mod.wj`.
+pub(crate) fn module_of_file(file: &str) -> Option<String> {
     let path = std::path::Path::new(file);
     let stem = path.file_stem().and_then(|s| s.to_str())?;
     if stem == "mod" {

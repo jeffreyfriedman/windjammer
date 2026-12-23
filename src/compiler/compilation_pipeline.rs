@@ -289,6 +289,7 @@ pub fn build_project_with_config(
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
         codegen.set_numeric_inference(numeric_inference);
+        codegen.set_computed_consts(external_paths.iter().flat_map(|(key, dir)| crate::metadata::load_computed_consts(key, dir)), false);
         super::apply_inferred_bounds_to_codegen(&mut codegen, &program);
         if !cross_crate_field_types.is_empty() {
             codegen.set_global_struct_field_types(cross_crate_field_types);
