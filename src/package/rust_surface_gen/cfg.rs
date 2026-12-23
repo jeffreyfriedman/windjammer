@@ -40,22 +40,13 @@ impl Target {
         t
     }
 
-    /// The target the host is built for (the default of the `rustc` that Cargo runs), asked once per process;
-    /// `None` when `rustc` cannot be run, and then every target key is `Unknown`.
-    pub fn host() -> Option<&'static Target> {
-        static HOST: std::sync::OnceLock<Option<Target>> = std::sync::OnceLock::new();
-        HOST.get_or_init(|| {
-            let out = std::process::Command::new(
-                std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()),
-            )
-            .args(["--print", "cfg"])
-            .output()
-            .ok()?;
-            out.status
-                .success()
-                .then(|| Target::parse(&String::from_utf8_lossy(&out.stdout)))
-        })
-        .as_ref()
+    /// The target the host is built for (the default of the `rustc` that Cargo runs, named by `RUSTC` through the
+    /// toolchain's environment gateway); `None` when `rustc` cannot be run, and then every target key is `Unknown`.
+    /// Each call runs `rustc --print cfg`: the caller asks once and keeps the answer.
+    pub fn host() -> Option<Target> {
+        let rustc = crate::toolchain::env::get("RUSTC").unwrap_or_else(|| "rustc".to_string());
+        let out = std::process::Command::new(rustc).args(["--print", "cfg"]).output().ok()?;
+        out.status.success().then(|| Target::parse(&String::from_utf8_lossy(&out.stdout)))
     }
 
     fn has_key(&self, key: &str) -> bool {
