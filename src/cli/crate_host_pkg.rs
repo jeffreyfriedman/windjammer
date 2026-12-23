@@ -12,8 +12,8 @@ use crate::package::own_rust::{
     crate_modules_used, module_files, root_uses, rust_mods, wj_files, wj_use_module, RootUse,
     RustMod,
 };
-use crate::parser::{FunctionDecl, Item, Type};
 use crate::package::rust_surface_gen::cfg::{self, Cfg, Env, Target};
+use crate::parser::{FunctionDecl, Item, Type};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -1042,11 +1042,23 @@ mod tests {
     #[test]
     fn a_crate_path_in_a_body_is_a_parsed_use_of_the_module() {
         let tmp = package("mod clock;\nmod vf;\n");
-        write(&tmp.path().join("src/clock.rs"), "pub fn ticks() -> i64 {\n    2\n}\n");
-        write(&tmp.path().join("src/vf.rs"), "pub fn make(n: u32) -> u32 {\n    n\n}\n");
-        write(&tmp.path().join("src/a_test.wj"), "pub fn three() -> i64 {\n    crate::clock::ticks()\n}\n");
+        write(
+            &tmp.path().join("src/clock.rs"),
+            "pub fn ticks() -> i64 {\n    2\n}\n",
+        );
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "pub fn make(n: u32) -> u32 {\n    n\n}\n",
+        );
+        write(
+            &tmp.path().join("src/a_test.wj"),
+            "pub fn three() -> i64 {\n    crate::clock::ticks()\n}\n",
+        );
         let lib_rs = host_lib_rs(tmp.path());
-        assert!(lib_rs.contains("pub mod clock;") && !lib_rs.contains("pub mod vf;"), "{lib_rs}");
+        assert!(
+            lib_rs.contains("pub mod clock;") && !lib_rs.contains("pub mod vf;"),
+            "{lib_rs}"
+        );
     }
 
     const CLOCK_RS: &str = "pub fn ticks() -> i64 {\n    2\n}\n";
