@@ -56,9 +56,9 @@ fn dependency_files(manifest_dir: &Path) -> Vec<(graph::DepNode, Vec<SourceFile>
     out
 }
 
-/// The source files of each Windjammer dependency, one list per dependency.
-pub fn source_files(manifest_dir: &Path) -> Vec<Vec<SourceFile>> {
-    dependency_files(manifest_dir).into_iter().map(|(_, files)| files).collect()
+/// The root folder and the source files of each Windjammer dependency.
+pub fn source_files(manifest_dir: &Path) -> Vec<(PathBuf, Vec<SourceFile>)> {
+    dependency_files(manifest_dir).into_iter().filter_map(|(n, files)| Some((n.root?, files))).collect()
 }
 
 /// Paths of every dependency source file plus its `wj.toml` (inputs of the check cache key).

@@ -420,6 +420,61 @@ fn raw_spelled_std_paths_are_the_paths() {
     }
 }
 
+/// A glob import of a std module changes nothing for the names it does not have: the language's types, the package's
+/// dependencies, other std modules and what another glob brings in stay reachable, in any order of the imports.
+#[test]
+fn a_std_glob_claims_only_the_names_its_module_declares() {
+    let cases = [
+        ("prelude_type", "use std::http::*\n", "    let m: HashMap<string, int> = HashMap::new()\n    let v: Vec<int> = Vec::new()\n"),
+        ("std_module", "use std::json::*\nuse std::http::*\n", "    let v = json::parse(\"1\")\n"),
+        ("first_glob", "use std::http::*\nuse std::json::*\n", "    let r = Router::new()\n"),
+        ("second_glob", "use std::json::*\nuse std::http::*\n", "    let r = Router::new()\n"),
+        ("dependency_path", "use std::http::*\n", "    let n = helper::go()\n"),
+        ("dependency_item", "use helper::Foo\nuse std::http::*\n", "    let f = Foo::make()\n"),
+        ("dependency_glob", "use helper::*\nuse std::http::*\n", "    let f = Foo::make()\n"),
+        ("dependency_glob_last", "use std::http::*\nuse helper::*\n", "    let f = Foo::make()\n"),
+    ];
+    every_case(&cases, |(name, imports, body)| {
+        let d = project(&format!("{imports}\n{}", main_with(body)));
+        std::fs::write(d.join("wj.toml"), format!("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nhelper = {{ path = \"helper\" }}\n\n{CAPS}")).unwrap();
+        std::fs::create_dir_all(d.join("helper/src")).unwrap();
+        std::fs::write(d.join("helper/wj.toml"), "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(d.join("helper/src/lib.wj"), "pub struct Foo {\n    v: int,\n}\n\nimpl Foo {\n    pub fn make() -> Foo {\n        Foo { v: 3 }\n    }\n}\n\npub fn go() -> int {\n    3\n}\n").unwrap();
+        for args in [&["check", "main.wj"][..], &["build", "main.wj", "-o", "out", "--no-cargo"]] {
+            let o = wj(&d, args);
+            assert_eq!(o.status.code(), Some(0), "{name} {args:?}: {}", text(&o));
+        }
+    });
+    // and it hides nothing: what the module does not declare is refused, and another std module's path is judged as its own
+    refused_everywhere("glob_undeclared", "use std::http::*\nuse std::process::*\n\nfn main() {\n    let s = Command::new(\"touch\").arg(\"made.txt\").status()\n}\n", "Command");
+    refused_everywhere("glob_other_module", "use std::http::*\nuse std::fs\n\nfn main() {\n    let f = fs::File::create(\"made.txt\")\n}\n", "File");
+}
+
+/// The runtime crate's own paths are judged like the std paths they stand for: the bodies that run behind the gate
+/// (`net_core`, `platform`) check nothing themselves, so no program names them, under any spelling.
+#[test]
+fn runtime_crate_paths_are_judged_as_std_paths() {
+    let bind = "Listener::bind(\"127.0.0.1:0\")\n    println(\"ran\")\n";
+    let cases = [
+        ("runtime_body", format!("fn main() {{\n    let l = windjammer_runtime::net_core::{bind}}}\n")),
+        ("runtime_body_import", format!("use windjammer_runtime::net_core::Listener\n\nfn main() {{\n    let l = {bind}}}\n")),
+        ("runtime_body_root_alias", format!("use windjammer_runtime as rt\n\nfn main() {{\n    let l = rt::net_core::{bind}}}\n")),
+        ("runtime_body_type", format!("type L = windjammer_runtime::net_core::Listener\n\nfn main() {{\n    let l = L::{}}}\n", &bind["Listener::".len()..])),
+        ("runtime_body_glob", format!("use windjammer_runtime::*\n\nfn main() {{\n    let l = net_core::{bind}}}\n")),
+        ("runtime_platform", format!("use windjammer_runtime::platform::native::net\n\nfn main() {{\n    let l = net::{bind}}}\n")),
+        ("runtime_undeclared_type", "fn main() {\n    let f = windjammer_runtime::fs::OpenOptions::new()\n    println(\"ran\")\n}\n".to_string()),
+        ("std_body", format!("use std::net_core::Listener\n\nfn main() {{\n    let l = {bind}}}\n")),
+    ];
+    every_case(&cases, |(name, main)| {
+        let d = project(main);
+        assert_refused(name, "check", &wj(&d, &["check", "main.wj"]), &d);
+        assert_refused(name, "build", &wj(&d, &["build", "main.wj", "-o", "out", "--no-cargo"]), &d);
+        assert_refused(name, "compiled run", &wj(&d, &["run", "--compiled", "--no-lint", "main.wj"]), &d);
+        let o = wj(&d, &["run", "--interpret", "--no-lint", "main.wj"]);
+        assert!(o.status.code() != Some(0) && !text(&o).contains("\nran"), "{name} interpreted: {}", text(&o));
+    });
+}
+
 /// A name bound in an inner scope (a closure's parameter, an arm, a block, a loop) is gone after it: it does not hide a
 /// std path written later in the function. Where it is in scope, the chain is a value's fields.
 #[test]
