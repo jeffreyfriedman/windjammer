@@ -1,4 +1,10 @@
-// Interpreted-vs-compiled measurement harness: scorecard row `ib_runtime_vs_rust` (docs/design/interpreter-beta-definition.md).
+// Interpreted-vs-compiled measurement harness: scorecard rows `ib_compute_vs_rust` and `ib_io_vs_rust` (docs/design/interpreter-beta-definition.md).
+// Their GREEN bars (owner 2026-12-22 and 2026-12-14) are 0.50 for compute after warm-up and 0.80 for library/IO, as Rust time over
+// interpreter time; the scorecard reads the per-class keys values.compute_*_s and values.io_*_s (results/README.md). The ladder
+// below (--check-ladder, --replay) still carries the older 10% compute figure: one judge, one bar is tracker t-0c3772 (part of t-c2be93,
+// the harness; the thresholds are t-d3282e).
+// Pinned wj: the repository has no wj pin file; the scripts run on the wj built from the same checkout (`wj install-dev`, which
+// warns when the installed wj is from other sources). The scorecard PR #166 was run with wj commit e5ff0242b097 (`wj-e5ff0242 run --interpret`).
 //
 // Owner ladder (2026-12-14): library/IO-heavy workloads run interpreted at 80% or more of compiled Rust speed; pure
 // compute kernels at 10% or more, and never slower than Node. Every workload runs three ways: `wj run --interpret`, the
@@ -239,6 +245,14 @@ fn quiet(load: f64) -> bool {
     load <= LOAD_QUIET
 }
 
+// A load reading that could not be taken is not quiet.
+fn load_quiet(r: Result<f64, string>) -> bool {
+    match r {
+        Ok(x) => quiet(x),
+        Err(_) => false,
+    }
+}
+
 // Why a run is not a valid measurement (empty = valid): a failed or mismatching workload (note_count), a loaded start,
 // fewer workloads measured than the suite has, or a partial --only run. The results file is written only when this is
 // empty; otherwise it goes to <name>.invalid.json with "valid": false, and the scorecard refuses it either way.
@@ -315,6 +329,11 @@ fn values_json(rows: Vec<Row>) -> Json {
         from_float(lib.interp_total_s + cmp.interp_total_s),
     )
     v = with(v, "rust_total_s", from_float(lib.rust_total_s + cmp.rust_total_s))
+    // per-class totals for the scorecard rows ib_io_vs_rust and ib_compute_vs_rust (results/README.md); "io" is the LIBRARY class
+    v = with(v, "io_interp_s", from_float(lib.interp_total_s))
+    v = with(v, "io_rust_s", from_float(lib.rust_total_s))
+    v = with(v, "compute_interp_s", from_float(cmp.interp_total_s))
+    v = with(v, "compute_rust_s", from_float(cmp.rust_total_s))
     v = with(v, "library_pct_of_rust", from_float(lib.geomean_pct))
     v = with(v, "compute_pct_of_rust", from_float(cmp.geomean_pct))
     v = with(v, "compute_slower_than_node", from_int(cmp.slower_than_node as i64))
@@ -371,6 +390,10 @@ fn figure_problems(doc: Json, rows: Vec<Row>) -> Vec<string> {
     for k in [
         "interp_total_s",
         "rust_total_s",
+        "io_interp_s",
+        "io_rust_s",
+        "compute_interp_s",
+        "compute_rust_s",
         "library_pct_of_rust",
         "compute_pct_of_rust",
         "compute_slower_than_node",
@@ -1434,7 +1457,9 @@ fn main() {
     let epoch = time::now_unix()
     let commit = first_line("git", ["rev-parse", "HEAD"])
     let load1 = load_avg()
-    let values = values_json(rows)
+    let mut values = values_json(rows)
+    // warm-up policy and run count, as numbers the scorecard page can show (warm-up runs are discarded, then `runs` are timed)
+    values = with(with(values, "warmup_runs", from_int(warm as i64)), "measured_runs", from_int(runs as i64))
     let mut doc = with(
         with(
             with(with(object(), "schema", from_int(1)), "producer", from_str(PRODUCER)),
@@ -1464,6 +1489,18 @@ fn main() {
         Ok(_) => {},
         Err(e) => doc = with(doc, "load_error", from_str(e)),
     }
+    doc = with(doc, "quiet", Json::Bool(load_quiet(load0) && load_quiet(load1)))
+    let mut kernels = object()
+    for cls in [(LIBRARY, "io"), (COMPUTE, "compute")] {
+        let mut names = array()
+        for w in workloads() {
+            if w.0 == cls.0 {
+                names = push(names, from_str(w.1))
+            }
+        }
+        kernels = with(kernels, cls.1, names)
+    }
+    doc = with(doc, "kernels", kernels)
     doc = with(with(with(doc, "values", values), "classes", classes), "workloads", wdoc)
     // the written figures must be the ones the written runs give (the check --replay runs on a file)
     // test hook (tests/interp_vs_rust_script_test.rs): --plant-figure-error halves the written values.rust_total_s, which the
@@ -1479,10 +1516,14 @@ fn main() {
     // a smoke run is labeled "smoke" and is never a result; only failed workloads are a problem there (load, --only and the
     // workload count are expected to differ from a measurement)
     let total = workloads().len() as int
-    let why = if smoke {
+    let mut why = if smoke {
         invalid_reasons(note_count(notes), Ok(0.0), total, total, "")
     } else {
         invalid_reasons(note_count(notes), load0, rows.len() as int, total, only)
+    }
+    // the file says quiet only when the load stayed low to the end: a run that ended loaded is not a measurement either
+    if !smoke && !load_quiet(load1) {
+        why.push("machine not quiet at the end of the run: 1-minute load average ${load_text(load1)}")
     }
     let mut reasons = array()
     for r in why {
