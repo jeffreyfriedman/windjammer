@@ -23,9 +23,7 @@ pub mod local_mut;
 mod project;
 mod rust_calls;
 mod rust_surface_health;
-mod for_iterable;
-mod match_variants;
-pub mod run_cache;
+mod semantic;
 pub mod shared_cache;
 mod std_calls;
 pub mod taint;
@@ -209,9 +207,28 @@ fn mutability(program: &Program) -> Checked {
 }
 
 /// The `WJ0006` diagnostics for bare `use` of a module that does not exist (`use state_model` with no such module
-/// beside the file or in the project, in the standard library or in `wj.toml`), exactly as `wj check` reports them.
+/// beside the file or in the project, in the standard library or in `wj.toml`), of `use std::<name>` std does not have,
+/// and of an internal std module named by the program or a dependency (`internal_std`), exactly as `wj check` reports them.
 fn missing_modules(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::module_imports_only(&program.root, &parse_all(&program.sources)))))
+}
+
+/// Only the `WJ0006` diagnostics for an internal std module (`internal_std`) named by the program or a dependency: the
+/// check `wj run --compiled` runs before it generates code. Only files that mention such a module are parsed.
+fn internal_modules(program: &Program) -> Checked {
+    let mentioning: Vec<(String, String)> = program
+        .sources
+        .iter()
+        .filter(|(_, t)| internal_std::mentions_internal(t))
+        .cloned()
+        .collect();
+    program.checked(silent(|| {
+        let parsed = parse_all(&mentioning);
+        let refs: Vec<&front::Parsed> = parsed.iter().collect();
+        let mut out = Vec::new();
+        internal_std::run(&program.root, &refs, false, &mut out);
+        finish(out)
+    }))
 }
 
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.

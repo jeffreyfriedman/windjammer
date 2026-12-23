@@ -162,6 +162,8 @@ pub fn build_native(path: &Path, target_str: &str, release: bool, out: Output) -
         ),
     };
 
+    // `std::caps` is the runtime's own (ADR-0009): refused before anything is generated, here as in `wj build`
+    crate::check::build_gates::stop_internal(path, &mut |text| crate::neprintln!("{text}"))?;
     if matches!(target, crate::CompilationTarget::Rust) {
         build_windjammer_dependencies(path, out)?;
     }
