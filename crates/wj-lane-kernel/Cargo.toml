@@ -1,0 +1,13 @@
+[package]
+name = "wj-lane-kernel"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Lane-kernel logic shared by the Windjammer interpreter and compiled builds: for now, the resident-buffer state manager"
+repository = "https://github.com/jeffreyfriedman/windjammer"
+
+[lib]
+name = "wj_lane_kernel"
+path = "src/lib.rs"
