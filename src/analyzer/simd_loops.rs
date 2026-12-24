@@ -2,19 +2,17 @@
 //!
 //! Used by Rust codegen (`simd_transform`) to emit `std::arch` SIMD blocks with
 //! scalar tails. This module does **not** rewrite the AST; it only analyzes it.
+//!
+//! Only element-wise shapes are recognized: each lane computes exactly what the scalar
+//! loop computes for that index. A reduction (`acc += a[i] * b[i]`) is never recognized:
+//! splitting it over lanes reassociates the float sum and changes its bits
+//! (ADR-0052, exactness rule), so it keeps the scalar loop's source order.
 
-use crate::parser::{BinaryOp, CompoundOp, Expression, Pattern, Statement};
+use crate::parser::{BinaryOp, Expression, Pattern, Statement};
 
 /// Recognized SIMD-friendly loop shapes (Rust `f32` lanes).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SimdLoopPattern {
-    /// `accum += slice_a[i] * slice_b[i]` with half-open `0..upper`.
-    F32DotProductAccum {
-        loop_var: String,
-        accum_var: String,
-        slice_a: String,
-        slice_b: String,
-    },
     /// `out[i] = slice_a[i] + slice_b[i]` with half-open `0..upper`.
     F32ArrayAddInto {
         loop_var: String,
@@ -65,25 +63,6 @@ fn index_with_loop_var<'ast>(expr: &'ast Expression<'ast>, loop_var: &str) -> Op
             }
             let arr = expr_identifier_name(object)?.to_string();
             Some((arr, ()))
-        }
-        _ => None,
-    }
-}
-
-fn mul_of_two_indices<'ast>(
-    expr: &'ast Expression<'ast>,
-    loop_var: &str,
-) -> Option<(String, String)> {
-    match expr {
-        Expression::Binary {
-            op: BinaryOp::Mul,
-            left,
-            right,
-            ..
-        } => {
-            let (a, ()) = index_with_loop_var(left, loop_var)?;
-            let (b, ()) = index_with_loop_var(right, loop_var)?;
-            Some((a, b))
         }
         _ => None,
     }
@@ -217,24 +196,6 @@ pub fn analyze_for_loop_simd<'ast>(
         Statement::Assignment {
             target,
             value,
-            compound_op: Some(CompoundOp::Add),
-            ..
-        } => {
-            if expression_contains_call(target) {
-                return None;
-            }
-            let accum = expr_identifier_name(target)?.to_string();
-            let (slice_a, slice_b) = mul_of_two_indices(value, &loop_var)?;
-            Some(SimdLoopPattern::F32DotProductAccum {
-                loop_var,
-                accum_var: accum,
-                slice_a,
-                slice_b,
-            })
-        }
-        Statement::Assignment {
-            target,
-            value,
             compound_op: None,
             ..
         } => {
@@ -257,11 +218,12 @@ pub fn analyze_for_loop_simd<'ast>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::{Literal, Pattern, Statement};
+    use crate::parser::{CompoundOp, Literal, Pattern, Statement};
     use crate::test_utils::{test_alloc_expr, test_alloc_stmt};
 
+    /// A float reduction is never split over lanes: that reassociates the sum (ADR-0052).
     #[test]
-    fn detects_dot_product_pattern() {
+    fn rejects_dot_product_reduction() {
         let i_pat = Pattern::Identifier("i".to_string());
         let iterable = test_alloc_expr(Expression::Range {
             start: test_alloc_expr(Expression::Literal {
@@ -317,20 +279,7 @@ mod tests {
         });
         let body: Vec<&Statement> = vec![&body_stmt];
 
-        let pat = analyze_for_loop_simd(&i_pat, iterable, &body).expect("pattern");
-        match pat {
-            SimdLoopPattern::F32DotProductAccum {
-                accum_var,
-                slice_a,
-                slice_b,
-                ..
-            } => {
-                assert_eq!(accum_var, "sum");
-                assert_eq!(slice_a, "a");
-                assert_eq!(slice_b, "b");
-            }
-            other => panic!("unexpected pattern {:?}", other),
-        }
+        assert!(analyze_for_loop_simd(&i_pat, iterable, &body).is_none());
     }
 
     #[test]

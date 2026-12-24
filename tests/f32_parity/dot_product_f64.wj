@@ -1,0 +1,63 @@
+// f64 dot products sum in source order (ADR-0052): left to right, one rounding per step, no reassociation, in the
+// interpreter and in compiled Rust alike. The inputs mix magnitudes (1e17 swallows 1.0 in f64), so any split of the
+// sum over lanes changes the bits; the `zeros` rows have only -0.0 products, whose sum is -0.0 only in source order;
+// an empty sum is the accumulator's -0.0; the first NaN wins. Each line prints the `for` loop's sum and the same sum
+// written as a `while` loop.
+fn u(b: u64) -> u64 {
+    b
+}
+
+fn dot(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    let mut s: f64 = -0.0
+    for i in 0..a.len() {
+        s += a[i] * b[i]
+    }
+    s
+}
+
+fn dot_while(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    let mut s: f64 = -0.0
+    let mut i = 0
+    while i < a.len() {
+        s += a[i] * b[i]
+        i += 1
+    }
+    s
+}
+
+fn show(tag: string, a: Vec<f64>, b: Vec<f64>) {
+    println("${tag} ${dot(a, b).to_bits():016x} ${dot_while(a, b).to_bits():016x}")
+}
+
+fn main() {
+    let big: f64 = 100000000000000000.0
+    let nz: f64 = -0.0
+    let empty: Vec<f64> = Vec::new()
+    show("empty", empty, empty)
+
+    show("mixed3", [big, 1.0, -big], [1.0, 1.0, 1.0])
+    show("mixed4", [big, 1.0, -big, 1.0], [1.0, 1.0, 1.0, 1.0])
+    show("mixed5", [1.0, big, 1.0, -big, 1.0], [1.0, 1.0, 1.0, 1.0, 1.0])
+    show("mixed8", [big, 1.0, 1.0, 1.0, -big, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+    show(
+        "mixed17",
+        [big, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -big, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    )
+    show("scaled8", [3.0, big, 0.5, -3.0, 7.0, -big, 0.25, 1.0], [0.1, 1.0, 3.0, 0.1, 0.5, 1.0, 9.0, -1.5])
+
+    show("zeros3", [big, 1.0, 0.00000001], [nz, nz, nz])
+    show("zeros4", [big, 1.0, 0.00000001, 3.5], [nz, nz, nz, nz])
+    show("zeros5", [big, 1.0, 0.00000001, 3.5, 2.0], [nz, nz, nz, nz, nz])
+    show("zeros8", [big, 1.0, 0.00000001, 3.5, 2.0, big, 1.0, 0.5], [nz, nz, nz, nz, nz, nz, nz, nz])
+    show(
+        "zeros17",
+        [big, 1.0, 0.00000001, 3.5, 2.0, big, 1.0, 0.5, big, 1.0, 0.00000001, 3.5, 2.0, big, 1.0, 0.5, 4.0],
+        [nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz, nz],
+    )
+
+    let nan1 = f64::from_bits(u(0x7ff8000000000001))
+    let nan2 = f64::from_bits(u(0x7ff8000000000002))
+    show("nan5", [1.0, big, 1.0, -big, nan1], [1.0, 1.0, 1.0, 1.0, 1.0])
+    show("nan8", [1.0, nan1, big, 1.0, nan2, -big, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+}
