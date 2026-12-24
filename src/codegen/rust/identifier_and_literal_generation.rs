@@ -32,8 +32,19 @@ impl<'ast> CodeGenerator<'ast> {
         expr: &Expression<'_>,
     ) -> bool {
         let name = match expr {
-            Expression::Identifier { name, .. } => name,
-            Expression::FieldAccess { field, .. } => field,
+            Expression::Identifier { name, .. } => {
+                // The binding in scope decides: `let value = 7` after an inner-block `let value = "caption"`
+                // is an int, though the literal-binding set covers the whole function (#125).
+                if self.local_var_types.get(name.as_str()).is_some_and(|t| {
+                    matches!(t, Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool)
+                }) {
+                    return false;
+                }
+                name
+            }
+            // A field access is static text only when it names a module or type const (`config.NAME`);
+            // a struct field never is, whatever its name (#125).
+            Expression::FieldAccess { object, field, .. } => return self.field_access_names_string_const(object, field),
             _ => return false,
         };
         crate::codegen::rust::string_utilities::is_string_const_identifier(
@@ -41,6 +52,29 @@ impl<'ast> CodeGenerator<'ast> {
             self.auto_clone_analysis.as_ref(),
             Some(&self.module_string_consts),
         )
+    }
+
+    /// `object.field` names a module or type `const …: string`, not a struct field: `object` is a
+    /// module or type path, decided as `generate_field_access` decides between `::` and `.`.
+    pub(in crate::codegen::rust) fn field_access_names_string_const(
+        &self,
+        object: &Expression<'_>,
+        field: &str,
+    ) -> bool {
+        self.field_access_object_is_path(object) && self.module_string_consts.contains(field)
+    }
+
+    fn field_access_object_is_path(&self, object: &Expression<'_>) -> bool {
+        match object {
+            Expression::Identifier { name, .. } => {
+                !self.identifier_is_local_binding(name)
+                    && (name.contains("::")
+                        || name.chars().next().is_some_and(|c| c.is_uppercase())
+                        || self.identifier_is_static_call_root(name))
+            }
+            Expression::FieldAccess { object, .. } => self.field_access_object_is_path(object),
+            _ => false,
+        }
     }
 
     /// The value of `expr` can be a module string constant (`let x = KIND`, `if c { KIND } else { s }`):
