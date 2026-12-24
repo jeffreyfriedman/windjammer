@@ -27,6 +27,9 @@ pub(crate) mod path_core;
 pub(crate) mod regex_core;
 #[path = "../../crates/windjammer-runtime/src/json_core.rs"]
 pub(crate) mod json_core;
+// The text of a `std::log` line with context, shared the same way (crates/windjammer-runtime/src/log_core.rs).
+#[path = "../../crates/windjammer-runtime/src/log_core.rs"]
+pub(crate) mod log_core;
 pub mod debugger;
 pub mod durable_rt;
 pub mod limits;

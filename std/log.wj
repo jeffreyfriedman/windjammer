@@ -89,32 +89,32 @@ fn error(message: string) {
 
 // Trace with context
 fn trace_with(message: string, key: string, value: string) {
-    // Wraps: log::trace!("{} - {}: {}", message, key, value)
-    println("[TRACE] ${message} - ${key}: ${value}")
+    // Wraps: log::trace!("{} {}={}", message, key, value)
+    println("[TRACE] ${message} ${key}=${value}")
 }
 
 // Debug with context
 fn debug_with(message: string, key: string, value: string) {
-    // Wraps: log::debug!("{} - {}: {}", message, key, value)
-    println("[DEBUG] ${message} - ${key}: ${value}")
+    // Wraps: log::debug!("{} {}={}", message, key, value)
+    println("[DEBUG] ${message} ${key}=${value}")
 }
 
 // Info with context
 fn info_with(message: string, key: string, value: string) {
-    // Wraps: log::info!("{} - {}: {}", message, key, value)
-    println("[INFO] ${message} - ${key}: ${value}")
+    // Wraps: log::info!("{} {}={}", message, key, value)
+    println("[INFO] ${message} ${key}=${value}")
 }
 
 // Warn with context
 fn warn_with(message: string, key: string, value: string) {
-    // Wraps: log::warn!("{} - {}: {}", message, key, value)
-    println("[WARN] ${message} - ${key}: ${value}")
+    // Wraps: log::warn!("{} {}={}", message, key, value)
+    println("[WARN] ${message} ${key}=${value}")
 }
 
 // Error with context
 fn error_with(message: string, key: string, value: string) {
-    // Wraps: log::error!("{} - {}: {}", message, key, value)
-    println("[ERROR] ${message} - ${key}: ${value}")
+    // Wraps: log::error!("{} {}={}", message, key, value)
+    println("[ERROR] ${message} ${key}=${value}")
 }
 
 //===============================================
