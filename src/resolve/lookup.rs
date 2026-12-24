@@ -70,17 +70,36 @@ impl<'a> Collected<'a> {
         let mut found = self.lookup_direct(module, name, ns, guard);
         if found.is_empty() {
             found = self.lookup_globs(module, name, ns, guard);
+            // a glob of something outside the program (`use std::collections::*`) may or may not hold the name: the
+            // answer is only a guess, and a package the program has is the better one
+            if ns == Ns::Type && found.iter().any(|f| matches!(f, Found::External(_))) {
+                if let Some(root) = self.package_root_named(module, name) {
+                    found = vec![Found::Def(root)];
+                }
+            }
         }
         if found.is_empty() && !self.explicit_only.get() {
             found = self.lookup_child_reexports(module, name, ns, guard);
         }
-        if found.is_empty() && ns == Ns::Type && self.own_name.as_deref() == Some(name) && self.crate_root_of(module) == self.root {
-            // the package's own library name (`use app::money::cents` in a test of `app`), as the compiled test
-            // crate sees it: the program root; a module or import of that name above wins, as in Rust
+        if found.is_empty() && ns == Ns::Type && self.is_own_name(module, name) {
             found = vec![Found::Def(self.root)];
         }
         guard.pop();
         dedupe(found)
+    }
+
+    /// The package's own library name (`use app::money::cents` in a test of `app`) names the program root, as the
+    /// compiled test crate sees it; a module or import of that name wins, as in Rust.
+    fn is_own_name(&self, module: DefId, name: &str) -> bool {
+        self.own_name.as_deref() == Some(name) && self.crate_root_of(module) == self.root
+    }
+
+    /// The root of the package `name` stands for in `module`: a dependency, or the program itself.
+    fn package_root_named(&self, module: DefId, name: &str) -> Option<DefId> {
+        if self.is_own_name(module, name) {
+            return Some(self.root);
+        }
+        self.crate_roots.iter().copied().find(|d| *d != self.root && self.defs.get(*d).name == name)
     }
 
     /// The root `crate::` names from inside `module`: its dependency crate's root, else the program root.

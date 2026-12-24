@@ -296,6 +296,11 @@ impl Interpreter {
                 let segs = &u.segments;
                 let mut found: Vec<Found> = c.resolve_type_path(*mdef, segs);
                 found.extend(c.lookup_path_value(*mdef, segs));
+                // a path into a package the program has (its own crate name, a dependency) that dead-ends inside it
+                // is not a std/builtin path: E0432 here, not a function value later
+                if !found.iter().any(|f| matches!(f, Found::Def(_))) && found.iter().any(|f| matches!(f, Found::External(p) if p.len() > 1 && (c.own_name.as_ref() == p.first() || p.first().is_some_and(|n| self.dep_crates.contains(n))))) {
+                    return Err(semantic_at(format!("unresolved import `{}` (E0432)", segs.join("::")), u.location.as_ref()));
+                }
                 let defs: Vec<&Def> = found.iter().filter_map(|f| match f { Found::Def(d) => Some(c.defs.get(*d)), _ => None }).collect();
                 match &u.binding {
                     crate::resolve::Binding::Named(local) => {
@@ -328,6 +333,10 @@ impl Interpreter {
                         }
                     }
                     crate::resolve::Binding::Glob => {
+                        // the last name of the path is missing from a module the program has
+                        if found.is_empty() {
+                            return Err(semantic_at(format!("unresolved import `{}` (E0432)", segs.join("::")), u.location.as_ref()));
+                        }
                         for f in &found {
                             if let Found::External(p) = f {
                                 if p.first().is_some_and(|s| s == "std" || s == "core" || s == "alloc") {
@@ -365,17 +374,16 @@ impl Interpreter {
         names.sort();
         names.dedup();
         for n in names {
-            let segs = [n.clone()];
-            let mut found: Vec<DefId> = Vec::new();
-            for f in c.lookup(target.id, &segs[0], crate::resolve::Ns::Type).into_iter().chain(c.lookup(target.id, &segs[0], crate::resolve::Ns::Value)) {
-                if let Found::Def(d) = f {
-                    found.push(d);
-                }
-            }
-            if target.kind == DefKind::Enum {
-                found = c.members.get(&target.id).into_iter().flatten().copied().filter(|v| c.defs.get(*v).name == n).collect();
-            }
-            let pick = found.iter().map(|d| c.defs.get(*d)).find(|d| c.is_visible_from(d, from) && !matches!(d.kind, DefKind::Impl));
+            // an enum has variants and no scope to look a name up in
+            let found: Vec<Found> = if target.kind == DefKind::Enum {
+                c.variant_named(target.id, &n)
+            } else {
+                let mut both = c.lookup(target.id, &n, crate::resolve::Ns::Type);
+                both.extend(c.lookup(target.id, &n, crate::resolve::Ns::Value));
+                both
+            };
+            let found = found.iter().filter_map(|f| match f { Found::Def(d) => Some(c.defs.get(*d)), _ => None });
+            let pick = found.into_iter().find(|d| c.is_visible_from(d, from) && !matches!(d.kind, DefKind::Impl));
             if let Some(d) = pick {
                 if let Some(imp) = self.import_for(c, ids, d) {
                     self.modules[into].imports.entry(n).or_insert(imp);
