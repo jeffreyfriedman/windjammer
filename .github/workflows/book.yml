@@ -5,9 +5,11 @@ name: Book
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'next/**']
     paths: ['docs/book/**', 'crates/windjammer-playground/**', 'docs/promises.toml', 'docs/spec/grammar.ebnf', 'std/**', 'src/**', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'tools/docs_truth/**', 'scripts/book/**', '.github/workflows/book.yml']
+  # PRs into next/** are not built here; the trunk is, after each merge (publishing stays main-only).
   pull_request:
+    branches: [main]
     paths: ['docs/book/**', 'crates/windjammer-playground/**', 'src/**', 'std/**', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'tools/docs_truth/**', 'scripts/book/**', '.github/workflows/book.yml']
   workflow_dispatch:
 

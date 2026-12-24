@@ -5,11 +5,13 @@ name: "CodeQL Security Scanning"
 # If "CodeQL analysis" shows "Default", click "Edit" and select "Advanced" or "None"
 # Then this workflow can upload results.
 
+# Scans the trunk after each merge and main's PRs, not every PR into next/**:
+# a per-PR CodeQL run there held hosted runners for hours across a large PR queue.
 on:
   push:
-    branches: [ "main" ]
-  pull_request:
     branches: [ "main", "next/**" ]
+  pull_request:
+    branches: [ "main" ]
   schedule:
     - cron: '0 6 * * 1'
 
