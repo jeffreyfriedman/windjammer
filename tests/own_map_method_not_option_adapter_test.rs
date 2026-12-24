@@ -84,3 +84,11 @@ fn an_option_parameter_still_uses_the_adapter() {
     );
     assert!(rs.contains(".map("), "map call missing:\n{rs}");
 }
+
+#[test]
+fn an_option_of_string_parameter_still_uses_the_as_ref_adapter() {
+    let rs = generated(
+        "pub fn run(o: Option<string>) -> Option<int> {\n    o.map(|s| s.len())\n}\n",
+    );
+    assert!(rs.contains("o.as_ref().map("), "Option adapter was lost:\n{rs}");
+}
