@@ -99,6 +99,16 @@ fn whole_word_at(text: &str, at: usize, word: &str) -> bool {
         && !text[at + word.len()..].chars().next().is_some_and(is_word)
 }
 
+/// Where the identifier whose word starts at byte `at` of `text` starts as it is written: before its `r#`, if it has one.
+/// A name carries no prefix (`lexer`), so whoever finds one in the text and marks or edits it there starts from here.
+pub fn written_start(text: &[u8], at: usize) -> usize {
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || !c.is_ascii();
+    match at.checked_sub(2) {
+        Some(p) if text.get(p..at) == Some(b"r#") && (p == 0 || !word(text[p - 1])) => p,
+        _ => at,
+    }
+}
+
 impl<'a> Locator<'a> {
     pub fn new(ix: &'a SourceIndex<'a>) -> Self {
         Self { ix, masked: masked_ranges(ix.text()) }
@@ -110,6 +120,11 @@ impl<'a> Locator<'a> {
 
     fn word_here(&self, at: usize, word: &str) -> bool {
         whole_word_at(self.ix.text(), at, word) && !self.is_masked(at)
+    }
+
+    /// The identifier whose word is at `at`, as it is written (`r#x` for the name `x`).
+    fn name_span(&self, at: usize, word: &str) -> Span {
+        self.ix.span(written_start(self.ix.text().as_bytes(), at), at + word.len())
     }
 
     fn offset(&self, loc: &SourceLocation) -> Option<usize> {
@@ -124,7 +139,7 @@ impl<'a> Locator<'a> {
         let off = self.offset(loc)?;
         for at in [self.ix.skip_ws(off), off] {
             if self.word_here(at, word) {
-                return Some(self.ix.span(at, at + word.len()));
+                return Some(self.name_span(at, word));
             }
         }
         let lo = off.saturating_sub(LOOKBACK);
@@ -137,7 +152,7 @@ impl<'a> Locator<'a> {
             }
         }
         if let Some(s) = best {
-            return Some(self.ix.span(s, s + word.len()));
+            return Some(self.name_span(s, word));
         }
         // Start-positioned locations point at a keyword before the name: look ahead on the line.
         let line_end = text[off.min(text.len())..]
@@ -148,7 +163,7 @@ impl<'a> Locator<'a> {
             .match_indices(word)
             .map(|(i, _)| off + i)
             .find(|&s| self.word_here(s, word))
-            .map(|s| self.ix.span(s, s + word.len()))
+            .map(|s| self.name_span(s, word))
     }
 
     /// Span of the name in the `nth` top-level (column 0) declaration `<kw> <name>`, optionally
@@ -165,12 +180,13 @@ impl<'a> Locator<'a> {
             }
             if !line.starts_with(char::is_whitespace) && !self.is_masked(offset) {
                 if let Some(after) = rest.strip_prefix(kw).and_then(|r| r.strip_prefix(' ')) {
+                    let after = if after.starts_with(name) { after } else { after.strip_prefix("r#").unwrap_or(after) };
                     if after.starts_with(name)
                         && !after[name.len()..].chars().next().is_some_and(is_word)
                     {
                         if seen == nth {
                             let name_off = offset + (t.len() - after.len());
-                            return Some(self.ix.span(name_off, name_off + name.len()));
+                            return Some(self.name_span(name_off, name));
                         }
                         seen += 1;
                     }
@@ -195,7 +211,7 @@ impl<'a> Locator<'a> {
                 let in_interp = before.contains("${");
                 let is_call = text[s + word.len()..].starts_with('(');
                 if !is_decl && (in_interp || is_call) {
-                    return Some(self.ix.span(s, s + word.len()));
+                    return Some(self.name_span(s, word));
                 }
             }
             from = s + word.len();
@@ -335,6 +351,17 @@ mod tests {
         assert_eq!(&src[s.byte_start..s.byte_end], "\"hi\"");
         let s = l.literal(&loc(1, 14), &Literal::String("hi".into())).unwrap();
         assert_eq!(&src[s.byte_start..s.byte_end], "\"hi\"");
+    }
+
+    #[test]
+    fn a_name_starts_before_its_raw_prefix() {
+        for (text, at, start) in [("let r#x", 6, 4), ("let x", 4, 4), ("r#x", 2, 0), ("bar#x", 4, 4), ("x", 0, 0)] {
+            assert_eq!(written_start(text.as_bytes(), at), start, "{text}");
+        }
+        let src = "use a\nfn r#go() {}\n";
+        let ix = SourceIndex::new("f.wj", src);
+        let s = Locator::new(&ix).top_level_decl("fn", "go", 0).unwrap();
+        assert_eq!(&src[s.byte_start..s.byte_end], "r#go");
     }
 
     #[test]
