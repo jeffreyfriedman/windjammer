@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 203e43d114c9
+last_verified: d564ce7ccfa2
 ---
 # ADR-0003: The `owned` keyword
 
