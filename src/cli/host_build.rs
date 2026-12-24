@@ -31,7 +31,7 @@ pub fn rust_sources(project_root: &Path, source_root: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Linker symbols the project's Rust files export (any module depth; impl methods are not symbols).
+/// Linker symbols the project's Rust files export (any module depth, free fns and associated fns).
 ///
 /// The bridge shim links by *symbol name*, so this collects what the linker sees: the fn (or static) ident for
 /// `#[no_mangle]` / `#[unsafe(no_mangle)]`, and the string for `#[export_name = "x"]` / `#[unsafe(export_name = "x")]`.
@@ -41,36 +41,75 @@ pub fn rust_sources(project_root: &Path, source_root: &Path) -> Vec<PathBuf> {
 /// a file has an item-position macro invocation (it may generate exported symbols we cannot see), or when
 /// `wj.toml` lists Rust `[dependencies]` (the bridge links them, and they may export symbols).
 ///
-/// Limits: this is a syntactic scan. Attributes produced by `cfg_attr`, and symbols exported by `extern` blocks'
-/// `#[link_name]`, are not interpreted; `#[cfg(...)]`-gated items count as exported (conservative).
-pub fn exported_symbols(project_root: &Path, rust_files: &[PathBuf]) -> Option<std::collections::HashSet<String>> {
+/// Limits: this is a syntactic scan. Symbols exported by `extern` blocks' `#[link_name]` are not interpreted;
+/// `#[cfg(...)]`-gated items and `cfg_attr`-applied attributes count as exported (conservative).
+pub fn exported_symbols(
+    project_root: &Path,
+    rust_files: &[PathBuf],
+) -> Option<std::collections::HashSet<String>> {
     if !rust_dependency_lines(project_root).is_empty() {
         return None;
     }
     exported_symbols_in(rust_files)
 }
 
-/// The attribute's meta, looking through the `unsafe(...)` wrapper of edition-2024 style attributes.
-fn attr_meta(attr: &syn::Attribute) -> Option<syn::Meta> {
-    if attr.path().is_ident("unsafe") {
-        attr.parse_args::<syn::Meta>().ok()
+/// Every meta an attribute can apply: looks through the `unsafe(...)` wrapper of edition-2024 style attributes and
+/// through `cfg_attr(pred, a, b)`. The predicate is not evaluated: attributes behind a `cfg_attr` count as applied,
+/// which can only make a symbol look exported (the safe side: the bridge is built).
+fn attr_metas(attr: &syn::Attribute, out: &mut Vec<syn::Meta>) {
+    let meta = if attr.path().is_ident("unsafe") {
+        match attr.parse_args::<syn::Meta>() {
+            Ok(m) => m,
+            Err(_) => return,
+        }
     } else {
-        Some(attr.meta.clone())
+        attr.meta.clone()
+    };
+    flatten_meta(meta, out);
+}
+
+fn flatten_meta(meta: syn::Meta, out: &mut Vec<syn::Meta>) {
+    match &meta {
+        syn::Meta::List(l) if l.path.is_ident("cfg_attr") => {
+            let parts = l
+                .parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .unwrap_or_default();
+            // the first part is the predicate; the rest are the attributes it applies
+            for inner in parts.into_iter().skip(1) {
+                flatten_meta(inner, out);
+            }
+        }
+        syn::Meta::List(l) if l.path.is_ident("unsafe") => {
+            if let Ok(inner) = l.parse_args::<syn::Meta>() {
+                flatten_meta(inner, out);
+            }
+        }
+        _ => out.push(meta),
     }
 }
 
 /// The symbol an item's attributes export, given the item's own ident.
 fn attr_symbol(attrs: &[syn::Attribute], ident: &syn::Ident) -> Option<String> {
-    let mut sym = None;
+    let mut metas = Vec::new();
     for attr in attrs {
-        match attr_meta(attr) {
-            Some(syn::Meta::Path(p)) if p.is_ident("no_mangle") => {
+        attr_metas(attr, &mut metas);
+    }
+    let mut sym = None;
+    for meta in metas {
+        match meta {
+            syn::Meta::Path(p) if p.is_ident("no_mangle") => {
                 if sym.is_none() {
                     sym = Some(ident.to_string());
                 }
             }
-            Some(syn::Meta::NameValue(nv)) if nv.path.is_ident("export_name") => {
-                if let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value {
+            syn::Meta::NameValue(nv) if nv.path.is_ident("export_name") => {
+                if let syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(s),
+                    ..
+                }) = &nv.value
+                {
                     // export_name wins over no_mangle's ident
                     sym = Some(s.value());
                 }
@@ -103,8 +142,14 @@ fn exported_symbols_in(rust_files: &[PathBuf]) -> Option<std::collections::HashS
                 self.has_macro_item = true;
             }
         }
-        fn visit_item_impl(&mut self, _: &'a syn::ItemImpl) {}
-        fn visit_item_trait(&mut self, _: &'a syn::ItemTrait) {}
+        fn visit_impl_item_fn(&mut self, f: &'a syn::ImplItemFn) {
+            // `#[no_mangle]` on an associated fn exports the symbol under the fn's own name
+            self.symbols.extend(attr_symbol(&f.attrs, &f.sig.ident));
+            syn::visit::visit_impl_item_fn(self, f);
+        }
+        fn visit_impl_item_macro(&mut self, _: &'a syn::ImplItemMacro) {
+            self.has_macro_item = true;
+        }
     }
     let mut v = V::default();
     for f in rust_files {
@@ -213,7 +258,13 @@ pub fn ensure(project_root: &Path, rust_files: &[PathBuf], sigs: &[ExternSig], l
         return Err(format!("host bridge build failed:\n{}", String::from_utf8_lossy(&out.stderr)));
     }
     // one stable line per cold build: the interpreted-share metric counts these runs as "interpreted + native bridge"
-    log(&format!("wj: native bridge built for: {}", sigs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")));
+    log(&format!(
+        "wj: native bridge built for: {}",
+        sigs.iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
     Ok(lib)
 }
 
@@ -233,27 +284,68 @@ mod tests {
     }
 
     #[test]
-    fn finds_no_mangle_fns_at_any_depth_and_ignores_methods() {
+    fn finds_no_mangle_fns_at_any_depth_and_in_impl_methods() {
         let src = "// fn commented()\n#[no_mangle] pub extern \"C\" fn abs <T>(x: T) {}\nmod m { #[unsafe(no_mangle)] pub extern \"C\" fn inner() {} }\nstruct S; impl S { #[no_mangle] fn method() {} }\n";
-        assert_eq!(names(src), Some(vec!["abs".to_string(), "inner".to_string()]));
+        assert_eq!(
+            names(src),
+            Some(vec![
+                "abs".to_string(),
+                "inner".to_string(),
+                "method".to_string()
+            ])
+        );
+    }
+
+    #[test]
+    fn no_mangle_on_an_impl_method_is_the_symbol() {
+        let src = "struct S;\nimpl S {\n    #[no_mangle]\n    pub extern \"C\" fn abs(x: i32) -> i32 { x }\n    #[unsafe(export_name = \"labs\")]\n    pub extern \"C\" fn other(x: i64) -> i64 { x }\n    pub fn plain() {}\n}\n";
+        assert_eq!(
+            names(src),
+            Some(vec!["abs".to_string(), "labs".to_string()])
+        );
+        assert_eq!(names("struct S;\nimpl S { make_methods!(abs); }\n"), None);
+    }
+
+    #[test]
+    fn cfg_attr_applied_symbol_attributes_count() {
+        let src = "#[cfg_attr(feature = \"x\", no_mangle)]\npub extern \"C\" fn abs(x: i32) -> i32 { x }\n#[cfg_attr(all(), unsafe(no_mangle))]\npub extern \"C\" fn labs(x: i64) -> i64 { x }\n#[cfg_attr(unix, export_name = \"atoi\", inline)]\npub extern \"C\" fn my_atoi() {}\n#[cfg_attr(unix, inline)]\npub fn plain() {}\n";
+        assert_eq!(
+            names(src),
+            Some(vec![
+                "abs".to_string(),
+                "atoi".to_string(),
+                "labs".to_string()
+            ])
+        );
     }
 
     #[test]
     fn export_name_is_the_symbol_not_the_rust_name() {
         let src = "#[export_name = \"abs\"] pub extern \"C\" fn my_abs(x: i32) -> i32 { x }\n#[unsafe(export_name = \"labs\")] pub extern \"C\" fn my_labs(x: i64) -> i64 { x }\n";
-        assert_eq!(names(src), Some(vec!["abs".to_string(), "labs".to_string()]));
+        assert_eq!(
+            names(src),
+            Some(vec!["abs".to_string(), "labs".to_string()])
+        );
     }
 
     #[test]
     fn plain_fn_is_not_an_exported_symbol() {
-        assert_eq!(names("pub fn abs(x: i32) -> i32 { x }\npub extern \"C\" fn labs(x: i64) -> i64 { x }\n"), Some(vec![]));
+        assert_eq!(
+            names(
+                "pub fn abs(x: i32) -> i32 { x }\npub extern \"C\" fn labs(x: i64) -> i64 { x }\n"
+            ),
+            Some(vec![])
+        );
     }
 
     #[test]
     fn macro_item_invocation_is_unknown_but_macro_definition_is_not() {
         assert_eq!(names("make_exports!(abs, labs);\n"), None);
         assert_eq!(names("mod m { make_exports! { abs } }\n"), None);
-        assert_eq!(names("macro_rules! m { () => {} }\n#[no_mangle] pub extern \"C\" fn f() {}\n"), Some(vec!["f".to_string()]));
+        assert_eq!(
+            names("macro_rules! m { () => {} }\n#[no_mangle] pub extern \"C\" fn f() {}\n"),
+            Some(vec!["f".to_string()])
+        );
     }
 
     #[test]
@@ -264,11 +356,26 @@ mod tests {
     #[test]
     fn rust_dependencies_make_the_symbols_unknown() {
         let dir = tempfile::TempDir::new().unwrap();
-        std::fs::write(dir.path().join("a.rs"), "#[no_mangle] pub extern \"C\" fn f() {}\n").unwrap();
+        std::fs::write(
+            dir.path().join("a.rs"),
+            "#[no_mangle] pub extern \"C\" fn f() {}\n",
+        )
+        .unwrap();
         let files = [dir.path().join("a.rs")];
-        std::fs::write(dir.path().join("wj.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n").unwrap();
-        assert_eq!(exported_symbols(dir.path(), &files).map(|s| s.len()), Some(1));
-        std::fs::write(dir.path().join("wj.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nitoa = \"1\"\n").unwrap();
+        std::fs::write(
+            dir.path().join("wj.toml"),
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            exported_symbols(dir.path(), &files).map(|s| s.len()),
+            Some(1)
+        );
+        std::fs::write(
+            dir.path().join("wj.toml"),
+            "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nitoa = \"1\"\n",
+        )
+        .unwrap();
         assert_eq!(exported_symbols(dir.path(), &files), None);
     }
 }

@@ -161,10 +161,9 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
     // an `extern fn` the C library serves, and no project Rust exports the symbol, needs no bridge (and no cargo)
     let exported = super::host_build::exported_symbols(&root, &rust);
     let needs_bridge = |s: &crate::interpreter::host_bridge::ExternSig| {
-        // (`WJ_MUTANT=extern-libc-filter`, debug builds: the filter is off, the gate that holds cargo out must notice)
-        if cfg!(debug_assertions)
-            && std::env::var("WJ_MUTANT")
-                .is_ok_and(|m| m.split('+').any(|p| p == "extern-libc-filter"))
+        // `WJ_MUTANT=extern-libc-filter` switches the filter off so the suite can show its gate notices (every build:
+        // the switch only forces the bridge, the safe path)
+        if std::env::var("WJ_MUTANT").is_ok_and(|m| m.split('+').any(|p| p == "extern-libc-filter"))
         {
             return true;
         }
