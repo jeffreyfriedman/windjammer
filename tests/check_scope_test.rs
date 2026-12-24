@@ -1,6 +1,9 @@
 //! Which files `wj check` reads (`check::scope`): stale generated or ignored directories must never inflate the
 //! file set or change a diagnostic. Each test below is mutation-checked against the hunk it guards.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use windjammer::check::files;
@@ -22,7 +25,7 @@ fn names(root: &Path, found: &[PathBuf]) -> Vec<String> {
     let root = root.canonicalize().unwrap();
     let mut v: Vec<String> = found
         .iter()
-        .map(|f| f.canonicalize().unwrap().strip_prefix(&root).unwrap().to_string_lossy().to_string())
+        .map(|f| rel_key(f.canonicalize().unwrap().strip_prefix(&root).unwrap()))
         .collect();
     v.sort();
     v

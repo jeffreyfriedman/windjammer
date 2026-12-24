@@ -5,6 +5,9 @@
 //! `cargo test --release --test all write_shadow_diffs_doc -- --ignored`
 #[path = "resolve_support.rs"]
 mod support;
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use windjammer::analyzer::SignatureRegistry;
@@ -138,7 +141,7 @@ fn run_corpora() -> (Vec<Disagreement>, usize, usize) {
     let (mut diffs, mut files, mut calls) = (Vec::new(), 0, 0);
     for root in CORPORA {
         for f in files_under(&manifest.join(root)) {
-            let rel = f.strip_prefix(manifest).unwrap_or(&f).display().to_string();
+            let rel = rel_key(f.strip_prefix(manifest).unwrap_or(&f));
             let n = compare_file(&f, &rel, &mut diffs);
             files += usize::from(n > 0);
             calls += n;

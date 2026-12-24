@@ -16,6 +16,9 @@
 #[path = "common/conformance/mod.rs"]
 mod conformance;
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use conformance::backends::{compile_and_run, run_interpreter, Backend, Outcome};
 use conformance::toolchain::Tool;
 use std::collections::BTreeMap;
@@ -81,7 +84,7 @@ fn load(root: &Path) -> Vec<Example> {
                 .collect();
             Example {
                 // One row per file: several files may demonstrate the same rule.
-                id: f.strip_prefix(root.join("tests/spec")).unwrap().with_extension("").to_string_lossy().into_owned(),
+                id: rel_key(&f.strip_prefix(root.join("tests/spec")).unwrap().with_extension("")),
                 mode: header(&source, "mode").unwrap_or_else(|| "run".into()),
                 xfail: header(&source, "xfail").map(|x| x.split_whitespace().next().unwrap_or("").to_string()),
                 expect: expect.iter().map(|l| format!("{l}\n")).collect(),

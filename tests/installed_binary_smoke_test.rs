@@ -19,7 +19,10 @@
 #[path = "common/installed_sandbox.rs"]
 mod installed_sandbox;
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
 use installed_sandbox::{plain_dir, real_wj, write, Sandbox};
+use rel_key::rel_key;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -120,14 +123,7 @@ fn tree_normalized(dir: &Path, subs: &[(String, &str)]) -> Vec<(String, u64)> {
         let Ok(rd) = fs::read_dir(d) else { return };
         for e in rd.flatten() {
             let p = e.path();
-            // `/`-separated on every OS, so the filters below and the reported file lists read the same on Windows
-            let rel = p
-                .strip_prefix(base)
-                .unwrap()
-                .components()
-                .map(|c| c.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/");
+            let rel = rel_key(p.strip_prefix(base).unwrap());
             // `.wj-cache` entries are keyed by the absolute project path (the check cache's file name and
             // fingerprint), so they legitimately differ between two work directories; the behavior under test
             // is what the command prints and which source files it leaves behind.

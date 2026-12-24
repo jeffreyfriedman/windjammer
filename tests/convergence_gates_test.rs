@@ -23,6 +23,9 @@
 //! consumes: tests/*.wj
 //! consumes: tests/golden/rust/**
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -140,7 +143,7 @@ fn emit(rel: &str) -> String {
     }
     let mut text = String::new();
     for p in rs {
-        let rel = p.strip_prefix(&out).unwrap().display().to_string();
+        let rel = rel_key(p.strip_prefix(&out).unwrap());
         if !text.is_empty() {
             text.push_str(&format!("\n// ==== {rel} ====\n"));
         }

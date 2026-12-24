@@ -7,6 +7,9 @@
 //! The default test scans the verified examples; `--ignored` scans every single-file corpus (minutes). The oracle has a
 //! self-test: a `mut` on a binding that is never changed must be flagged by it.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -136,7 +139,7 @@ fn false_positives(files: &[PathBuf]) -> (BTreeMap<String, BTreeSet<String>>, us
         for (_, n) in reported_split(&f.display().to_string(), &demut(&src)) {
             if let Some(n) = n {
                 if !loop_writes(&rust, &n) {
-                    fps.entry(f.strip_prefix(root()).unwrap_or(f).display().to_string()).or_insert_with(BTreeSet::new).insert(format!("for {n}"));
+                    fps.entry(rel_key(f.strip_prefix(root()).unwrap_or(f))).or_insert_with(BTreeSet::new).insert(format!("for {n}"));
                 }
             }
         }
@@ -148,7 +151,7 @@ fn false_positives(files: &[PathBuf]) -> (BTreeMap<String, BTreeSet<String>>, us
         let bound_once = |n: &String| ["let ", "for "].iter().map(|k| d.matches(&format!("{k}{n} ")).count() + d.matches(&format!("{k}{n}:")).count()).sum::<usize>() <= 1;
         let bad: BTreeSet<String> = names.intersection(&unused).filter(|n| bound_once(n)).cloned().collect();
         if !bad.is_empty() {
-            fps.entry(f.strip_prefix(root()).unwrap_or(f).display().to_string()).or_insert_with(BTreeSet::new).extend(bad);
+            fps.entry(rel_key(f.strip_prefix(root()).unwrap_or(f))).or_insert_with(BTreeSet::new).extend(bad);
         }
     }
     (fps, judged, flagged)

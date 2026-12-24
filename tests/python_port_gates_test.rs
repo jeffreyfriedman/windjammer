@@ -17,6 +17,9 @@
 //! The ports use packages from windjammer-ecosystem, checked out (or symlinked) at the repository root as
 //! `windjammer-ecosystem/`. Without it the tests skip and say so.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -119,7 +122,7 @@ fn no_case_masks_numbers_inside_its_cmd() {
             } else if matches!(p.file_name().and_then(|n| n.to_str()), Some("cmd" | "cmd.record")) {
                 let text = fs::read_to_string(&p).unwrap();
                 if text.contains("s/[0-9]") {
-                    offenders.push(p.strip_prefix(root()).unwrap().display().to_string());
+                    offenders.push(rel_key(p.strip_prefix(root()).unwrap()));
                 }
             }
         }

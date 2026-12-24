@@ -10,6 +10,9 @@
 //! Known failures: tests/fmt_fix_known.txt (`fmt|fix <file>`), a ratchet: unlisted failures and
 //! listed passes both fail.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -26,7 +29,7 @@ fn corpus() -> Vec<(String, String)> {
         files.sort();
         for f in files {
             let t = std::fs::read_to_string(&f).unwrap();
-            let rel = f.strip_prefix(root()).unwrap().to_string_lossy().into_owned();
+            let rel = rel_key(f.strip_prefix(root()).unwrap());
             for s in seeds {
                 let name = if seeds.len() > 1 { format!("{rel}@{s}") } else { rel.clone() };
                 v.push((name, t.replace("__SEED__", s)));

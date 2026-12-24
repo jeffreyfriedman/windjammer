@@ -22,6 +22,9 @@
 //!
 //! consumes: tests/mem_meter/**
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -149,7 +152,7 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             if p.is_dir() {
                 walk(root, &p, out);
             } else {
-                out.insert(p.strip_prefix(root).unwrap().to_string_lossy().to_string(), std::fs::read(&p).unwrap());
+                out.insert(rel_key(p.strip_prefix(root).unwrap()), std::fs::read(&p).unwrap());
             }
         }
     }

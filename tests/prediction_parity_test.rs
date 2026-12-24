@@ -10,6 +10,9 @@
 //! 3. a flagged program takes the in-process path (no silent fall back to a child process);
 //! 4. mutation check: an in-process predictor that drops a family makes (2) fail.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::path::{Path, PathBuf};
 use windjammer::cli::widths_gate::{built_in_process, built_via_child, predicted_widths_via, Source};
 use windjammer::diagnostics::Diagnostic;
@@ -85,7 +88,7 @@ fn differences(files: &[PathBuf], drop: Option<char>) -> (Vec<String>, Vec<char>
             continue;
         }
         flagged += 1;
-        let rel = f.strip_prefix(root()).unwrap_or(f).display().to_string();
+        let rel = rel_key(f.strip_prefix(root()).unwrap_or(f));
         if drop.is_none() {
             assert_eq!(how, Some(Source::InProcess), "{rel}: the build generator fell back to a child process");
         }

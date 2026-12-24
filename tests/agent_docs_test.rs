@@ -23,6 +23,9 @@
 //! Also: the main context pack stays within its token budget, the `wj docs` CLI answers real queries
 //! from the embedded index, and the agent-tool instruction files agree with the CLI.
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -88,7 +91,7 @@ fn all_blocks() -> Vec<Block> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     files
         .iter()
-        .flat_map(|f| extract(&fs::read_to_string(f).unwrap(), &f.strip_prefix(root).unwrap().to_string_lossy()))
+        .flat_map(|f| extract(&fs::read_to_string(f).unwrap(), &rel_key(f.strip_prefix(root).unwrap())))
         .collect()
 }
 

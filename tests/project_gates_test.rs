@@ -18,6 +18,9 @@
 //! consumes: tests/project_corpus/**
 //! consumes: tests/golden/projects/**
 
+#[path = "common/rel_key.rs"]
+mod rel_key;
+use rel_key::rel_key;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -82,7 +85,7 @@ fn rs_files(dir: &Path, base: &Path, out: &mut Vec<String>) {
                 rs_files(&p, base, out);
             }
         } else if p.extension().is_some_and(|x| x == "rs") {
-            out.push(p.strip_prefix(base).unwrap().display().to_string());
+            out.push(rel_key(p.strip_prefix(base).unwrap()));
         }
     }
 }
