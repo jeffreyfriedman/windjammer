@@ -30,17 +30,18 @@ type Guard = Vec<Open>;
 /// A lookup answer per name, keyed by (module, namespace, `explicit_only`): a hit borrows the name and allocates nothing.
 type ByName<T> = HashMap<String, HashMap<(DefId, Ns, bool), T>>;
 
-/// What an open key waits on after an evaluation: a rule for "nothing found" that cannot be applied while the keys it
-/// read may still grow (`LookupMemo::empty_is_certain`).
+/// What an open key waits on after an evaluation: a rule for "nothing found" that was not applied, because a key it
+/// read is not final (`LookupMemo::empty_is_certain`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Wait {
     No,
     /// Only "no glob finds the name": if the key is still empty when its component settles, its fallback applies (with
     /// this external glob path). That needs no evaluation.
     Fallback(Option<Vec<String>>),
-    /// Any other rule (a named import or a path segment that found nothing): when its component settles, the key is
-    /// evaluated again with what is empty taken as empty.
-    Decide,
+    /// Any other rule (a named import or a path segment found nothing, through the key's own component). It is
+    /// never applied: whether the import finds nothing would depend on what the rule itself then answers. The import
+    /// stays unresolved, and nothing it would shadow is taken in its place.
+    Held,
 }
 
 /// One read of an open key: its stack position, whether a glob read it (the reader's answer then includes the key's
@@ -75,8 +76,6 @@ pub(crate) struct Open {
     dirty: bool,
     /// Its fallback has been applied (`Wait::Fallback`).
     fell_back: bool,
-    /// The keys its latest decision read by name, as (position, answers seen). `None` until it is decided.
-    decided: Option<Vec<(usize, usize)>>,
 }
 
 /// What one evaluation of a key has seen so far (`Collected::evaluate`).
@@ -88,26 +87,12 @@ struct Scope {
     unsettled: bool,
     /// A rule for "nothing found" was held back (`LookupMemo::empty_is_certain`).
     held: bool,
-    /// A decision: an empty result is taken as empty even when it read open keys.
-    decide: bool,
     /// The lookups being made find the front of a longer path (`LookupMemo::path_front`).
     front: bool,
 }
 
-/// Which evaluation an `Eval` comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pass {
-    /// Rules for "nothing found" apply only to results that cannot grow.
-    Strict,
-    /// A decision of a settled component: what is empty is taken as empty.
-    Decide,
-    /// The fallback of a key that only waited on "no glob finds the name".
-    Fallback,
-}
-
 /// The result of one evaluation of a key.
 struct Eval {
-    pass: Pass,
     out: Vec<Found>,
     reads: Vec<Read>,
     wait: Wait,
@@ -223,12 +208,12 @@ impl LookupMemo {
         self.scope.borrow_mut().unsettled |= outer;
     }
 
-    /// The result of the current window is empty: may the rule for "nothing found" be applied? Yes when the window
-    /// read no open key (the result is final), and in a decision. Otherwise the rule is held back: the caller answers
-    /// nothing for now, and the key waits (`Wait::Decide`).
+    /// The result of the current window is empty: may the rule for "nothing found" be applied? Only when the window
+    /// read no open key: then the result is final. Otherwise the rule is held back: the caller answers nothing, and
+    /// the key waits (`Wait::Held`). So no rule is ever applied to an "empty" that can still fill.
     fn empty_is_certain(&self) -> bool {
         let mut scope = self.scope.borrow_mut();
-        if !scope.unsettled || scope.decide {
+        if !scope.unsettled {
             return true;
         }
         scope.held = true;
@@ -236,10 +221,9 @@ impl LookupMemo {
     }
 
     /// Like `empty_is_certain`, for "no glob finds the name": holding it back is not recorded, because the key's
-    /// fallback can be applied later without evaluating it again (`Wait::Fallback`).
+    /// fallback is applied when its component has settled, without evaluating it again (`Wait::Fallback`).
     fn no_glob_is_certain(&self) -> bool {
-        let scope = self.scope.borrow();
-        !scope.unsettled || scope.decide
+        !self.scope.borrow().unsettled
     }
 }
 
@@ -375,10 +359,9 @@ impl<'a> Collected<'a> {
             grew: false,
             dirty: false,
             fell_back: false,
-            decided: None,
         });
         memo.set_open(module, name, ns, at);
-        let ev = self.evaluate(at, guard, Pass::Strict);
+        let ev = self.evaluate(at, guard);
         if ev.reads.is_empty() {
             // It read only final answers: it is a component of its own, and what it found is final. Its answer keeps
             // the order of its `use` lines.
@@ -394,23 +377,19 @@ impl<'a> Collected<'a> {
     }
 
     /// Evaluate the open key at `at` once, against the answers as they stand.
-    fn evaluate(&self, at: usize, guard: &mut Guard, pass: Pass) -> Eval {
+    fn evaluate(&self, at: usize, guard: &mut Guard) -> Eval {
         let memo = &self.lookup_memo;
         memo.computed.set(memo.computed.get() + 1);
         let (module, name, ns) = (guard[at].module, guard[at].name.clone(), guard[at].ns);
-        let outer = memo.scope.replace(Scope {
-            decide: pass == Pass::Decide,
-            ..Scope::default()
-        });
+        let outer = memo.scope.replace(Scope::default());
         let (out, no_glob) = self.answer_key(module, &name, ns, guard);
         let scope = memo.scope.replace(outer);
         let wait = match no_glob {
-            _ if scope.held => Wait::Decide,
+            _ if scope.held => Wait::Held,
             Some(external) => Wait::Fallback(external),
             None => Wait::No,
         };
         Eval {
-            pass,
             out,
             reads: scope.reads,
             wait,
@@ -458,7 +437,6 @@ impl<'a> Collected<'a> {
     /// later answers reach it) and its low link.
     fn absorb(&self, at: usize, ev: Eval, guard: &mut Guard) {
         let Eval {
-            pass,
             out,
             mut reads,
             wait,
@@ -469,15 +447,8 @@ impl<'a> Collected<'a> {
         // one read per (key, glob), with the fewest answers it saw
         reads.sort_unstable();
         reads.dedup_by_key(|r| (r.node, r.glob));
-        let mut by_name = Vec::new();
         for r in reads {
             low = low.min(guard[r.node].low);
-            if !r.glob && pass != Pass::Strict {
-                // a decision is not evaluated again when a key it read by name grows: the next round of decisions
-                // compares what it saw (`pending_rule`)
-                by_name.push((r.node, r.len));
-                continue;
-            }
             if r.glob && r.node == at {
                 continue;
             }
@@ -510,11 +481,7 @@ impl<'a> Collected<'a> {
         }
         let node = &mut guard[at];
         node.low = low;
-        match pass {
-            Pass::Strict => node.wait = wait,
-            Pass::Decide => node.decided = Some(by_name),
-            Pass::Fallback => node.fell_back = true,
-        }
+        node.wait = wait;
         self.mark(at, guard, grew, dirty);
     }
 
@@ -531,15 +498,14 @@ impl<'a> Collected<'a> {
         node.dirty |= dirty;
     }
 
-    /// Bring the open keys from `root` up to their least fixed point under strict evaluation: until no answer grows.
-    /// A grown answer goes to its glob readers as it is (a glob reader's answer includes it, so nothing is evaluated:
-    /// a ring of globs costs one evaluation per module), and a reader by name is evaluated again. Strict evaluation
-    /// only adds answers when answers are added, so the fixed point does not depend on the order of the work.
-    /// `base` is the length of the work list when `root` was visited: everything above it belongs to keys from
-    /// `root` up. True when a key below `limit` changed.
-    fn settle(&self, root: usize, base: usize, limit: usize, guard: &mut Guard) -> bool {
+    /// Bring the open keys from `root` up to their least fixed point: until no answer grows. A grown answer goes to
+    /// its glob readers as it is (a glob reader's answer includes it, so nothing is evaluated: a ring of globs costs
+    /// one evaluation per module), and a reader by name is evaluated again. An evaluation only adds answers when
+    /// answers are added (no rule for "nothing found" is applied to a result that can grow), so the fixed point does
+    /// not depend on the order of the work. `base` is the length of the work list when `root` was visited: everything
+    /// above it belongs to keys from `root` up.
+    fn settle(&self, root: usize, base: usize, guard: &mut Guard) {
         let memo = &self.lookup_memo;
-        let mut below = false;
         loop {
             let next = {
                 let mut work = memo.work.borrow_mut();
@@ -550,11 +516,10 @@ impl<'a> Collected<'a> {
                 }
             };
             let Some(x) = next else {
-                return below;
+                return;
             };
             if guard[x].grew {
                 guard[x].grew = false;
-                below |= x < limit;
                 let value = guard[x].value.clone();
                 for (r, glob) in guard[x].readers.clone() {
                     let Ok(i) = guard[r]
@@ -577,8 +542,7 @@ impl<'a> Collected<'a> {
             }
             if guard[x].dirty {
                 guard[x].dirty = false;
-                below |= x < limit;
-                let ev = self.evaluate(x, guard, Pass::Strict);
+                let ev = self.evaluate(x, guard);
                 self.absorb(x, ev, guard);
                 // an evaluation can reach a key open below the root: then the root is no root (`solve`)
                 if guard[x].low < guard[root].low {
@@ -588,105 +552,52 @@ impl<'a> Collected<'a> {
         }
     }
 
-    /// The rule the open key at `at` still waits on, now that its component has settled.
-    fn pending_rule(&self, at: usize, guard: &Guard) -> Wait {
-        let node = &guard[at];
-        match &node.wait {
-            Wait::No => Wait::No,
-            Wait::Fallback(external) => {
-                if node.value.is_empty() && !node.fell_back {
-                    Wait::Fallback(external.clone())
-                } else {
-                    Wait::No
-                }
-            }
-            Wait::Decide => {
-                // decided already, and nothing its decision read by name has grown since: it stands
-                let stands = node
-                    .decided
-                    .as_ref()
-                    .is_some_and(|seen| seen.iter().all(|&(x, len)| guard[x].value.len() <= len));
-                if stands {
-                    Wait::No
-                } else {
-                    Wait::Decide
-                }
-            }
-        }
-    }
-
     /// Answer the strongly connected component rooted at stack position `root`: every open key from there up. The
     /// answer is a property of the component, not of the key the lookup entered it by.
     ///
-    /// 1. Settle: the least fixed point of strict evaluation (`settle`). Strict evaluation never applies a rule for
-    ///    "nothing found" to a result that read an open key, so it has one least fixed point.
-    /// 2. Decide: the keys still waiting on such a rule are all decided against that fixed point, at once: each is
-    ///    evaluated with what is empty taken as empty (or given its fallback), and no result is taken in before all
-    ///    are computed. So no decision sees another decision of its round.
-    /// 3. The decisions are taken in, and the two steps repeat until a round decides nothing new.
+    /// 1. Settle: the least fixed point of the evaluations (`settle`). It is unique, because no evaluation applies a
+    ///    rule for "nothing found" to a result that read an open key.
+    /// 2. Fall back: a key that is empty at the fixed point and waits only on "no glob finds the name" can get
+    ///    nothing more from the program: every source it has is in the fixed point. Its fallback applies. All such
+    ///    keys of the component get their fallback at once, from that one fixed point (none is evaluated, so none
+    ///    sees another's), and the fallback answers then travel like any answer: the two steps repeat.
     ///
-    /// A decision can read a key not seen before that reads back into the component. That key joins it: it is
-    /// settled, and the decision that reached it is made again. A decision can also reach a key open below `root`:
-    /// then this is no component yet, and it is left open for the root below to solve.
+    /// A key that waits on any other rule (`Wait::Held`) keeps what it has: a named import that finds nothing only
+    /// through its own component is unresolved.
+    ///
+    /// Settling after a fallback can reach a key not seen before that reads back into the component (it joins, above
+    /// the root), or a key open below `root` (then this was no whole component: it is left open for the root below).
+    /// Either way the fallbacks already applied stand. They were applied to a set of keys that read nothing outside
+    /// itself before them, so they are the same whichever key the lookup entered by; only what they answer made the
+    /// component larger, and the larger component goes on from the same answers.
     fn solve(&self, root: usize, base: usize, guard: &mut Guard) {
         let memo = &self.lookup_memo;
         loop {
-            self.settle(root, base, root, guard);
+            self.settle(root, base, guard);
             if guard[root].low < root {
                 return;
             }
-            let mut decisions: Vec<(usize, Eval)> = Vec::new();
-            let mut at = root;
-            while at < guard.len() {
-                let ev = match self.pending_rule(at, guard) {
-                    Wait::No => {
-                        at += 1;
-                        continue;
-                    }
-                    Wait::Fallback(external) => {
-                        let (module, name, ns) =
-                            (guard[at].module, guard[at].name.clone(), guard[at].ns);
-                        Eval {
-                            pass: Pass::Fallback,
-                            out: self.glob_fallback(module, external, &name, ns, guard),
-                            reads: Vec::new(),
-                            wait: Wait::No,
-                        }
-                    }
-                    Wait::Decide => {
-                        let before = guard.len();
-                        let ev = self.evaluate(at, guard, Pass::Decide);
-                        for r in &ev.reads {
-                            if guard[r.node].low < guard[root].low {
-                                guard[root].low = guard[r.node].low;
-                            }
-                        }
-                        if guard[root].low < root {
-                            return;
-                        }
-                        if guard.len() > before {
-                            // keys joined: settle them, and decide this key again. The earlier decisions of the round
-                            // stand unless a key they could have read changed.
-                            if self.settle(root, base, before, guard) {
-                                decisions.clear();
-                                at = root;
-                            }
-                            if guard[root].low < root {
-                                return;
-                            }
-                            continue;
-                        }
-                        ev
-                    }
+            let mut fallbacks: Vec<(usize, Vec<Found>)> = Vec::new();
+            for at in root..guard.len() {
+                let node = &guard[at];
+                let Wait::Fallback(external) = &node.wait else {
+                    continue;
                 };
-                decisions.push((at, ev));
-                at += 1;
+                if !node.value.is_empty() || node.fell_back {
+                    continue;
+                }
+                let (module, name, ns, external) =
+                    (node.module, node.name.clone(), node.ns, external.clone());
+                let out = self.glob_fallback(module, external, &name, ns, guard);
+                fallbacks.push((at, out));
             }
-            if decisions.is_empty() {
+            if fallbacks.is_empty() {
                 break;
             }
-            for (at, ev) in decisions {
-                self.absorb(at, ev, guard);
+            for (at, out) in fallbacks {
+                guard[at].fell_back = true;
+                let grew = merge(&mut guard[at].value, out);
+                self.mark(at, guard, grew, false);
             }
         }
         let explicit_only = self.explicit_only.get();
@@ -719,11 +630,7 @@ impl<'a> Collected<'a> {
         if !self.explicit_only.get() {
             found = self.lookup_child_reexports(module, name, ns, guard);
         }
-        if found.is_empty()
-            && ns == Ns::Type
-            && self.own_name.as_deref() == Some(name)
-            && self.crate_root_of(module) == self.root
-        {
+        if found.is_empty() && ns == Ns::Type && self.own_name.as_deref() == Some(name) && self.crate_root_of(module) == self.root {
             // the package's own library name (`use app::money::cents` in a test of `app`), as the compiled test
             // crate sees it: the program root; a module or import of that name above wins, as in Rust
             found = vec![Found::Def(self.root)];
@@ -772,9 +679,7 @@ impl<'a> Collected<'a> {
         let target = match name {
             "self" => Some(module),
             "crate" => Some(self.crate_root_of(module)),
-            "super" => self
-                .parent_of(module)
-                .or((self.script_root && module == self.root).then_some(module)),
+            "super" => self.parent_of(module).or((self.script_root && module == self.root).then_some(module)),
             _ => return None,
         };
         Some(target.map(Found::Def).into_iter().collect())
@@ -802,13 +707,7 @@ impl<'a> Collected<'a> {
     /// makes `crate::adapters::serve` the same function as `crate::adapters::http::serve`). The generated Rust module
     /// still declares `pub use self::child::*` for every child, so resolution stays lenient and `reexports.rs`
     /// reports (WJ0194) every use that depends on it; with `explicit_only` set this lookup is skipped.
-    pub(super) fn lookup_child_reexports(
-        &self,
-        module: DefId,
-        name: &str,
-        ns: Ns,
-        guard: &mut Guard,
-    ) -> Vec<Found> {
+    pub(super) fn lookup_child_reexports(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
         let mut out = Vec::new();
         let mut children: Vec<DefId> = self.modules[&module]
             .items
@@ -1507,9 +1406,130 @@ mod memo_tests {
         }
     }
 
-    /// A chain of `levels` diamonds under a top module t: level i has a and b, which both glob c; c imports `g` by
-    /// name from h, which globs c back (a cycle at every level), and c globs the a and b of the next level. The last
-    /// c globs z, which defines `g`. There are 2^levels paths from t to z.
+    /// The answer for `g` (a value) from each of `modules`, asked in each of `orders` from an empty memo: every one
+    /// must be `expected`.
+    fn assert_g_in_every_order(
+        files: &[ParsedFile<'static>],
+        orders: &[&[&str]],
+        expected: &[&str],
+    ) {
+        let rp = resolve_program(files);
+        let c = &rp.collected;
+        for order in orders {
+            c.lookup_memo.clear();
+            for m in *order {
+                let d = c.defs.find_one(m).expect("module");
+                assert_eq!(
+                    paths(c, &c.lookup(d, "g", Ns::Value)),
+                    expected,
+                    "`g` from {m}, lookup order {order:?}"
+                );
+            }
+        }
+    }
+
+    const BOTH_ORDERS: &[&[&str]] = &[&["m", "q"], &["q", "m"], &["m", "q", "m"], &["q", "m", "q"]];
+
+    // Must-fail: let m's named import step aside while q is still empty (m takes its glob of e), and keep that
+    // answer when q's fallback then fills the import: both modules answer `[e::g, std::collections::g]`, in every
+    // order, and `g` binds to e's.
+    #[test]
+    fn an_external_glob_fallback_fills_a_named_import_on_its_cycle_before_anything_it_shadows() {
+        // m imports `g` by name from q, and globs e, which defines `g`; q globs m and `std::collections`. q's `g` is
+        // m's `g` or, when that finds nothing, `std::collections::g`. m's `g` is its named import: q's `g`. The
+        // import shadows m's glob of e, so e's `g` is no answer of either.
+        assert_g_in_every_order(
+            &program(&[
+                ("m", "use crate::q::g\nuse crate::e::*\n"),
+                ("q", "use crate::m::*\nuse std::collections::*\n"),
+                ("e", "pub fn g() { }\n"),
+            ]),
+            BOTH_ORDERS,
+            &["std::collections::g"],
+        );
+    }
+
+    // Must-fail: as above; both modules answer `[e::g, q::sub::g]`, an ambiguity the program does not have.
+    #[test]
+    fn a_child_module_fallback_fills_a_named_import_on_its_cycle_before_anything_it_shadows() {
+        // the same program with a public child module of q in place of the external glob: q re-exports its child's
+        // `g` (ADR-0040), and m's import finds that
+        assert_g_in_every_order(
+            &program(&[
+                ("m", "use crate::q::g\nuse crate::e::*\n"),
+                (
+                    "q",
+                    "use crate::m::*\npub mod sub {\n    pub fn g() { }\n}\n",
+                ),
+                ("e", "pub fn g() { }\n"),
+            ]),
+            BOTH_ORDERS,
+            &["q::sub::g"],
+        );
+    }
+
+    // Must-fail: cut the cycle where the walk meets it and m answers `[e::g]` when asked first and `[f::g]` after q;
+    // let both imports step aside at once and both modules answer `[e::g, f::g]`.
+    #[test]
+    fn two_named_imports_of_each_other_are_unresolved_and_take_nothing_they_shadow() {
+        // m imports `g` from q and q imports `g` from m: neither import names anything. Each shadows its module's
+        // glob, so neither e's nor f's `g` is taken in its place.
+        assert_g_in_every_order(
+            &program(&[
+                ("m", "use crate::q::g\nuse crate::e::*\n"),
+                ("q", "use crate::m::g\nuse crate::f::*\n"),
+                ("e", "pub fn g() { }\n"),
+                ("f", "pub fn g() { }\n"),
+            ]),
+            BOTH_ORDERS,
+            &[],
+        );
+    }
+
+    // Must-fail: apply "the import found nothing" to c's import while h is still empty and c answers `[z::g]`, which
+    // h's glob then hands back to the import: an answer that rests on itself.
+    #[test]
+    fn a_named_import_only_its_own_module_could_answer_is_unresolved() {
+        // c imports `g` by name from h, whose only source of `g` is its glob of c; c also globs z, which defines `g`
+        // and `k`. The import shadows c's glob of z for `g`, and names nothing. `k` is not imported by name: both
+        // modules find z's.
+        let files = program(&[
+            ("c", "use crate::h::g\nuse crate::z::*\n"),
+            ("h", "use crate::c::*\n"),
+            ("z", "pub fn g() { }\npub fn k() { }\n"),
+        ]);
+        let orders: &[&[&str]] = &[&["c", "h"], &["h", "c"], &["c", "h", "c"]];
+        assert_g_in_every_order(&files, orders, &[]);
+        let rp = resolve_program(&files);
+        let c = &rp.collected;
+        for m in ["c", "h"] {
+            let d = c.defs.find_one(m).expect("module");
+            assert_eq!(
+                paths(c, &c.lookup(d, "k", Ns::Value)),
+                ["z::k"],
+                "`k` from {m}"
+            );
+        }
+    }
+
+    // Must-fail: let a key that is still open answer the front of a longer path with its outside paths too, and
+    // `a` in m grows without end: `std::a`, then `std::a::a` through `use a::a`, then `std::a::a::a`.
+    #[test]
+    fn a_path_whose_head_is_its_own_import_with_an_outside_answer_has_a_finite_answer() {
+        let rp = resolve_program(&program(&[("m", "use a::a\nuse std::a\n")]));
+        let c = &rp.collected;
+        let m = c.defs.find_one("m").expect("m");
+        assert_eq!(paths(c, &c.lookup(m, "a", Ns::Type)), ["std::a"]);
+        assert_eq!(
+            paths(c, &c.lookup(m, "a", Ns::Type)),
+            ["std::a"],
+            "a repeated lookup from the memo"
+        );
+    }
+
+    /// A chain of `levels` diamonds under a top module t: level i has a and b, which both glob c; c globs h, which
+    /// imports `g` by name from c (a cycle at every level), and c globs the a and b of the next level. The last c
+    /// globs z, which defines `g`. There are 2^levels paths from t to z.
     fn diamond_chain(levels: usize) -> Vec<ParsedFile<'static>> {
         let mut mods: Vec<(String, String)> = vec![(
             "t".to_string(),
@@ -1523,8 +1543,8 @@ mod memo_tests {
             };
             mods.push((format!("a{i}"), format!("use crate::c{i}::*\n")));
             mods.push((format!("b{i}"), format!("use crate::c{i}::*\n")));
-            mods.push((format!("c{i}"), format!("use crate::h{i}::g\n{below}")));
-            mods.push((format!("h{i}"), format!("use crate::c{i}::*\n")));
+            mods.push((format!("c{i}"), format!("use crate::h{i}::*\n{below}")));
+            mods.push((format!("h{i}"), format!("use crate::c{i}::g\n")));
         }
         mods.push(("z".to_string(), "pub fn g() { }\n".to_string()));
         let mut root = String::new();
@@ -1580,7 +1600,7 @@ mod memo_tests {
     #[test]
     fn a_chain_of_diamonds_with_a_cycle_at_every_level_is_resolved_in_linear_work() {
         // Each level has four modules and six import lines, and costs a fixed number of evaluations: one per key,
-        // plus the repeats and decisions of its cycle (about ten).
+        // plus the repeats of its cycle (nine in all).
         let (ten, twenty) = (diamond_chain_work(10), diamond_chain_work(20));
         let bound = |levels: usize| (16 * levels + 16) as u64;
         eprintln!("lookups computed: 10 diamonds: {ten}, 20 diamonds: {twenty}");
