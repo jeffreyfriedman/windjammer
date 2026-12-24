@@ -131,7 +131,10 @@ impl<'ast> CodeGenerator<'ast> {
     /// `(*x)` as a receiver: `*x.f()` is `*(x.f())`, and a bare `&mut i64` would pick the trait method of the
     /// reference (`x.min(y)` is `Ord::min` of `&mut i64`).
     pub(in crate::codegen::rust) fn mut_scalar_receiver(&mut self, object: &Expression<'ast>) -> String {
-        let emitted = self.generate_expression_with_precedence(object);
+        let emitted = match object {
+            Expression::Array { .. } => self.generate_walked_list(object),
+            _ => self.generate_expression_with_precedence(object),
+        };
         match object {
             Expression::Identifier { name, .. } if emitted.starts_with('*') && self.reads_through_mut_scalar_param(name) => {
                 format!("({emitted})")

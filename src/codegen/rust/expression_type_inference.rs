@@ -749,9 +749,7 @@ impl<'ast> CodeGenerator<'ast> {
                 Some(Type::Tuple(tys))
             }
             Expression::Array { elements, .. } => {
-                let elem = elements
-                    .first()
-                    .and_then(|e| self.infer_expression_type(e).or_else(|| self.struct_literal_type(e)))?;
+                let elem = self.list_item_type(elements.first()?)?;
                 Some(Type::Array(Box::new(elem), elements.len()))
             }
             // TDD FIX: Macro invocations return known types
