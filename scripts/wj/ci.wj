@@ -774,6 +774,76 @@ fn gate_workflow(text: string) -> Gate {
     pass()
 }
 
+// ---- workflow gate (R1b): the batch lane workflow cannot be started by hand or by a fork, and its write scopes stay off the tree ----
+// batch-lane.yml is not offload.yml: it holds write scopes (statuses, actions) in two jobs. Refused: workflow_dispatch, pull_request_target,
+// a pull_request / schedule / workflow_run trigger, a top-level permission that is not read, an action not pinned by full sha, and any job that
+// holds a write scope while it checks the tree out (actions/checkout or a local `uses: ./`), since a write token next to tree code could be used by it.
+fn gate_batch_workflow(text: string) -> Gate {
+    let mut in_jobs = false
+    let mut job = ""
+    let mut job_checkout = false
+    let mut job_write = false
+    let mut in_top_perms = false
+    let mut in_job_perms = false
+    for raw in strings.split_lines(text) {
+        let l = strings.trim(raw)
+        if l.starts_with("#") || l.len() == 0 {
+            continue
+        }
+        if strings.contains(l, "workflow_dispatch") || strings.contains(l, "pull_request_target") {
+            return refuse(10, "batch workflow: '" + l + "': a batch lane starts only from a push to ci/lane-*")
+        }
+        if l.starts_with("pull_request:") || l.starts_with("schedule:") || l.starts_with("workflow_run") || l.starts_with("workflow_call") {
+            return refuse(10, "batch workflow: trigger '" + l + "': only a push to ci/lane-* may start it")
+        }
+        if !raw.starts_with(" ") {
+            in_jobs = l == "jobs:"
+            in_top_perms = l == "permissions:"
+            in_job_perms = false
+            if l.starts_with("permissions:") && l != "permissions:" {
+                return refuse(10, "batch workflow: top-level permissions must be the block 'contents: read', found: " + l)
+            }
+            continue
+        }
+        if in_top_perms && l != "contents: read" {
+            return refuse(10, "batch workflow: top-level permissions widened: '" + l + "'")
+        }
+        if l.starts_with("uses:") || l.starts_with("- uses:") {
+            let parts = strings.split(l, "uses:")
+            let target = strings.trim(parts[1])
+            let at = strings.split_whitespace(target)[0]
+            let pieces = strings.split(at, "@")
+            if pieces.len() != 2 || !is_sha40(pieces[1]) {
+                return refuse(10, "batch workflow: action '" + at + "' is not pinned by a full 40-hex commit sha")
+            }
+            if strings.contains(at, "actions/checkout") || at.starts_with("./") {
+                job_checkout = true
+            }
+        }
+        if in_jobs {
+            let is_job_key = raw.starts_with("  ") && !raw.starts_with("   ") && l.ends_with(":")
+            if is_job_key {
+                job = l
+                job_checkout = false
+                job_write = false
+                in_job_perms = false
+            } else if l == "permissions:" {
+                in_job_perms = true
+            } else if in_job_perms && raw.starts_with("      ") {
+                if strings.contains(l, ": write") {
+                    job_write = true
+                }
+            } else if !raw.starts_with("      ") {
+                in_job_perms = false
+            }
+            if job_write && job_checkout {
+                return refuse(10, "batch workflow: job " + job + " holds a write scope and checks the tree out; write scopes belong only to jobs that run inline shell")
+            }
+        }
+    }
+    pass()
+}
+
 // ---- job presets and the job-spec commit ---------------------------------------------------------------------------------
 
 fn os_label(os: string) -> string {
@@ -1480,6 +1550,13 @@ fn all_gates(cfg: Cfg, lane: string, local_sha: string) -> Gated {
     if g4.code != 0 {
         return Gated { gate: g4, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
     }
+    let bw = run("git -C " + quote(cfg.mirror) + " show " + s.mirror_j + ":.github/workflows/batch-lane.yml 2>/dev/null")
+    if bw.status == 0 {
+        let g4a = gate_batch_workflow(bw.out)
+        if g4a.code != 0 {
+            return Gated { gate: g4a, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
+        }
+    }
     let g4b = gate_matrix(cfg, s.mirror_j)
     if g4b.code != 0 {
         return Gated { gate: g4b, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
@@ -2145,6 +2222,16 @@ fn wf_case(real: Cfg, name: string, what: string, from: string, to: string, want
         return false
     }
     let g = gate_workflow(if from == "" { text } else { strings.replace(text, from, to) })
+    show(name, what, want, g.code, g.msg)
+}
+
+fn bwf_case(real: Cfg, name: string, what: string, from: string, to: string, want: int) -> bool {
+    let text = run("cat " + quote(real.root + "/.github/workflows/batch-lane.yml")).out
+    if from != "" && !strings.contains(text, from) {
+        say("FAIL " + name + "  the mutation target '" + from + "' is not in the batch workflow")
+        return false
+    }
+    let g = gate_batch_workflow(if from == "" { text } else { strings.replace(text, from, to) })
     show(name, what, want, g.code, g.msg)
 }
 
@@ -3217,6 +3304,24 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "w5" {
         return wf_case(real, "w5", "a bare `secrets` word (secrets: inherit)", "permissions:\n  contents: read", "permissions:\n  contents: read\nenv:\n  T: x\nsecrets: inherit", 10)
     }
+    if name == "bw0" {
+        return bwf_case(real, "bw0", "the real batch workflow passes the batch workflow gate", "", "", 0)
+    }
+    if name == "bw1" {
+        return bwf_case(real, "bw1", "a workflow_dispatch trigger added to the batch workflow", "on:\n  push:", "on:\n  workflow_dispatch:\n  push:", 10)
+    }
+    if name == "bw2" {
+        return bwf_case(real, "bw2", "a pull_request_target trigger added to the batch workflow", "on:\n  push:", "on:\n  pull_request_target:\n  push:", 10)
+    }
+    if name == "bw3" {
+        return bwf_case(real, "bw3", "a write scope given to the members job, which checks the tree out", "  members:\n    runs-on: ubuntu-latest\n", "  members:\n    runs-on: ubuntu-latest\n    permissions:\n      statuses: write\n", 10)
+    }
+    if name == "bw4" {
+        return bwf_case(real, "bw4", "a checkout added to the claim job, which holds write scopes", "      - name: Re-validate the member list (fail closed)\n        id: validate\n        shell: bash\n        run: |\n          set -eu\n          # the list", "      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n      - name: Re-validate the member list (fail closed)\n        id: validate\n        shell: bash\n        run: |\n          set -eu\n          # the list", 10)
+    }
+    if name == "bw5" {
+        return bwf_case(real, "bw5", "top-level permissions widened to write in the batch workflow", "permissions:\n  contents: read\n\nconcurrency", "permissions:\n  contents: write\n\nconcurrency", 10)
+    }
     if name == "w4" {
         return wf_case(real, "w4", "token permission widened to write", "permissions:\n  contents: read", "permissions:\n  contents: write", 10)
     }
@@ -3765,7 +3870,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
