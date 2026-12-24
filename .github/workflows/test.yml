@@ -51,6 +51,10 @@ jobs:
           FMT_BASE_REF: origin/${{ github.base_ref }}
         run: bash scripts/ci/fmt-pr-hunks.sh "$FMT_BASE_REF" HEAD
 
+      - name: Format gate self-test
+        if: github.event_name == 'pull_request'
+        run: bash scripts/ci/selftest/fmt-pr-hunks-selftest.sh
+
       - name: Check formatting
         if: github.event_name != 'pull_request'
         run: cargo fmt --all -- --check
