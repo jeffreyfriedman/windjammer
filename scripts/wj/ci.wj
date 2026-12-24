@@ -774,315 +774,26 @@ fn gate_workflow(text: string) -> Gate {
     pass()
 }
 
-// ---- workflow gate (R1b): the batch lane workflow is parsed against a fixed shape, and anything else is refused ----------------
-// batch-lane.yml holds write scopes (statuses, actions) in its claim and report jobs, and the file this gate reads comes from the tested tree, so a
-// batch member can edit it. A denylist of line shapes cannot hold (flow style, anchors, odd indents all walk past it), so the file must fit ONE
-// strict subset of YAML, and any line outside it is refused (fail closed):
-//   - two-space indents only; no tabs, no anchors (&x), aliases (*x), tags (!x), merge keys, flow mappings ({...}), quoted or complex keys
-//   - top level keys: name, run-name, on, permissions, concurrency, jobs. `on:` is exactly push with `branches: ['ci/lane-*']` (any other
-//     trigger key is refused); `permissions:` is exactly the block `contents: read` (a one-line value is refused)
-//   - job keys: runs-on, timeout-minutes, needs, if, outputs, permissions, env, steps (so no `uses:`/`container`/`services`/`strategy` on a job);
-//     a job `permissions:` is a block of read, none or write values (a one-line value such as write-all is refused)
-//   - step keys: uses, name, id, shell, run, if, env, with, timeout-minutes; every `uses:` is pinned by a full 40-hex commit sha
-//   - the word `secrets` is refused anywhere outside a comment, run bodies included
-//   - a job that holds a write scope may use no action at all and may not fetch tree files in its run bodies (git clone and fetch,
-//     gh repo clone, curl, wget, /contents/, archive, download-artifact); a job that checks the tree out holds no write scope.
-// Not covered: a sha that looks pinned can still be an upstream fork-network commit; the gate pins the shape, not the origin of an action.
-fn spaces_of(raw: string) -> int {
-    let mut n = 0
-    while n < raw.len() && raw[n..n + 1].to_string() == " " {
-        n = n + 1
-    }
-    n
-}
-
-// the line with every ${{ ... }} expression removed (an expression may hold braces, && or quotes of its own)
-fn strip_expr(l: string) -> string {
-    let parts = strings.split(l, "$" + "{{")
-    let mut out = parts[0]
-    let mut k = 1
-    while k < parts.len() {
-        let rest = strings.split(parts[k], "}}")
-        let mut m = 1
-        let mut tail = ""
-        while m < rest.len() {
-            tail = tail + (if m > 1 { "}}" } else { "" }) + rest[m]
-            m = m + 1
-        }
-        out = out + " " + tail
-        k = k + 1
-    }
-    out
-}
-
-fn bw_refuse(msg: string) -> Gate {
-    refuse(10, "batch workflow: " + msg)
-}
-
-fn bw_job_verdict(job: string, write: bool, checkout: bool, uses_any: bool, fetches: bool) -> Gate {
-    if write && checkout {
-        return bw_refuse("job " + job + " holds a write scope and checks the tree out; write scopes belong only to jobs that run inline shell")
-    }
-    if write && uses_any {
-        return bw_refuse("job " + job + " holds a write scope and uses an action; write jobs run inline shell only")
-    }
-    if write && fetches {
-        return bw_refuse("job " + job + " holds a write scope and its shell fetches repository files (git clone/fetch, curl, /contents/, archive, download-artifact)")
-    }
-    pass()
-}
-
-fn bw_fetch_word(l: string) -> bool {
-    strings.contains(l, "git clone") || strings.contains(l, "git fetch") || strings.contains(l, "git checkout") || strings.contains(l, "git archive") || strings.contains(l, "gh repo clone") || strings.contains(l, "curl") || strings.contains(l, "wget") || strings.contains(l, "/contents/") || strings.contains(l, "download-artifact") || strings.contains(l, "/tarball/") || strings.contains(l, "/zipball/")
-}
-
-fn bw_odd_token(l: string) -> string {
-    for t in strings.split_whitespace(l) {
-        if t.starts_with("&") && t != "&&" {
-            return t
-        }
-        if t.starts_with("*") || t.starts_with("<<") || (t.starts_with("!") && t != "!=" && t != "!") || t.starts_with("|*") {
-            return t
-        }
-    }
-    ""
-}
-
-fn gate_batch_workflow(text: string) -> Gate {
-    let mut section = ""
-    let mut on_state = 0
-    let mut saw_top_perms = false
-    let mut jobs_seen = 0
-    let mut job = ""
-    let mut j_write = false
-    let mut j_checkout = false
-    let mut j_uses = false
-    let mut j_fetch = false
-    let mut sub = ""
-    let mut in_run = false
-    let mut run_key = 0
-    for raw in strings.split_lines(text) {
-        let l = strings.trim(raw)
-        if in_run {
-            if l.len() == 0 || spaces_of(raw) > run_key {
-                if strings.contains(l, "secrets") {
-                    return bw_refuse("a run body mentions secrets: no secret may be used")
-                }
-                if bw_fetch_word(l) {
-                    j_fetch = true
-                }
-                continue
-            }
-            in_run = false
-        }
-        if l.len() == 0 || l.starts_with("#") {
-            continue
-        }
-        if strings.contains(raw, "\t") {
-            return bw_refuse("a tab in '" + l + "': indent with spaces")
-        }
-        if strings.contains(l, "secrets") {
-            return bw_refuse("mentions secrets: no secret may be used ('" + l + "')")
-        }
-        if l == "---" || l == "..." {
-            return bw_refuse("document marker '" + l + "' is not allowed")
-        }
-        let flat = strip_expr(l)
-        if strings.contains(flat, "{") || strings.contains(flat, "}") {
-            return bw_refuse("flow mapping or stray brace in '" + l + "'")
-        }
-        let odd = bw_odd_token(flat)
-        if odd != "" {
-            return bw_refuse("anchor, alias, tag or merge key '" + odd + "' in '" + l + "'")
-        }
-        let ind = spaces_of(raw)
-        if ind % 2 != 0 {
-            return bw_refuse("odd indentation in '" + l + "'")
-        }
-        let item = l.starts_with("- ")
-        let body = if item { strings.trim(l[2..l.len()].to_string()) } else { l }
-        if body.starts_with("\"") || body.starts_with("'") || body.starts_with("?") || body.starts_with("[") {
-            return bw_refuse("quoted or complex key in '" + l + "'")
-        }
-        if !strings.contains(body, ":") {
-            return bw_refuse("line '" + l + "' is not a key: value line")
-        }
-        let kv = strings.split(body, ":")
-        let key = kv[0]
-        let val = strings.trim(body[key.len() + 1..body.len()].to_string())
-        if ind == 0 {
-            if item {
-                return bw_refuse("a list item at the top level: '" + l + "'")
-            }
-            if job != "" {
-                let v = bw_job_verdict(job, j_write, j_checkout, j_uses, j_fetch)
-                if v.code != 0 {
-                    return v
-                }
-                job = ""
-            }
-            section = key
-            sub = ""
-            if key == "on" || key == "permissions" || key == "jobs" {
-                if val != "" {
-                    return bw_refuse("'" + key + ":' must be a block, not '" + l + "'")
-                }
-            } else if key != "name" && key != "run-name" && key != "concurrency" {
-                return bw_refuse("top-level key '" + key + "' is not allowed")
-            }
-            if key == "permissions" {
-                saw_top_perms = false
-            }
-            continue
-        }
-        if section == "on" {
-            if ind == 2 && l == "push:" && on_state == 0 {
-                on_state = 1
-                continue
-            }
-            if ind == 4 && l == "branches: ['ci/lane-*']" && on_state == 1 {
-                on_state = 2
-                continue
-            }
-            return bw_refuse("the trigger block must be exactly push with branches: ['ci/lane-*'], found: '" + l + "'")
-        }
-        if section == "permissions" {
-            if ind == 2 && l == "contents: read" && !saw_top_perms {
-                saw_top_perms = true
-                continue
-            }
-            return bw_refuse("top-level permissions must be exactly 'contents: read', found: '" + l + "'")
-        }
-        if section == "concurrency" || section == "name" || section == "run-name" {
-            continue
-        }
-        if section != "jobs" {
-            return bw_refuse("unexpected line '" + l + "'")
-        }
-        // inside jobs
-        if ind == 2 {
-            if item || val != "" || strings.contains(key, " ") {
-                return bw_refuse("a job must be 'NAME:' on its own, found '" + l + "'")
-            }
-            if job != "" {
-                let v = bw_job_verdict(job, j_write, j_checkout, j_uses, j_fetch)
-                if v.code != 0 {
-                    return v
-                }
-            }
-            job = key
-            jobs_seen = jobs_seen + 1
-            j_write = false
-            j_checkout = false
-            j_uses = false
-            j_fetch = false
-            sub = ""
-            continue
-        }
-        if ind == 4 {
-            if item {
-                return bw_refuse("a list item where a job key belongs: '" + l + "'")
-            }
-            let ok = key == "runs-on" || key == "timeout-minutes" || key == "needs" || key == "if" || key == "outputs" || key == "permissions" || key == "env" || key == "steps"
-            if !ok {
-                return bw_refuse("job " + job + ": key '" + key + "' is not allowed")
-            }
-            if (key == "permissions" || key == "outputs" || key == "env" || key == "steps") && val != "" {
-                return bw_refuse("job " + job + ": '" + key + ":' must be a block, not '" + l + "' (a one-line permissions such as write-all is refused)")
-            }
-            sub = key
-            continue
-        }
-        if sub == "permissions" {
-            if ind != 6 || item {
-                return bw_refuse("job " + job + ": permissions entries are 'scope: read|none|write' at six spaces, found '" + l + "'")
-            }
-            if val == "write" {
-                j_write = true
-            } else if val != "read" && val != "none" {
-                return bw_refuse("job " + job + ": permission '" + l + "' is not read, none or write")
-            }
-            continue
-        }
-        if sub == "outputs" || sub == "env" {
-            if ind != 6 || item {
-                return bw_refuse("job " + job + ": " + sub + " entries are 'KEY: value' at six spaces, found '" + l + "'")
-            }
-            continue
-        }
-        if sub != "steps" {
-            return bw_refuse("job " + job + ": unexpected line '" + l + "'")
-        }
-        // steps: items start at six spaces with '- ', fields sit at eight
-        if ind == 6 && !item {
-            return bw_refuse("job " + job + ": a step must start with '- ', found '" + l + "'")
-        }
-        if ind != 6 && ind != 8 && ind != 10 {
-            return bw_refuse("job " + job + ": unexpected indentation in '" + l + "'")
-        }
-        if ind == 10 {
-            if item {
-                return bw_refuse("job " + job + ": a nested list '" + l + "'")
-            }
-            continue
-        }
-        if ind == 8 && item {
-            return bw_refuse("job " + job + ": a nested list item '" + l + "'")
-        }
-        let sk = key
-        let sok = sk == "uses" || sk == "name" || sk == "id" || sk == "shell" || sk == "run" || sk == "if" || sk == "env" || sk == "with" || sk == "timeout-minutes"
-        if !sok {
-            return bw_refuse("job " + job + ": step key '" + sk + "' is not allowed")
-        }
-        if sk == "uses" {
-            j_uses = true
-            let at = strings.split_whitespace(val)[0]
-            let pieces = strings.split(at, "@")
-            if pieces.len() != 2 || !is_sha40(pieces[1]) {
-                return bw_refuse("action '" + at + "' is not pinned by a full 40-hex commit sha")
-            }
-            if strings.contains(at, "checkout") {
-                j_checkout = true
-            }
-        } else if sk == "run" {
-            if val == "|" || val == "|-" || val == ">" || val == ">-" {
-                in_run = true
-                run_key = 8
-            } else if bw_fetch_word(val) {
-                j_fetch = true
-            }
-        } else if (sk == "env" || sk == "with") && val != "" {
-            return bw_refuse("job " + job + ": '" + sk + ":' must be a block, not '" + l + "'")
-        }
-        if (val == "|" || val == "|-" || val == ">" || val == ">-") && sk != "run" {
-            return bw_refuse("job " + job + ": a block scalar is allowed only for run, found '" + l + "'")
-        }
-    }
-    if job != "" {
-        let v = bw_job_verdict(job, j_write, j_checkout, j_uses, j_fetch)
-        if v.code != 0 {
-            return v
-        }
-    }
-    if on_state != 2 {
-        return bw_refuse("no push trigger on ci/lane-*")
-    }
-    if !saw_top_perms {
-        return bw_refuse("no top-level 'permissions: contents: read'")
-    }
-    if jobs_seen == 0 {
-        return bw_refuse("no jobs")
-    }
-    pass()
-}
-
-// the lane gate's call: the batch workflow at the lane head's tested tree, when the head carries one
-fn batch_workflow_gate(cfg: Cfg, mirror_j: string) -> Gate {
-    let bw = run("git -C " + quote(cfg.mirror) + " show " + mirror_j + ":.github/workflows/batch-lane.yml 2>/dev/null")
-    if bw.status != 0 {
+// ---- workflow gate (R1b): the batch lane workflow may not change in a lane batch ------------------------------------------------
+// batch-lane.yml holds write scopes (statuses, actions) in its claim and report jobs, and the copy a lane tests comes from the tested tree, so a
+// batch member could edit it. Parsing YAML to judge such an edit cannot hold (YAML breaks lines on a lone CR, U+2028 and NEL, folds and quotes
+// scalars across lines, and more), so the gate does not parse: the tested tree's copy must be byte-identical to the copy on the base branch at the
+// recorded merge base, and any difference refuses the lane. A change to the workflow goes through its own reviewed PR, never rides a batch.
+// Git blob ids are compared (equal id means equal bytes); a file absent on one side and present on the other is a difference.
+fn gate_batch_blobs(base_blob: string, tree_blob: string) -> Gate {
+    if base_blob == tree_blob {
         return pass()
     }
-    gate_batch_workflow(bw.out)
+    refuse(10, "batch workflow: .github/workflows/batch-lane.yml in the tested tree (" + (if tree_blob == "" { "absent" } else { tree_blob }) + ") differs from the base branch's copy at the merge base (" + (if base_blob == "" { "absent" } else { base_blob }) + "); change it in its own reviewed PR, not in a lane batch")
+}
+
+// the blob id of the batch workflow at `rev` in the mirror, or "" when the file is absent there
+fn batch_blob_of(cfg: Cfg, rev: string) -> string {
+    let r = git_in(cfg.mirror, "rev-parse --verify -q " + rev + ":.github/workflows/batch-lane.yml")
+    if r.status != 0 {
+        return ""
+    }
+    strings.trim(r.out)
 }
 
 // ---- job presets and the job-spec commit ---------------------------------------------------------------------------------
@@ -1453,7 +1164,8 @@ fn gate_base(cfg: Cfg, repo: string, local_j: string, mirror_j: string, mirror_s
     if (li != "yes" && li != "no") || xi != li {
         return refuse(10, "GB: " + INTRODUCE_TRAILER + " is '" + li + "' locally and '" + xi + "' in the mirror (want one yes|no, unchanged)")
     }
-    pass()
+    // the batch workflow is byte-equal to the base branch's copy at the verified merge base (its image in the mirror)
+    gate_batch_blobs(batch_blob_of(cfg, image), batch_blob_of(cfg, mirror_j))
 }
 
 fn job_slug(job: string) -> string {
@@ -1790,10 +1502,6 @@ fn all_gates(cfg: Cfg, lane: string, local_sha: string) -> Gated {
     let g4 = gate_workflow(wf.out)
     if g4.code != 0 {
         return Gated { gate: g4, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
-    }
-    let g4a = batch_workflow_gate(cfg, s.mirror_j)
-    if g4a.code != 0 {
-        return Gated { gate: g4a, mirror_sha: s.mirror_sha, mirror_j: s.mirror_j }
     }
     let g4b = gate_matrix(cfg, s.mirror_j)
     if g4b.code != 0 {
@@ -2464,37 +2172,6 @@ fn wf_case(real: Cfg, name: string, what: string, from: string, to: string, want
 }
 
 // every mutation (a [from, to] pair on the real batch workflow) must be refused with code 10 and a message holding `tag`
-fn bw_refused(real: Cfg, name: string, what: string, tag: string, muts: Vec<Vec<string>>) -> bool {
-    let text = run("cat " + quote(real.root + "/.github/workflows/batch-lane.yml")).out
-    let mut all = true
-    let mut n = 0
-    for m in muts {
-        n = n + 1
-        if !strings.contains(text, m[0]) {
-            say("FAIL " + name + "." + n.to_string() + "  the mutation target '" + m[0] + "' is not in the batch workflow")
-            all = false
-            continue
-        }
-        let g = gate_batch_workflow(strings.replace(text, m[0], m[1]))
-        let ok = g.code == 10 && (tag == "" || strings.contains(g.msg, tag))
-        say((if ok { "PASS " } else { "FAIL " }) + name + "." + n.to_string() + "  " + what + " [" + (if m[1].len() > 60 { m[1][0..60].to_string() } else { m[1] }) + "]  expect 10 (" + tag + ") got " + g.code.to_string() + "  [" + g.msg + "]")
-        if !ok {
-            all = false
-        }
-    }
-    all
-}
-
-fn bwf_case(real: Cfg, name: string, what: string, from: string, to: string, want: int) -> bool {
-    let text = run("cat " + quote(real.root + "/.github/workflows/batch-lane.yml")).out
-    if from != "" && !strings.contains(text, from) {
-        say("FAIL " + name + "  the mutation target '" + from + "' is not in the batch workflow")
-        return false
-    }
-    let g = gate_batch_workflow(if from == "" { text } else { strings.replace(text, from, to) })
-    show(name, what, want, g.code, g.msg)
-}
-
 fn known_agg(real: Cfg, dir: string, matrix: string, record: string, sha: string) -> int {
     run("mkdir -p " + quote(dir + "/s/x") + " && printf '%s\\n' " + quote(matrix) + " > " + quote(dir + "/m.json") + " && printf '%s\\n' " + quote(record) + " > " + quote(dir + "/s/x/shard.json"))
     run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(dir + "/m.json") + " " + quote(dir + "/s") + " " + sha + " > " + quote(dir + "/agg.json") + " 2>/dev/null").status
@@ -3564,85 +3241,59 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "w5" {
         return wf_case(real, "w5", "a bare `secrets` word (secrets: inherit)", "permissions:\n  contents: read", "permissions:\n  contents: read\nenv:\n  T: x\nsecrets: inherit", 10)
     }
-    if name == "bw0" {
-        return bwf_case(real, "bw0", "the real batch workflow passes the batch workflow gate", "", "", 0)
+    if name == "bw0" || name == "bw1" || name == "bw2" || name == "bw3" || name == "bw4" || name == "bw5" || name == "bw6" {
+        // byte-compare gate on blob ids: the tested copy is the real batch workflow with bytes appended (a YAML-subset parser would be
+        // blind to each of these), so the verdict must follow the bytes, not the YAML
+        let d = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-st-bw.XXXXXX\"")
+        let wf = quote(real.root + "/.github/workflows/batch-lane.yml")
+        let base_blob = out_of("git hash-object " + wf)
+        let extra = if name == "bw1" { "# x\\r  on:\\r  workflow_dispatch:\\n" }
+            else if name == "bw2" { "# x\\0342\\0200\\0250  workflow_dispatch:\\n" }
+            else if name == "bw3" { "# multi-line run scalar\\n      - run: \\\"echo\\n          git clone https://example.invalid/x.git\\\"\\n" }
+            else if name == "bw4" { " " }
+            else { "" }
+        run("{ cat " + wf + "; printf '%b' " + quote(extra) + "; } > " + quote(d + "/f"))
+        let tree_blob = if name == "bw5" { "" } else { out_of("git hash-object " + quote(d + "/f")) }
+        let base_for = if name == "bw6" { "" } else { base_blob }
+        let g = gate_batch_blobs(base_for, tree_blob)
+        let want = if name == "bw0" { 0 } else { 10 }
+        let what = if name == "bw0" { "the real batch workflow, unchanged, passes the byte compare" }
+            else if name == "bw1" { "a lone-CR line break that smuggles in a workflow_dispatch trigger is refused" }
+            else if name == "bw2" { "a U+2028 line break that smuggles in a trigger is refused" }
+            else if name == "bw3" { "a multi-line double-quoted run scalar with a fetch is refused" }
+            else if name == "bw4" { "a one-byte whitespace change is refused" }
+            else if name == "bw5" { "the workflow deleted in the tested tree is refused" }
+            else { "the workflow added in the tested tree (absent on the base) is refused" }
+        run("rm -rf " + quote(d))
+        return show(name, what, want, g.code, g.msg)
     }
-    if name == "bw1" {
-        return bwf_case(real, "bw1", "a workflow_dispatch trigger added to the batch workflow", "on:\n  push:", "on:\n  workflow_dispatch:\n  push:", 10)
-    }
-    if name == "bw2" {
-        return bwf_case(real, "bw2", "a pull_request_target trigger added to the batch workflow", "on:\n  push:", "on:\n  pull_request_target:\n  push:", 10)
-    }
-    if name == "bw3" {
-        return bwf_case(real, "bw3", "a write scope given to the members job, which checks the tree out", "  members:\n    runs-on: ubuntu-latest\n", "  members:\n    runs-on: ubuntu-latest\n    permissions:\n      statuses: write\n", 10)
-    }
-    if name == "bw4" {
-        return bwf_case(real, "bw4", "a checkout added to the claim job, which holds write scopes", "      - name: Re-validate the member list (fail closed)\n        id: validate\n        shell: bash\n        run: |\n          set -eu\n          # the list", "      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n      - name: Re-validate the member list (fail closed)\n        id: validate\n        shell: bash\n        run: |\n          set -eu\n          # the list", 10)
-    }
-    if name == "bw5" {
-        return bwf_case(real, "bw5", "top-level permissions widened to write in the batch workflow", "permissions:\n  contents: read\n\nconcurrency", "permissions:\n  contents: write\n\nconcurrency", 10)
-    }
-    if name == "bw6" {
-        let on = "on:\n  push:\n    branches: ['ci/lane-*']"
-        let ms = [[on, "on: [push, pull_request]"], [on, "on: pull_request"], [on, "on: [push]"], [on, on + "\n  pull_request:"], [on, on + "\n  pull_request_review:"], [on, on + "\n  merge_group:"], [on, on + "\n  schedule:"], [on, on + "\n  repository_dispatch:"], [on, on + "\n  issue_comment:"], [on, on + "\n  workflow_run:"], [on, on + "\n  workflow_call:"], [on, on + "\n  \"pull_request\":"], [on, on + "\n  workflow_dispatch:"], [on, on + "\n  pull_request_target:"], [on, "on:\n  push:\n    branches: ['ci/lane-*']\n    tags: ['v*']"]]
-        return bw_refused(real, "bw6", "a trigger form beyond a push to ci/lane-*", "", ms)
-    }
-    if name == "bw7" {
-        let b = "branches: ['ci/lane-*']"
-        return bw_refused(real, "bw7", "the branches filter is not exactly ['ci/lane-*']", "trigger block", [[b, "branches: ['**']"], [b, "branches: ['ci/lane-*', 'main']"], [b, "branches: [\"ci/lane-*\"]"], [b, "branches: ci/lane-*"]])
-    }
-    if name == "bw8" {
-        let t = "permissions:\n  contents: read\n\nconcurrency"
-        return bw_refused(real, "bw8", "top-level permissions that are not exactly contents: read", "permissions", [[t, "permissions: write-all\n\nconcurrency"], [t, "permissions: read-all\n\nconcurrency"], [t, "permissions:\n  contents: read\n  statuses: write\n\nconcurrency"], [t, "permissions:\n  contents: write\n\nconcurrency"]])
-    }
-    if name == "bw9" {
-        let cp = "    permissions:\n      actions: write\n      statuses: write\n      pull-requests: read\n"
-        let co = "      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0\n"
-        let st = "    steps:\n      - name: Re-validate"
-        return bw_refused(real, "bw9", "a job permissions form that hides a write scope", "", [[cp, "    permissions: write-all\n"], [cp, "    permissions: { statuses: write }\n"], [cp, "    permissions: write-all\n"], [cp, "    permissions:\n      statuses: write-all\n"], [cp, "    permissions:\n      statuses: admin\n"], [cp, "    permissions: write-all\n    env:\n      X: y\n"], [st, "    steps:\n" + co + "      - name: Re-validate"]])
-    }
-    if name == "bw10" {
-        let st = "    steps:\n      - name: Re-validate"
-        let co = "d23441a48e516b6c34aea4fa41551a30e30af803"
-        return bw_refused(real, "bw10", "a flow-style or quoted-key step", "", [[st, "    steps:\n      - {uses: actions/checkout@" + co + "}\n      - name: Re-validate"], [st, "    steps:\n      - \"uses\": actions/checkout@" + co + "\n      - name: Re-validate"], [st, "    steps:\n      - { name: x, run: echo }\n      - name: Re-validate"], [st, "    steps:\n      - 'uses': actions/checkout@" + co + "\n      - name: Re-validate"]])
-    }
-    if name == "bw11" {
-        let m1 = "    steps:\n      - uses: actions/checkout"
-        let c1 = "    steps:\n      - name: Re-validate"
-        return bw_refused(real, "bw11", "a YAML anchor, alias or merge key", "anchor", [[m1, "    steps: &s\n      - uses: actions/checkout"], [c1, "    steps: *s\n      - name: Re-validate"], [m1, "    steps:\n      - &c uses: actions/checkout"], [c1, "    steps:\n      - <<: *c\n      - name: Re-validate"], [c1, "    steps:\n      - !!str x\n      - name: Re-validate"]])
-    }
-    if name == "bw12" {
-        let r = "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    outputs:"
-        return bw_refused(real, "bw12", "odd or off-shape indentation", "", [[r, "   runs-on: ubuntu-latest\n   timeout-minutes: 10\n   outputs:"], [r, "    runs-on: ubuntu-latest\n    timeout-minutes: 10\n     outputs:"], [r, "    runs-on: ubuntu-latest\n\ttimeout-minutes: 10\n    outputs:"], ["  claim:\n", "  claim:\n   if: always()\n"]])
-    }
-    if name == "bw13" {
-        let co = "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"
-        return bw_refused(real, "bw13", "an action not pinned by a full sha", "pinned", [[co, "actions/checkout@v6"], [co, "actions/checkout@main"], [co, "actions/checkout@d23441a"], [co, "./local-action"], [co, "actions/checkout"]])
-    }
-    if name == "bw14" {
-        return bw_refused(real, "bw14", "a secret in the batch workflow", "secrets", [["    env:\n      GH_TOKEN:", "    env:\n      SECRET_X: secrets.Y\n      GH_TOKEN:"], ["permissions:\n  contents: read\n\nconcurrency", "permissions:\n  contents: read\n\nsecrets: inherit\nconcurrency"], ["          set -eu\n          # the list", "          set -eu\n          echo secrets.X\n          # the list"]])
-    }
-    if name == "bw15" {
-        let r = "          set -eu\n          # the list"
-        return bw_refused(real, "bw15", "a write job that fetches repository files", "fetches", [[r, "          set -eu\n          git clone https://example.invalid/x.git\n          # the list"], [r, "          set -eu\n          curl -sL https://example.invalid/x.sh\n          # the list"], [r, "          set -eu\n          gh api repos/o/r/contents/f\n          # the list"], [r, "          set -eu\n          gh repo clone o/r\n          # the list"], ["      - name: Re-validate the member list (fail closed)\n        id: validate\n        shell: bash\n        run: |", "      - name: x\n        run: git fetch origin\n      - name: Re-validate the member list (fail closed)\n        id: validate\n        shell: bash\n        run: |"]])
-    }
-    if name == "bw16" {
-        let st = "    steps:\n      - name: Re-validate"
-        let up = "      - uses: actions/upload-artifact@d23441a48e516b6c34aea4fa41551a30e30af803\n"
-        return bw_refused(real, "bw16", "a write job that uses an action, or a job key that smuggles code in", "", [[st, "    steps:\n" + up + "      - name: Re-validate"], ["    timeout-minutes: 10\n    permissions:", "    timeout-minutes: 10\n    uses: o/r/.github/workflows/x.yml@d23441a48e516b6c34aea4fa41551a30e30af803\n    permissions:"], ["    timeout-minutes: 10\n    permissions:", "    timeout-minutes: 10\n    container: img\n    permissions:"], ["    timeout-minutes: 10\n    permissions:", "    timeout-minutes: 10\n    strategy:\n      matrix: x\n    permissions:"]])
-    }
-    if name == "bwg" || name == "bwg2" {
-        // the lane gate itself must call the batch workflow gate: a batch-lane.yml planted in the tested tree decides the lane gate
+    if name == "bwg" || name == "bwg2" || name == "bwg3" || name == "bwg4" {
+        // GB itself must call the byte compare: bwg adds the file in the tested tree only, bwg2 plants it on the base and keeps it
+        // (control), bwg3 changes one byte of it in the tested tree, bwg4 deletes it in the tested tree
         let w0 = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
         let s = w0.src
         let real_text = run("cat " + quote(real.root + "/.github/workflows/batch-lane.yml")).out
-        let text = if name == "bwg" { strings.replace(real_text, "on:\n  push:", "on:\n  workflow_dispatch:\n  push:") } else { real_text }
-        run("cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && mkdir -p .github/workflows && printf '%s\\n' " + quote(text) + " > .github/workflows/batch-lane.yml && git add .github/workflows/batch-lane.yml && git commit -q -m plant-batch-workflow")
+        let env = "cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && "
+        let put = "mkdir -p .github/workflows && printf '%s\\n' " + quote(real_text) + " > .github/workflows/batch-lane.yml && git add .github/workflows/batch-lane.yml && git commit -q -m plant-batch-workflow"
+        if name == "bwg" {
+            run(env + put)
+        } else {
+            run(env + "git checkout -q next/v0.50.0 && " + put + " && git checkout -q work && git merge -q --no-edit next/v0.50.0")
+            if name == "bwg3" {
+                run(env + "printf ' ' >> .github/workflows/batch-lane.yml && git add -A && git commit -q -m one-byte")
+            } else if name == "bwg4" {
+                run(env + "git rm -q .github/workflows/batch-lane.yml && git commit -q -m drop-it")
+            }
+        }
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
         let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
-        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), "", "")
+        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), world_trailers(s, sha), "")
         rebuild_mirror(w.cfg)
-        let ok = if name == "bwg" { gate_case("bwg", "the lane gate refuses a planted batch workflow with a workflow_dispatch trigger", gates_code(w), 10, "batch workflow") } else { gate_case("bwg2", "control: the lane gate passes the same planted batch workflow unmodified", gates_code(w), 0, "") }
+        let lj = out_of("git -C " + quote(s) + " rev-parse refs/heads/" + w.lane)
+        let mj = out_of("git -C " + quote(w.cfg.mirror) + " rev-parse refs/heads/" + w.lane)
+        let gb = gate_base(w.cfg, s, lj, mj, sha)
+        let want = if name == "bwg2" { 0 } else { 10 }
+        let ok = show(name, if name == "bwg" { "GB refuses a batch workflow added in the tested tree" } else if name == "bwg2" { "control: GB passes the batch workflow unchanged from the base" } else if name == "bwg3" { "GB refuses a one-byte change to the batch workflow" } else { "GB refuses the batch workflow deleted in the tested tree" }, want, gb.code, gb.msg)
         drop_world(w)
         return ok
     }
@@ -4194,7 +3845,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bw7", "bw8", "bw9", "bw10", "bw11", "bw12", "bw13", "bw14", "bw15", "bw16", "bwg", "bwg2", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
