@@ -56,6 +56,7 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0211 | a parameter is changed and its value also leaves the body: `wj fix` adds a local copy (`let mut s = s`) |
 | WJ0214 | a method call `x.m()` that two traits in scope both answer, with no inherent method of the name (E0034): call `Trait::m(x)` |
 | WJ0223 | a method call `x.m()` that two imported packages both add to another package's type (an inherent `impl` on a dependency's type), which declares no `m` itself: import only one of them in that module |
+| WJ0225 | an import whose first word names two modules: `use one::get` in `a/user.wj` beside `a/one.wj`, in a program that also has `one.wj`: start it with `crate::a::one` or `crate::one` |
 | WJ0195 | a WJSL shader calls a function that is no WGSL builtin, constructor, struct or `fn` in the shader |
 | WJ0196 | a WJSL shader holds a character the lexer cannot tokenize, such as a `#` line (use `//`) |
 | WJ0020 | `string + int`, arithmetic on strings, or declared `int` mixed with declared `float` |

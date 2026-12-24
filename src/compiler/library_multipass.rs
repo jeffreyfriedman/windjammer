@@ -1,5 +1,6 @@
 //! Multi-file library build with global multi-pass analysis.
 
+use super::library_codegen_inputs::Placing;
 use super::restored_module_signatures::{RestoredModuleSignatures, SkippedModule};
 use crate::analyzer::{Analyzer, SignatureRegistry};
 use crate::codegen::rust::CodeGenerator;
@@ -1168,6 +1169,7 @@ pub(crate) fn build_library_multipass(
 
     let mut converged_qualified_keys = super::converged_module_signatures::register_all_files(global_mut(&report, &mut final_global_registry), &sources, &src_base, |i| stripped_programs[i].as_ref().unwrap_or(&parsed_programs[i]), |i| step4b_analyses[i].as_ref().map(|a| &a.registry));
 
+    let placing = Placing::new(output, &src_base);
     for batch_start in (0..total_codegen).step_by(CODEGEN_BATCH_SIZE) {
         let batch_end = (batch_start + CODEGEN_BATCH_SIZE).min(total_codegen);
         let batch = &codegen_indices[batch_start..batch_end];
@@ -1288,8 +1290,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_library_const_types(&library_consts);
             codegen.set_global_enum_variant_types((*global_enum_variant_types).clone());
             super::library_codegen_inputs::apply_stdlib_api_types(&mut codegen, &needed_stdlib_modules, config);
-            codegen.set_output_position(&analysis.output_file, output, src_base.as_path());
-            codegen.set_source_file(file);
+            placing.place(&mut codegen, file, &analysis.output_file);
             codegen.set_library_source_root(src_base.clone());
             codegen.set_package_scope(&type_defining_modules_arc, &sources, &parsed_programs);
             codegen.set_extern_submodule_qualifiers((*extern_submodule_qualifiers_arc).clone());

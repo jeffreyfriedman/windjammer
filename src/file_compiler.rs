@@ -44,10 +44,25 @@ pub struct ModuleCompiler {
     // Enables type inference for field accesses on imported structs (e.g., stack.quantity → i32)
     // Without this, Copy-type fields on cross-module structs get unnecessary .clone()
     pub global_struct_field_types: HashMap<String, HashMap<String, parser::Type>>,
+    /// Where every bare import of the program starts, by its source root: resolved once per build.
+    import_starts: Option<(PathBuf, crate::check::ImportStarts)>,
 }
 
 #[allow(dead_code)]
 impl ModuleCompiler {
+    /// Where every bare import of the program under `source_root` starts (`check::import_starts`, the resolution of
+    /// `wj check` and the interpreter), resolved once per build.
+    pub(crate) fn import_starts(&mut self, source_root: &Path) -> &crate::check::ImportStarts {
+        let resolved = matches!(&self.import_starts, Some((root, _)) if root == source_root);
+        if !resolved {
+            self.import_starts = Some((
+                source_root.to_path_buf(),
+                crate::check::import_starts(source_root),
+            ));
+        }
+        &self.import_starts.as_ref().expect("resolved above").1
+    }
+
     /// Cross-module struct field types for imported type inference. std's own types (`Duration`, `Instant`) are
     /// declared by the core surface (std/rust_core.wji): a std module's placeholder struct of the same name
     /// (std/time.wj's chrono-era `struct Duration`) is not a user declaration and must not shadow the surface's
@@ -101,6 +116,7 @@ impl ModuleCompiler {
             global_signatures: analyzer::SignatureRegistry::new(), // BUG #8 FIX: Global signatures
             path_dep_signatures_loaded: false,
             global_struct_field_types: HashMap::new(), // Cross-module struct field types
+            import_starts: None,
         }
     }
 

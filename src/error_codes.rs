@@ -603,6 +603,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
+        self.register(WjErrorCode {
+            code: "WJ0225".to_string(),
+            title: "Import whose first word names two modules".to_string(),
+            explanation: "An import whose first word does not say where it starts (`use one::get`, not `use crate::one::get`) means the module `one` beside the file, or the folder's own module when it has that name, else the module `one` at the crate root. When the word also names another module (one at the crate root, one that another import of the file binds to the word, or a package of `wj.toml`), a reader cannot tell which is meant, and a new file could change it. `wj check`, `wj build`, `wj test` and every kind of `wj run` refuse the import, at the top of a file and in a function body.".to_string(),
+            causes: vec!["`use one::get` in `a/user.wj`, where both `a/one.wj` and `one.wj` exist".to_string()],
+            solutions: vec!["Write the full path of the module you mean: `use crate::a::one::get` or `use crate::one::get`.".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
     }
 
     /// ADR-0002: explicit `let mut` (WJ0051).

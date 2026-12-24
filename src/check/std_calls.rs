@@ -384,10 +384,26 @@ impl Calls<'_, '_> {
         })
     }
 
+    /// The names that a `use` binds, each with the path it starts at (`resolve::Collected::placed`).
+    fn placed_uses(
+        &self,
+        path: &[String],
+        alias: &Option<String>,
+        location: &Option<Location>,
+    ) -> Vec<UseDecl> {
+        let mut uses = resolve::expand_use(path, alias, false, location);
+        for u in &mut uses {
+            if let Some(segments) = self.scopes.placed(self.module, u) {
+                u.segments = segments;
+            }
+        }
+        uses
+    }
+
     /// A `use` declaration (at module level or in a block), judged by the std path each name it binds resolves to.
     /// A module-level `use` gets the import table's missing-item check; a block's `use` (`in_block`) is judged as a path.
     fn judge_use(&mut self, path: &[String], alias: &Option<String>, location: &Option<Location>, in_block: bool) {
-        for decl in resolve::expand_use(path, alias, false, location) {
+        for decl in self.placed_uses(path, alias, location) {
             let glob = decl.binding == Binding::Glob;
             for target in self.judged_targets(&decl.segments, location) {
                 self.judge_import(&target, glob, location, in_block);
@@ -725,7 +741,12 @@ impl Visitor for Calls<'_, '_> {
         let uses = stmts
             .iter()
             .filter_map(|s| match s {
-                Statement::Use { path, alias, location, .. } => Some(resolve::expand_use(path, alias, false, location)),
+                Statement::Use {
+                    path,
+                    alias,
+                    location,
+                    ..
+                } => Some(self.placed_uses(path, alias, location)),
                 _ => None,
             })
             .flatten()

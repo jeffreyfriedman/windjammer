@@ -2,6 +2,7 @@
 
 use super::external_imports;
 use crate::codegen::rust::CodeGenerator;
+use crate::resolve::ImportStart;
 
 impl CodeGenerator<'_> {
     pub(in crate::codegen::rust) fn generate_use(
@@ -184,15 +185,13 @@ impl CodeGenerator<'_> {
             }
         }
 
-        // A crate the project's wj.toml declares (`use dep::m::T`) is that crate: the directory checks below look at the
-        // filesystem around the build output, where a dependency's own directory can sit under the same name.
-        if let Some(first_seg) = rust_path.split("::").next() {
-            if rust_path.contains("::") && self.idiom.dependency_crates.contains(first_seg) {
-                return match alias {
-                    Some(a) => format!("{}use {} as {};\n", pub_prefix, rust_path, a),
-                    None => format!("{}use {};\n", pub_prefix, rust_path),
-                };
-            }
+        // A package of the program stands as written: the directory checks below look at the filesystem around the build
+        // output, where a folder (or a dependency's own directory) can sit under the same name.
+        if self.names_a_package(path, &rust_path) {
+            return match alias {
+                Some(a) => format!("{}use {} as {};\n", pub_prefix, rust_path, a),
+                None => format!("{}use {};\n", pub_prefix, rust_path),
+            };
         }
 
         // TDD FIX: Handle imports from sibling modules (Part 2 - Nested Import Bug)
@@ -322,7 +321,8 @@ impl CodeGenerator<'_> {
             } else if is_actual_module_file {
                 format!("{}use {}::{} as {};\n", pub_prefix, self.sibling_module_scope(), rust_path, alias_name)
             } else {
-                format!("{}use {} as {};\n", pub_prefix, rust_path, alias_name)
+                let rooted = self.path_with_its_root(path, rust_path);
+                format!("{}use {} as {};\n", pub_prefix, rooted, alias_name)
             }
         } else if rust_path.ends_with("::*") {
             format!("{}use {};\n", pub_prefix, rust_path)
@@ -387,6 +387,28 @@ impl CodeGenerator<'_> {
 }
 
 impl CodeGenerator<'_> {
+    /// Does the import `written` name a package of the program: one that name resolution starts it at (as `wj check` and
+    /// the interpreter do), or a crate the project's wj.toml declares (`use dep::m::T`)?
+    fn names_a_package(&self, written: &[String], rust_path: &str) -> bool {
+        let declared = rust_path
+            .split_once("::")
+            .is_some_and(|(first, _)| self.idiom.dependency_crates.contains(first));
+        declared || self.import_starts.get(&written.join("::")) == Some(&ImportStart::Package)
+    }
+
+    /// A bare path (`written`) whose first name is a module of the program, written from the crate root: Rust looks for the
+    /// name only in the importing module. Name resolution says where it starts (`crate::resolve::import_starts`); any other
+    /// path (a package's) stands as it is.
+    fn path_with_its_root(&self, written: &[String], path: String) -> String {
+        let Some((_, rest)) = path.split_once("::") else {
+            return path;
+        };
+        match self.import_starts.get(&written.join("::")) {
+            Some(ImportStart::Program(module)) => format!("crate::{module}::{rest}"),
+            _ => path,
+        }
+    }
+
     /// Path root under which a sibling `.wj` module file is reachable from the file being generated:
     /// the crate root for `main.wj` (a sibling is a crate-level module, never `super::`), `self` from a
     /// `mod.rs`, `super` from any other module file.

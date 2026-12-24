@@ -4,6 +4,7 @@ use crate::analyzer::SignatureRegistry;
 use crate::codegen::rust::CodeGenerator;
 use crate::CompilationTarget;
 use std::collections::HashSet;
+use std::path::Path;
 
 /// Stdlib field/enum shapes + FQ Rust paths (`HttpMethod` -> `windjammer_runtime::http::HttpMethod`) so string -> unit-enum
 /// coercion works even when the cargo-test binary's exe-relative std lookup fails mid-session, and so sibling imports
@@ -48,4 +49,30 @@ pub(super) fn crate_partial_eq_types(
     g.collect_trait_object_types_all(&all);
     g.collect_partial_eq_types_all(&all);
     (g.partial_eq_types_snapshot(), g.crate_derive_facts_snapshot())
+}
+
+/// Where each file's code is written and where its bare imports start: the output root, the source root, and the starts
+/// name resolution decides for the program under the source root (`crate::check::import_starts`, once per build).
+pub(super) struct Placing<'p> {
+    output_root: &'p Path,
+    source_root: &'p Path,
+    import_starts: crate::check::ImportStarts,
+}
+
+impl<'p> Placing<'p> {
+    pub(super) fn new(output_root: &'p Path, source_root: &'p Path) -> Self {
+        let import_starts = crate::check::import_starts(source_root);
+        Self {
+            output_root,
+            source_root,
+            import_starts,
+        }
+    }
+
+    /// The generator of `file` learns where its Rust file is written, its source file and where its bare imports start.
+    pub(super) fn place(&self, codegen: &mut CodeGenerator<'_>, file: &Path, output_file: &Path) {
+        codegen.set_output_position(output_file, self.output_root, self.source_root);
+        codegen.set_source_file(file);
+        codegen.set_import_starts(self.import_starts.of_file(file));
+    }
 }

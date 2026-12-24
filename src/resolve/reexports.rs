@@ -110,8 +110,11 @@ impl Collected<'_> {
         let Some((first, rest)) = segs.split_first() else { return (gaps, false) };
         let first_ns = if rest.is_empty() { ns } else { Ns::Type };
         let (mut cur, mut explicit) = self.lookup_noting(module, first, first_ns, &mut gaps);
-        if cur.is_empty() && module != self.root {
-            (cur, explicit) = self.lookup_noting(self.root, first, first_ns, &mut gaps);
+        for root in self.outer_roots(module) {
+            if cur.is_empty() {
+                (cur, explicit) = self.lookup_noting(root, first, first_ns, &mut gaps);
+                cur.retain(|f| self.seen_from(module, root, f));
+            }
         }
         for (i, seg) in rest.iter().enumerate() {
             explicit = false;
@@ -172,7 +175,7 @@ pub fn implicit_reexports(r: &ResolvedProgram<'_>) -> Vec<ImplicitReexport> {
             if explicit {
                 gaps.retain(|g| u.segments.last() != Some(&g.3));
             }
-            push(gaps, *module, u.segments.join("::"), u.location.as_ref());
+            push(gaps, *module, u.written.join("::"), u.location.as_ref());
         }
     }
     for call in &r.calls {

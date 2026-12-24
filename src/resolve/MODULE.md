@@ -17,6 +17,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 1. `collect.rs` - allocate defs, module scopes, impls, bodies.
 2. `lookup.rs`  - scope lookup (items, `use`, alias, glob, `pub use`, `crate/self/super`), impl linking. A glob of an external crate (`use std::*`) binds its members, never the extern prelude's roots (`std`, `core`, `alloc`); a type alias's members are its target's, an external target included (`type F = std::fs::File`: `F::open` is `std::fs::File::open`).
    `meanings.rs` - everything a path can mean, std included, for the std path check: a module's own names hide its globs, a glob brings in what every module it reaches has, and a std glob what std declares.
+   `near.rs` - where a bare import starts (`use one::get`): the module beside the file, or the folder's own when it has that name, else the crate root. `place_imports` writes the first two down as `crate::..` paths, so every lookup after it agrees with the compiled build; `unclear_imports` reports the imports whose first word names two modules (WJ0225, the one check `wj check`, the builds and the interpreter share).
 3. `paths.rs`   - callee paths: `f`, `mod::f`, `Type::assoc`, `Self::assoc`, `Trait::m`, `Enum::V`.
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
@@ -24,6 +25,7 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 `def.rs` / `res.rs` / `uses.rs` / `prelude.rs` are data + normalization.
 
 ## Invariants
+- A path written in a dependency crate falls back to that crate's root and to the other mounted packages, never to the program's modules (`outer_roots`, `seen_from`).
 - A free name resolves through scope only; methods live in impls and never compete with free fns.
 - Inherent assoc items beat trait items; two trait impls providing the same name are `Ambiguous`.
 - Extension methods (an inherent impl a package adds to another package's type, `ExtensionCall`): the type's own inherent method wins; only the calling module's own package and the packages it imports (`use pkg::..`) are candidates; two is WJ0223, none (with nothing else answering) WJ0015. `wj check`, `wj build`'s gate and the interpreter's loader all read it.

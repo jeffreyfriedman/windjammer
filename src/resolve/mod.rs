@@ -4,6 +4,7 @@ mod collect;
 mod def;
 mod lookup;
 mod meanings;
+mod near;
 mod paths;
 mod prelude;
 mod reexports;
@@ -17,6 +18,9 @@ pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
 pub use lookup::{Found, Ns};
 pub use meanings::{Meanings, Outside};
+pub use near::{
+    import_starts, unclear_imports, ImportStart, ImportStarts, UnclearImport, UNCLEAR_IMPORT,
+};
 pub use prelude::is_prelude_type;
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
 pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUseKind};
@@ -76,6 +80,8 @@ pub struct ResolvedProgram<'a> {
     pub open_trait_calls: Vec<OpenTraitCall>,
     /// Method calls on a type another package adds methods to, that the extension rule refuses ([`ExtensionCall`]).
     pub extension_calls: Vec<ExtensionCall>,
+    /// The imports written in function bodies, each with the module it is in.
+    pub body_uses: Vec<(DefId, UseDecl)>,
     pub report: ResolveReport,
 }
 
@@ -115,6 +121,7 @@ impl<'a> ResolvedProgram<'a> {
 /// `pub use` re-exports), for a check that resolves paths through them (`check::std_calls`). Pure: no IO, no global state.
 pub fn collect_scopes<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
     let mut collected = collect::collect(files);
+    collected.place_imports();
     collected.link_impls();
     collected
 }
@@ -145,6 +152,7 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
         let root = collected.module_for_path(std::slice::from_ref(name));
         collected.crate_roots.insert(root);
     }
+    collected.place_imports();
     collected.link_impls();
     check_imports(&mut collected);
     let walk::Walked {
@@ -153,6 +161,7 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
         ambiguous_methods,
         open_trait_calls,
         extension_calls,
+        body_uses,
     } = walk::resolve_bodies(&collected);
     let report = ResolveReport::from_calls(&calls, std::mem::take(&mut collected.diagnostics));
     ResolvedProgram {
@@ -162,6 +171,7 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
         ambiguous_methods,
         open_trait_calls,
         extension_calls,
+        body_uses,
         report,
     }
 }
@@ -176,7 +186,7 @@ fn check_imports(c: &mut Collected<'_>) {
             }
             diags.push(Diagnostic {
                 kind: DiagnosticKind::BadImport,
-                message: format!("unresolved import `{}`", u.segments.join("::")),
+                message: format!("unresolved import `{}`", u.written.join("::")),
                 location: u.location.clone(),
             });
         }

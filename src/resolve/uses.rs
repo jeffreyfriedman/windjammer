@@ -10,10 +10,13 @@ pub enum Binding {
     Glob,
 }
 
-/// One import edge: `segments` is the target path; `binding` says what it introduces.
+/// One import edge: `segments` is its target; `binding` says what it introduces.
 #[derive(Debug, Clone)]
 pub struct UseDecl {
+    /// The target path: as written, or from the crate root where the first word is a module near the file (`near.rs`).
     pub segments: Vec<String>,
+    /// The target path as it is written.
+    pub written: Vec<String>,
     pub binding: Binding,
     pub is_pub: bool,
     pub location: Option<Location>,
@@ -62,6 +65,7 @@ fn make_decl(
         Binding::Named(name.unwrap_or_default())
     };
     UseDecl {
+        written: segments.clone(),
         segments,
         binding,
         is_pub,

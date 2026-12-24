@@ -42,6 +42,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+pub use crate::resolve::ImportStarts;
 pub use fix::{apply_fixes, FixOutcome};
 
 #[derive(Debug, Clone)]
@@ -258,7 +259,8 @@ fn iterator_as_list(program: &Program) -> Checked {
 }
 
 /// The resolver-backed diagnostics a build stops on before generating code, exactly as `wj check` reports them:
-/// `WJ0013` (a call with the wrong number of arguments), `WJ0019` (a private item called, imported or
+/// `WJ0013` (a call with the wrong number of arguments), `WJ0002` (a call into a module the file has not imported),
+/// `WJ0225` (an import that could start at two modules), `WJ0019` (a private item called, imported or
 /// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export).
 fn resolver_errors(program: &Program) -> Checked {
     let parsed = parse_all(&program.sources);
@@ -270,10 +272,39 @@ fn resolver_errors(program: &Program) -> Checked {
     found.retain(|d| {
         matches!(
             d.code.as_str(),
-            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015"
-        )
+            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015" | crate::resolve::UNCLEAR_IMPORT
+        ) || d.message.starts_with(project::UNKNOWN_MODULE)
     });
     program.checked(finish(found))
+}
+
+/// Where every bare import of the program at `path` (a file or a project directory) starts, by the same resolution as
+/// `wj check` and the interpreter: the import writer of the compiled build reads this. Files are named canonically.
+/// Reads and parses the program; a build that has parsed it already asks `import_starts_of`.
+pub fn import_starts(path: &Path) -> ImportStarts {
+    let Ok(program) = Program::at(path) else {
+        return Default::default();
+    };
+    silent(|| {
+        let parsed = parse_all(&program.sources);
+        let files: Vec<(&Path, &crate::parser::Program<'static>)> =
+            parsed.iter().map(|p| (Path::new(&p.file), &p.program)).collect();
+        import_starts_of(&program.root, &files)
+    })
+}
+
+/// `import_starts` for the program at `root` that the caller has parsed (each file's path with its program): no file is
+/// read or parsed again. GPU shader files are not part of the program, as in `wj check`.
+pub fn import_starts_of(
+    root: &Path,
+    files: &[(&Path, &crate::parser::Program<'static>)],
+) -> ImportStarts {
+    let code: Vec<(&Path, &crate::parser::Program<'static>)> = files
+        .iter()
+        .filter(|(_, program)| !project::is_shader_program(program))
+        .copied()
+        .collect();
+    silent(|| project::import_starts(root, &code))
 }
 
 /// The `WJ0194` diagnostics (a name used through a module that does not re-export it, ADR-0040) of the program at

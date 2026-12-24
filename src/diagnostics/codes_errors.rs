@@ -1115,4 +1115,20 @@ pub static ERRORS: &[CodeInfo] = &[
         // a single file is one package: the case needs three packages (`tests/promises/check.toml`, `tests/extension_method_resolution_test.rs`)
         front_end_checked: false,
     },
+    CodeInfo {
+        code: "WJ0225",
+        title: "Import whose first word names two modules",
+        severity: Error,
+        category: C::Module,
+        origin: O::FrontEnd,
+        maturity: "high_confidence",
+        rust_codes: &[],
+        explanation: "An import whose first word does not say where it starts (`use one::get`, not `use crate::one::get`) means the module `one` beside the file, or the folder's own module when it has that name, else the module `one` at the crate root. When the word also names another module (one at the crate root, one that another import of the file binds to the word, or a package of `wj.toml`), a reader cannot tell which is meant, and a new file could change it. `wj check`, `wj build`, `wj test` and every kind of `wj run` refuse the import, at the top of a file and in a function body.",
+        cause: "`use one::get` in `a/user.wj`, where both `a/one.wj` and `one.wj` exist",
+        fix: "Write the full path of the module you mean: `use crate::a::one::get` or `use crate::one::get`.",
+        example_bad: "// a/user.wj, beside a/one.wj, in a program that also has one.wj\nuse one::get\n\npub fn go() -> string {\n    get()\n}",
+        example_good: "// a/user.wj, beside a/one.wj, in a program that also has one.wj\nuse crate::a::one::get\n\npub fn go() -> string {\n    get()\n}",
+        // the case needs four files (`tests/promises/check.toml`, `tests/bare_import_two_modules_test.rs`)
+        front_end_checked: false,
+    },
 ];

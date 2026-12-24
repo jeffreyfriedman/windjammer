@@ -9,10 +9,23 @@ use std::path::{Path, PathBuf};
 /// Run every check over `program`; `emit` gets each rendered diagnostic. The first check with an error stops it.
 pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
     // ADR-0026: a call that does not match a Rust crate's signature surface
-    gate(&super::rust_crate_calls(program)?, false, emit, |n, _| format!("{n} error(s) in calls into Rust crates"))?;
-    // WJ0013 / WJ0019 / WJ0194, and the extension rule's WJ0223 / WJ0015, from the resolver
+    gate(&super::rust_crate_calls(program)?, false, emit, |n, _| {
+        format!("{n} error(s) in calls into Rust crates")
+    })?;
+    gate(&super::missing_modules(program), true, emit, |n, _| {
+        format!("{n} import(s) name a module that does not exist")
+    })?;
+    // a `std::` path std does not declare would reach Rust's own std, past the effects and the grant
+    gate(
+        &super::std_names(program, false, true),
+        false,
+        emit,
+        |n, _| format!("{n} path(s) or import(s) name something std does not declare"),
+    )?;
+    // WJ0013 / WJ0019 / WJ0194, a call into a module that is not imported (WJ0002), an import that could start at two
+    // modules (WJ0225), and the extension rule's WJ0223 / WJ0015, from the resolver
     gate(&super::resolver_errors(program), false, emit, |n, _| {
-        format!("{n} call(s) or item use(s) the resolver rejects (wrong argument count, private item, ambiguous or unimported extension method)")
+        format!("{n} call(s) or item use(s) the resolver rejects (wrong argument count, private item, unknown or unclear module, ambiguous or unimported extension method)")
     })?;
     // ADR-0002 and ADR-0049: what the program changes
     let found = super::mutability(program);
@@ -24,9 +37,6 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
             format!("{n} error(s) in what the program changes")
         }
     })?;
-    gate(&super::missing_modules(program), true, emit, |n, _| format!("{n} import(s) name a module that does not exist"))?;
-    // a `std::` path std does not declare would reach Rust's own std, past the effects and the grant
-    gate(&super::std_names(program, false, true), false, emit, |n, _| format!("{n} path(s) or import(s) name something std does not declare"))?;
     gate(&super::iterator_as_list(program), true, emit, |n, rest| {
         format!("{n} iterator(s) used as a list (WJ0035): {rest} (`wj check --fix` adds the `.collect()`)")
     })?;

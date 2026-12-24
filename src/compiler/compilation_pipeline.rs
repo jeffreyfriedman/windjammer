@@ -18,6 +18,7 @@ use super::dependency_resolution::{
     discover_wj_import_dependency_metadata, discover_wj_toml_path_dependency_metadata,
     metadata_roots_explicit_last, find_wj_files,
 };
+use super::lone_script_modules::{import_starts_of_files, parse_lone_script_files, set_file};
 use super::salsa_library_build::build_library;
 use crate::compiler_config::CompilerConfig;
 
@@ -161,24 +162,24 @@ pub fn build_project_with_config(
     }
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    for file in &super::lone_script_modules::lone_script_files(path, &wj_files, library, config)? {
-        let source = std::fs::read_to_string(file)?;
-        let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
-        if let Err(e) = super::emit_parser_warnings(&_parser) {
+    let parsed_files = parse_lone_script_files(path, &wj_files, library, config)?;
+    let import_starts = import_starts_of_files(path, &parsed_files);
+    for (file, parser, program) in &parsed_files {
+        if let Err(e) = super::emit_parser_warnings(parser) {
             deferred_lint_errors.push(format!("{}", e));
         }
 
         if library {
-            crate::metadata::merge_file_skeleton_into_crate(&mut crate_metadata, file, &program);
+            crate::metadata::merge_file_skeleton_into_crate(&mut crate_metadata, file, program);
         }
 
         let mut analyzer = Analyzer::new();
         analyzer
-            .check_forbidden_rust_patterns(&program)
+            .check_forbidden_rust_patterns(program)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
 
         if let Err(e) =
-            crate::linter::rust_leakage::run_lint_if_enabled(enable_lint, file, &program)
+            crate::linter::rust_leakage::run_lint_if_enabled(enable_lint, file, program)
         {
             deferred_lint_errors.push(e);
         }
@@ -189,7 +190,7 @@ pub fn build_project_with_config(
         let ancestor_roots = metadata_roots_explicit_last(file_parent, &external_paths, external_metadata);
         let ancestor_root_refs: Vec<&Path> = ancestor_roots.iter().map(|p| p.as_path()).collect();
         meta_roots.extend_from_slice(&ancestor_root_refs);
-        crate::metadata::merge_reached_peers_of_file(file, &config.cache_root(), &meta_roots, &program, &mut global_signatures, &mut analyzer);
+        crate::metadata::merge_reached_peers_of_file(file, &config.cache_root(), &meta_roots, program, &mut global_signatures, &mut analyzer);
         // External deps: also register `crate_key::fn` aliases for qualified calls.
         if !external_paths.is_empty() {
             crate::metadata::merge_external_crate_metadata_with_aliases(
@@ -236,7 +237,7 @@ pub fn build_project_with_config(
         }
 
         let (_, first_pass_registry, _) = analyzer
-            .analyze_program_with_global_signatures(&program, &global_signatures)
+            .analyze_program_with_global_signatures(program, &global_signatures)
             .map_err(|e| anyhow::anyhow!("First-pass analysis error: {}", e))?;
 
         global_signatures.merge(&first_pass_registry);
@@ -246,16 +247,16 @@ pub fn build_project_with_config(
 
         let mut analyzer_pass2 = Analyzer::new_with_copy_structs(copy_structs_set);
         analyzer_pass2
-            .check_forbidden_rust_patterns(&program)
+            .check_forbidden_rust_patterns(program)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
         let (analyzed_functions, mut registry, _) = analyzer_pass2
-            .analyze_program_with_global_signatures(&program, &global_signatures)
+            .analyze_program_with_global_signatures(program, &global_signatures)
             .map_err(|e| anyhow::anyhow!("Second-pass analysis error: {}", e))?;
 
         let mut analyzer = analyzer_pass2;
 
         analyzer
-            .infer_trait_signatures_from_impls(&program, &registry)
+            .infer_trait_signatures_from_impls(program, &registry)
             .map_err(|e| anyhow::anyhow!("{}", e))?;
 
         analyzer
@@ -272,7 +273,7 @@ pub fn build_project_with_config(
                 numeric_inference.add_external_crate_consts(key, crate::metadata::load_const_types_from_metadata(dir));
             }
         }
-        numeric_inference.infer_program(&program);
+        numeric_inference.infer_program(program);
         super::bail_on_inference_errors(&numeric_inference.errors, "Numeric", Some(file))?;
 
         let cross_crate_field_types =
@@ -284,12 +285,12 @@ pub fn build_project_with_config(
         let mut codegen = if wj_files.contains(file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
         codegen.set_config(config.clone());
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
-        super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, library, config)?;
+        set_file(&mut codegen, file, path, &wj_files, library, config, &import_starts)?;
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
         codegen.set_numeric_inference(numeric_inference);
-        super::apply_inferred_bounds_to_codegen(&mut codegen, &program);
+        super::apply_inferred_bounds_to_codegen(&mut codegen, program);
         if !cross_crate_field_types.is_empty() {
             codegen.set_global_struct_field_types(cross_crate_field_types);
         }
@@ -357,7 +358,7 @@ pub fn build_project_with_config(
         };
         super::write_generated_rust_and_meta(
             &mut codegen,
-            &program,
+            program,
             &analyzed_functions,
             &output_file,
             file,
@@ -368,7 +369,7 @@ pub fn build_project_with_config(
         )?;
 
         if library {
-            crate::metadata::carry_reexports(&mut crate_metadata, std::slice::from_ref(&program), &external_paths);
+            crate::metadata::carry_reexports(&mut crate_metadata, std::slice::from_ref(program), &external_paths);
             let local_struct_names: HashSet<String> =
                 program.items.iter().filter_map(|i| if let Item::Struct { decl, .. } = i { Some(decl.name.clone()) } else { None }).collect();
             // Prefer post-codegen signatures (have `emitted_rust_ref_params` after
