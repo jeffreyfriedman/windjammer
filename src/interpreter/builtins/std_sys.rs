@@ -309,10 +309,8 @@ fn register_fs(r: &mut Registry) {
             Err(e) => Value::err(Value::str(e.to_string())),
         })
     });
-    r.func("fs::join", |_, a| Ok(core_value(path_core::join(&arg_str(&a, 0, "join")?, &arg_str(&a, 1, "join")?))));
     r.func("path::join", |_, a| Ok(core_value(path_core::join(&arg_str(&a, 0, "join")?, &arg_str(&a, 1, "join")?))));
     r.func("fs::extension", |_, a| Ok(core_value(path_core::extension(&arg_str(&a, 0, "extension")?))));
-    r.func("fs::file_name", |_, a| Ok(core_value(path_core::file_name(&arg_str(&a, 0, "file_name")?))));
     r.func("path::file_name", |_, a| Ok(core_value(path_core::file_name(&arg_str(&a, 0, "file_name")?))));
     r.func("fs::file_stem", |_, a| Ok(core_value(path_core::file_stem(&arg_str(&a, 0, "file_stem")?))));
     r.func("fs::parent", |_, a| Ok(core_value(path_core::parent(&arg_str(&a, 0, "parent")?))));

@@ -280,6 +280,22 @@ fn every_kind_of_windjammer_dependency_is_read() {
     }
 }
 
+/// The runtime's shared bodies are internal like `std::caps`, and the help names the public module that uses them.
+#[test]
+fn a_shared_body_module_is_refused_and_the_help_names_its_public_module() {
+    let s = Scratch::new("caps-internal-core");
+    let dir = s.path();
+    for (core, public) in [("strings_core", "std::strings"), ("csv_core", "std::csv")] {
+        let file = format!("{core}.wj");
+        write(&dir.join(&file), &format!("use std::{core}\n\nfn main() {{\n    println(\"ran\")\n}}\n"));
+        for args in [&["check", file.as_str()][..], &["run", "--interpret", "--no-lint", file.as_str()]] {
+            let t = text(&wj(args, dir));
+            assert!(t.contains("WJ0006") && t.contains("internal to the runtime") && !t.contains("ran\n"), "`wj {}`:\n{t}", args.join(" "));
+            assert!(t.contains(&format!("runtime's own code behind `{public}`")), "`wj {}`: help names `{public}`:\n{t}", args.join(" "));
+        }
+    }
+}
+
 #[test]
 fn an_unknown_std_module_is_an_error() {
     let s = Scratch::new("caps-internal-unknown");

@@ -422,9 +422,6 @@ fn run_call(module: &str, call: &str) -> (String, String, i32) {
     (String::from_utf8_lossy(&o.stdout).to_string(), String::from_utf8_lossy(&o.stderr).to_string(), o.status.code().unwrap_or(-1))
 }
 
-/// Names that collide with a type keyword, so `module::name()` does not parse (the dot form is still checked).
-const NOT_WRITABLE_AS_PATH: &[&str] = &["json::string"];
-
 /// Calling an allowlisted (unimplemented) std function in any spelling stops before the next statement runs, so the call
 /// cannot have evaluated to a silent `None`/unit (the stale-binary bug this gate exists for). A function std declares but
 /// the interpreter lacks stops at run time with exit status 2 ("not implemented by the interpreter"); a name std's surface
@@ -447,9 +444,6 @@ fn calling_an_unimplemented_std_function_stops_with_exit_2() {
                 for n in chunk {
                     let (m, f) = n.split_once("::").unwrap();
                     for (form, call) in [("path", format!("{m}::{f}()")), ("dot", format!("{m}.{f}()"))] {
-                        if form == "path" && NOT_WRITABLE_AS_PATH.contains(&n.as_str()) {
-                            continue;
-                        }
                         let (out, err, code) = run_call(m, &call);
                         // `wj check` may reject a name the runtime exports but std/*.wj never declares (WJ0036): also a stop
                         // ... and WJ0002 ("cannot find function in std::module", exit 1) is the same stop for a name std/*.wj does not declare

@@ -9,6 +9,7 @@
 // The reference models stay Python on purpose: they are the independent oracle.
 use std::env
 use std::fs
+use std::path
 use std::process
 use std::regex
 use std::strings
@@ -52,7 +53,7 @@ fn main() {
     let args = env.args()
     let dir = if args.len() >= 2 { args[1] } else { "tests/conformance_programs" }
     for model in ref_models(dir) {
-        let base = fs.file_name(model) ?? ""
+        let base = path::file_name(model) ?? ""
         let name = base[0..base.len() - 7].to_string()
         let parent = fs.parent(model) ?? "."
         let program = fs.read_to_string(parent + "/" + name + ".wj") ?? ""

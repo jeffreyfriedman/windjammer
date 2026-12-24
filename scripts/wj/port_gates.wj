@@ -24,6 +24,7 @@
 use std::collections::HashSet
 use std::env
 use std::fs
+use std::path
 use std::process
 use std::regex
 use std::strings
@@ -140,7 +141,7 @@ fn chomp_slash(s: string) -> string {
 fn run_case(case_dir: string, wj: string, repo: string, cases_root: string, record: bool) -> Vec<string> {
     let mut problems: Vec<string> = Vec::new()
     let tmp = chomp_slash(env.get_or("TMPDIR", "/tmp"))
-    let w = tmp + "/wj-port-gate-${process.pid()}-" + (fs.file_name(fs.parent(case_dir) ?? "port") ?? "port") + "-" + (fs.file_name(case_dir) ?? "case")
+    let w = tmp + "/wj-port-gate-${process.pid()}-" + (path::file_name(fs.parent(case_dir) ?? "port") ?? "port") + "-" + (path::file_name(case_dir) ?? "case")
     let _ = fs.remove_dir_all(w)
     let _ = fs.create_dir_all(w)
     copy_tree(case_dir + "/tree", w)
@@ -268,7 +269,7 @@ fn main() {
         println("load average at start: ${load_shown(load0)}; CPU seconds (user + sys), median of ${time_reps} runs per cell\n")
         let mut t = right_align(new(["port", "case", "original (Python/shell)", "Windjammer port", "ratio"]), [2, 3, 4])
         for port_dir in sorted_dirs(cases_root) {
-            let port = fs.file_name(port_dir) ?? ""
+            let port = path::file_name(port_dir) ?? ""
             if only_port.len() > 0 && only_port != port {
                 continue
             }
@@ -276,7 +277,7 @@ fn main() {
                 let py = time_case(case_dir, wj, repo, cases_root, true, time_reps)
                 let wjt = time_case(case_dir, wj, repo, cases_root, false, time_reps)
                 let ratio = if py > 0.0 { fixed(wjt / py, 1) + "x" } else { "n/a" }
-                t = add_row(t, [port, fs.file_name(case_dir) ?? "", fixed(py, 2), fixed(wjt, 2), ratio])
+                t = add_row(t, [port, path::file_name(case_dir) ?? "", fixed(py, 2), fixed(wjt, 2), ratio])
             }
         }
         println(markdown(t))
@@ -305,12 +306,12 @@ fn main() {
     let mut total = 0
     let mut failed = 0
     for port_dir in sorted_dirs(cases_root) {
-        let port = fs.file_name(port_dir) ?? ""
+        let port = path::file_name(port_dir) ?? ""
         if only_port.len() > 0 && only_port != port {
             continue
         }
         for case_dir in sorted_dirs(port_dir) {
-            let case = fs.file_name(case_dir) ?? ""
+            let case = path::file_name(case_dir) ?? ""
             if only_case.len() > 0 && only_case != case {
                 continue
             }
