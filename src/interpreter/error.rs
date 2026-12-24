@@ -152,10 +152,21 @@ impl RuntimeError {
 
 /// `file` relative to the current directory when it lies below it (shorter for people and agents alike).
 pub(crate) fn short_path(file: &str) -> String {
-    let cwd = std::env::current_dir().ok().map(|d| d.to_string_lossy().to_string() + "/");
-    match cwd.as_deref().and_then(|c| file.strip_prefix(c)) {
-        Some(rel) => rel.to_string(),
-        None => file.to_string(),
+    match std::env::current_dir() {
+        Ok(cwd) => shortened(file, &cwd),
+        Err(_) => file.to_string(),
+    }
+}
+
+/// `file` relative to `cwd` when it lies below it, compared as paths (the separator differs between systems). In a root
+/// directory (`/`, `C:\`) every absolute path lies below it, so paths stay whole there.
+fn shortened(file: &str, cwd: &std::path::Path) -> String {
+    if cwd.parent().is_none() {
+        return file.to_string();
+    }
+    match std::path::Path::new(file).strip_prefix(cwd) {
+        Ok(rel) if !rel.as_os_str().is_empty() => rel.to_string_lossy().to_string(),
+        _ => file.to_string(),
     }
 }
 
@@ -211,4 +222,49 @@ pub fn unsupported(msg: impl Into<String>) -> Ctl {
 }
 pub fn semantic(msg: impl Into<String>) -> Ctl {
     RuntimeError::new(ErrorKind::Semantic, msg).into()
+}
+
+#[cfg(test)]
+mod short_path_tests {
+    use super::shortened;
+    use std::path::{Path, PathBuf};
+
+    fn cwd() -> PathBuf {
+        std::env::current_dir().unwrap()
+    }
+
+    #[test]
+    fn a_file_below_the_directory_is_shown_relative() {
+        let rel = Path::new("src").join("p.wj");
+        assert_eq!(
+            shortened(cwd().join(&rel).to_str().unwrap(), &cwd()),
+            rel.to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn in_a_root_directory_paths_stay_whole() {
+        let cwd = cwd();
+        let root = cwd.ancestors().last().unwrap();
+        let file = root.join("etc").join("p.wj");
+        assert_eq!(
+            shortened(file.to_str().unwrap(), root),
+            file.to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_sibling_sharing_the_name_prefix_and_the_directory_itself_stay_whole() {
+        let dir = cwd().join("ab");
+        let sibling = cwd().join("abc").join("p.wj");
+        assert_eq!(
+            shortened(sibling.to_str().unwrap(), &dir),
+            sibling.to_str().unwrap()
+        );
+        assert_eq!(
+            shortened(dir.to_str().unwrap(), &dir),
+            dir.to_str().unwrap()
+        );
+        assert_eq!(shortened("p.wj", &dir), "p.wj");
+    }
 }

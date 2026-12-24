@@ -42,6 +42,9 @@ Every ```` ```windjammer ```` / ```` ```wj ```` fence in Markdown and rustdoc mu
 Annotations: `wj,ignore` | `wj,check` (analyzer) | `wj,run` | `wj,should_fail` | `wj,should_fail=WJ0007` (error carries the code) |
 `wj,should_fail=W0002` (that lint fires). A `// expect: line` comment runs the fence in the interpreter and compares stdout.
 ```` ```sh,verify ```` fences run in a temp dir with `wj` on PATH: `$ cmd` lines are commands, other lines must appear in the output, in order.
+Each `$ cmd` runs on its own (`cd dir && cmd` to run elsewhere). In the output the fence's temp dir reads as `<fence>`, with `/`
+separators under it on every OS (`/tmp/.tmpAb12/notes.txt` and `C:\…\Temp\.tmpAb12\notes.txt` both read `<fence>/notes.txt`);
+other paths and backslashes are compared as printed. Git Bash's path rewriting of arguments is off, so a fence passes the text it shows.
 
 Documents listed under `[verify] required` in `docs/docs-truth.toml` (the README quickstart) must run every shell fence that
 invokes `wj` as `sh,verify` (or mark it `ignore`). A `$ cmd <<'EOF'` here-document creates the input files of a fence.

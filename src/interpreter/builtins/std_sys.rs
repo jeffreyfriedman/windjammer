@@ -213,7 +213,11 @@ pub(super) fn read_file_bytes(it: &mut Interpreter, p: &str) -> R<std::io::Resul
             let mut b = Vec::new();
             f.read_to_end(&mut b).map(|_| b)
         }
-        None => std::fs::read(p),
+        None => grant::open_by_name(std::path::Path::new(p)).and_then(|mut f| {
+            use std::io::Read;
+            let mut b = Vec::new();
+            f.read_to_end(&mut b).map(|_| b)
+        }),
     })
 }
 

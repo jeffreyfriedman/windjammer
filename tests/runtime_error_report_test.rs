@@ -291,3 +291,43 @@ fn locals_match_the_walkers_across_engines_and_the_jit() {
         assert_eq!(names(&flags), walker, "{flags:?}");
     }
 }
+
+/// Where the first frame of the printed stack says the file is: "0: `inner` at <path>:<line>:<col>" without the line and column.
+fn first_frame_path(r: &Run) -> String {
+    let rest = r
+        .stderr
+        .split("0: `inner` at ")
+        .nth(1)
+        .unwrap_or_else(|| panic!("no frame: {}", r.stderr));
+    rest.lines()
+        .next()
+        .unwrap()
+        .rsplitn(3, ':')
+        .nth(2)
+        .unwrap()
+        .to_string()
+}
+
+/// Runtime-error paths: absolute stays absolute in a root directory (every path lies below it), a relative path prints as given,
+/// and a file below the current directory never loses its name.
+#[test]
+fn error_paths_stay_whole_in_a_root_directory_and_shorten_below_the_current_one() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("p.wj"), program("items[n]")).unwrap();
+    let abs = dir.path().join("p.wj");
+    let root = dir.path().ancestors().last().unwrap();
+    let from_root = run_in(root, abs.to_str().unwrap(), &[], &[]);
+    let shown = first_frame_path(&from_root);
+    let p = std::path::Path::new(&shown);
+    assert!(
+        p.is_absolute() && p.ends_with("p.wj"),
+        "cwd={root:?} must keep the absolute path, got {shown:?}\n{}",
+        from_root.stderr
+    );
+    let relative = run_in(dir.path(), "p.wj", &[], &[]);
+    assert_eq!(first_frame_path(&relative), "p.wj", "{}", relative.stderr);
+    // (the temp directory may be a symlink, as on macOS: then the absolute path is not below the resolved current directory)
+    let from_abs = run_in(dir.path(), abs.to_str().unwrap(), &[], &[]);
+    let shown = first_frame_path(&from_abs);
+    assert!(std::path::Path::new(&shown).ends_with("p.wj"), "{shown:?}");
+}

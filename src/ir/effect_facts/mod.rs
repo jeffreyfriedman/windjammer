@@ -19,6 +19,7 @@
 #[path = "../../../crates/windjammer-runtime/src/caps_core/mod.rs"]
 pub mod model;
 pub use self::model::{grant, kind, scope_match};
+use crate::platform::platform_core; // `model` reaches it as `super::super::platform_core`, as in the runtime crate
 
 pub mod analysis;
 pub mod crates;

@@ -3,6 +3,7 @@
 //! A grant maps each effect to a scope: `Any`, or a list of resource patterns (paths, hosts, names).
 //! `time`, `random` and `console` are granted unless denied (decision D5). `deny` always wins.
 
+use super::super::platform_core::open_device;
 use super::kind::EffectKind;
 use super::scope_match as m;
 use std::collections::{BTreeMap, BTreeSet};
@@ -399,12 +400,16 @@ impl Grant {
     ///
     /// When `res` cannot be opened the name decides (an existing file outside the grant and a missing one both give the denial,
     /// so the answer is no oracle for existence); allowed, the error is the caller's I/O error.
-    pub fn open_read(&self, res: &str) -> Result<std::fs::File, OpenError> {
+    pub fn open_read(&self, name: impl AsRef<Path>) -> Result<std::fs::File, OpenError> {
+        // every open below uses `name` as the OS gave it; `res` is only the text the policy decides on
+        let name = name.as_ref();
+        let res_text = name.to_string_lossy();
+        let res: &str = &res_text;
         if device_effect(&EffectKind::FsRead, res).is_some() {
             self.check(&EffectKind::FsRead, Some(res)).map_err(OpenError::Denied)?;
-            return std::fs::File::open(res).map_err(OpenError::Io);
+            return open_by_name(name).map_err(OpenError::Io);
         }
-        let file = match std::fs::File::open(res) {
+        let file = match std::fs::File::open(name) {
             Ok(f) => f,
             Err(e) => {
                 self.check(&EffectKind::FsRead, Some(res)).map_err(OpenError::Denied)?;
@@ -739,6 +744,12 @@ fn root_base(root: &Path) -> PathBuf {
     } else {
         std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")).join(root)
     }
+}
+
+/// Open `name` for reading by name, devices included. The device names are portable (`device_effect`): where the system has no
+/// file for one, `platform_core::open_device` supplies it.
+pub fn open_by_name(name: &Path) -> std::io::Result<std::fs::File> {
+    open_device(name).unwrap_or_else(|| std::fs::File::open(name))
 }
 
 /// The program's standard input spelled as a file: `fs::read_to_string("/dev/stdin")` is the documented way to read it.

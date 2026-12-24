@@ -21,3 +21,27 @@ pub fn sync_path(p: &Path) -> std::io::Result<()> {
 pub fn sync_path(p: &Path) -> std::io::Result<()> {
     std::fs::File::open(p)?.sync_all()
 }
+
+/// Open a portable device name the system has no file for; `None` means "open `name` as an ordinary file". Windows has no
+/// `/dev`: `/dev/stdin` is a duplicate of this process's standard input handle and `/dev/null` is `NUL`. (`/dev/urandom` and
+/// `/dev/random` have no file on Windows and fail to open.)
+#[cfg(windows)]
+pub fn open_device(name: &Path) -> Option<std::io::Result<std::fs::File>> {
+    use std::os::windows::io::AsHandle;
+    match name.to_str()? {
+        "/dev/stdin" => Some(
+            std::io::stdin()
+                .as_handle()
+                .try_clone_to_owned()
+                .map(std::fs::File::from),
+        ),
+        "/dev/null" => Some(std::fs::File::open("NUL")),
+        _ => None,
+    }
+}
+
+/// Open a portable device name the system has no file for: none here, the device names are files.
+#[cfg(not(windows))]
+pub fn open_device(_name: &Path) -> Option<std::io::Result<std::fs::File>> {
+    None
+}
