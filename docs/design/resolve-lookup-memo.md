@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 4d06174f
+last_verified: 287b6f80
 ---
 # Resolver lookups are solved per component of the keys they read (`lookup_in_module`)
 
