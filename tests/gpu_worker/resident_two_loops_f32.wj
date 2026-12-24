@@ -1,0 +1,29 @@
+// residency: the second loop reads what the first wrote
+fn main() {
+    let n = 4096
+    let a: f32 = 0.75
+    let mut x: Vec<f32> = Vec::new()
+    let mut y: Vec<f32> = Vec::new()
+    let mut z: Vec<f32> = Vec::new()
+    for k in 0..n {
+        x.push(k as f32 * 0.001)
+        y.push(1.0)
+        z.push(0.0)
+    }
+    let mut r = 0
+    while r < 20 {
+        for i in 0..n {
+            y[i] = a * x[i] + y[i] * 0.5
+        }
+        for i in 0..n {
+            z[i] = y[i] * 0.5 + z[i] * 0.5
+        }
+        r += 1
+    }
+    for k in 0..n {
+        println("${z[k]}")
+    }
+    for k in 0..n {
+        println("${y[k]}")
+    }
+}

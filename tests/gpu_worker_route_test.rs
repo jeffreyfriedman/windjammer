@@ -177,12 +177,51 @@ fn a_shared_written_vector_is_never_launched() {
     same_output("shared_clone_f32.wj", FakeDevice::new(BOTH, Fault::None), Caps::default(), &[]);
 }
 
-/// A failed transport (here a client timeout: the device answers after the client gave up) turns the route off for
-/// the rest of the run, once, and the output is the CPU's.
+/// Is there a launch that bound at least one vector the device already held?
+fn hit(r: &Run) -> bool {
+    r.err.lines().any(|l| l.contains("vectors already on the device") && !l.contains("resident: 0 of"))
+}
+
+/// Vectors the device keeps between launches are never stale: after every kind of host write, with temporaries and with
+/// one loop reading another's output, the output is the CPU's, and residency is used.
+#[test]
+fn resident_inputs_never_stale() {
+    for name in ["resident_writers_f32.wj", "resident_temps_f32.wj", "resident_two_loops_f32.wj"] {
+        let r = same_output(name, FakeDevice::new(BOTH, Fault::None), Caps::default(), &["[gpu] worker: device fake-cpu-none", "committed"]);
+        assert!(hit(&r), "{name}: nothing was bound by name:\n{}", gpu_lines(&r));
+        assert!(!r.err.contains("from now on"), "{name}: a correct device was barred:\n{}", gpu_lines(&r));
+    }
+}
+
+/// A flagged launch leaves wrong values in the device's copy of what it wrote: no later launch may bind that copy.
+/// Mutant `rescommitcurrent` turns this red.
+#[test]
+fn a_flagged_launch_leaves_no_current_mirror() {
+    let r = same_output("resident_two_loops_f32.wj", FakeDevice::new(BOTH, Fault::FlagWrong(7)), Caps::default(), &["the device flagged"]);
+    assert!(hit(&r), "{}", gpu_lines(&r));
+    assert!(!r.err.contains("differs from the CPU"), "a flagged launch's mirror was bound:\n{}", gpu_lines(&r));
+}
+
+#[test]
+fn a_worker_that_forgot_a_buffer_bars_nothing() {
+    let r = same_output("resident_temps_f32.wj", FakeDevice::new(BOTH, Fault::Restart(12)), Caps::default(), &["the worker forgot a buffer"]);
+    assert!(!r.err.contains("from now on"), "{}", gpu_lines(&r));
+}
+
+/// The client waits the worker's cap and its grace (12 s with the defaults). A launch it gives up on bars its kernel and
+/// is not retried; the output is the CPU's.
+#[test]
+fn a_launch_the_client_gives_up_on_bars_the_kernel() {
+    let r = same_output("saxpy_rep_f32.wj", FakeDevice::new(BOTH, Fault::Delay(13_000)), Caps::default(), &["the worker route failed (Timeout)", "from now on"]);
+    assert_eq!(r.err.matches("the worker route failed").count(), 1, "{}", gpu_lines(&r));
+    assert!(!r.err.contains("ran on the worker"), "{}", gpu_lines(&r));
+}
+
+/// A worker still busy when the namespace reset is due turns the route off for the rest of the run.
 #[test]
 fn a_transport_failure_turns_the_route_off_for_the_run() {
-    let r = same_output("saxpy_rep_f32.wj", FakeDevice::new(BOTH, Fault::Delay(7_000)), Caps::default(), &["the worker route failed", "the CPU runs every loop from now on"]);
-    assert_eq!(r.err.matches("the worker route failed").count(), 1, "{}", gpu_lines(&r));
+    let r = same_output("resident_two_loops_f32.wj", FakeDevice::new(BOTH, Fault::Delay(30_000)), Caps::default(), &["the CPU runs every loop from now on"]);
+    assert_eq!(r.err.matches("the CPU runs every loop from now on").count(), 1, "{}", gpu_lines(&r));
     assert!(!r.err.contains("ran on the worker"), "{}", gpu_lines(&r));
 }
 
