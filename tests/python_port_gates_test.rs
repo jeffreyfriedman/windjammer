@@ -159,7 +159,7 @@ fn decimal_masks(dir: &Path) -> (Vec<String>, Vec<String>) {
     (covered, offenders)
 }
 
-/// Must-fail for the scan above: the masks the timing cases used before t-9568c1 (exponent-blind, or sign-blind) are
+/// Must-fail for the scan above: the masks the timing cases used before this fix (exponent-blind, or sign-blind) are
 /// flagged; the shared mask and masks of other things (integer counts, file names) are not.
 #[test]
 fn the_decimal_mask_scan_flags_an_older_mask() {
@@ -219,7 +219,7 @@ fn cmds_masking_numbers(dir: &Path) -> Vec<String> {
     offenders
 }
 
-/// Must-fail for the scan above. The json-report `cmd` as it stood when `overhead_pct` flaked (t-9568c1) used a
+/// Must-fail for the scan above. The json-report `cmd` as it stood when `overhead_pct` flaked used a
 /// `[-+]?`-prefixed mask that the old literal `s/[0-9]` search missed; the other plants are the usual spellings of
 /// the same mask in each tool. Every one must be flagged. A path substitution (`s#@W@#...#g`, as the coverage_report
 /// cases do), a plain `cat` and words that merely contain a tool name (`used`, `parsed`) must not be.
