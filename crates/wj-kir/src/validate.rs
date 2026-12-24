@@ -98,7 +98,7 @@ rules! {
     /// A conversion that cannot lose information names none.
     ExactConversionHasRounding = "exact-conversion-has-rounding",
     /// The named rounding fits: `wrap` only between integers, a float rounding never between integers, `stochastic`
-    /// never into an integer.
+    /// never into an integer type (`i4` and `u4` included).
     ConversionMode = "conversion-mode",
     /// A storage-only type converts only to or from `f16` or `f32`.
     StorageConversion = "storage-conversion",
@@ -119,6 +119,10 @@ rules! {
     Scope = "scope",
     /// A barrier is reached by every lane of its group: no enclosing `if` or `loop` depends on a per-lane value.
     BarrierDivergent = "barrier-divergent",
+    /// A subgroup operation is reached by every lane of its group, as a barrier is.
+    SubgroupDivergent = "subgroup-divergent",
+    /// A fragment load, fill, store or `mma` is reached by every lane of its group, as a barrier is.
+    FragmentDivergent = "fragment-divergent",
     /// A loop's step is at least 1.
     LoopStep = "loop-step",
     /// Every region yields as many values, of the types, as its `if` or `loop` defines; the body yields none.
@@ -137,6 +141,9 @@ rules! {
     /// Float `mma` needs a profile that permits it: never `exact` or `int-exact`; an `f16` accumulator only under
     /// `mma_f16acc` or `fast`. Integer `mma` is exact under every profile.
     ProfileMma = "profile-mma",
+    /// A float subgroup reduction has no fixed order, so it is never in an `exact` or `int-exact` kernel. Integer
+    /// reductions are exact under every profile.
+    ProfileReduction = "profile-reduction",
     /// A fault code is not 0 (0 means no fault).
     FaultCode = "fault-code",
 }
@@ -480,6 +487,7 @@ impl Validator<'_> {
                 self.index_ty(*stride)?;
                 let f = self.frag(*frag)?;
                 ensure(Rule::FragType, f.elem == m.elem)?;
+                ensure(Rule::FragmentDivergent, self.divergent == 0)?;
             }
             Stmt::Barrier(scope) => {
                 ensure(Rule::Scope, *scope != Scope::Device)?;
@@ -676,7 +684,8 @@ impl Validator<'_> {
                                 ensure(Rule::ConversionMode, !int_to_int)?
                             }
                             Some(Mode::Stochastic(r)) => {
-                                ensure(Rule::ConversionMode, !to.is_int())?;
+                                let into_int = to.is_int() || matches!(to, I4 | U4);
+                                ensure(Rule::ConversionMode, !into_int)?;
                                 let rt = self.ty(r)?;
                                 ensure(Rule::OperandType, rt == scalar(U32))?;
                             }
@@ -748,17 +757,22 @@ impl Validator<'_> {
             Op::SgReduce(_, a) => {
                 let t = self.arith(a)?;
                 ensure(Rule::OperandType, t.is_arith())?;
+                let fixed_order = matches!(self.k.profile, Profile::Exact | Profile::IntExact);
+                ensure(Rule::ProfileReduction, !(fixed_order && t.is_float()))?;
+                ensure(Rule::SubgroupDivergent, self.divergent == 0)?;
                 (scalar(t), false, None)
             }
             Op::SgBallot(a) => {
                 let t = self.ty(a)?;
                 ensure(Rule::OperandType, t == scalar(Bool))?;
+                ensure(Rule::SubgroupDivergent, self.divergent == 0)?;
                 (scalar(U64), false, None)
             }
             Op::SgLane(_, a, lane) => {
                 let t = self.arith(a)?;
                 let tl = self.ty(lane)?;
                 ensure(Rule::OperandType, tl == scalar(U32))?;
+                ensure(Rule::SubgroupDivergent, self.divergent == 0)?;
                 (scalar(t), false, None)
             }
             Op::FragLoad {
@@ -772,12 +786,14 @@ impl Validator<'_> {
                 ensure(Rule::FragType, m.elem == ty.elem)?;
                 self.index(index, m)?;
                 self.index_ty(stride)?;
+                ensure(Rule::FragmentDivergent, self.divergent == 0)?;
                 (Ty::Frag(ty), false, None)
             }
             Op::FragFill { ty, value } => {
                 self.frag_ok(ty)?;
                 let t = self.scalar(value)?;
                 ensure(Rule::OperandType, t == ty.elem)?;
+                ensure(Rule::FragmentDivergent, self.divergent == 0)?;
                 (Ty::Frag(ty), false, None)
             }
             Op::Mma { a, b, c } => {
@@ -804,6 +820,7 @@ impl Validator<'_> {
                         Profile::MmaF16Acc { .. } | Profile::Fast => true,
                     };
                 ensure(Rule::ProfileMma, profile_ok)?;
+                ensure(Rule::FragmentDivergent, self.divergent == 0)?;
                 (Ty::Frag(fc), false, None)
             }
         })

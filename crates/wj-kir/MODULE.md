@@ -32,7 +32,8 @@ None: a leaf crate with no dependencies. Front ends and backends depend on it, n
 `wj_kir::validate`, `wj_kir::print`, `wj_kir::parse`, `wj_kir::ir::Kernel`.
 
 ## Tests
-`cargo test --release -p wj-kir validate_ text_`. `tests/validate.rs`: per rule, `tests/fixtures/rules/<rule>.bad.kir`
-is rejected with that rule and `<rule>.ok.kir` (the near miss) validates. `tests/text.rs`: print, parse, print is the
-identity on every fixture. `scripts/verify-kir-mutations.sh` removes each rule in turn and makes the printer drop an
+`cargo test --release -p wj-kir -- validate_ text_`. `tests/validate.rs`: per rule and per reason,
+`tests/fixtures/rules/<rule>[.<case>].bad.kir` is rejected with that rule and the matching `.ok.kir` (the near miss)
+validates. `tests/text.rs`: print, parse, print is the identity on every fixture. `scripts/verify-kir-mutations.sh`
+(run in CI by `.github/workflows/kir.yml`) removes each rule and each reason in turn and makes the printer drop an
 atomic's scope; each must turn its test red.

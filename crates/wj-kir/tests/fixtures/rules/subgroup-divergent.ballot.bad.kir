@@ -1,0 +1,19 @@
+kir 2
+kernel k
+profile exact
+group 32 1 1
+body {
+  %0 = builtin lane.x
+  %1 = convert i32 wrap %0
+  %2 = builtin lane.x
+  %3 = const u32 0
+  %4 = cmp eq %2 %3
+  if %4 {
+    %5 = cmp eq %0 %3
+    %6 = subgroup ballot %5
+    yield
+  } else {
+    yield
+  }
+  yield
+}

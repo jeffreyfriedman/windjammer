@@ -1,0 +1,54 @@
+# Kernel IR (crates/wj-kir): crate tests, lints and the mutation check.
+#
+# scripts/verify-kir-mutations.sh removes each validator rule (and each distinct rejection reason) in turn and makes
+# the printer drop an atomic's scope; every mutant must turn its named test red. The crate has no dependencies, so
+# the whole job builds in a few minutes. Read-only token, no secrets; every action is pinned by full commit sha (the
+# tag is in the trailing comment). The toolchain comes from rust-toolchain.toml.
+name: Kernel IR
+
+on:
+  push:
+    branches: [main, 'next/**']
+    paths:
+      - 'crates/wj-kir/**'
+      - 'scripts/verify-kir-mutations.sh'
+      - 'scripts/lib/test-count.sh'
+      - '.github/workflows/kir.yml'
+  pull_request:
+    paths:
+      - 'crates/wj-kir/**'
+      - 'scripts/verify-kir-mutations.sh'
+      - 'scripts/lib/test-count.sh'
+      - '.github/workflows/kir.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kir-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  kir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Toolchain (installs the rust-toolchain.toml pin)
+        run: cargo --version && cargo clippy --version && cargo fmt --version
+      - name: Tests (the validate_ and text_ gate)
+        run: cargo test --release -p wj-kir --locked -- validate_ text_
+      - name: Clippy
+        run: cargo clippy -p wj-kir --all-targets --locked -- -D warnings
+      - name: Format
+        run: cargo fmt -p wj-kir -- --check
+      - name: Mutation check self-test
+        run: sh scripts/verify-kir-mutations.sh --self-test
+      - name: Every mutant killed
+        run: sh scripts/verify-kir-mutations.sh

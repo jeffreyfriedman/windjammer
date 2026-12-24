@@ -2,23 +2,50 @@
 
 mod common;
 
-use wj_kir::{parse, validate, Rule};
+use wj_kir::{parse, print, validate, Rule};
+
+/// The fixture stems of `rule`: `<rule>` and every `<rule>.<case>`, each a `.bad.kir` that breaks the rule (one
+/// fixture per distinct reason) and a `.ok.kir` near miss.
+fn stems(rule: Rule) -> Vec<String> {
+    let mut out: Vec<String> = common::all_in("rules")
+        .into_iter()
+        .filter_map(|(rel, _)| {
+            let stem = rel
+                .strip_prefix("rules/")?
+                .strip_suffix(".bad.kir")?
+                .to_string();
+            (stem.split('.').next() == Some(rule.name())).then_some(stem)
+        })
+        .collect();
+    out.sort();
+    out
+}
 
 fn check_rule(rule: Rule) {
-    let name = rule.name();
-    let ok = common::read(&format!("rules/{name}.ok.kir"));
-    let ok = parse(&ok).unwrap_or_else(|e| panic!("{name}.ok.kir: {e}"));
-    if let Err(e) = validate(&ok) {
-        panic!("{name}.ok.kir (the near miss) must validate, got: {e}");
-    }
-    let bad = common::read(&format!("rules/{name}.bad.kir"));
-    let bad = parse(&bad).unwrap_or_else(|e| panic!("{name}.bad.kir: {e}"));
-    match validate(&bad) {
-        Err(e) => assert_eq!(
-            e.rule, rule,
-            "{name}.bad.kir was rejected for the wrong reason: {e}"
-        ),
-        Ok(()) => panic!("{name}.bad.kir was accepted; it must break rule {name}"),
+    let all = stems(rule);
+    assert!(
+        all.iter().any(|s| s == rule.name()),
+        "rule {} has no {0}.bad.kir",
+        rule.name()
+    );
+    for stem in all {
+        let ok = common::read(&format!("rules/{stem}.ok.kir"));
+        let ok = parse(&ok).unwrap_or_else(|e| panic!("{stem}.ok.kir: {e}"));
+        if let Err(e) = validate(&ok) {
+            panic!("{stem}.ok.kir (the near miss) must validate, got: {e}");
+        }
+        let bad = common::read(&format!("rules/{stem}.bad.kir"));
+        let bad = parse(&bad).unwrap_or_else(|e| panic!("{stem}.bad.kir: {e}"));
+        match validate(&bad) {
+            Err(e) => assert_eq!(
+                e.rule, rule,
+                "{stem}.bad.kir was rejected for the wrong reason: {e}"
+            ),
+            Ok(()) => panic!(
+                "{stem}.bad.kir was accepted; it must break rule {}",
+                rule.name()
+            ),
+        }
     }
 }
 
@@ -73,6 +100,8 @@ rule_tests! {
     validate_rule_ordering => Ordering,
     validate_rule_scope => Scope,
     validate_rule_barrier_divergent => BarrierDivergent,
+    validate_rule_subgroup_divergent => SubgroupDivergent,
+    validate_rule_fragment_divergent => FragmentDivergent,
     validate_rule_loop_step => LoopStep,
     validate_rule_yield_mismatch => YieldMismatch,
     validate_rule_mma_shape => MmaShape,
@@ -81,6 +110,7 @@ rule_tests! {
     validate_rule_frag_shape => FragShape,
     validate_rule_profile_chunk => ProfileChunk,
     validate_rule_profile_mma => ProfileMma,
+    validate_rule_profile_reduction => ProfileReduction,
     validate_rule_fault_code => FaultCode,
 }
 
@@ -90,11 +120,14 @@ fn validate_rule_fixtures_name_known_rules() {
     let files = common::all_in("rules");
     for (rel, _) in &files {
         let stem = rel.trim_start_matches("rules/");
-        let (rule, kind) = stem
+        let (stem, kind) = stem
             .strip_suffix(".ok.kir")
             .map(|r| (r, "ok"))
             .or_else(|| stem.strip_suffix(".bad.kir").map(|r| (r, "bad")))
-            .unwrap_or_else(|| panic!("{rel}: a rule fixture is <rule>.ok.kir or <rule>.bad.kir"));
+            .unwrap_or_else(|| {
+                panic!("{rel}: a rule fixture is <rule>[.<case>].ok.kir or <rule>[.<case>].bad.kir")
+            });
+        let rule = stem.split('.').next().unwrap_or(stem);
         assert!(
             Rule::from_name(rule).is_some(),
             "{rel}: no rule named {rule}"
@@ -103,11 +136,12 @@ fn validate_rule_fixtures_name_known_rules() {
         assert!(
             files
                 .iter()
-                .any(|(r, _)| r == &format!("rules/{rule}.{other}.kir")),
+                .any(|(r, _)| r == &format!("rules/{stem}.{other}.kir")),
             "{rel} has no .{other}.kir pair"
         );
     }
-    assert_eq!(files.len(), 2 * Rule::ALL.len());
+    let pairs: usize = Rule::ALL.iter().map(|r| stems(*r).len()).sum();
+    assert_eq!(files.len(), 2 * pairs);
 }
 
 #[test]
@@ -121,7 +155,7 @@ fn validate_accepts_the_corpus() {
 }
 
 /// `validate` trusts nothing: every kernel that parses gets an answer, never a panic. Drop each line of each fixture,
-/// and renumber each value reference, and validate whatever still parses.
+/// and renumber each value reference, and validate whatever still parses; each of those prints back to its text.
 #[test]
 fn validate_never_panics_on_edited_fixtures() {
     let mut files = common::all_in("valid");
@@ -152,6 +186,8 @@ fn validate_never_panics_on_edited_fixtures() {
             for e in edits {
                 if let Ok(k) = parse(&e) {
                     let _ = validate(&k);
+                    // Every text the parser takes is canonical: printing it gives it back.
+                    assert_eq!(print(&k), e, "print(parse(t)) != t for an edited fixture");
                     checked += 1;
                 }
             }

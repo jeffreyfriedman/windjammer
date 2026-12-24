@@ -4,7 +4,7 @@ last_verified: 546cdf9d0
 ---
 # ADR-0051: Kernel IR v2: one device IR for every GPU path
 
-- **Status:** Accepted (2026-12-14)
+- **Status:** Accepted (Owner decision, 2026-12-14)
 - **Date:** 2026-12-14
 - **Related:** [ADR-0017](0017-semantic-ir-for-all-backends.md) (the semantic layer this IR sits below),
   `crates/wj-kir/`, `crates/wj-gpu-worker/` (kernel IR v1), `src/codegen/wgsl/` (the WGSL body printer),
@@ -30,9 +30,11 @@ MX and NV formats), `f64`, and an explicit numeric contract per kernel.
    decides legality; one printer per device language reads it.
 
 ## Decision
-**Kernel IR v2 is the only device IR.** The offload worker, `@kernel`, WJSL and `--target wgsl` all lower to it.
-It lives in the leaf crate `wj-kir`, which depends on nothing else in the workspace, so the compiler, the interpreter
-and the worker can all use it.
+**Kernel IR v2 is the only device IR** for the offload worker, `@kernel`, WJSL and `--target wgsl` (Owner decision,
+2026-12-14). That is the target: those four paths are to lower to it, and they migrate to it in later steps. The first
+step is the core alone: the data model, the validator and the text form, in the leaf crate `wj-kir`, which depends on
+nothing else in the workspace, so the compiler, the interpreter and the worker can all use it. No path lowers to it
+yet.
 
 It is device code, not a second semantic layer: the semantic layer of ADR-0017 decides what a program means, and a
 kernel in this IR is what that meaning becomes on a device. Nothing in it re-decides ownership, mutability or numeric
@@ -54,7 +56,9 @@ widths; it records the result.
 - **Conversions name their rounding.** A conversion that can lose information must say how (`nearest_even`,
   `toward_zero`, `stochastic` with a random operand, or `wrap` between integers); an exact one must not.
 - **Faults.** `fault CODE %cond` records an error code instead of reading or writing out of bounds, so a device
-  failure is reported, never silent.
+  failure is reported, never silent. Placing the guard is the job of the lowering that builds the kernel: `validate`
+  checks constant indices against their binding, but it does not require a `fault` before an access at a computed
+  index.
 - **Types.** Every scalar is a tag: `bool`, 8/32/64-bit signed and unsigned integers, `f16`, `bf16`, `f32`, `f64`,
   `f8e4m3`, `f8e5m2`, `i4`, `u4` and the block formats `q4<B>`, `nf4<B>`, `q8<B>`, `mxf8<32>`, `mxf6<32>`, `mxf4<32>`,
   `nvf4<16>`. The `f8` formats, `i4`, `u4` and the block formats are storage-only: they are loaded, converted and
@@ -64,23 +68,31 @@ widths; it records the result.
   `int-exact` (integer matrix units with an exact float epilogue), `fma_ok` (contraction allowed where the source
   marks it; float `mma` only with an `f32` accumulator), `mma_f16acc<chunk>` (split `f16` accumulation: `chunk`
   elements of K in the narrow accumulator, then into `f32`) and `fast` (contraction, reassociation and approximate
-  transcendentals). The profile says what a backend may do to the arithmetic; float `mma` is invalid under `exact`
-  and `int-exact`.
+  transcendentals). The profile says what a backend may do to the arithmetic. Float `mma` is invalid under `exact`
+  and `int-exact`, and so are float subgroup reductions (Owner decision, 2026-12-24: their order is not fixed, so they
+  belong only to kernels with a tolerance). Integer subgroup reductions are exact and allowed under every profile.
 
 ### Validation
 `validate` takes untrusted input and never panics. Each rejection names one rule (`operand-type`, `scope`,
 `barrier-divergent`, ...) and the statement it was found at. Every rule has a malformed fixture that breaks it and an
-accepted near miss, and a mutation check removes each rule in turn to prove its fixture fails without it.
+accepted near miss; a rule with several distinct reasons has one fixture pair per reason. CI runs a mutation check
+(`scripts/verify-kir-mutations.sh`) that removes each rule, and each reason, in turn, to prove its fixture fails
+without it.
 
-The barrier rule is a conservative uniformity analysis: a barrier is valid only where every enclosing `if` condition
-and loop bound is uniform across the group (constants, parameters, group-level builtins and loads from constant
-memory at a uniform index). Loop-carried values are treated as non-uniform.
+Cooperative operations need uniform control flow: a `barrier` (`barrier-divergent`), every subgroup operation
+(`subgroup-divergent`) and every fragment load, fill, store and `mma` (`fragment-divergent`) is valid only where every
+enclosing `if` condition and loop bound is uniform across the group. Uniform values are constants, parameters,
+group-level builtins, loads from constant memory at a uniform index, and values computed only from those; an `if`
+result is uniform when its condition and both yielded values are. The analysis is conservative: loop-carried values
+and loop results are treated as non-uniform, and uniform across the group is asked even where the subgroup would do.
 
 ### Text form
 The IR has one canonical text form. `print` and `parse` round-trip exactly: `print(parse(t)) == t` for every text
-`parse` accepts, and `parse(print(k)) == k` for every valid kernel. The parser accepts canonical text only (exact
-indentation, single spaces, no comments, decimal integers without leading zeros). Float constants are written as
-their bit pattern in hex (`const f32 0x80000000`), so signed zero, NaN payloads and subnormals survive the trip.
+`parse` accepts, and `parse(print(k)) == k` for every valid kernel. The tests check the first on every fixture and on
+every edited copy of a fixture (a line dropped, an operand renumbered) that still parses. The parser accepts canonical
+text only (exact indentation, single spaces, no comments, decimal integers without leading zeros). Float constants are
+written as their bit pattern in hex (`const f32 0x80000000`), so signed zero, NaN payloads and subnormals survive the
+trip.
 
 ### Consequences
 - Kernel IR v1 in the offload worker and the WGSL body printer in `src/codegen/wgsl/` are retired once their paths

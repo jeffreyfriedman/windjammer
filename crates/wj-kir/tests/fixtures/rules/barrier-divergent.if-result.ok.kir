@@ -1,0 +1,23 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+body {
+  %0 = builtin group.x
+  %1 = builtin groups.x
+  %2 = const u32 0
+  %3 = cmp eq %0 %2
+  %4 = if %3 {
+    yield %1
+  } else {
+    yield %2
+  }
+  %5 = cmp eq %4 %2
+  if %5 {
+    barrier group
+    yield
+  } else {
+    yield
+  }
+  yield
+}
