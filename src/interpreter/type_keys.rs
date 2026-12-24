@@ -64,6 +64,17 @@ impl Deref for TypeKey<'_> {
     }
 }
 
+/// Where a written type name leads through a module's scope ([`Interpreter::type_home`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum TypeHome {
+    /// A type of the program, or a name no `use` binds: looked up by its key.
+    Program,
+    /// A type of the standard library, by its path (`std::json::Value`; `Registry::std_type` knows the type).
+    Std(String),
+    /// The module path in front of the name reaches no module.
+    Unknown,
+}
+
 /// The name a type prints as: the last segment of its key.
 pub(crate) fn display_type_name(key: &str) -> &str {
     key.rsplit("::").next().unwrap_or(key)
@@ -139,34 +150,88 @@ impl Interpreter {
         join(&self.module_path_string(module), name)
     }
 
-    /// Does the module path in front of the type name `written` (`state_model` in `state_model::State`) name a module from
-    /// `module` (a child, an imported module, `crate`/`self`/`super`, or a dependency crate)? A bare name has no prefix: `true`.
-    pub(crate) fn module_prefix_resolves(&self, module: usize, written: &str) -> bool {
-        if !written.contains("::") {
-            return true;
+    /// Where the type name `written` (`State`, `state_model::State`, `json::Value`) leads from `module`, whose scope is the
+    /// one it was written in: through a child, an imported module or item, `crate`/`self`/`super`, or a dependency crate.
+    pub(crate) fn type_home(&self, module: usize, written: &str) -> TypeHome {
+        self.type_home_in(module, &written.split("::").collect::<Vec<_>>(), 0)
+    }
+
+    fn type_home_in(&self, module: usize, segs: &[&str], depth: usize) -> TypeHome {
+        if depth > 8 {
+            return TypeHome::Unknown;
         }
-        let segs: Vec<&str> = written.split("::").collect();
-        let Some((_, prefix)) = segs.split_last() else { return true };
         let mut m = module;
-        for seg in prefix {
+        for (i, seg) in segs.iter().enumerate() {
+            let rest = &segs[i + 1..];
+            let is_prefix = !rest.is_empty();
             m = match *seg {
+                "std" if is_prefix => return TypeHome::Std(segs[i..].join("::")),
                 "crate" => self.crate_root_module(m),
                 "self" => m,
                 "super" => self.modules[m].parent.unwrap_or(0),
-                "std" => return true,
-                s => match self.modules[m].children.get(s).copied().or_else(|| match self.modules[m].imports.get(s) {
-                    Some(Import::Module(c)) | Some(Import::Both(c, _, _)) => Some(*c),
-                    _ => None,
-                }) {
-                    Some(c) => c,
-                    None => match self.modules[0].children.get(s) {
-                        Some(&c) => c,
-                        None => return false,
-                    },
+                s => match (
+                    self.modules[m].children.get(s),
+                    self.modules[m].imports.get(s),
+                ) {
+                    (Some(&c), _) if is_prefix => c,
+                    (_, Some(Import::Module(c) | Import::Both(c, _, _))) if is_prefix => *c,
+                    (_, Some(Import::Item(m2, name) | Import::Both(_, m2, name)))
+                        if !(*m2 == m && name == s) =>
+                    {
+                        let path: Vec<&str> =
+                            name.split("::").chain(rest.iter().copied()).collect();
+                        return self.type_home_in(*m2, &path, depth + 1);
+                    }
+                    (_, Some(Import::Std(p))) if p.starts_with("std::") => {
+                        return TypeHome::Std(
+                            rest.iter().fold(p.clone(), |path, r| join(&path, r)),
+                        );
+                    }
+                    _ => {
+                        if let Some(path) = self.std_glob_type(m, s).filter(|_| !is_prefix) {
+                            return TypeHome::Std(path);
+                        }
+                        match (self.modules[m].fallback, self.modules[0].children.get(s)) {
+                            // a function-body `use`: what it does not bind is the enclosing module's
+                            (Some(fb), _) => return self.type_home_in(fb, &segs[i..], depth + 1),
+                            (None, Some(&c)) if is_prefix => c,
+                            _ if is_prefix => return TypeHome::Unknown,
+                            _ => return TypeHome::Program,
+                        }
+                    }
                 },
             };
         }
-        true
+        TypeHome::Program
+    }
+
+    /// The std type a `use std::json::*` in module `m` brings in as `name`, unless `m` declares a `name` itself. The module
+    /// of a function-body `use` starts with a copy of the enclosing module's globs, which that module answers for.
+    fn std_glob_type(&self, m: usize, name: &str) -> Option<String> {
+        let inherited = self.modules[m]
+            .fallback
+            .map_or(0, |fb| self.modules[fb].std_globs.len());
+        let globs = self.modules[m]
+            .std_globs
+            .get(inherited..)
+            .unwrap_or_default();
+        if globs.is_empty() {
+            return None;
+        }
+        let key = self.type_key(m, name);
+        if self
+            .structs
+            .get(&*key)
+            .map(|d| d.module)
+            .or_else(|| self.enums.get(&*key).map(|d| d.module))
+            == Some(m)
+        {
+            return None;
+        }
+        globs
+            .iter()
+            .map(|g| join(g, name))
+            .find(|p| self.builtins.std_type(p).is_some())
     }
 
     /// The key of the type that `written` (`P`, `b::P`, `crate::b::P`, an alias bound by `use`) denotes in `module`.

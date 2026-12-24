@@ -1,5 +1,6 @@
 [[case]]
 name = "doctor --expect-head accepts a wj built from the checkout HEAD"
+os = "unix" # PATH is Unix data: `:` separator and /usr/bin for git. Porting needs a git-dir placeholder.
 polarity = "positive"
 cwd = "{root}"
 env = { PATH = "{bin_dir}:/usr/bin:/bin" }

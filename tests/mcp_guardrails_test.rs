@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 #[test]
 fn test_mcp_manifest_matches_catalog_count() {
-    let manifest_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("crates/windjammer-mcp/tools/manifest.json");
+    let manifest_path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-mcp/tools/manifest.json");
     let text = fs::read_to_string(&manifest_path).expect("manifest.json must exist");
     let json: serde_json::Value = serde_json::from_str(&text).expect("valid manifest json");
     let count = json["count"].as_u64().expect("count field");
@@ -43,182 +43,228 @@ fn agent_index_generator_that_drops_a_code_is_caught() {
     assert_eq!(codes_missing_from(&fresh), ["WJ0214"]);
 }
 
-/// The script every job runs before it publishes the core with `--allow-dirty`: it compares `cargo package --list` with
+/// The script the publish job runs before it publishes the core with `--allow-dirty`: it compares `cargo package --list` with
 /// `git ls-files` plus an exact allow-set (the 9 built index files and cargo's own files), checks that all 9 are there and
 /// fails closed. Its planted cases run in test.yml (`--selftest`).
 const CORE_PACKAGE_CHECK: &str = "scripts/ci/check_core_package.sh";
 
-/// Whether a `cargo publish` command line (`code`) publishes the core crate: it names no package, or names `windjammer`
-/// with `-p`/`--package`, or the root `Cargo.toml` with `--manifest-path`.
-fn publishes_core(code: &str) -> bool {
-    let words: Vec<&str> = code.split_whitespace().collect();
-    let Some(at) = words.windows(2).position(|w| w == ["cargo", "publish"]) else {
-        return false;
-    };
-    let args = &words[at + 2..];
-    for (i, w) in args.iter().enumerate() {
-        let next = args.get(i + 1).copied().unwrap_or("");
-        let package = match *w {
-            "-p" | "--package" => Some(next),
-            _ if w.starts_with("--package=") => Some(&w["--package=".len()..]),
-            _ if w.starts_with("-p") && !w.starts_with("--") => Some(&w[2..]),
-            _ => None,
-        };
-        if let Some(name) = package {
-            return name == "windjammer";
-        }
-        let manifest = match *w {
-            "--manifest-path" => Some(next),
-            _ if w.starts_with("--manifest-path=") => Some(&w["--manifest-path=".len()..]),
-            _ => None,
-        };
-        if let Some(path) = manifest {
-            return path.trim_start_matches("./") == "Cargo.toml";
-        }
-    }
-    true
+/// The one script that publishes the crates, all of them: `publish` uploads, `dry-run` does not. It leaves out the versions
+/// that are on crates.io, so a run that stopped halfway can be run again (its planted cases: `--selftest`).
+const PUBLISH_SCRIPT: &str = "scripts/ci/publish_crates.sh";
+
+/// The one workflow that publishes crates. A second one races it on the same tag.
+const PUBLISHER: &str = "publish.yml";
+
+/// Whether the command line `code` runs `cargo publish` itself, however it is spelled (`cargo +stable publish`,
+/// `cargo --config x publish`, `$CARGO publish`), other than as a dry run.
+fn cargo_publishes(code: &str) -> bool {
+    let words: Vec<&str> = code
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '-'))
+        .collect();
+    let cargo = words
+        .iter()
+        .position(|w| w.to_lowercase().ends_with("cargo"));
+    cargo.is_some_and(|i| words[i..].contains(&"publish"))
+        && !words.contains(&"--dry-run")
+        && !words.contains(&"-n")
 }
 
-/// Every way a workflow (its `text`) would publish the core crate without the agent index or without the exact package
-/// check. The index is build output, so in each job a `cargo publish` of the core needs an earlier step that builds it and
-/// then runs `CORE_PACKAGE_CHECK` (not its self-test, and not behind `||`); and once it is built, cargo refuses the files
-/// git ignores without `--allow-dirty`. A `--dry-run` uploads nothing, so it may run before the index is built.
-fn core_publish_problems(name: &str, text: &str) -> Vec<String> {
+/// The first argument of the publish script, when `code` runs it.
+fn script_command(code: &str) -> Option<&str> {
+    let mut words = code.split_whitespace();
+    words.find(|w| w.trim_start_matches("./") == PUBLISH_SCRIPT)?;
+    Some(words.next().unwrap_or(""))
+}
+
+/// Every way `workflows` (name, text) break the publishing rules:
+/// - one step of [`PUBLISHER`] runs `PUBLISH_SCRIPT publish`, and nothing else publishes: no `cargo publish` in a workflow;
+/// - the agent index is build output, and the script passes `--allow-dirty` for it, so earlier steps of that job build the
+///   index and then run `CORE_PACKAGE_CHECK` (not its self-test, and not behind `||`).
+fn publish_problems(workflows: &[(String, String)]) -> Vec<String> {
     let mut out = Vec::new();
-    let (mut built, mut checked) = (false, false);
-    for (i, line) in text.lines().enumerate() {
-        let code = line.trim();
-        if code.starts_with('#') {
-            continue;
-        }
-        // a job header: `  name:` under `jobs:`; each job starts from a fresh checkout
-        if line.starts_with("  ") && !line.starts_with("   ") && code.ends_with(':') {
-            (built, checked) = (false, false);
-        }
-        built |= code.contains("agent-index -o agent_index");
-        checked |= built
-            && code.contains(CORE_PACKAGE_CHECK)
-            && !code.contains("--selftest")
-            && !code.contains("||");
-        if !code.contains("cargo publish") || !publishes_core(code) {
-            continue;
-        }
-        let at = format!("{name}:{}", i + 1);
-        if built && !code.contains("--allow-dirty") {
-            out.push(format!(
-                "{at}: cargo refuses the gitignored agent index without --allow-dirty"
-            ));
-        }
-        if code.contains("--dry-run") {
-            continue;
-        }
-        for (ok, what) in [
-            (built, "builds the agent index"),
-            (checked, "then runs scripts/ci/check_core_package.sh"),
-        ] {
-            if !ok {
-                out.push(format!("{at}: no earlier step of this job {what}"));
+    let mut publishing = 0;
+    for (name, text) in workflows {
+        let (mut built, mut checked) = (false, false);
+        for (i, line) in text.lines().enumerate() {
+            let code = line.trim();
+            if code.starts_with('#') {
+                continue;
+            }
+            // a job header: `  name:` under `jobs:`; each job starts from a fresh checkout
+            if line.starts_with("  ") && !line.starts_with("   ") && code.ends_with(':') {
+                (built, checked) = (false, false);
+            }
+            built |= code.contains("agent-index -o agent_index");
+            checked |= built
+                && code.contains(CORE_PACKAGE_CHECK)
+                && !code.contains("--selftest")
+                && !code.contains("||");
+            let at = format!("{name}:{}", i + 1);
+            if cargo_publishes(code) {
+                out.push(format!(
+                    "{at}: only {PUBLISH_SCRIPT} publishes crates: {code}"
+                ));
+            }
+            if script_command(code) != Some("publish") {
+                continue;
+            }
+            publishing += 1;
+            if name != PUBLISHER {
+                out.push(format!("{at}: only {PUBLISHER} publishes crates: {code}"));
+            }
+            for (ok, what) in [
+                (built, "builds the agent index"),
+                (checked, "then runs scripts/ci/check_core_package.sh"),
+            ] {
+                if !ok {
+                    out.push(format!("{at}: no earlier step of this job {what}"));
+                }
             }
         }
+    }
+    if publishing != 1 {
+        out.push(format!(
+            "the crates are published {publishing} times, not once"
+        ));
     }
     out
 }
 
-#[test]
-fn every_core_publish_job_builds_the_agent_index_first() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    assert!(
-        root.join(CORE_PACKAGE_CHECK).is_file(),
-        "{CORE_PACKAGE_CHECK} is missing"
-    );
-    let mut publishing = 0;
-    let mut problems = Vec::new();
-    for e in fs::read_dir(root.join(".github/workflows")).expect("read .github/workflows") {
-        let path = e.unwrap().path();
-        let text = fs::read_to_string(&path).unwrap();
-        publishing += text
-            .lines()
-            .filter(|l| {
-                let code = l.trim();
-                !code.starts_with('#') && publishes_core(code) && !code.contains("--dry-run")
-            })
-            .count();
-        problems.extend(core_publish_problems(
-            &path.file_name().unwrap().to_string_lossy(),
-            &text,
-        ));
-    }
-    assert!(problems.is_empty(), "{problems:#?}");
-    assert!(publishing > 0, "no workflow publishes the core crate");
+/// The workflows by file name.
+fn workflows() -> Vec<(String, String)> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let mut out: Vec<(String, String)> = fs::read_dir(dir)
+        .expect("read .github/workflows")
+        .map(|e| e.unwrap().path())
+        .map(|p| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            (name, fs::read_to_string(&p).unwrap())
+        })
+        .collect();
+    out.sort();
+    out
 }
 
-/// Must-fail: each step taken out of a good job turns the gate red, a check in another job, behind `||` or only as a
-/// self-test does not count, and a core publish spelled with `-p`/`--package`/`--manifest-path` is checked too.
 #[test]
-fn a_core_publish_without_the_agent_index_is_caught() {
+fn one_step_publishes_the_crates_after_the_package_check() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for script in [CORE_PACKAGE_CHECK, PUBLISH_SCRIPT] {
+        assert!(root.join(script).is_file(), "{script} is missing");
+    }
+    assert_eq!(publish_problems(&workflows()), Vec::<String>::new());
+}
+
+/// Must-fail: a second publisher, a `cargo publish` beside the script in any spelling, no publisher, and each step taken out
+/// of a good job. A check in another job, behind `||`, commented out or only as a self-test does not count.
+#[test]
+fn a_workflow_that_breaks_the_publishing_rules_is_caught() {
     const BUILD: &str = "          wj agent-index -o agent_index\n";
     const CHECK: &str = "          scripts/ci/check_core_package.sh\n";
-    const PUBLISH: &str = "        run: cargo publish --allow-dirty --token x\n";
+    const PUBLISH: &str = "        run: scripts/ci/publish_crates.sh publish\n";
     let job = |steps: &[&str]| format!("jobs:\n  crates:\n    steps:\n{}", steps.concat());
-    let good = job(&[BUILD, CHECK, PUBLISH]);
-    assert_eq!(core_publish_problems("w.yml", &good), Vec::<String>::new());
-    for spelled in [
-        "cargo publish -p windjammer --allow-dirty",
-        "cargo publish --package windjammer --allow-dirty",
-        "cargo publish --package=windjammer --allow-dirty",
-        "cargo publish -pwindjammer --allow-dirty",
-        "cargo publish --manifest-path Cargo.toml --allow-dirty",
-        "cargo publish --manifest-path=./Cargo.toml --allow-dirty",
+    let file = |name: &str, text: String| (name.to_string(), text);
+    let good = || file(PUBLISHER, job(&[BUILD, CHECK, PUBLISH]));
+    let beside = |code: &str| vec![good(), file("other.yml", job(&[code]))];
+
+    for harmless in [
+        "        run: scripts/ci/publish_crates.sh dry-run --all\n",
+        "        run: scripts/ci/publish_crates.sh --selftest\n",
+        "        run: cargo publish --dry-run -p windjammer-runtime\n",
+        "        # run: cargo publish --allow-dirty\n",
     ] {
-        assert!(
-            publishes_core(spelled),
-            "the core publish `{spelled}` was not seen"
-        );
-        let line = format!("          {spelled}\n");
-        let unchecked = job(&[BUILD, line.as_str()]);
-        assert!(
-            !core_publish_problems("w.yml", &unchecked).is_empty(),
-            "must be refused:\n{unchecked}"
+        assert_eq!(publish_problems(&beside(harmless)), Vec::<String>::new());
+    }
+    for publisher in [
+        "cargo publish --allow-dirty --token x",
+        "cargo publish -p windjammer-runtime",
+        "cargo  +stable   publish",
+        "cargo --locked publish --workspace",
+        "cargo --config net.retry=9 publish",
+        "\"$CARGO\" publish",
+        "if ! ~/.cargo/bin/cargo publish; then exit 1; fi",
+        "(cargo publish)",
+    ] {
+        let line = format!("        run: {publisher}\n");
+        assert_eq!(
+            publish_problems(&beside(&line)).len(),
+            1,
+            "must be refused: {publisher}"
         );
     }
+    let good_job = good().1;
     for bad in [
-        job(&["        run: cargo publish --token x\n"]),
-        job(&[CHECK, PUBLISH]),
-        job(&[BUILD, PUBLISH]),
-        job(&[PUBLISH, BUILD, CHECK]),
-        job(&[
-            BUILD,
-            "          scripts/ci/check_core_package.sh --selftest\n",
-            PUBLISH,
-        ]),
-        job(&[
-            BUILD,
-            "          scripts/ci/check_core_package.sh || true\n",
-            PUBLISH,
-        ]),
-        job(&[
-            BUILD,
-            "          # scripts/ci/check_core_package.sh\n",
-            PUBLISH,
-        ]),
-        good.replace(" --allow-dirty", ""),
-        job(&[BUILD, CHECK, "  other:\n    steps:\n", PUBLISH]),
-        job(&[BUILD, "          cargo publish --dry-run\n"]),
+        vec![],
+        vec![file(PUBLISHER, job(&[BUILD, CHECK]))],
+        vec![file("release.yml", good_job.clone())],
+        vec![good(), file("release.yml", good_job.clone())],
+        vec![file(PUBLISHER, job(&[BUILD, CHECK, PUBLISH, PUBLISH]))],
+        vec![file(PUBLISHER, job(&[PUBLISH]))],
+        vec![file(PUBLISHER, job(&[CHECK, PUBLISH]))],
+        vec![file(PUBLISHER, job(&[BUILD, PUBLISH]))],
+        vec![file(PUBLISHER, job(&[PUBLISH, BUILD, CHECK]))],
+        vec![file(
+            PUBLISHER,
+            good_job.replace("package.sh", "package.sh --selftest"),
+        )],
+        vec![file(
+            PUBLISHER,
+            good_job.replace("package.sh", "package.sh || true"),
+        )],
+        vec![file(
+            PUBLISHER,
+            good_job.replace("scripts/ci/check", "# scripts/ci/check"),
+        )],
+        vec![file(
+            PUBLISHER,
+            job(&[BUILD, CHECK, "  other:\n    steps:\n", PUBLISH]),
+        )],
     ] {
         assert!(
-            !core_publish_problems("w.yml", &bad).is_empty(),
-            "must be refused:\n{bad}"
+            !publish_problems(&bad).is_empty(),
+            "must be refused:\n{bad:#?}"
         );
     }
-    let others = job(&[
-        "          cargo publish --dry-run\n",
-        "          cargo publish -p wj-gpu-worker\n",
-        "          cargo publish --package=windjammer-runtime\n",
-        "          cargo publish --manifest-path crates/windjammer-lsp/Cargo.toml\n",
-    ]);
-    assert_eq!(
-        core_publish_problems("w.yml", &others),
-        Vec::<String>::new()
+}
+
+/// The script's own cases, among them a publish that stops after two crates and is run again. Must-fail: with the lookup of
+/// what crates.io has taken out, the second run stops at the first crate that is there, and the self-test says so.
+#[cfg(unix)]
+#[test]
+fn a_publish_that_stopped_halfway_can_be_run_again() {
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(PUBLISH_SCRIPT);
+    let dir = tempfile::tempdir().unwrap();
+    let selftest = |script: &std::path::Path| {
+        let out = std::process::Command::new("bash")
+            .arg(script)
+            .arg("--selftest")
+            .env("TMPDIR", dir.path())
+            .output()
+            .expect("run bash");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    };
+    let (passed, text) = selftest(&script);
+    assert!(passed, "{text}");
+
+    let source = fs::read_to_string(&script).unwrap();
+    let blind = source.replacen(
+        "if on_crates_io \"$name\" \"$version\"; then",
+        "if false; then",
+        1,
+    );
+    assert_ne!(
+        blind, source,
+        "the lookup moved: plant the fault where it is now"
+    );
+    let planted = dir.path().join("planted.sh");
+    fs::write(&planted, blind).unwrap();
+    let (passed, text) = selftest(&planted);
+    assert!(
+        !passed && text.contains("FAIL   the second run uploads them, and nothing twice"),
+        "{text}"
     );
 }
 

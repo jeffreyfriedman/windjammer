@@ -78,14 +78,14 @@ known_violations = []
 layer = "driver"
 owner_stage = "toolchain identity, pins, doctor, install"
 module_md = "src/toolchain/MODULE.md"
-allowed_imports = ["cargo_cache", "platform"]
+allowed_imports = ["cargo_cache", "platform", "git"]
 known_violations = []
 
 [modules.cli]
 layer = "driver"
 owner_stage = "command-line subcommands"
 module_md = "src/cli/MODULE.md"
-allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "doctest", "ejector", "embedded_assets", "error", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "formatter", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "intrinsics", "ir", "lexer", "linter", "mem_report", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "reduce", "resolve", "rust_integration_tests", "source_map", "stdlib_scanner", "stdlib_surface", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_runner", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "toolchain", "platform", "narration"]
+allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "doctest", "ejector", "embedded_assets", "error", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "formatter", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "intrinsics", "ir", "lexer", "linter", "mem_report", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "reduce", "resolve", "rust_integration_tests", "source_map", "stdlib_scanner", "stdlib_surface", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_runner", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "toolchain", "platform", "narration", "git"]
 known_violations = []
 
 [modules.cli_args]
@@ -288,7 +288,7 @@ known_violations = ["type_classification"]
 layer = "tooling"
 owner_stage = "standalone front-end checker (wj check)"
 module_md = "src/check/MODULE.md"
-allowed_imports = ["program_analysis", "analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "embedded_assets", "error", "error_mapper", "errors", "ffi", "fuzzy_matcher", "inference", "intrinsics", "ir", "lexer", "linter", "metadata", "module_system", "package", "optimizer", "parser", "parser_impl", "project_paths", "resolve", "source_map", "stdlib_scanner", "stdlib_surface", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "typing", "wjsl", "platform"]
+allowed_imports = ["program_analysis", "analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "embedded_assets", "error", "error_mapper", "errors", "ffi", "fuzzy_matcher", "inference", "intrinsics", "ir", "lexer", "linter", "metadata", "module_system", "package", "optimizer", "parser", "parser_impl", "project_paths", "resolve", "source_map", "stdlib_scanner", "stdlib_surface", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "typing", "wjsl", "platform", "git"]
 known_violations = []
 
 [modules.reduce]
@@ -351,7 +351,7 @@ known_violations = []
 layer = "tooling"
 owner_stage = "package management (stubs)"
 module_md = "src/package/MODULE.md"
-allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "errors", "ffi", "fuzzy_matcher", "inference", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "toolchain", "platform", "narration"]
+allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "errors", "ffi", "fuzzy_matcher", "inference", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "toolchain", "platform", "narration", "git"]
 known_violations = []
 
 [modules.parser]
@@ -539,6 +539,13 @@ layer = "backend"
 owner_stage = "one analysis of a program shared by the consumers of a check run"
 module_md = "src/program_analysis/MODULE.md"
 allowed_imports = ["analyzer", "debug_env", "quiet_panics", "ir", "parser", "platform"]
+known_violations = []
+
+[modules.git]
+layer = "support"
+owner_stage = "the one place a git child process is built (verbatim-path rewrite via platform; gate tests/git_spawn_gate_test.rs)"
+module_md = ""
+allowed_imports = ["platform"]
 known_violations = []
 
 [modules.platform]

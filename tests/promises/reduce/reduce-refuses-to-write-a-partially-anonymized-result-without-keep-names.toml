@@ -1,5 +1,6 @@
 [[case]]
 name = "reduce refuses to write a partially anonymized result without --keep-names"
+os = "unix"
 polarity = "negative"
 files = { "p/main.wj" = "fn main() {\n    println(\"needle-text\")\n}\n" }
 args = ["reduce", "{w}/p", "--oracle", "cmd '/usr/bin/grep -rq needle-text .'", "-o", "{w}/out"]

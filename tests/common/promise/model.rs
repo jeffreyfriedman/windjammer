@@ -95,9 +95,25 @@ pub struct Case {
     /// (the bug). It does not count as coverage; when it starts passing the gate asks to drop `xfail`.
     #[serde(default)]
     pub xfail: Option<String>,
+    /// `unix` or `windows`: the case is built from that platform's files or tools (`/etc/hosts`, `/usr/bin/grep`,
+    /// `/bin/sh`) and runs only there. It still counts as coverage, since the promise is the same on every platform;
+    /// only the probe is platform-bound. `promise_registry_test` requires `os = "unix"` on any case that names a Unix
+    /// system path, so new Unix-only data cannot fail the Windows run (t-c58c93). Never use it to hide a platform bug:
+    /// that is an `xfail`.
+    #[serde(default)]
+    pub os: Option<String>,
 }
 
 impl Case {
+    /// Whether this case runs on the platform the tests were built for.
+    pub fn runs_on_this_os(&self) -> bool {
+        match self.os.as_deref() {
+            None => true,
+            Some("unix") => cfg!(unix),
+            Some("windows") => cfg!(windows),
+            Some(other) => panic!("case {:?}: unknown os {other:?} (want \"unix\" or \"windows\")", self.name),
+        }
+    }
     pub fn is_negative(&self) -> bool {
         self.polarity == "negative"
     }

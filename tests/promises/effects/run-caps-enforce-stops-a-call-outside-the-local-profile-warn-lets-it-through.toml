@@ -2,7 +2,8 @@
 name = "run --caps enforce stops a call outside the local profile; warn lets it through"
 polarity = "negative"
 covers = ["wj run --caps"]
-files = { "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"/etc/hosts\")}\")\n}\n" }
-args = ["run", "--interpret", "--caps", "enforce", "{w}/m.wj"]
+files = { "secret.txt" = "x\n", "app/m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"secret.txt\")}\")\n}\n" }
+args = ["run", "--interpret", "--caps", "enforce", "{w}/app/m.wj"]
 exit = 126
-output_has = ["capability denied: fs.read(/etc/hosts)"]
+output_has = ["capability denied: fs.read(", "secret.txt)", "allows files inside the project directory"]
+output_lacks = ["exists true", "exists false"]

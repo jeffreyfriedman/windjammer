@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "note": "Conformance vectors for the capability model (ADR-0021). The Rust model (windjammer-runtime caps_core, shared with the compiler) and the portable runtimes (std/runtime/js/wj_std.mjs, std/runtime/go/wj_std.go) must agree on every case. Resources are absolute so results do not depend on the working directory; `portable: false` cases need effects Go/JS programs cannot perform.",
+ "note": "Conformance vectors for the capability model (ADR-0021). The Rust model (windjammer-runtime caps_core, shared with the compiler) and the portable runtimes (std/runtime/js/wj_std.mjs, std/runtime/go/wj_std.go) must agree on every case. Resources are absolute so results do not depend on the working directory; `portable: false` cases need effects Go/JS programs cannot perform. Scope matching folds ASCII case only; the protected file names (wj.toml, *.wj, lock files) are denied in every spelling caps_core/protected_fold.txt folds, Unicode included.",
  "root": "/proj",
  "cases": [
   {
@@ -915,6 +915,110 @@
    "deny": [],
    "kind": "fs.write",
    "resource": "/dev/stdin",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "kelvin sign is not k in the path",
+   "allow": {
+    "fs.read": [
+     "./k/**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.read",
+   "resource": "/proj/\u212A/x.txt",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "k is not the kelvin sign in the grant",
+   "allow": {
+    "fs.read": [
+     "./\u212A/**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.read",
+   "resource": "/proj/k/x.txt",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "the manifest in uppercase is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/WJ.TOML",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a program source in uppercase is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/src/MAIN.WJ",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a lock file spelled with the kelvin sign is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/x.wj-capabilities.loc\u212A",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a lock file spelled with a long s is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/x.wj-capabilitie\u017F.lock",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a lock file spelled with a dotless i is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/x.wj-capab\u0131lities.lock",
+   "expect": "deny",
+   "portable": true
+  },
+  {
+   "name": "a lock file spelled with a dotted capital i is protected",
+   "allow": {
+    "fs.write": [
+     "./**"
+    ]
+   },
+   "deny": [],
+   "kind": "fs.write",
+   "resource": "/proj/x.wj-capab\u0130lities.lock",
    "expect": "deny",
    "portable": true
   }

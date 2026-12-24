@@ -1,5 +1,6 @@
 [[case]]
 name = "reduce --verbose reports an unsatisfied oracle without echoing source"
+os = "unix"
 polarity = "negative"
 files = { "p/main.wj" = "fn secret_name() {\n}\n" }
 args = ["reduce", "{w}/p", "--oracle", "cmd '/usr/bin/grep -rq absent-text .'", "-o", "{w}/out", "--verbose"]
