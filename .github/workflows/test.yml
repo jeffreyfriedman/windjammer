@@ -524,8 +524,8 @@ jobs:
         run: |
           echo "fn main() { println!(\"Hello, JavaScript!\") }" > test.wj
           ./target/release/wj build --target=javascript test.wj --output /tmp/test_js
-          test -f /tmp/test_js/output.js || exit 1
-          node /tmp/test_js/output.js
+          test -f /tmp/test_js/main.mjs || exit 1
+          node /tmp/test_js/main.mjs
       
       - name: Test WebAssembly target
         run: |
