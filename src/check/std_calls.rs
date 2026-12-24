@@ -22,7 +22,7 @@ use super::semantic::{walk_items, Visitor};
 use crate::embedded_assets::{self, Asset};
 use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span};
 use crate::ir::effect_facts::sinks;
-use crate::module_system::project::{dependency_crate_names, own_lib_name};
+use crate::module_system::project::declared_crate_names;
 use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
 use crate::parser::EnumPatternBinding;
 use crate::resolve::{self, Binding, DefId, Found, Meanings, Ns, Outside, ParsedFile, UseDecl};
@@ -71,10 +71,9 @@ fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) 
 
 /// `package` is the folder of the `wj.toml` the files belong to.
 fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
-    let mut crates = dependency_crate_names(package);
-    crates.extend(own_lib_name(package));
-    let scopes = resolve::collect_scopes(inputs);
-    let meanings = Meanings::new(&scopes, &crates, outside_name);
+    let mut scopes = resolve::collect_scopes(inputs);
+    scopes.declare_crates(declared_crate_names(package));
+    let meanings = Meanings::new(&scopes, outside_name);
     for (p, input) in parsed.iter().zip(inputs) {
         let aliases = std_imports(&p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
@@ -82,7 +81,7 @@ fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], ga
             aliases,
             scopes: &scopes,
             meanings: &meanings,
-            crates: &crates,
+            crates: &scopes.declared_crates,
             module: scopes.module_at(&input.module_path).unwrap_or(scopes.root),
             modules: Vec::new(),
             blocks: Vec::new(),
@@ -198,7 +197,8 @@ struct Calls<'a, 'o> {
     scopes: &'a resolve::Collected<'a>,
     /// Everything a path can mean through them: a std path is judged also where the program has a definition of its name.
     meanings: &'a Meanings<'a, 'a>,
-    /// The crates a path can start with besides std's: the package's dependencies, and its own library.
+    /// The crates a path can start with: std's roots, the package's dependencies and its own library
+    /// (`declared_crates`).
     crates: &'a HashSet<String>,
     /// The module the walk is in: the file's own module, or a `mod` declared in it.
     module: DefId,

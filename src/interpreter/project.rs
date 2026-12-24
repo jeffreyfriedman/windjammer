@@ -183,7 +183,10 @@ impl Interpreter {
         let own = self.own_crate.clone().filter(|n| !dep_names.contains(n) && !all.iter().any(|f| f.module_path.first() == Some(n)));
         self.own_crate = own.clone();
         let script_root = all[0].module_path.is_empty() && !crate::module_system::project::is_crate_root_entry(&all[0].file);
-        let resolved = crate::resolve::resolve_program_script(&inputs, &dep_names, own.as_deref(), script_root);
+        // the declared crates: mounted dependencies, Rust-crate dependencies and the package's own library name, so
+        // that no external glob supplies one of them as a path head (`resolve::Collected::declared_crates`)
+        let resolved =
+            crate::resolve::resolve_program_script(&inputs, &dep_names, &rust_crates, own.as_deref(), script_root);
         let module_ids = self.module_ids(&resolved.collected);
         // E0034 decided when the call runs: the receiver's type is the interpreter's to know (`wj check` reports the
         // calls whose receiver type the declarations fix, WJ0214)

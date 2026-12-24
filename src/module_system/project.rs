@@ -55,6 +55,14 @@ pub fn dependency_crate_names(root: &Path) -> std::collections::HashSet<String> 
         .collect()
 }
 
+/// Every crate name a path in the package at `root` can start with from outside it, as its manifest declares them: the
+/// dependency crates ([`dependency_crate_names`]) and the package's own library name ([`own_lib_name`]).
+pub fn declared_crate_names(root: &Path) -> std::collections::HashSet<String> {
+    let mut names = dependency_crate_names(root);
+    names.extend(own_lib_name(root));
+    names
+}
+
 /// The name the package's library is imported by (`use app::money` in its tests): `[lib] name`, else the package
 /// name, `-` spelled `_` (Cargo's rule, which the compiled test crate follows).
 pub fn own_lib_name(root: &Path) -> Option<String> {
