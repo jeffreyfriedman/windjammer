@@ -208,7 +208,10 @@ fn math_functions_give_the_same_values_in_both_engines() {
     let program = r#"use std::math
 
 fn main() {
-    for x in [0.0, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300] {
+    let inf = math.ln(0.0)
+    let pinf = math.exp(1.0e300)
+    let nan = math.ln(-1.0)
+    for x in [0.0, -0.0, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300, pinf, inf, nan] {
         println("${x}")
         println("${math.cbrt(x)} ${math.trunc(x)} ${math.asin(x)} ${math.acos(x)}")
         println("${math.atan(x)} ${math.sinh(x)} ${math.cosh(x)} ${math.tanh(x)}")
@@ -218,15 +221,13 @@ fn main() {
         println("${math.copysign(x, -1.0)} ${math.fma(x, 2.0, 0.1)} ${math.clamp_f64(x, -1.0, 1.0)}")
     }
     println("${math.clamp_i64(15, 0, 10)} ${math.clamp_i64(-5, 0, 10)} ${math::clamp_i64(7, 0, 10)}")
-    let inf = math.ln(0.0)
-    let nan = math.ln(-1.0)
     for x in [1.0, inf, nan] {
         println("${math.is_nan(x)} ${math.is_infinite(x)} ${math.is_finite(x)}")
     }
 }
 "#;
     let mut expected = String::new();
-    for x in [0.0_f64, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300] {
+    for x in [0.0_f64, -0.0, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         expected += &format!("{x}\n");
         expected += &format!("{} {} {} {}\n", x.cbrt(), x.trunc(), x.asin(), x.acos());
         expected += &format!("{} {} {} {}\n", x.atan(), x.sinh(), x.cosh(), x.tanh());
@@ -239,15 +240,21 @@ fn main() {
     assert_eq!(verified("math", program), expected);
 }
 
-/// A lower limit above the upper one is the program's panic, not a crash of the interpreter.
+/// A lower limit above the upper one, or a NaN limit, is the program's panic, not a crash of the interpreter, and both
+/// engines word it the same way: the message comes from one shared body.
 #[test]
 fn clamp_with_crossed_limits_panics_in_both_engines() {
-    for call in ["clamp_f64(1.0, 3.0, 2.0)", "clamp_i64(1, 3, 2)"] {
+    let calls = ["clamp_f64(1.0, 3.0, 2.0)", "clamp_i64(1, 3, 2)", "clamp_f64(1.0, math.ln(-1.0), 2.0)", "clamp_f64(1.0, 0.0, math.ln(-1.0))"];
+    for call in calls {
         let program = format!("use std::math\n\nfn main() {{\n    println(\"${{math.{call}}}\")\n}}\n");
+        let mut messages = Vec::new();
         for engine in ["--interpret", "--compiled"] {
             let (ok, _, err) = run(engine, &program);
-            assert!(!ok && err.contains("min > max") && !err.contains("crashed"), "{engine} {call}: {err}");
+            assert!(!ok && !err.contains("crashed"), "{engine} {call}: {err}");
+            let line = err.lines().find(|l| l.contains("min > max")).unwrap_or_else(|| panic!("{engine} {call}: no message in {err}"));
+            messages.push(line[line.find("min > max").unwrap()..].trim_end().to_string());
         }
+        assert_eq!(messages[0], messages[1], "{call}: the engines word the panic differently");
     }
 }
 

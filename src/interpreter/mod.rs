@@ -34,6 +34,10 @@ pub(crate) mod log_core;
 // (crates/windjammer-runtime/src/random_core.rs).
 #[path = "../../crates/windjammer-runtime/src/random_core.rs"]
 pub(crate) mod random_core;
+// The checked `clamp` of `std::math`, which owns the panic message, shared the same way
+// (crates/windjammer-runtime/src/math_core.rs).
+#[path = "../../crates/windjammer-runtime/src/math_core.rs"]
+pub(crate) mod math_core;
 pub mod debugger;
 pub mod durable_rt;
 pub mod limits;

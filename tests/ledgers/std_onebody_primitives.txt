@@ -88,8 +88,6 @@ crypto::constant_time_eq | cryptographic primitive (digest, MAC, constant-time c
 encoding::utf8_decode | UTF-8 validation primitive: one call to the host library's String::from_utf8 (the runtime makes the same call; the error text is the library's)
 math::abs_i64 | numeric primitive on one machine value
 math::atan2 | numeric primitive on one machine value
-math::clamp_f64 | numeric primitive on one machine value
-math::clamp_i64 | numeric primitive on one machine value
 math::copysign | numeric primitive on one machine value
 math::fma | numeric primitive on one machine value
 math::hypot | numeric primitive on one machine value

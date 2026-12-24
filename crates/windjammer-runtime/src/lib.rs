@@ -77,6 +77,7 @@ mod log_core;
 pub mod log_mod;
 pub mod marker;
 pub mod math;
+mod math_core;
 pub mod mock;
 pub mod mock_function;
 pub mod mock_interface;
