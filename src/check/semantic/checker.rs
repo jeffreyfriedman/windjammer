@@ -19,6 +19,7 @@ use crate::diagnostics::{Applicability, Diagnostic, Edit, Fix, SourceIndex, Span
 use crate::fuzzy_matcher::levenshtein_distance;
 use crate::parser::{Expression, Item, Literal, Parameter, Pattern, SourceLocation, Statement, Type};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 pub struct FileInput<'a> {
     pub file: &'a str,
@@ -28,10 +29,9 @@ pub struct FileInput<'a> {
 
 pub fn check_file(idx: &Index, input: &FileInput<'_>, out: &mut Vec<Diagnostic>) {
     let six = SourceIndex::new(input.file, input.text);
-    let names = FileNames::collect(input.items);
     let mut cx = Cx {
         idx,
-        names: &names,
+        names: Rc::new(FileNames::collect(input.items)),
         loc: Locator::new(&six),
         out,
         aliases: crate::check::std_calls::std_imports(input.items),
@@ -41,7 +41,8 @@ pub fn check_file(idx: &Index, input: &FileInput<'_>, out: &mut Vec<Diagnostic>)
 
 struct Cx<'a, 'o> {
     idx: &'a Index,
-    names: &'a FileNames,
+    /// The names of the file; inside a function body, with the body's own imports.
+    names: Rc<FileNames>,
     loc: Locator<'a>,
     out: &'o mut Vec<Diagnostic>,
     /// `use std::strings` -> `strings`: the std modules this file imports, by the name it uses.
@@ -168,6 +169,10 @@ impl Cx<'_, '_> {
         ret: Option<&Type>,
         generics: HashMap<String, Vec<String>>,
     ) {
+        let of_file = self.names.clone();
+        if let Some(names) = of_file.with_body(body) {
+            self.names = Rc::new(names);
+        }
         let mut col = Collect::new(self.idx, &self.aliases, self.idx.declared.as_ref());
         let mut typed: HashMap<String, String> = HashMap::new();
         for p in params {
@@ -246,6 +251,7 @@ impl Cx<'_, '_> {
             }
         }
         super::arms::check(params, body, ret.is_none(), &ck.cx.loc, ck.cx.out);
+        self.names = of_file;
     }
 }
 

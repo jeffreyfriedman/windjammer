@@ -9,6 +9,7 @@ mod prelude;
 mod reexports;
 mod res;
 mod uses;
+mod values;
 mod visibility;
 mod walk;
 
@@ -148,12 +149,13 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
     collected.link_impls();
     check_imports(&mut collected);
     let walk::Walked {
-        calls,
-        fn_refs,
+        mut calls,
+        mut fn_refs,
         ambiguous_methods,
         open_trait_calls,
         extension_calls,
     } = walk::resolve_bodies(&collected);
+    values::see_through_consts(&collected.defs, &mut calls, &mut fn_refs);
     let report = ResolveReport::from_calls(&calls, std::mem::take(&mut collected.diagnostics));
     ResolvedProgram {
         collected,

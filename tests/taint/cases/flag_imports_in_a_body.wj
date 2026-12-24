@@ -1,0 +1,11 @@
+// oracle: check
+// The source and the sink are imported inside the function, one of them under another name.
+
+fn main() {
+    use std::fs::read_to_string as slurp
+    use std::process
+    let raw = slurp("cmd.txt").unwrap_or("")
+    let out = process::run(raw) //~ WJ0173
+//~@24+3 ERROR WJ0173 data from file contents
+    println("${out}")
+}

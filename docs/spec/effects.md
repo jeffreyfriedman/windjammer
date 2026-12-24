@@ -90,7 +90,7 @@ settings: fs.read, random
 main: console, fs.read, random
 ```
 
-**SPEC-EFF-004** Calling a function-typed parameter adds no effects to the callee; the effects of the argument (a closure body or a named function) are added to the caller at the call site. `twice` and `apply` stay pure; `main` performs `random` because it passes a closure that does.
+**SPEC-EFF-004** Calling a function-typed parameter adds no effects to the callee; the effects of the argument (a closure body or a named function) are added to the caller at the call site. The same holds wherever a function is named without being called: `let f = std::fs::write` performs `fs.write`, and a `const` that holds a function performs its effects where the `const` is used. `twice` and `apply` stay pure; `main` performs `random` because it passes a closure that does.
 
 <!-- example: tests/spec/effects/SPEC-EFF-004.wj -->
 ```windjammer
@@ -110,7 +110,7 @@ twice: pure + f
 main: console, random
 ```
 
-**SPEC-EFF-005** A closure's effects are attributed to the function that creates it. A call through a stored function value whose type declares no effects is *effect-open* (`+ ?`): it adds nothing to the calling function's effects for grants, and it is a journaled step inside a `durable fn` (SPEC-EFF-022).
+**SPEC-EFF-005** A closure's effects are attributed to the function that creates it. A call through a stored function value (read out of a field, a list or a map, also when a local holds it first) whose type declares no effects is *effect-open* (`+ ?`): it adds nothing to the calling function's effects for grants, and it is a journaled step inside a `durable fn` (SPEC-EFF-022).
 
 <!-- example: tests/spec/effects/SPEC-EFF-005.wj -->
 ```windjammer

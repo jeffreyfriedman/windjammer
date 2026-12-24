@@ -1,6 +1,7 @@
 //! Resolution results: what a call expression refers to, and the shadow-mode report.
 
 use super::def::DefId;
+use super::values::Held;
 use crate::source_map::Location;
 use std::collections::BTreeMap;
 
@@ -62,6 +63,9 @@ pub struct CallResolution {
     pub kind: CallKind,
     /// `f`, `A::b`, or the method name for method calls.
     pub callee: String,
+    /// The segments of `callee` with the body's own imports followed, as the module would write the path: `write` is
+    /// `["std", "fs", "write"]` after `use std::fs::write` in the body.
+    pub path: Vec<String>,
     pub arg_count: usize,
     /// Function/method whose body contains the call (None for module-level initializers).
     pub enclosing: Option<DefId>,
@@ -73,6 +77,8 @@ pub struct CallResolution {
     pub str_args: Vec<Option<String>>,
     /// Per argument: its name when it is a plain identifier (a parameter or local passed along).
     pub ident_args: Vec<Option<String>>,
+    /// For a call through a value (`f(..)` on a local or a `const`, `(j.run)(..)`): what the value can hold.
+    pub held: Held,
 }
 
 /// `x.m()` on a local of a known type that no inherent method answers while two traits in scope provide `m` (E0034).
@@ -162,12 +168,14 @@ pub struct OpenTraitCall {
     pub key: ExprKey,
 }
 
-/// A function named as a value (`apply(load, 1)`, `let f = load`): a potential call through a
+/// A function named as a value (`apply(load, 1)`, `let f = std::fs::write`): a potential call through a
 /// function-typed value. Kept apart from [`CallResolution`] so call statistics are unchanged.
 #[derive(Debug, Clone)]
 pub struct FnRef {
     pub enclosing: Option<DefId>,
-    pub def: DefId,
+    /// The name as written, like [`CallResolution::callee`].
+    pub callee: String,
+    pub res: Res,
     pub location: Option<Location>,
 }
 

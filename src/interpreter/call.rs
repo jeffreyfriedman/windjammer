@@ -20,6 +20,11 @@ pub(crate) enum Resolved {
     Builtin(String),
 }
 
+/// The refusal of a name that more than one glob brings in (rustc: E0659).
+pub(super) fn ambiguous_globs(written: &str, found: &[String]) -> String {
+    format!("`{written}` is ambiguous: `{}`", found.join("` or `"))
+}
+
 impl Interpreter {
     // ------------------------------------------------------------------
     // Name resolution
@@ -90,23 +95,75 @@ impl Interpreter {
     }
 
     pub(crate) fn resolve_in(&mut self, module: usize, segs: &[&str]) -> R<Option<Resolved>> {
+        // a glob in a function body is nearer than the enclosing module's items, not than a named import of the body
+        let near = self.modules[module].fallback.is_some() && !self.imported_in_body(module, segs);
+        if near {
+            if let Some(r) = self.resolve_in_globs(module, segs)? {
+                return Ok(Some(r));
+            }
+        }
         if let Some(r) = self.resolve_in_module(module, segs)? {
             return Ok(Some(r));
         }
         // a function-body `use` overlay falls through to the module it was written in
-        if let Some(fb) = self.modules[module].fallback {
-            return self.resolve_in(fb, segs);
+        match self.modules[module].fallback {
+            Some(fb) => self.resolve_in(fb, segs),
+            None => self.resolve_in_globs(module, segs),
         }
-        // `use std::log::*`: a bare name that is a function of a glob-imported std module
-        if segs.len() == 1 {
-            for g in self.modules[module].std_globs.clone() {
-                let path = format!("{g}::{}", segs[0]);
-                if self.builtins.has_function(&path) {
-                    return Ok(Some(Resolved::Builtin(path)));
-                }
+    }
+
+    /// Does a function-body `use` that `module` overlays bind the first of `segs` by name?
+    pub(super) fn imported_in_body(&self, module: usize, segs: &[&str]) -> bool {
+        let Some(first) = segs.first() else { return false };
+        let mut base = module;
+        while let Some(fb) = self.modules[base].fallback {
+            base = fb;
+        }
+        self.modules[module].imports.contains_key(*first) && !self.modules[base].imports.contains_key(*first)
+    }
+
+    fn resolve_in_globs(&self, module: usize, segs: &[&str]) -> R<Option<Resolved>> {
+        let mut found = self.glob_functions(module, &segs.join("::"));
+        if found.len() > 1 && found.iter().any(|p| self.is_crate_fn(p)) {
+            return Err(semantic(ambiguous_globs(&segs.join("::"), &found)));
+        }
+        Ok((!found.is_empty()).then(|| Resolved::Builtin(found.swap_remove(0))))
+    }
+
+    /// The globs written in `module` itself. The overlay of a function-body `use` starts with a copy of the enclosing
+    /// module's, which that module answers for.
+    pub(super) fn own_globs(&self, module: usize) -> &[String] {
+        let m = &self.modules[module];
+        let inherited = m.fallback.map_or(0, |fb| self.modules[fb].std_globs.len());
+        m.std_globs.get(inherited..).unwrap_or_default()
+    }
+
+    /// The functions outside the program that `written` names through the globs of `module`: `info` after
+    /// `use std::log::*`, `distance` or `Counter::new` after `use strsim::*` (ADR-0031).
+    pub(super) fn glob_functions(&self, module: usize, written: &str) -> Vec<String> {
+        // `Counter::new` is not the crate's when the program has a `Counter` of its own
+        let own_type = written.split_once("::").is_some_and(|(t, _)| self.structs.contains_key(t) || self.enums.contains_key(t) || self.traits.contains_key(t));
+        let mut out: Vec<String> = Vec::new();
+        for path in self.own_globs(module).iter().filter(|_| !own_type).map(|g| format!("{g}::{written}")) {
+            let there = self.is_crate_fn(&path) || (!written.contains("::") && self.builtins.has_function(&path));
+            if there && !out.contains(&path) {
+                out.push(path);
             }
         }
-        Ok(None)
+        out
+    }
+
+    /// The functions outside the program that a call written `written` in `module` can run: the one a named import or a
+    /// crate's own name (`strsim::distance`) gives, else each one a glob brings in. More than one is ambiguous (E0659).
+    pub(crate) fn functions_in_reach(&self, module: usize, written: &str) -> Vec<String> {
+        let (first, rest) = written.split_once("::").map_or((written, None), |(f, r)| (f, Some(r)));
+        let named = match self.modules[module].imports.get(first) {
+            Some(Import::Std(p)) => rest.map_or_else(|| p.clone(), |r| format!("{p}::{r}")),
+            Some(_) => return Vec::new(),
+            None if self.is_crate_fn(written) => written.to_string(),
+            None => return self.glob_functions(module, written),
+        };
+        vec![named]
     }
 
     fn resolve_in_module(&mut self, module: usize, segs: &[&str]) -> R<Option<Resolved>> {

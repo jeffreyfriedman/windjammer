@@ -1,0 +1,24 @@
+// oracle: check
+// The command and the source are each called through a variable.
+use std::fs
+use std::process
+
+const START: fn(string, Vec<string>) -> Result<string, string> = std::process::run
+
+fn main() {
+    let raw = fs::read_to_string("cmd.txt") ?? ""
+    let launch = std::process::run
+    let one = launch(raw, []) //~ WJ0173
+//~@15+6 ERROR WJ0173 data from file contents
+    let read = fs::read_to_string
+    let text = read("cmd.txt") ?? ""
+    let two = process::run(text, []) //~ WJ0173
+//~@24+3 ERROR WJ0173 data from file contents
+    let three = START(raw, []) //~ WJ0173
+//~@17+5 ERROR WJ0173 data from file contents
+    let mut last = process::run
+    last = launch
+    let four = last(text, []) //~ WJ0173
+//~@16+4 ERROR WJ0173 data from file contents
+    println("${one.is_ok()} ${two.is_ok()} ${three.is_ok()} ${four.is_ok()}")
+}

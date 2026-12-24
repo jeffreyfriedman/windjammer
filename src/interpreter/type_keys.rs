@@ -205,16 +205,9 @@ impl Interpreter {
         TypeHome::Program
     }
 
-    /// The std type a `use std::json::*` in module `m` brings in as `name`, unless `m` declares a `name` itself. The module
-    /// of a function-body `use` starts with a copy of the enclosing module's globs, which that module answers for.
+    /// The std type a `use std::json::*` in module `m` brings in as `name`, unless `m` declares a `name` itself.
     fn std_glob_type(&self, m: usize, name: &str) -> Option<String> {
-        let inherited = self.modules[m]
-            .fallback
-            .map_or(0, |fb| self.modules[fb].std_globs.len());
-        let globs = self.modules[m]
-            .std_globs
-            .get(inherited..)
-            .unwrap_or_default();
+        let globs = self.own_globs(m);
         if globs.is_empty() {
             return None;
         }

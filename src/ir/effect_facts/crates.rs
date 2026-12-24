@@ -40,6 +40,14 @@ impl CrateEffects {
             None => vec![(EffectKind::Ffi, Resource::Lit(head.to_string()))],
         })
     }
+
+    /// Can `path`, used as a value, be a function? A crate's constants (`vs::LIMIT`), variants and types are values too,
+    /// and only its surface says what is a function: without it, the case of the name does.
+    pub fn can_be_function(&self, path: &str) -> bool {
+        let (head, rest) = path.split_once("::").unwrap_or((path, ""));
+        let last = path.rsplit("::").next().unwrap_or(path);
+        self.crates.get(head).is_some_and(|fns| fns.contains_key(rest)) || last.starts_with(|c: char| c.is_lowercase() || c == '_')
+    }
 }
 
 #[cfg(test)]

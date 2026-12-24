@@ -215,7 +215,12 @@ impl Interpreter {
             return Ok(());
         }
         // a Rust crate the crate host serves (ADR-0031) is external, as the shared resolver binds it in projects
-        if self.crate_host.as_ref().is_some_and(|h| h.serves_crate(&segs[0])) {
+        if self.serves_crate(&segs[0]) {
+            if segs.last().is_some_and(|s| s == "*") {
+                segs.pop();
+                self.modules[module].std_globs.push(segs.join("::"));
+                return Ok(());
+            }
             let local = alias.map(|s| s.to_string()).unwrap_or_else(|| segs.last().unwrap().clone());
             self.modules[module].imports.insert(local, Import::Std(segs.join("::")));
             return Ok(());
@@ -302,8 +307,15 @@ impl Interpreter {
     }
 
     fn import_glob(&mut self, into: usize, from: usize) {
+        let in_body = self.modules[into].fallback.is_some();
         let names: Vec<String> = self.modules[from].funcs.keys().cloned().collect();
         for n in names {
+            if in_body && self.modules[from].funcs[&n].is_pub && !self.imported_in_body(into, &[n.as_str()]) {
+                // nearer than the enclosing module's item or import of the name
+                self.modules[into].funcs.remove(&n);
+                self.modules[into].imports.insert(n.clone(), Import::Item(from, n));
+                continue;
+            }
             self.modules[into].imports.entry(n.clone()).or_insert(Import::Item(from, n));
         }
         let consts: Vec<String> = self.modules[from].consts.keys().cloned().collect();
@@ -318,8 +330,8 @@ impl Interpreter {
 }
 
 impl Interpreter {
-    /// A `use` inside a function body: the rest of the running call sees the new name. The import lives in a
-    /// module of its own (one per statement) that falls back to the enclosing module for everything else.
+    /// A `use` inside a function body: its block sees the new name. The import lives in a module of its own (one per
+    /// statement) that falls back to the enclosing module for everything else.
     pub(crate) fn bind_body_use(
         &mut self,
         stmt: &'static crate::parser::Statement<'static>,
@@ -349,6 +361,7 @@ impl Interpreter {
                 let r = self.register_use(m, path, alias);
                 self.project_loading = was_loading;
                 r?;
+                self.hide_enclosing_items(m, path, alias);
                 self.call_cache.clear();
                 self.body_use_modules.insert(key, m);
                 m
@@ -356,5 +369,22 @@ impl Interpreter {
         };
         self.scope.module = m;
         Ok(())
+    }
+    /// What a function-body `use` brings in is nearer than an item of the enclosing module with the same name: the copy of
+    /// that item leaves the overlay `m`. A glob does not hide what the body imports by name.
+    fn hide_enclosing_items(&mut self, m: usize, path: &[String], alias: Option<&str>) {
+        let alias = alias.map(str::to_string);
+        for u in crate::resolve::expand_use(path, &alias, false, &None) {
+            let hidden: Vec<String> = match &u.binding {
+                crate::resolve::Binding::Named(name) if self.modules[m].imports.contains_key(name) => vec![name.clone()],
+                crate::resolve::Binding::Named(_) => Vec::new(),
+                // of a crate or of std; a glob of a program module is `import_glob`'s
+                crate::resolve::Binding::Glob => self.modules[m].funcs.keys().filter(|f| !self.glob_functions(m, f).is_empty()).cloned().collect(),
+            };
+            for name in &hidden {
+                self.modules[m].funcs.remove(name);
+                self.modules[m].children.remove(name);
+            }
+        }
     }
 }
