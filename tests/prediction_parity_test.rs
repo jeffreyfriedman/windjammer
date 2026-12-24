@@ -68,6 +68,35 @@ fn shape(ds: &[Diagnostic]) -> Vec<String> {
     ds.iter().map(|d| format!("{} {} @{:?}", d.code, d.message, d.primary_span.as_ref().map(|s| (s.line_start, s.col_start)))).collect()
 }
 
+/// The diagnostic codes a child `wj build` reports for `f`, read from its output in the agent format (one
+/// `file:line:col: error CODE: message` line per diagnostic; the human layout `error[CODE]` is read as well).
+fn child_refusal_codes(f: &Path, exe: &Path) -> Vec<String> {
+    let out = tempfile::tempdir().unwrap();
+    let run = std::process::Command::new(exe)
+        .arg("build")
+        .arg(f)
+        .arg("--output")
+        .arg(out.path())
+        .args(["--no-cargo", "--no-lint"])
+        .env("WJ_ERROR_FORMAT", "agent")
+        .output()
+        .expect("the child wj build starts");
+    let text = format!("{}\n{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    let mut codes = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_start();
+        let rest = if let Some(r) = line.strip_prefix("error[").or_else(|| line.strip_prefix("warning[")) {
+            r.split(']').next()
+        } else {
+            line.split(": ").find_map(|part| part.strip_prefix("error ").or_else(|| part.strip_prefix("warning "))).and_then(|r| r.split(':').next())
+        };
+        if let Some(c) = rest.map(str::trim).filter(|c| c.starts_with("WJ") && c[2..].chars().all(|d| d.is_ascii_digit())) {
+            codes.push(c.to_string());
+        }
+    }
+    codes
+}
+
 /// Files whose predictions differ between the two generators; `drop` removes a family from the in-process side
 /// (the mutation under test).
 fn differences(files: &[PathBuf], drop: Option<char>) -> (Vec<String>, Vec<char>, usize) {
@@ -106,7 +135,15 @@ fn differences(files: &[PathBuf], drop: Option<char>) -> (Vec<String>, Vec<char>
             };
             let (o, n) = (stems(&old_built), stems(&new_built));
             if o.is_empty() {
-                // `wj build` refuses a program that is wrong before any width is predicted (WJ0003 in the source)
+                // `wj build` refuses a program that is wrong before any width is predicted. Only the narrowing
+                // refusal (WJ0003 in the source) is an agreed skip; any other empty child build is a
+                // disagreement the differential exists to catch, and the in-process build must refuse too.
+                let codes = child_refusal_codes(f, exe);
+                assert!(
+                    codes.iter().any(|c| c == "WJ0003"),
+                    "{rel}: the child build produced no Rust and did not refuse with WJ0003 (diagnostic codes: {codes:?})"
+                );
+                assert!(n.is_empty(), "{rel}: the child build refused with WJ0003 but the in-process build generated Rust");
                 continue;
             }
             if o != n {
