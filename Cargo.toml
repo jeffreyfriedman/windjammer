@@ -7,6 +7,7 @@ members = [
     "crates/wj-gpu-runtime",
     "crates/wj-gpu-worker",
 ]
+exclude = ["third_party/wgpu-hal-29.0.4-metal-precise", "third_party/naga-29.0.4-precise"]
 
 [workspace.package]
 version = "0.50.0"
@@ -85,6 +86,14 @@ optimizer-soak = []
 # Interpreter: Cranelift tier for hot integer functions (ADR-0020 step 7; on by default, `wj run --no-jit`
 # or WJ_JIT=0 turns it off at run time; lib-only builds such as `--no-default-features --features cli` omit it).
 jit = ["dep:cranelift-codegen", "dep:cranelift-frontend", "dep:cranelift-jit", "dep:cranelift-module", "dep:cranelift-native", "dep:wj-gpu-worker"]
+# The GPU worker's real device in the test build: `cargo test --features gpu-real --test all -- gpu_worker_route`
+# also runs the route through a hardware adapter (it prints `SKIPPED: <reason>` without one). Never in `wj` itself.
+gpu-real = ["wj-gpu-worker/wgpu"]
+# Test-only, on top of gpu-real: gpu-noncompliant-for-tests lists non-conformant drivers (Mesa dzn); gpu-software-for-tests
+# lets the harness take a software adapter (lavapipe, WARP) when there is no hardware one; the verify script always
+# builds the tests with it (`scripts/verify-gpu-real-device.sh`). Never in `wj` itself.
+gpu-noncompliant-for-tests = ["gpu-real", "wj-gpu-worker/noncompliant-adapter-for-tests"]
+gpu-software-for-tests = ["gpu-real", "wj-gpu-worker/software-adapter-for-tests"]
 # std::arena (ADR-0016): arena types, escape check, interpreter support. Unstable surface.
 unstable_arenas = []
 # Safety-Typed IR: next-gen compiler pipeline with unified constraint solving,
@@ -793,3 +802,10 @@ path = "tests/interpreter_std_sync_names_test.rs"
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# Carried locally, never upstreamed (owner decision 2026-12-05): the GPU runtime's shaders must compute bit for bit
+# like the CPU. naga marks every float add/sub/mul/div NoContraction (SPIR-V) and every float value `precise` (HLSL);
+# wgpu-hal compiles Metal libraries with the safe math mode. See third_party/*.patch.
+[patch.crates-io]
+naga = { path = "third_party/naga-29.0.4-precise" }
+wgpu-hal = { path = "third_party/wgpu-hal-29.0.4-metal-precise" }

@@ -56,6 +56,11 @@ fn bad(why: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
 
+/// Is `root` exactly its own canonical path (no component a symlink)?
+pub fn is_canonical(root: &Path) -> io::Result<bool> {
+    Ok(std::fs::canonicalize(root)? == root)
+}
+
 /// Open a directory by path (startup only): not a symlink, a directory, owned by this user.
 pub fn open_dir(p: &Path) -> io::Result<Fd> {
     let c = cpath(p)?;
@@ -88,17 +93,7 @@ fn own_dir(fd: Fd) -> io::Result<Fd> {
     Ok(fd)
 }
 
-/// A spool file name: `<client>-<seq>` (`[a-z0-9]{1,32}`, `-`, `[0-9]{1,20}`) and the suffix (T3).
-pub fn valid_name(name: &str, suffix: &str) -> bool {
-    let Some(stem) = name.strip_suffix(suffix) else { return false };
-    let Some((client, seq)) = stem.split_once('-') else { return false };
-    valid_client(client) && (1..=20).contains(&seq.len()) && seq.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// A client id: `[a-z0-9]{1,32}`.
-pub fn valid_client(c: &str) -> bool {
-    (1..=32).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-}
+pub use crate::spool_common::{valid_client, valid_name, Refused};
 
 /// The names in a directory (sorted; `.`-prefixed names left out).
 pub fn list(dir: &Fd) -> io::Result<Vec<String>> {
@@ -129,15 +124,6 @@ pub fn list(dir: &Fd) -> io::Result<Vec<String>> {
     unsafe { libc::closedir(d) };
     names.sort();
     Ok(names)
-}
-
-/// Why a job file was not read.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Refused {
-    /// Not a regular file with one link, owned by this user (T3): removed unread.
-    NotAJobFile,
-    /// Over the size cap (T5).
-    TooBig,
 }
 
 /// Read a job file into private memory and remove it (T3, T12). `Ok(Err(..))`: refused (and removed). A file that
@@ -340,19 +326,4 @@ pub fn lock(dir: &Fd, name: &str) -> io::Result<Option<Fd>> {
         return if e.kind() == io::ErrorKind::WouldBlock { Ok(None) } else { Err(e) };
     }
     Ok(Some(fd))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_follow_the_grammar() {
-        assert!(valid_name("abc123-42.job", ".job"));
-        for n in ["../x-1.job", "a/b-1.job", "A-1.job", "abc-.job", "-1.job", "abc-1x.job", "abc-1.res", "abc-1.job.tmp", ""] {
-            assert!(!valid_name(n, ".job"), "{n} accepted");
-        }
-        assert!(!valid_name(&format!("{}-1.job", "a".repeat(33)), ".job"));
-        assert!(!valid_name(&format!("a-{}.job", "1".repeat(21)), ".job"));
-    }
 }

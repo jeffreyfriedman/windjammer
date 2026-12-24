@@ -48,6 +48,30 @@ fn only_software_means_no_device_and_the_error_lists_each() {
     assert!(err.contains("llvmpipe") && err.contains("SwiftShader"), "{}", err);
 }
 
+/// A build without the test switch has no software path at all: `WgpuBackend::open` selects with `pick_adapter`, and the
+/// picker that admits software stays behind the feature and inside the crate. A test build may have the feature on, so
+/// this reads the source the release build compiles; it holds on every machine, with an adapter or without.
+#[test]
+fn a_non_test_build_refuses_software_adapters() {
+    let read = |f: &str| {
+        std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(f)).unwrap()
+    };
+    let backend = read("src/wgpu_backend.rs");
+    let open = &backend[backend.find("pub fn open() ").expect("WgpuBackend::open")..];
+    let open = &open[..open.find('}').unwrap()];
+    assert!(
+        open.contains("WgpuBackend::open_with(pick_adapter)"),
+        "open() must refuse software:\n{}",
+        open
+    );
+    assert!(
+        read("src/adapter.rs").contains(
+            "#[cfg(feature = \"software-adapter-for-tests\")]\npub(crate) fn pick_adapter_allowing_software"
+        ),
+        "the software picker must stay behind the test feature and inside the crate"
+    );
+}
+
 #[test]
 fn no_adapters_is_an_error() {
     assert!(pick_adapter(&[]).unwrap_err().contains("no GPU adapter"));

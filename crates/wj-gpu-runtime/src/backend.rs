@@ -43,8 +43,11 @@ pub struct AdapterCaps {
     pub shader_f16: bool,
     /// Native 64-bit floats in shaders.
     pub shader_f64: bool,
+    /// Native 64-bit integers in shaders (a shader that bit-casts 64-bit floats needs both).
+    pub shader_int64: bool,
     /// GPU timestamp queries.
     pub timestamp_query: bool,
+    pub max_uniform_buffer_binding_size: u64,
     pub max_storage_buffer_binding_size: u64,
     pub max_compute_invocations_per_workgroup: u32,
     pub max_compute_workgroup_size: [u32; 3],
@@ -57,7 +60,9 @@ impl AdapterCaps {
     pub const BASELINE: AdapterCaps = AdapterCaps {
         shader_f16: false,
         shader_f64: false,
+        shader_int64: false,
         timestamp_query: false,
+        max_uniform_buffer_binding_size: 64 * 1024,
         max_storage_buffer_binding_size: 128 * 1024 * 1024,
         max_compute_invocations_per_workgroup: 256,
         max_compute_workgroup_size: [256, 256, 64],
@@ -87,7 +92,7 @@ impl DeviceKind {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AdapterInfo {
     pub name: String,
     /// "metal" | "vulkan" | "dx12" | "fake"
@@ -95,6 +100,15 @@ pub struct AdapterInfo {
     /// driver and driver_info joined
     pub driver: String,
     pub kind: DeviceKind,
+}
+
+/// A device-level failure: the device is gone, a wait on the GPU passed its limit, or the GPU ran out of memory.
+/// `Device::take_fault` reports it after an `Err`, so a caller can tell these from a bad request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    Lost,
+    Timeout,
+    OutOfMemory,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,4 +261,12 @@ pub trait Backend: Send {
     fn release(&mut self, kind: ResourceKind, id: u64);
     fn release_all(&mut self);
     fn live_resources(&self) -> u64;
+
+    /// Bound every later wait on the GPU (`None`, the default: wait as long as it takes). A wait past the bound is an
+    /// `Err`, and `take_fault` gives `Fault::Timeout`.
+    fn set_wait_limit(&mut self, _limit: Option<std::time::Duration>) {}
+    /// The device-level fault behind the last `Err`, if it was one (and forget it).
+    fn take_fault(&mut self) -> Option<Fault> {
+        None
+    }
 }

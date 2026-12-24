@@ -1,6 +1,6 @@
 # wj_gpu runtime verify
 
-Run on a build slot (slot2.sh, private target); never bare cargo.
+Run each build and test with a private cargo target (a shared target can be wiped by another job).
 Moved here from the ecosystem package `packages/wj-gpu` (owner decision 2026-12-05); also add
 `crates/wj-gpu-runtime` to the allowed rust-interop crates list wherever it is gated.
 
@@ -14,14 +14,17 @@ logic (validation, readback padding, handle bookkeeping) through the fake. They 
 | G2 adapter refusal | Real-stack check in place: `real_only::open_refuses_what_only_the_test_switch_admits` (Linux lane, lavapipe only: `Device::open` is `Err` naming llvmpipe) plus the policy unit tests in `fake_g2_adapter_policy` | closes once the lane step `wj-gpu-real-lavapipe` has run green on trunk |
 | G3 compute golden | OPEN. Real-adapter check in place: `conformance::on_real::compute_golden_434k` doubles 434,000 u32 over 6,782 workgroups and requires `read_buffer` bit-equal to the CPU result (green on the M5 Metal run of #96). The design asks for 434k structs (the strand points, vec4 f32); the case uses u32 scalars. Validation and no-panic checks run in `fake_g3_validation` | dispatch over 434k structs on a real GPU, `read_buffer` bit-equal to a CPU reference |
 | G4 render golden | OPEN. Real-adapter check in place: `conformance::real_only::draw_indexed_37x23_into_three_targets` draws one indexed triangle over 37x23 rgba32float + r32uint + depth32float and reads every texel back tight (green on the M5 Metal run of #96). Every pixel gets the same value, so it checks the targets and the row-padding strip but not exact IDs and depth at known pixels. The padding strip also runs in `fake_g4_readback_padding` | `draw_indexed` into 37x23 r32uint + rgba32float + depth32float on a real GPU, exact IDs and depth at known pixels |
-| G5 precise math | OPEN, not started | the Metal probe and patch |
+| G5 precise math | OPEN: both patches carried (naga, wgpu-hal Metal), W1 hardware verdict pending | `VERIFY-metal-precise.sh` PASS on a Mac with a hardware Metal GPU (see W1/W5 below) |
 | G6 no leak | CLOSED here: `g6_boundary` scans the whole public surface and the `.wji`, with self-tests and mutants | n/a |
 | G11 equivalence | OPEN (`fake_g11_stand_in` is a stand-in: the fake computes its own golden) | each golden runs interpreted and compiled with equal outputs (ADR-0022) |
 
 The wgpu path (`src/wgpu_backend.rs`) implements every `Backend` operation: buffers (aligned and read-modify-write
 writes), textures, padded readback, shaders, compute and render pipelines, pass submission, release, and `caps()`
-(shader-f16, shader-f64, timestamp query, limits). Each operation runs inside wgpu error scopes; device loss and
-validation errors become `Err` strings, never panics. `tests/conformance.rs` runs one set of cases against the fake
+(shader-f16, shader-f64, shader-int64, timestamp query, limits). Each operation runs inside wgpu error scopes; device loss
+and validation errors become `Err` strings, never panics. `Device::take_fault` says whether the last `Err` was a lost
+device, a wait past `Device::set_wait_limit` or an out-of-memory (the GPU worker's watchdog needs all three).
+`Device::list_adapters` and `Device::open` take their adapters from one function (`candidate_adapters`), so the index
+`pick_adapter` gives for the listing is the adapter `open` takes. `tests/conformance.rs` runs one set of cases against the fake
 (`on_fake::*`) and against the real adapter (`on_real::*`, plus `real_only::*`). With `WJ_REQUIRE_GPU=1` a missing
 adapter FAILS those tests; without it they print SKIP. Real-adapter results are recorded in the PR that wired the path.
 Handle lifetime (`lifetime.rs`, plus the unit tests in `src/device.rs`) tests real `Device` code and is not fake-specific.
@@ -67,6 +70,7 @@ Commands 2 and 3 are required because the fake-backend tests never compile the w
 | generation | a slot at the last generation wraps instead of retiring | `device::tests::a_slot_at_the_last_generation_is_retired_not_wrapped` |
 | swap | an unregistered shader maps onto a registered built-in | `fake_g3_validation::a_user_shader_is_never_replaced_by_a_built_in` |
 | substring | entry points match by substring | `fake_g3_validation::entry_points_match_exactly_never_by_substring` |
+| backends | `list_adapters` enumerates `Backends::all()` itself instead of taking `candidate_adapters` | `g6_boundary::adapter_listing_and_open_enumerate_the_same_backends` |
 
 Real-path mutants (`--real`; an adapter is required, lavapipe on the Linux lane). They are read through debug-only
 counters in `wgpu_backend.rs` (`Device::lifecycle_counters`: instances created, devices created and destroyed, and
@@ -82,11 +86,18 @@ lifecycle entries made without the lock), so they fail on any driver, not only t
 
 ## Not done (tracked)
 - The fake runs only registered programs (`FakeBackend::with_shader`); render passes only apply clears. It is test-only and is not on the `.wji`.
-- `Device::open(precise_math)` of the design and the carried naga FMA patch (naga 29.0.4 comes from crates.io with no `[patch]`).
-  The test-adapter switch (owner 2026-12-07) is in: feature `software-adapter-for-tests`, a compile error outside debug builds.
+- `Device::open(precise_math)` of the design. The naga FMA patch is carried in `third_party/naga-29.0.4-precise` through
+  `[patch.crates-io]`, and `supports_precise_math` stays `false` until the W1 probe has passed on hardware.
+  The test-adapter switch (owner 2026-12-07) is in: feature `software-adapter-for-tests`, a compile error outside debug
+  builds. So is `noncompliant-adapter-for-tests`, which also lists non-conformant drivers (Mesa dzn), under the same rule.
 - Software adapters are still recognized partly by name; the design wants `DeviceType::Cpu` plus vendor/device ids.
 - `Device` does not yet validate a pass against its pipeline (color target count and formats, the depth target's
   render-target flag). On the real backend wgpu's validation reports a mismatch and the error scopes turn it into `Err`;
   the fake does not check it.
 - An automated test that opens a real hardware adapter (needs a hardware GPU lane; the Linux lane is lavapipe).
 - `wj_gpu.wji` is a draft: the `&Handle` versus by-value question is unreconciled.
+
+## W1/W5: Metal fast math probe and precise-math patch
+`./VERIFY-metal-precise.sh` at the repo root (built, not yet run on a hardware Metal GPU). Probe: `tests/w1_fastmath_probe.rs`.
+Patch: `third_party/wgpu-hal-29.0.4-metal-precise` (full crate copy; diff in `third_party/wgpu-hal-metal-precise.patch`),
+carried through the workspace `[patch.crates-io]`, so every build of the workspace uses it. The patch is carried locally, not filed upstream (owner decision).

@@ -316,6 +316,27 @@ mod real_only {
         wj_gpu::check_adapter(&info).unwrap();
     }
 
+    /// The listing names the adapter `open` takes: what `pick_adapter` picks from it is what `open` opened, with the caps
+    /// the listing said; where the policy refuses every listed adapter, `open` fails too.
+    #[cfg(feature = "wgpu-backend")]
+    #[test]
+    fn open_takes_the_adapter_picked_from_the_listing() {
+        let listed = Device::list_adapters();
+        let infos: Vec<_> = listed.iter().map(|(info, _)| info.clone()).collect();
+        match wj_gpu::pick_adapter(&infos) {
+            Ok(i) => {
+                let d = Device::open().expect("a hardware adapter is listed, so open must open it");
+                assert_eq!((d.adapter_info(), d.caps()), listed[i]);
+            }
+            Err(e) => {
+                let refused = Device::open()
+                    .err()
+                    .expect("open took an adapter the policy refuses");
+                assert_eq!(refused, e);
+            }
+        }
+    }
+
     /// Gate G2 on a real driver stack. The test switch prefers hardware, so when it hands back a software adapter the
     /// machine has none, and `Device::open` must then refuse by name what the switch admitted (the lavapipe lane).
     /// When it hands back hardware, `Device::open` must open hardware too.

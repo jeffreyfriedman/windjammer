@@ -1,4 +1,4 @@
-//! GPU offload, rung A0 (`internal-docs/design/interp-gpu-offload.md` §2, §3.3, §4.1, §8): which counted loops qualify
+//! GPU offload, rung A0 (design sections 2, 3.3, 4.1 and 8): which counted loops qualify
 //! for a GPU kernel, at f32 and at f64. Nothing here launches anything; A1 lowers the kernel IR recorded here.
 //!
 //! A loop is analyzed once per classification of its locals, right after the CPU unit was compiled for that

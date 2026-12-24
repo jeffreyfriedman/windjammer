@@ -231,6 +231,8 @@ pub struct Interpreter {
     pub(crate) gpu_force: bool,
     /// `--gpu-spool`: the worker spool to use instead of the user's default one (tests).
     pub(crate) gpu_spool: Option<std::path::PathBuf>,
+    /// `--gpu-no-default-root` (tests): no default spool root, as for a user without a home or known folder.
+    pub(crate) gpu_no_default_root: bool,
     /// The run's connection to the GPU worker (made on the first launch).
     #[cfg(feature = "jit")]
     pub(crate) gpu: super::resolved::jit::gpu_launch::Conn,
@@ -413,6 +415,7 @@ impl Interpreter {
             jit_shadow_check: false,
             gpu_force: false,
             gpu_spool: None,
+            gpu_no_default_root: false,
             #[cfg(feature = "jit")]
             gpu: Default::default(),
             fast: FastHits::default(),

@@ -2568,8 +2568,6 @@ dependencies = [
 [[package]]
 name = "naga"
 version = "29.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2bf919621e7975acb27d881bae2fb993e0d45c8e0446e85e6272971e00dc8df"
 dependencies = [
  "arrayvec",
  "bit-set 0.9.1",
@@ -5075,8 +5073,6 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "29.0.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "97ace1c17727311c22a46e4e3faf56ea6de81af99dcc839bdfb54857b94d448d"
 dependencies = [
  "android_system_properties",
  "arrayvec",
@@ -5794,8 +5790,11 @@ version = "0.50.0"
 dependencies = [
  "env_logger",
  "libc",
+ "naga 29.0.4",
  "pollster",
  "wgpu",
+ "wj-gpu-worker",
+ "wj_gpu",
 ]
 
 [[package]]

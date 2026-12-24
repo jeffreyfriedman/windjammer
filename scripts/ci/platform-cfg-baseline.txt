@@ -23,8 +23,6 @@ b|crates/windjammer-runtime/src/subprocess.rs|start_stdout_drainer|let|not (targ
 b|crates/windjammer-runtime/src/timeout.rs|with_timeout_threaded|let|not (target_arch = "wasm32")
 b|crates/windjammer-runtime/src/timeout.rs|with_timeout|expr|not (target_arch = "wasm32")
 b|crates/windjammer-runtime/src/timeout.rs|with_timeout|expr|target_arch = "wasm32"
-b|crates/wj-gpu-worker/src/home.rs|sandboxed|expr|not (target_os = "macos")
-b|crates/wj-gpu-worker/src/home.rs|sandboxed|expr|target_os = "macos"
 b|src/debug_env.rs|all|expr|not (target_arch = "wasm32")
 b|src/debug_env.rs|all|expr|target_arch = "wasm32"
 b|src/debug_env.rs|read|expr|not (target_arch = "wasm32")
@@ -33,13 +31,11 @@ b|src/interpreter/builtins/mod.rs|impl Registry::standard|expr|not (target_arch 
 b|src/interpreter/engine.rs|impl Interpreter::new|field-value|not (target_arch = "wasm32")
 b|src/interpreter/engine.rs|impl Interpreter::new|field-value|target_arch = "wasm32"
 b|src/interpreter/host_bridge.rs|<module>|field|not (target_arch = "wasm32")
-b|src/interpreter/resolved/jit/gpu_launch.rs|<module>|variant|unix
 b|src/interpreter/runner.rs|host_env|expr|not (target_arch = "wasm32")
 b|src/interpreter/runner.rs|host_env|expr|target_arch = "wasm32"
 c|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::check|cfg!|target_arch = "wasm32"
 c|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::check|cfg!|target_arch = "wasm32"
 c|crates/windjammer-runtime/src/caps_core/scope_match.rs|fold_case|cfg!|any (target_os = "macos" , target_os = "windows")
-c|crates/wj-gpu-worker/src/client.rs|default_root|cfg!|target_os = "macos"
 c|src/cli/crate_host_build.rs|ensure|cfg!|windows
 c|src/cli/crate_host_build.rs|exe_name|cfg!|windows
 c|src/cli/host_build.rs|dylib_name|cfg!|target_os = "macos"

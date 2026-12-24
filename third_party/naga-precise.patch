@@ -1,0 +1,46 @@
+diff --color -ru -x C a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2006-07-23 21:21:28
++++ b/Cargo.toml	2026-12-07 15:57:21
+@@ -16,6 +16,8 @@
+ version = "29.0.4"
+ authors = ["gfx-rs developers"]
+ build = "build.rs"
++# WJ: an explicit file list, so cargo fingerprints this path crate without asking git (git ignore files may be unreadable in a sandbox)
++include = ["/build.rs", "/Cargo.toml", "/src/**", "/LICENSE*", "/README.md"]
+ exclude = [
+     "bin/**/*",
+     "tests/**/*",
+diff --color -ru -x C a/src/back/hlsl/writer.rs b/src/back/hlsl/writer.rs
+--- a/src/back/hlsl/writer.rs	2006-07-23 21:21:28
++++ b/src/back/hlsl/writer.rs	2026-12-07 15:57:21
+@@ -4523,6 +4523,11 @@
+         named: Handle<crate::Expression>,
+         ctx: &back::FunctionCtx,
+     ) -> BackendResult {
++        // WJ precise: every float-valued named expression is `precise`, so the HLSL compiler neither contracts
++        // (mul + add into mad/fma) nor reassociates it; Windjammer's GPU kernels must match the CPU bit for bit.
++        if ctx.resolve_type(named, &module.types).scalar_kind() == Some(crate::ScalarKind::Float) {
++            write!(self.out, "precise ")?;
++        }
+         match ctx.info[named].ty {
+             proc::TypeResolution::Handle(ty_handle) => match module.types[ty_handle].inner {
+                 TypeInner::Struct { .. } => {
+diff --color -ru -x C a/src/back/spv/block.rs b/src/back/spv/block.rs
+--- a/src/back/spv/block.rs	2006-07-23 21:21:28
++++ b/src/back/spv/block.rs	2026-12-07 15:57:21
+@@ -1252,6 +1252,15 @@
+                         if reverse_operands { right_id } else { left_id },
+                         if reverse_operands { left_id } else { right_id },
+                     ));
++                    // WJ precise: a float add, sub, mul or div is never contracted (into an FMA) or reassociated
++                    // by the driver; Windjammer's GPU kernels must match the CPU bit for bit.
++                    if matches!(
++                        spirv_op,
++                        spirv::Op::FAdd | spirv::Op::FSub | spirv::Op::FMul | spirv::Op::FDiv
++                    ) {
++                        self.writer
++                            .decorate(id, spirv::Decoration::NoContraction, &[]);
++                    }
+                 }
+                 id
+             }

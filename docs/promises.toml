@@ -876,6 +876,14 @@ id = "wj run --gpu-spool"
 statement = "Interpreted runs (internal, hidden from help; env WJ_GPU_SPOOL): the GPU worker's spool directory for `--gpu force`, instead of the user's cache directory; a missing directory means no worker, and the output is unchanged"
 
 [[promise]]
+id = "wj run --gpu-no-default-root"
+statement = "Interpreted runs (internal, hidden from help; test hook): with `--gpu force`, behave as for a user with no spool root (no home or known folder): the CPU runs every loop and `--jit-debug` says `[gpu] worker: no spool root for this user` once; the output is unchanged"
+
+[[promise]]
+id = "wj test --gpu-no-default-root"
+statement = "Interpreted tests (internal, hidden from help; test hook): the same switch as `wj run --gpu-no-default-root`, applied to every test's interpreter; output is unchanged"
+
+[[promise]]
 id = "wj test --jit-debug"
 statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_DEBUG): print the fast-path counters of the whole run (one `[fast]` line) on stderr; stdout is unchanged"
 
