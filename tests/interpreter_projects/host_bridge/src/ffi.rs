@@ -16,3 +16,16 @@ pub extern "C" fn host_greet(name: FfiString) -> FfiString {
 pub extern "C" fn host_scale(x: f64, on: bool) -> f64 {
     if on { x * 2.5 } else { x }
 }
+
+#[no_mangle]
+pub extern "C" fn host_bump(n: *mut i32, by: i32) {
+    unsafe { *n += by };
+}
+
+#[no_mangle]
+pub extern "C" fn host_halve(x: *mut f64, odd: *mut bool) {
+    unsafe {
+        *odd = (*x as i64) % 2 != 0;
+        *x /= 2.0;
+    }
+}

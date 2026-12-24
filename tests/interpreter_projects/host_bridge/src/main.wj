@@ -5,4 +5,6 @@ fn main() {
     println("${native::greet("wj")}")
     println("${native::scale(1.5, true)}")
     println("${native::scale(1.5, false)}")
+    println("${native::bump(40, 2)}")
+    println("${native::halve(7.0)}")
 }

@@ -1,6 +1,8 @@
 extern fn host_add(a: int, b: int) -> int
 extern fn host_greet(name: string) -> string
 extern fn host_scale(x: f64, on: bool) -> f64
+extern fn host_bump(n: &mut i32, by: i32)
+extern fn host_halve(x: &mut f64, odd: &mut bool)
 
 pub fn add(a: int, b: int) -> int {
     host_add(a, b)
@@ -12,4 +14,17 @@ pub fn greet(name: string) -> string {
 
 pub fn scale(x: f64, on: bool) -> f64 {
     host_scale(x, on)
+}
+
+pub fn bump(n: i32, by: i32) -> i32 {
+    let mut v = n
+    host_bump(&mut v, by)
+    v
+}
+
+pub fn halve(x: f64) -> string {
+    let mut h = x
+    let mut odd = false
+    host_halve(&mut h, &mut odd)
+    "${h} ${odd}"
 }
