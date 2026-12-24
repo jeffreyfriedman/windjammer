@@ -33,3 +33,18 @@ fn a_wj_child_is_denied_without_the_grant() {
     let (ok, text) = run(&[]);
     assert!(!ok && text.contains("capability denied: process(wj)"), "{text}");
 }
+
+#[test]
+fn argv_reaches_the_wj_child() {
+    // `--help` is passed to the child as its argument: the child's usage text comes back, not its version line
+    let main = MAIN.replace("[\"--version\"]", "[\"--help\"]");
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("main.wj"), main).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["run", "--interpret", "--no-lint", "--allow", "process=wj", "main.wj"])
+        .current_dir(tmp.path())
+        .output()
+        .expect("wj run");
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success() && text.contains("line: ") && !text.contains("line: wj 0."), "{text}");
+}
