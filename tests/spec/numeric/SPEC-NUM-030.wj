@@ -1,6 +1,7 @@
 // spec: SPEC-NUM-030
 // mode: check-error
 // expect-error: WJ0003: mismatched types: expected `u8`, found `int` in argument of `paint`
+// oracle: check
 fn paint(level: u8) {
     println("${level}")
 }
@@ -9,4 +10,5 @@ fn main() {
     let xs = [1, 2, 3]
     let n: int = xs.len()
     paint(n)
+//~       ^ ERROR WJ0003 expected `u8`, found `int`
 }

@@ -84,7 +84,7 @@ fn a_struct_element_is_cloned_despite_a_homonym_unit_enum_elsewhere() {
     );
     let map = test.compile().expect("compile");
     let rs = map.get("tools/picker.rs").expect("tools/picker.rs");
-    assert!(rs.contains("let preset = self.items[index as usize].clone();"), "a non-Copy element is cloned:\n{rs}");
+    assert!(rs.contains("let preset = self.items[wj_as!(index, usize)].clone();"), "a non-Copy element is cloned:\n{rs}");
     test.cargo_check().expect("cargo-check");
 }
 

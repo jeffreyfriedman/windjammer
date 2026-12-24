@@ -224,7 +224,7 @@ fn main() {
     println("${x + 5} ${x > 5} ${x / 3}")
     println("${m.wrapping_add(2)} ${m.checked_add(1).is_none()} ${m.count_ones()}")
     let back = "340282366920938463463374607431768211455".parse::<u128>().unwrap_or(0)
-    println("${back == m} ${(x as f64) > 1.0e38} ${(m as u64)}")
+    println("${back == m} ${(x as f64) > 1.0e38} ${m.wrapping_as::<u64>()}")
     let mut v: Vec<u128> = [x, 3, m]
     v.sort()
     println("${v:?}")

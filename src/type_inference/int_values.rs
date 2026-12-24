@@ -85,8 +85,14 @@ pub(crate) fn constant(e: &Expression<'_>, named: &dyn Fn(&str) -> Option<i128>)
 }
 
 /// The range the integer `e`, of width `w`, stays in whatever the program does. An operation that would leave `w` stops
-/// the program, so its result is inside `w` too.
-pub(crate) fn bounds(e: &Expression<'_>, w: IntWidth) -> (i128, i128) {
+/// the program, so its result is inside `w` too. `measured` says whether an expression is a list or a text, which has
+/// no element that is a `usize`: a `usize` such a value gives without an argument is a size, and a size never passes
+/// `isize::MAX`.
+pub(crate) fn bounds(
+    e: &Expression<'_>,
+    w: IntWidth,
+    measured: &dyn Fn(&Expression<'_>) -> bool,
+) -> (i128, i128) {
     let all = range(w);
     let inside = |low: Option<i128>, high: Option<i128>| {
         (
@@ -101,7 +107,7 @@ pub(crate) fn bounds(e: &Expression<'_>, w: IntWidth) -> (i128, i128) {
         Expression::Binary {
             left, op, right, ..
         } => {
-            let (l, r) = (bounds(left, w), bounds(right, w));
+            let (l, r) = (bounds(left, w, measured), bounds(right, w, measured));
             let by = (r.0 == r.1).then_some(r.0);
             match (op, by) {
                 (BinaryOp::BitAnd, Some(mask)) if mask >= 0 => (0, mask),
@@ -118,10 +124,9 @@ pub(crate) fn bounds(e: &Expression<'_>, w: IntWidth) -> (i128, i128) {
             }
         }
         Expression::Cast { type_, .. } => width(type_).map_or(all, range),
-        // a length never passes `isize::MAX`
         Expression::MethodCall {
-            method, arguments, ..
-        } if arguments.is_empty() && matches!(method.as_str(), "len" | "count" | "capacity") => {
+            object, arguments, ..
+        } if w == IntWidth::Usize && arguments.is_empty() && measured(object) => {
             (0, i128::from(i64::MAX))
         }
         _ => all,
@@ -132,11 +137,10 @@ pub(crate) fn bounds(e: &Expression<'_>, w: IntWidth) -> (i128, i128) {
 fn limit(name: &str) -> Option<i128> {
     let (ty, which) = name.rsplit_once("::")?;
     let w = IntWidth::from_name(ty).filter(|w| *w != IntWidth::U128)?;
-    match which {
-        "MAX" => Some(range(w).1),
-        "MIN" => Some(range(w).0),
-        _ => None,
-    }
+    let (low, high) = range(w);
+    [("MIN", low), ("MAX", high)]
+        .into_iter()
+        .find_map(|(name, end)| (name == which).then_some(end))
 }
 
 #[cfg(test)]
@@ -177,7 +181,11 @@ mod tests {
         let Some(crate::parser::Statement::Expression { expr, .. }) = decl.body.first() else {
             panic!("{text}")
         };
-        bounds(expr, w)
+        bounds(
+            expr,
+            w,
+            &|e| matches!(e, Expression::Identifier { name, .. } if name == "xs"),
+        )
     }
 
     #[test]
@@ -196,5 +204,8 @@ mod tests {
             of("xs.len() - 1", IntWidth::Usize),
             (0, i128::from(i64::MAX) - 1)
         );
+        // a method of the program's own can return anything
+        assert_eq!(of("odd.len()", IntWidth::Usize), range(IntWidth::Usize));
+        assert_eq!(of("xs.len()", IntWidth::I64), int);
     }
 }

@@ -85,7 +85,7 @@ pub fn iterate_calculated(start: i32, end: i32, size: i32) {
 
     // Cast should work (no & in front)
     assert!(
-        rust_code.contains("i as usize"),
+        rust_code.contains("wj_as!(i, usize)"),
         "Should be able to cast i directly, got: {}",
         rust_code
     );
@@ -113,7 +113,7 @@ pub fn use_loop_var(max: i32) {
         rust_code
     );
     assert!(
-        rust_code.contains("i as usize"),
+        rust_code.contains("wj_as!(i, usize)"),
         "Should cast i directly, got: {}",
         rust_code
     );

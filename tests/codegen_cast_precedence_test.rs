@@ -113,7 +113,7 @@ fn main() {
 
     // Should have parentheses around casts in comparison
     assert!(
-        rust_code.contains("(i as usize) <") || rust_code.contains("(i.clone() as usize) <"),
+        rust_code.contains("(wj_as!(i, usize)) <"),
         "Cast should be wrapped in parentheses in comparison. Generated:\n{}",
         rust_code
     );

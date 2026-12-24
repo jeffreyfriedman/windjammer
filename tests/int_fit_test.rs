@@ -49,9 +49,12 @@ fn refused_everywhere(program: &str, message: &str) {
     }
 }
 
+/// A type with a `len` and a `count` of its own, which are no sizes.
+const ODD: &str = "struct Odd { n: int }\nimpl Odd {\n    fn len(self) -> int { self.n }\n    fn count(self) -> usize { 18446744073709551615 }\n}\n";
+
 /// Both engines print `before`, then stop with `message`; the checker, which cannot know the value, accepts the program.
 fn stops_in_both(body: &str, message: &str) {
-    let program = format!("use std::strings\nfn get(s: string) -> int {{ s.parse::<int>().unwrap_or(0) }}\nfn main() {{\n    println(\"before\")\n{body}\n    println(\"after\")\n}}\n");
+    let program = format!("use std::strings\n{ODD}fn get(s: string) -> int {{ s.parse::<int>().unwrap_or(0) }}\nfn main() {{\n    println(\"before\")\n{body}\n    println(\"after\")\n}}\n");
     let (code, out, err) = wj(&["check"], &program);
     assert_eq!(code, Some(0), "{program}\n{out}{err}");
     for engine in ["--interpret", "--compiled"] {
@@ -90,6 +93,9 @@ fn a_cast_stops_the_program_when_the_value_does_not_fit() {
             // the middle type counts, though the last one could hold the value
             ("    let n = get(\"4294967298\")\n    println(\"${(n as i32) as usize}\")", "4294967298 does not fit in `i32`"),
             ("    for c in \"→\".chars() {\n        println(\"${c as u8}\")\n    }", "8594 does not fit in `u8`"),
+            ("    let x = \"-5.5\".parse::<f64>().unwrap_or(0.0)\n    println(\"${(x as i32) as usize}\")", "-5 does not fit in `usize`"),
+            ("    let odd = Odd { n: get(\"-1\") }\n    println(\"${odd.len() as usize}\")", "-1 does not fit in `usize`"),
+            ("    let odd = Odd { n: 1 }\n    println(\"${odd.count() as int}\")", "18446744073709551615 does not fit in `int`"),
             // a position before the start is not the start of the text
             ("    let k = get(\"-1\")\n    println(strings.substring(\"hello\", 0, k as usize))", "-1 does not fit in `usize`"),
             // a loop the interpreter compiles after some rounds
@@ -468,7 +474,18 @@ fn a_call_into_another_package_needs_the_cast_too() {
 /// Go and JavaScript check the same casts.
 #[test]
 fn the_portable_backends_check_casts_too() {
-    let program = "fn low(n: int) -> u8 { n as u8 }\nfn main() {\n    println(\"${low(255)} ${low(7) as int}\")\n    println(\"${low(300)}\")\n}\n";
+    let first = "fn low(n: int) -> u8 { n as u8 }\nfn main() {\n    println(\"${low(255)} ${low(7) as int}\")\n";
+    let casts = [
+        ("low(300)", "300 does not fit in `u8`"),
+        (
+            "Odd { n: 0 - 1 }.len() as usize",
+            "-1 does not fit in `usize`",
+        ),
+        (
+            "Odd { n: 1 }.count() as int",
+            "18446744073709551615 does not fit in `int`",
+        ),
+    ];
     for (target, runner) in [("go", "go"), ("js", "node")] {
         if Command::new(runner)
             .arg(if runner == "go" {
@@ -481,15 +498,18 @@ fn the_portable_backends_check_casts_too() {
         {
             continue;
         }
-        let (code, out, err) = wj(&["run", "--no-lint", "--target", target], program);
-        assert!(
-            code != Some(0) && out.contains("255 7\n"),
-            "{target}: {out}{err}"
-        );
-        assert!(
-            format!("{out}{err}").contains("300 does not fit in `u8`"),
-            "{target}: {out}{err}"
-        );
+        for (cast, message) in casts {
+            let program = format!("{ODD}{first}    println(\"${{{cast}}}\")\n}}\n");
+            let (code, out, err) = wj(&["run", "--no-lint", "--target", target], &program);
+            assert!(
+                code != Some(0) && out.contains("255 7\n"),
+                "{target}: {out}{err}"
+            );
+            assert!(
+                format!("{out}{err}").contains(message),
+                "{target}: {out}{err}"
+            );
+        }
     }
 }
 

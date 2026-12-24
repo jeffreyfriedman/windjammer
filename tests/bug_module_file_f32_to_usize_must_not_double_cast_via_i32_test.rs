@@ -77,9 +77,10 @@ fn module_file_nested_i32_usize_cast_must_fold() {
         !bad,
         "RED: nested (e as i32) as usize not folded:\n{rs}"
     );
+    // Not folded into one float conversion: that gave 0 for a negative `i32`, which `as usize` refuses (SPEC-NUM-019).
     assert!(
-        rs.contains("as usize"),
-        "expected single as usize. Got:\n{rs}"
+        rs.contains("wj_as!((x / self.scale) as i32, usize)"),
+        "expected the i32 to be checked on its way to usize. Got:\n{rs}"
     );
     test.cargo_check().expect("nested cargo-check");
 }

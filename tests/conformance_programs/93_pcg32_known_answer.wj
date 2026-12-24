@@ -14,7 +14,7 @@ impl Pcg {
     fn next(self) -> u32 {
         let old = self.state
         self.state = old.wrapping_mul(6364136223846793005).wrapping_add(self.inc)
-        let xorshifted = (((old >> 18) ^ old) >> 27) as u32
+        let xorshifted = (((old >> 18) ^ old) >> 27).wrapping_as::<u32>()
         let rot = (old >> 59) as u32
         (xorshifted >> rot) | (xorshifted << ((32 - rot) & 31))
     }

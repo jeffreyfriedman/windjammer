@@ -1203,7 +1203,7 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         }
         let combined_imports = Self::prune_unused_runtime_type_imports(&Self::dedupe_rust_import_lines(&combined_imports), &body);
 
-        let mut output = Self::checked_cast_macro(&body).to_string();
+        let mut output = Self::checked_cast_macro(&body);
         if !combined_imports.is_empty() {
             output.push_str(&combined_imports);
         }

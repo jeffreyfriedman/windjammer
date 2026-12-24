@@ -29,11 +29,11 @@ fn main() {
 fn binary_operand_of_cast_keeps_parentheses() {
     let rs = generated(SRC);
     for want in [
-        "let base = (i * 3_i32) as usize;",
-        "data[(i * 3_i32) as usize]",
-        "data[(i * 3_i32 + j) as usize]",
-        "data[(i * 3_i32 + j * 2_i32) as usize + 1]",
-        "((i * 3_i32) as usize + (j * 2_i32) as usize) as i32",
+        "let base = wj_as!(i * 3_i32, usize);",
+        "data[wj_as!(i * 3_i32, usize)]",
+        "data[wj_as!(i * 3_i32 + j, usize)]",
+        "data[wj_as!(i * 3_i32 + j * 2_i32, usize) + 1]",
+        "wj_as!(wj_as!(i * 3_i32, usize) + wj_as!(j * 2_i32, usize), i32)",
         "((i + j) * 2_i32) as f32",
     ] {
         assert!(rs.contains(want), "missing `{want}` in:\n{rs}");

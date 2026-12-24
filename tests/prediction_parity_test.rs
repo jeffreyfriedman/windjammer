@@ -105,6 +105,10 @@ fn differences(files: &[PathBuf], drop: Option<char>) -> (Vec<String>, Vec<char>
                 v
             };
             let (o, n) = (stems(&old_built), stems(&new_built));
+            if o.is_empty() {
+                // `wj build` refuses a program that is wrong before any width is predicted (WJ0003 in the source)
+                continue;
+            }
             if o != n {
                 panic!("{rel}: the in-process Rust differs from the child build's:\n{}", first_difference(&o, &n));
             }

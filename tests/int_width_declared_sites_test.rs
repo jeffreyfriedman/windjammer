@@ -12,7 +12,7 @@
 
 //! The declared width wins at every declared-width site (docs/design/int-conversion-table.md).
 //! Each case builds (`wj build --no-cargo` + `rustc`), runs the compiled program, runs the same program
-//! interpreted, and requires identical output: (A) a `usize` length into any declared width, (B) an integer
+//! interpreted, and requires identical output: (A) a `usize` length into any declared width that holds it, (B) an integer
 //! literal into an f32 slot, (C) a literal into a `u128` slot, (D) a literal above `u64::MAX`.
 
 #[path = "common/scratch.rs"]
@@ -51,7 +51,7 @@ fn agree(name: &str, src: &str, expected: &str) {
 fn a_usize_length_converts_at_every_declared_width_site() {
     agree(
         "len",
-        "struct Rec {\n    count: u64,\n}\nfn takes(n: u64) -> u64 {\n    n\n}\nfn count_of(v: Vec<int>) -> u64 {\n    v.len()\n}\nfn main() {\n    let v: Vec<int> = [1, 2, 3]\n    let size: int = v.len()\n    let small: i32 = v.len()\n    let wide: u64 = v.len()\n    let huge: u128 = v.len()\n    println(\"${size} ${small} ${wide} ${huge}\")\n    println(\"${takes(v.len())} ${count_of(v)}\")\n    let r = Rec { count: v.len() }\n    println(\"${r.count}\")\n}\n",
+        "struct Rec {\n    count: u64,\n}\nfn takes(n: u64) -> u64 {\n    n\n}\nfn count_of(v: Vec<int>) -> u64 {\n    v.len()\n}\nfn main() {\n    let v: Vec<int> = [1, 2, 3]\n    let size: int = v.len()\n    let small: i32 = v.len() as i32\n    let wide: u64 = v.len()\n    let huge: u128 = v.len()\n    println(\"${size} ${small} ${wide} ${huge}\")\n    println(\"${takes(v.len())} ${count_of(v)}\")\n    let r = Rec { count: v.len() }\n    println(\"${r.count}\")\n}\n",
         "3 3 3 3\n3 3\n3\n",
     );
 }

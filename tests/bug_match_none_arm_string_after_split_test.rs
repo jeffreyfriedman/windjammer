@@ -136,7 +136,7 @@ pub fn path_end(text: string, at: int, use_at: bool) -> string {
     } else {
         n
     }
-    strings.substring(text, 0, end)
+    strings.substring(text, 0, end as usize)
 }
 "#,
     );

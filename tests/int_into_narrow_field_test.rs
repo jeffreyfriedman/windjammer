@@ -24,17 +24,19 @@ fn wj(dir: &std::path::Path, args: &[&str]) -> (bool, String, String) {
     )
 }
 
-const CONFLICT: &str = "Type conflict: must be U32 (struct Two.x) but was I64";
+/// A value known before the program runs is named; any other `int` needs a cast.
+const KNOWN: &str = "5000000000 does not fit in `u32`";
+const CONFLICT: &str = "expected `u32`, found `int` in field `x` of `Two`";
 
 #[test]
 fn an_int_variable_into_a_u32_field_is_refused_both_ways() {
     let dir = Scratch::new("narrow-field");
     let programs = [
-        ("a variable", "fn main() {\n    let n: int = 5000000000\n    println(\"${Two { x: n }.x}\")\n}\n"),
-        ("a call", "fn big() -> int { 5000000000 }\n\nfn main() { println(\"${Two { x: big() }.x}\") }\n"),
-        ("a parameter", "fn two(n: int) -> Two { Two { x: n } }\n\nfn main() { println(\"${two(5000000000).x}\") }\n"),
+        ("a variable", KNOWN, "fn main() {\n    let n: int = 5000000000\n    println(\"${Two { x: n }.x}\")\n}\n"),
+        ("a call", CONFLICT, "fn big() -> int { 5000000000 }\n\nfn main() { println(\"${Two { x: big() }.x}\") }\n"),
+        ("a parameter", CONFLICT, "fn two(n: int) -> Two { Two { x: n } }\n\nfn main() { println(\"${two(5000000000).x}\") }\n"),
     ];
-    for (value, program) in programs {
+    for (value, message, program) in programs {
         std::fs::write(
             dir.join("main.wj"),
             format!("struct Two {{ x: u32 }}\n\n{program}"),
@@ -44,7 +46,7 @@ fn an_int_variable_into_a_u32_field_is_refused_both_ways() {
             let (ok, out, err) = wj(&dir, &["run", mode, "--no-lint", "main.wj"]);
             assert!(!ok, "{value}, {mode}: ran and printed {out}");
             assert!(
-                format!("{out}{err}").contains(CONFLICT),
+                format!("{out}{err}").contains(message),
                 "{value}, {mode}: {out}{err}"
             );
         }
@@ -65,17 +67,17 @@ fn the_build_refuses_it_for_a_struct_of_another_file() {
     std::fs::write(dir.join("src/main.wj"), "use crate::types::Two\n\nfn main() {\n    let n: int = 5000000000\n    let t = Two { x: n }\n    println(\"${t.x}\")\n}\n").unwrap();
     let (ok, out, err) = wj(&dir, &["run", "--compiled", "--no-lint"]);
     assert!(!ok, "ran and printed {out}");
-    assert!(format!("{out}{err}").contains(CONFLICT), "{out}{err}");
+    assert!(format!("{out}{err}").contains(KNOWN), "{out}{err}");
 }
 
-/// What converts still converts: a number with no declared type takes the field's, `as` says it, and `int` meets
-/// the widths the table lists.
+/// What converts still converts: a number with no declared type takes the field's, a cast says it, and `i32` goes
+/// into the wider `int`.
 #[test]
 fn numbers_that_convert_still_do() {
     let dir = Scratch::new("narrow-field-ok");
     std::fs::write(
         dir.join("main.wj"),
-        "struct A { k: u32 }\n\nstruct B { j: i32, i: int, z: usize }\n\nfn several(v: Vec<int>) -> B {\n    let mut j = 0\n    for x in v { if x > 1 { j += 1 } }\n    B { j: j, i: j, z: j }\n}\n\nfn main() {\n    let n = 5\n    let wide: int = 4294967297\n    let b = several([1, 2, 3])\n    println(\"${A { k: n }.k} ${A { k: wide as u32 }.k} ${b.j} ${b.i} ${b.z}\")\n}\n",
+        "struct A { k: u32 }\n\nstruct B { j: i32, i: int, z: usize }\n\nfn several(v: Vec<int>) -> B {\n    let mut j = 0\n    for x in v { if x > 1 { j += 1 } }\n    B { j: j, i: j, z: j as usize }\n}\n\nfn main() {\n    let n = 5\n    let wide: int = 4294967297\n    let b = several([1, 2, 3])\n    println(\"${A { k: n }.k} ${A { k: wide.wrapping_as::<u32>() }.k} ${b.j} ${b.i} ${b.z}\")\n}\n",
     )
     .unwrap();
     let (ok, out, err) = wj(&dir, &["run", "--verify", "--no-lint", "main.wj"]);

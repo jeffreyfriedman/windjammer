@@ -12,10 +12,9 @@
 ))]
 
 //! A method call never resolves to a free function of the same name. `list.wj` declares `fn len(c: List) -> int`;
-//! `wrap.wj` calls `cur.len()` on a local declared `int` (no `len` method). Neither numeric inference nor the IR
+//! `wrap.wj` calls `cur.len()` on a text, whose `len` is a `usize`. Neither numeric inference nor the IR
 //! may type the call from the free function, so the literal compared with it stays unsuffixed (not `0_i64`).
-//! The program is ill-typed on purpose (the receiver's declared type has no such method), so the check reads the
-//! emitted text; `tests/project_corpus/method_call_never_names_a_free_function` is the well-typed case under rustc.
+//! `tests/project_corpus/method_call_never_names_a_free_function` is the same under rustc.
 
 use std::fs;
 use std::path::Path;
@@ -25,7 +24,7 @@ const LIST: &str = "enum List {\n    Cons(int, Box<List>),\n    Nil,\n}\n\nfn le
 List::Cons(_, rest) => 1 + len(*rest),\n        List::Nil => 0,\n    }\n}\n\nfn main() {\n    println(\"${len(List::Cons(1, Box::new(List::Nil)))}\")\n}\n";
 
 const WRAP: &str = "use list\n\nfn wrap(text: string, width: int) -> Vec<string> {\n    let mut lines: Vec<string> = []\n    \
-let mut cur: int = \"\"\n    for w in text.split_whitespace() {\n        if cur.len() > 0 && (cur.len() + 1 + w.len()) as int > width {\n            \
+let mut cur: string = \"\"\n    for w in text.split_whitespace() {\n        if cur.len() > 0 && (cur.len() + 1 + w.len()) as int > width {\n            \
 lines.push(cur)\n            cur = w.to_string()\n        } else if cur.len() == 0 {\n            cur = w.to_string()\n        } else {\n            \
 cur = cur + \" \" + w\n        }\n    }\n    if cur.len() > 0 { lines.push(cur) }\n    lines\n}\n\nfn main() {\n    \
 for l in wrap(\"alpha beta gamma\", 12) {\n        println(l)\n    }\n}\n";

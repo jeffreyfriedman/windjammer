@@ -101,9 +101,8 @@ fn the_interpreter_reports_it_before_running() {
 
 #[test]
 fn the_compiled_backend_never_inserts_a_float_to_int_cast() {
-    // Not reachable through `wj check` (it rejects this program first), but `wj build --no-cargo` transpiles it:
-    // the emitted call is `half(x)`, so rustc reports E0308 instead of truncating 9.0 to 9 silently.
+    // `wj build` gives the verdict of `wj check`, before it writes any Rust that could truncate 9.0 to 9 silently.
     let (_, out, f, tmp) = wj(&["build", "--no-cargo", "-o", "out"], &format!("{FN_HALF}fn main() {{\n    let x: f64 = 9.0\n    println(\"${{half(x)}}\")\n}}\n"));
-    let rs = std::fs::read_to_string(tmp.path().join("out").join(format!("{}.rs", f.file_stem().unwrap().to_string_lossy()))).unwrap_or_else(|e| panic!("{e}: {out}"));
-    assert!(rs.contains("half(x)") && !rs.contains("as i64") && !rs.contains("as f64"), "{rs}");
+    assert!(out.contains("WJ0003") && out.contains("expected `int`, found `float`"), "{out}");
+    assert!(!tmp.path().join("out").join(format!("{}.rs", f.file_stem().unwrap().to_string_lossy())).exists());
 }
