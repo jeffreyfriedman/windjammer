@@ -513,6 +513,16 @@ impl KMap {
         }
     }
 
+    /// Records the table's length for the growth test (tests only; a no-op in other builds).
+    #[cfg(test)]
+    fn note_table_peak(&mut self, len: usize) {
+        self.table_peak = self.table_peak.max(len);
+    }
+
+    #[cfg(not(test))]
+    #[inline(always)]
+    fn note_table_peak(&mut self, _len: usize) {}
+
     /// The kind of store, for tests ("tree", "table", "dense", "intdense").
     #[cfg(test)]
     pub fn store_kind(&self) -> &'static str {
@@ -771,8 +781,8 @@ impl KMap {
                         None => {
                             least.entered(t, &h, &k);
                             t.insert(h, (k, v));
-                            #[cfg(test)]
-                            self.table_peak = self.table_peak.max(t.len());
+                            let len = t.len();
+                            self.note_table_peak(len);
                             self.condense();
                             None
                         }
