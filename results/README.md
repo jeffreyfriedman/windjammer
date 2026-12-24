@@ -55,7 +55,28 @@ All files are written by the PC verification flow. Key names are the contract.
 | `interp-heuristics.json` | `sites` | the heuristic-surface scan (`tests/heuristic_surface_test.rs` patterns) run over `src/interpreter` |
 | `interp-dogfood.json` | `ecosystem_failing`, `game_failing`, `tool_failing` | the ecosystem, flagship game and dogfood tool (editor) test suites, each run with `wj test --interpret` |
 | `interp-switch-qual.json` | `parity_ecosystem`, `parity_game`, `parity_tool` (kernels where the walker and the engine with both switches on disagree), `timing_regressions` | the switch-qualification run over the ecosystem, game and tool kernels |
-| `interp-vs-rust.json` | `interp_total_s`, `rust_total_s` (sums over both classes); also `library_pct_of_rust`, `compute_pct_of_rust` (geometric mean of the per-workload interpreter speed as a percent of compiled Rust), `compute_slower_than_node`, `workloads_measured`; top level `producer`, `valid` and `mode` (`measurement`; the scorecard refuses `valid` false and any other mode, e.g. `smoke`; an invalid run is written to `interp-vs-rust.invalid.json`, never here), `machine`, `os`, `date`, `commit`, per-class and per-workload detail | `wj run --interpret scripts/wj/interp_vs_rust.wj` (library/IO class and pure-compute class, each run interpreted, as a release build and under Node; the owner ladder of 2026-12-14 is 80% for library/IO, 10% and never slower than Node for compute; the row has no threshold until the owner sets one) |
+| `interp-vs-rust.json` | the keys of the section "interp-vs-rust.json keys" below (per-class totals `compute_interp_s`, `compute_rust_s`, `io_interp_s`, `io_rust_s`, `warmup_runs`, `measured_runs`); also `interp_total_s`, `rust_total_s` (sums over both classes), `library_pct_of_rust`, `compute_pct_of_rust` (geometric mean of the per-workload interpreter speed as a percent of compiled Rust), `compute_slower_than_node`, `workloads_measured`; top level `producer`, `valid` and `mode` (`measurement`; the scorecard refuses `valid` false and any other mode, e.g. `smoke`; an invalid run is written to `interp-vs-rust.invalid.json`, never here), `machine`, `os`, `date`, `commit`, per-class and per-workload detail | `wj run --interpret scripts/wj/interp_vs_rust.wj` (library/IO class and pure-compute class, each run interpreted, as a release build and under Node; the scorecard rows `ib_compute_vs_rust` (GREEN at 0.50) and `ib_io_vs_rust` (GREEN at 0.80) read it) |
+
+## interp-vs-rust.json keys
+
+Two classes. `compute` is the pure compute kernels; `io` is the library and I/O-heavy workloads (`LIBRARY` in the harness).
+Which kernel is in which class is one declared table, `workloads()` in `scripts/wj/interp_vs_rust.wj`; the file lists the
+result in `kernels`. Every figure is wall-clock seconds of the run alone (compile time is recorded apart), the median of
+`measured_runs` timed runs after `warmup_runs` discarded runs, summed over the class's kernels.
+
+| Key | Where | Meaning |
+|---|---|---|
+| `compute_interp_s`, `compute_rust_s` | `values` | summed median seconds of the compute kernels, interpreted and compiled Rust (release build) |
+| `io_interp_s`, `io_rust_s` | `values` | the same for the library and I/O workloads |
+| `warmup_runs`, `measured_runs` | `values` | warm-up policy: that many runs of each kernel and engine are discarded, then that many are timed (a real run: 1 and 7) |
+| `kernels.compute`, `kernels.io` | top level | the kernel names in each class |
+| `machine`, `os`, `date` | top level | host name, operating system and UTC date of the run |
+| `quiet` | top level | true when the 1-minute load average was at most 1.5 at the start and the end; a loaded start also makes the run invalid |
+| `commit` | top level | the full sha of the head measured |
+
+The scorecard rows are `ib_compute_vs_rust` = `compute_rust_s` / `compute_interp_s` (GREEN at 0.50 or more) and
+`ib_io_vs_rust` = `io_rust_s` / `io_interp_s` (GREEN at 0.80 or more). Only the harness writes the per-class keys.
+`interp_results.wj vs-rust` records two totals only, so a file from it leaves both rows MISSING.
 
 ## Produce with
 
@@ -126,7 +147,8 @@ there is no flag to type a number in.
 ```
 export WJ_ECOSYSTEM=/path/to/windjammer-ecosystem   # packages of scripts/wj/wj.toml, and the live ecosystem counts
 wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --write
-wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --check      # CI: the committed page and JSON match the script's definition and each other: structure, evidence references and page age (fails once the page is over 14 days old: run --write), and the provenance of each committed results file (producer, full commit, not future-dated), never live counts
+wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --check-committed   # weekly routine and merge train, after --write: the committed page and JSON match the script's definition and each other: structure, evidence references and page age (fails once the page is over 14 days old: run --write), and the provenance of each committed results file (producer, full commit, not future-dated), never live counts
+wj run --interpret --allow "fs.read=$WJ_ECOSYSTEM/**" scripts/wj/release_scorecard.wj -- --check      # PR gate: a fresh render into a scratch directory passes the same checks, including the provenance of each committed results file (the generator works); it starts from the hand-written text of the committed page and replaces both generated regions, so the numbers and age of the committed copy are never checked
 wj run --interpret scripts/wj/release_scorecard.wj -- --selftest   # fixtures: every criterion turns RED, GREEN, STALE, MISSING; results files follow the schema
 ```
 

@@ -287,18 +287,8 @@ impl<'ast> CodeGenerator<'ast> {
         self.collect_partial_eq_types(program);
 
         // PRE-PASS: local struct/enum names so `use std::url` does not import a
-        // homonym (`Url`) that shadows the WJ type (P3.530).
-        for item in &program.items {
-            match item {
-                Item::Struct { decl: s, .. } => {
-                    self.note_declared_struct(&s.name, !s.type_params.is_empty());
-                }
-                Item::Enum { decl: e, .. } => {
-                    self.user_declared_struct_names.insert(e.name.clone());
-                }
-                _ => {}
-            }
-        }
+        // homonym (`Url`) that shadows the WJ type (P3.530), and the crate types this file imports.
+        self.collect_declared_type_scope(program);
 
         // PRE-PASS: Module `const string` names — used for owned-String coercion at returns/match arms.
         for name in Self::stdlib_string_const_names() {

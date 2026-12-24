@@ -175,7 +175,7 @@ fn test_stdlib_signature_preload() {
 
 #[test]
 fn test_should_add_ref_with_signature() {
-    // This test demonstrates the proper logic for should_add_ref
+    // This test demonstrates the proper logic for borrowing an argument
     // based on ACTUAL type signatures, not hard-coded method names
 
     let _registry = TypeRegistry::new();

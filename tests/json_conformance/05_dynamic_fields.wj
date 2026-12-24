@@ -1,0 +1,58 @@
+// Typed JSON (ADR-0027): a `json::Value` field keeps whatever JSON it is given, alone and inside `Option`, `Vec`, `Map` and enum payloads.
+// expect: enc {"id":1,"extra":{"a":2,"big":12345678901234567890,"f":1.0},"note":null,"list":[1,"x",null],"by_name":{"q":true},"raw":{"Raw":3},"named":{"Named":{"v":[]}}}
+// expect: true true
+// expect: $: missing field `extra` at line 1 column 8
+// expect: $.list: invalid type: integer `3`, expected a sequence at line 1 column 26
+// expect: $.extra[1]: expected value at line 1 column 20
+// expect: value [1,{"b":null}]
+use std::json
+
+enum Kind {
+    Raw(json::Value),
+    Named { v: json::Value },
+}
+
+struct Doc {
+    id: int,
+    extra: json::Value,
+    note: Option<json::Value>,
+    list: Vec<json::Value>,
+    by_name: Map<string, json::Value>,
+    raw: Kind,
+    named: Kind,
+}
+
+fn fails(text: string) {
+    let r: Result<Doc, string> = json.parse_string(text)
+    match r {
+        Ok(_) => println("decoded"),
+        Err(e) => println(e),
+    }
+}
+
+fn main() {
+    let r: Result<Doc, string> = json.parse_string("{\"id\":1,\"extra\":{\"f\":1.0,\"a\":2,\"big\":12345678901234567890},\"list\":[1,\"x\",null],\"by_name\":{\"q\":true},\"raw\":{\"Raw\":3},\"named\":{\"Named\":{\"v\":[]}}}")
+    match r {
+        Ok(d) => {
+            let text = json.to_string(d) ?? ""
+            println("enc ${text}")
+        }
+        Err(e) => println(e),
+    }
+    let again: Result<Doc, string> = json.parse_string("{\"id\":1,\"extra\":{},\"note\":5,\"list\":[],\"by_name\":{},\"raw\":{\"Raw\":3},\"named\":{\"Named\":{\"v\":[]}}}")
+    match again {
+        Ok(d) => println("${json.is_object(d.extra)} ${d.note.is_some()}"),
+        Err(e) => println(e),
+    }
+    fails("{\"id\":1}")
+    fails("{\"id\":1,\"extra\":1,\"list\":3}")
+    fails("{\"id\":1,\"extra\":[1,}")
+    let v: Result<json::Value, string> = json.parse_string("[1,{\"b\":null}]")
+    match v {
+        Ok(j) => {
+            let text = json.stringify(j) ?? ""
+            println("value ${text}")
+        }
+        Err(e) => println(e),
+    }
+}

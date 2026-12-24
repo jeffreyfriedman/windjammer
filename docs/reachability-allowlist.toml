@@ -46,7 +46,14 @@
 
 "src/codegen/rust/defer_lowering.rs" = 1
 
-"src/codegen/rust/generator.rs" = 7
+# ratchet-raise 5: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/configuration.rs" = 5
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/method_signature_lookup.rs" = 1
+
+# ratchet-raise 1: moved unchanged from generator.rs by the module split; the section total is the same
+"src/codegen/rust/generator/param_ownership.rs" = 1
 
 "src/codegen/rust/method_call_expression_generation/idiom_lowering.rs" = 1
 
@@ -82,8 +89,6 @@
 
 "src/inference.rs" = 1
 
-"src/interpreter/builtins/mod.rs" = 1
-
 "src/interpreter/caps.rs" = 1
 
 "src/interpreter/eval_expr.rs" = 1
@@ -94,8 +99,6 @@
 
 "src/ir/constraint_gen.rs" = 1
 
-"src/ir/effect_facts/sinks.rs" = 1
-
 "src/ir/effects.rs" = 1
 
 "src/ir/execution.rs" = 1
@@ -104,7 +107,7 @@
 
 "src/ir/pipeline.rs" = 7
 
-"src/ir/safety_type.rs" = 4
+"src/ir/safety_type.rs" = 3
 
 "src/ir/shadow.rs" = 2
 
@@ -137,7 +140,5 @@
 "src/wjsl/block_syntax.rs" = 1
 
 "src/wjsl/diagnostics.rs" = 1
-
-"src/wjsl/parser.rs" = 1
 
 "src/wjsl/type_checker.rs" = 1

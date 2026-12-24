@@ -17,7 +17,7 @@
 //! analyzer had no declaration for the imported trait, so the impl method's signature in
 //! the registry came from its read-only body (borrowed). The trait's declared signature
 //! is in the registry and is the contract for every caller.
-//! Dogfooding source: [consumer] adapters/cpu `CpuRuntime::run_loop` -> `submit`.
+//! Dogfooding source: a downstream compute project adapters/cpu `CpuRuntime::run_loop` -> `submit`.
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;

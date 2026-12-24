@@ -7,7 +7,7 @@
 "src/analyzer/optimization_detectors/loop_optimization_detection.rs" = 1
 "src/analyzer/program_initialization.rs" = 2
 "src/analyzer/self_dispatch_for_loops.rs" = 1
-"src/analyzer/signature_registry.rs" = 12
+"src/analyzer/signature_registry.rs" = 11
 "src/analyzer/trait_analysis.rs" = 1
 "src/codegen/portable/env.rs" = 4
 "src/codegen/portable/flatten.rs" = 6
@@ -18,7 +18,7 @@
 "src/codegen/rust/copy_semantics.rs" = 2
 "src/codegen/rust/expression_generation.rs" = 2
 "src/codegen/rust/for_statement_generation.rs" = 2
-"src/codegen/rust/generator.rs" = 1
+"src/codegen/rust/generator/configuration.rs" = 1
 "src/codegen/rust/let_statement_generation.rs" = 1
 "src/codegen/rust/match_statement_generation.rs" = 5
 "src/codegen/rust/program_generation.rs" = 4

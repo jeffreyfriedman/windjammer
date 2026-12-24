@@ -2,6 +2,9 @@
 //! (`docs/design/interp-soundness/parseshare.md`): a shared parse equals a fresh one, a changed file is parsed afresh,
 //! the tests of one module parse each file once, and results do not depend on the order of the tests.
 
+#[path = "common/scratch.rs"]
+mod scratch;
+use scratch::Scratch;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,9 +30,8 @@ fn test_file(first: i64, count: usize) -> String {
     s
 }
 
-fn project(name: &str, tests: &[(&str, String)]) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("wj-parseshare-{}-{name}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+fn project(name: &str, tests: &[(&str, String)]) -> Scratch {
+    let dir = Scratch::new(&format!("parseshare-{name}"));
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::create_dir_all(dir.join("tests")).unwrap();
     std::fs::write(dir.join("wj.toml"), "[package]\nname = \"ps\"\nversion = \"0.1.0\"\nedition = \"2025\"\n\n[lib]\n").unwrap();
@@ -95,7 +97,6 @@ fn tests_of_one_module_parse_each_file_once() {
     assert_eq!(hits, 2 * (4 - 1), "every later test hits");
     assert_eq!(share.mismatches(), 0);
     assert_eq!(shared, run(&dir, None), "results equal an unshared run");
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -112,7 +113,6 @@ fn a_changed_test_file_reparses_only_its_own_text() {
     assert_eq!(after, run(&dir, None), "the result with the share equals a fresh run");
     assert!(after.iter().any(|r| r.0.contains("test_t_2")), "the edit added a test: {after:?}");
     assert_eq!(share.mismatches(), 0);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -191,7 +191,6 @@ fn results_do_not_depend_on_the_order_of_the_tests() {
     assert_eq!(forward, reversed);
     assert_eq!(forward, run(&dir, None));
     assert_eq!(share.mismatches(), 0);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -202,7 +201,6 @@ fn a_failing_test_does_not_affect_its_neighbors() {
     let passed: Vec<_> = shared.iter().filter(|r| r.1).map(|r| r.0.clone()).collect();
     assert_eq!(passed.len(), 2, "{shared:?}");
     assert_eq!(shared, run(&dir, None));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -214,8 +212,7 @@ fn ecosystem_packages_give_identical_results_with_and_without_the_share() {
         if !src.is_dir() {
             continue;
         }
-        let dir = std::env::temp_dir().join(format!("wj-parseshare-{}-{pkg}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Scratch::new(&format!("parseshare-{pkg}"));
         copy_dir(&src, &dir);
         let share = Arc::new(ParseShare::verifying());
         let with = run(&dir, Some(share.clone()));
@@ -224,6 +221,5 @@ fn ecosystem_packages_give_identical_results_with_and_without_the_share() {
         let (hits, misses) = share.counts();
         assert_eq!(share.mismatches(), 0, "{pkg}: a hit differs from a fresh parse");
         assert!(hits > misses, "{pkg}: tests share ({hits} hits, {misses} misses)");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
