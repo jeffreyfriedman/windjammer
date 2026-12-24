@@ -445,14 +445,34 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// `impl Trait for int` names a Windjammer primitive alias; Rust needs the concrete type.
     pub(super) fn rust_impl_target_name(type_name: &str) -> String {
-        match type_name {
-            "int" => "i64",
-            "uint" => "u64",
-            "float" => "f64",
-            "string" => "String",
-            other => other,
+        fn primitive(word: &str) -> &str {
+            match word {
+                "int" => "i64",
+                "uint" => "u64",
+                "float" => "f64",
+                "string" => "String",
+                other => other,
+            }
         }
-        .to_string()
+        // `Reg<int, V>`: the written type arguments name Windjammer primitives too, so every whole word of the
+        // arguments is mapped the way the bare target is; the head (`Reg`) is left as written.
+        let Some(open) = type_name.find('<') else {
+            return primitive(type_name).to_string();
+        };
+        let (head, args) = type_name.split_at(open);
+        let mut out = String::from(head);
+        let mut word = String::new();
+        for ch in args.chars() {
+            if ch.is_alphanumeric() || ch == '_' {
+                word.push(ch);
+            } else {
+                out.push_str(primitive(&word));
+                word.clear();
+                out.push(ch);
+            }
+        }
+        out.push_str(primitive(&word));
+        out
     }
 
     pub(super) fn generate_enum(&mut self, e: &EnumDecl) -> String {
