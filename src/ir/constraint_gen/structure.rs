@@ -254,7 +254,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             let base = declared
                 .as_ref()
                 .and_then(|d| d.get(&key))
-                .map(parser_type_to_base_type)
+                .map(|t| self.declared_base(t))
                 .filter(|b| *b != BaseType::Inferred && !crate::ir::constraints::contains_named(b));
             match base {
                 Some(b) => {
@@ -607,12 +607,13 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 Expression::Literal { value: Literal::Int(_), .. } => Some(false),
                 _ => None,
             };
+            let aliases = &self.analyzed.type_aliases;
             let fits = |s: &crate::analyzer::FunctionSignature| -> bool {
                 let Some(rhs) = rhs_of(s).map(|t| strip_refs_owned(&t)) else { return false };
                 match (&operand, literal) {
                     (Some(t), _) => *t == rhs,
                     (None, Some(float)) => {
-                        let b = parser_type_to_base_type(&rhs);
+                        let b = parser_type_to_base_type(&expand_aliases(&rhs, aliases));
                         if float { matches!(b, BaseType::F32 | BaseType::F64) } else { crate::ir::solver::is_integer_type(&b) }
                     }
                     (None, None) => false,
@@ -626,7 +627,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let Some(rhs) = sig.formal_param_type(sig.arg_param_index(0)).or_else(|| sig.param_types.get(sig.arg_param_index(0))).cloned() else {
             return false;
         };
-        let rhs = parser_type_to_base_type(&rhs);
+        let rhs = self.declared_base(&rhs);
         if rhs != BaseType::Inferred {
             self.cs.add_because(Constraint::TypeIs(r, rhs.clone()), tagged("NUM-OPERATOR-IMPL"));
             emit_numeric_class_constraint(&mut self.cs, r, &rhs);
@@ -719,6 +720,15 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
 /// A type with the file's `type` aliases replaced by their targets (`Pair<int>` with `type Pair<T> = (T, T)` is
 /// `(int, int)`), so the solver reads the structure an alias names.
+impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
+    /// A declared type as the solver sees it: a `type` alias is a synonym (SPEC-ITEM-006,
+    /// ADR-0051 D3), so its width is its target's. Every declared position (formal, return,
+    /// `let`, `const`, `static`, field, payload) reads its type through here.
+    pub(super) fn declared_base(&self, ty: &Type) -> BaseType {
+        parser_type_to_base_type(&expand_aliases(ty, &self.analyzed.type_aliases))
+    }
+}
+
 pub(crate) fn expand_aliases(ty: &Type, aliases: &std::collections::HashMap<String, (Vec<String>, Type)>) -> Type {
     expand_aliases_depth(ty, aliases, 0)
 }

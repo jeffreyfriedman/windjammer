@@ -18,12 +18,14 @@ The interpreter, the tree walker and the resolved engine alike, conforms to ADR-
    or a numeric width is read from the semantic IR (`src/ir`). No decision comes from method-name lists, from the
    `Debug` text of AST nodes, or from parsing emitted Rust.
 2. **No codegen in the interpreter.** `src/interpreter/compiled_facts.rs` no longer runs the Rust backend, and the
-   exception in `src/interpreter/MODULE.md` that lets it import `codegen` and `analyzer` is removed; the architecture
-   test forbids those imports for the whole module.
-3. **Computed once.** The facts are computed once per program and cached by content, and the interpreter's startup
-   time on the interpreter benchmark does not grow compared with the parent commit of each step.
-4. **Same meaning.** The interpreter differential tests (`wj run` against the compiled program) and the backend
-   conformance suite show no new divergence at any step.
+   exception in `src/interpreter/MODULE.md` that lets it import `codegen` and `analyzer` is removed. Gate:
+   `tests/architecture.rs`, with `codegen` and `analyzer` taken out of the interpreter's `allowed_imports` in
+   `docs/MODULE_MAP.toml`.
+3. **Computed once.** The facts are computed once per program and cached by content, and the interpreter gets no
+   slower. Gate: `scripts/wj/interp_bench.wj` against `bench/interp/baseline.json`, which fails any benchmark whose
+   speedup falls more than 15% below its recorded value, run at every step.
+4. **Same meaning.** No new divergence at any step. Gates: `tests/interpreter_differential_test.rs` (`wj run`
+   against the compiled program) and `tests/backend_conformance_test.rs`.
 5. **Refuse, never guess.** A program the facts do not describe is refused with a diagnostic (ADR-0017, "What each
    backend may and must do"); the interpreter does not fall back to a local decision.
 6. **Types too.** The `type` fact comes from the typed IR once the series below lands, and the interpreter reads it.
@@ -42,6 +44,27 @@ Line numbers are as of the `last_verified` commit above.
 | 6 | closure capture mode | `by_value` from `Debug`-text substrings (`src/interpreter/resolved/closure.rs:100`); the walker captures by reference | none per capture (`escapes`, per-capture `mutated` missing) | closures that behave like the compiled program's (`move` versus lent) |
 | 7 | `needs_copy` | run-time copy-on-write (`Rc::make_mut`) and `with_copies` from `Debug` text (`src/interpreter/resolved/island.rs:44`) | `clone_sites` (`src/ir/pipeline.rs:381`), element reads and field copy sites (`src/ir/node.rs:436`), unused | copies only where a fact says so |
 | 8 | `wj check` moves | generates Rust, then reads moves back from it (`src/check/moves.rs:55`; `src/check/borrow_moves.rs:68` scans emitted text) | the same `consumed`/`last_use` facts as rank 2 | `wj check` without a Rust round trip |
+
+### Done when
+
+Each rank closes on a check that fails today:
+
+1. `src/interpreter/analysis.rs` no longer computes a mode, `is_mutating_name` is gone, and
+   `src/interpreter/compiled_facts.rs` no longer calls `compute` for modes; the interpreter, the resolved engine and
+   the JIT read `param_mode`, `receiver_mode` and `lent_mut` from the IR. The criterion 2 gate passes, and the
+   criterion 4 gates show no new divergence.
+2. The resolved engine runs `impl Drop` programs (the refusal in `src/interpreter/resolved/mod.rs` is gone), and a
+   differential test asserts that the interpreter runs each `drop` at the same point as the compiled program.
+3. The two ADR-0051 dogfood tests pass and leave `.config/known-test-failures.txt`.
+4. `solve_literal_widths` and the text heuristics after it are gone; overflow and `usize` tests pass in the walker and
+   the resolved engine from the IR width maps alone, and the criterion 3 gate holds.
+5. `need_box` reads `escapes` and `lent_mut` from the IR; no `Debug`-text scan remains in
+   `src/interpreter/resolved/island.rs`; the criterion 3 gate holds.
+6. `by_value` in `src/interpreter/resolved/closure.rs` reads a per-capture fact; a differential test with a closure
+   that mutates a captured value agrees with the compiled program.
+7. `with_copies` reads `needs_copy`; no `Debug`-text scan remains in the resolved engine.
+8. `src/check/moves.rs` and `src/check/borrow_moves.rs` no longer generate or scan Rust; the `wj check` move
+   diagnostics tests pass unchanged.
 
 Ranks 1 and 2 come first because every later gap reads their facts; rank 3 is small and improves the facts rank 2
 consumes. Each gap is tracked as its own task.

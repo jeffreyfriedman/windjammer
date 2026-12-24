@@ -42,7 +42,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 Expression::FieldAccess { field, .. } => self.declared_field_type(&self.static_type(object)?, field),
                 _ => None,
             })
-            .map(|ty| parser_type_to_base_type(&ty))
+            .map(|ty| self.declared_base(&ty))
             .filter(|b| *b != BaseType::Inferred)
         {
             Some(base) => {
@@ -116,7 +116,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let Some(payload) = self.variant_payload_fields(callee) else { return };
         for (i, (&v, (_, a))) in arg_vars.iter().zip(arguments.iter()).enumerate() {
             let Some(ty) = payload.get(&i.to_string()) else { continue };
-            let base = parser_type_to_base_type(ty);
+            let base = self.declared_base(ty);
             // A named payload type (a struct, or the enum's own generic `T`) fixes no width.
             if base == BaseType::Inferred || crate::ir::constraints::contains_named(&base) {
                 continue;
@@ -138,7 +138,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     .parameters
                     .iter()
                     .find(|p| &p.name == name)
-                    .map(|p| parser_type_to_base_type(&p.type_))
+                    .map(|p| self.declared_base(&p.type_))
             }),
             // `let b = Box { .. }`: the struct.
             Expression::StructLiteral { name, .. } => Some(BaseType::Custom(name.clone())),
@@ -146,7 +146,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             Expression::Call { function, arguments, .. } => {
                 let name = Self::extract_callee_name(function)?;
                 let sig = self.resolve_free_callee_signature(&name, arguments.len())?;
-                sig.return_type.as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred)
+                sig.return_type
+                    .as_ref()
+                    .map(|t| self.declared_base(t))
+                    .filter(|b| *b != BaseType::Inferred)
             }
             // `let parts = strings.split(text, "-")`: a module function's declared return type.
             Expression::MethodCall { object, method, arguments, .. } => {
@@ -155,12 +158,15 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     return None;
                 }
                 let sig = self.resolve_callee_signature(&format!("{}::{}", name, method), arguments.len())?;
-                sig.return_type.as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred)
+                sig.return_type
+                    .as_ref()
+                    .map(|t| self.declared_base(t))
+                    .filter(|b| *b != BaseType::Inferred)
             }
             other => {
                 let fields = self.struct_field_types.unwrap_or_else(|| empty_struct_field_types());
                 crate::ir::expr_static_type::declared_type_of(other, &self.analyzed.decl, fields)
-                    .map(|t| parser_type_to_base_type(&t))
+                    .map(|t| self.declared_base(&t))
             }
         }
     }
@@ -283,7 +289,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         // NUM-USIZE (ADR-0028): a length or count whose user signature returns `usize` is an index source
         // (core-type lengths are typed by the surface above). An unresolved receiver may be a user type
         // with its own `len`: its width is unknown.
-        let declared_ret = sig.as_ref().filter(|_| !surface).and_then(|s| s.return_type.as_ref()).map(parser_type_to_base_type);
+        let declared_ret = sig
+            .as_ref()
+            .filter(|_| !surface)
+            .and_then(|s| s.return_type.as_ref())
+            .map(|t| self.declared_base(t));
         let index_source = !surface && arguments.is_empty() && is_index_source_method(method) && declared_ret == Some(BaseType::Usize);
         self.emit_call_result_type_constraints(result, sig.as_ref().filter(|_| !surface && !index_source), Some(method.as_str()), Some(obj_var));
         if arguments.is_empty() && is_index_source_method(method) && !surface && !index_source && receiver_type.is_none() {
@@ -419,7 +429,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let (Expression::Identifier { name: ctor, .. }, [(_, Expression::Identifier { name, .. })]) = (&**function, arguments.as_slice()) else {
             return;
         };
-        let payload = match (parser_type_to_base_type(rt), ctor.as_str()) {
+        let payload = match (self.declared_base(rt), ctor.as_str()) {
             (BaseType::Result(t, _), "Ok") | (BaseType::Option(t), "Some") => *t,
             (BaseType::Result(_, e), "Err") => *e,
             _ => return,
@@ -740,7 +750,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// A module `const` / `static` has its declared type (`const SIZE: i32`): the class is modeled.
     pub(super) fn type_module_constant(&mut self, name: &str, v: ConstraintVar) {
         let Some(ty) = self.analyzed.module_const_types.get(name) else { return };
-        let base = parser_type_to_base_type(ty);
+        let base = self.declared_base(ty);
         if base != BaseType::Inferred {
             self.cs.add_because(Constraint::TypeIs(v, base.clone()), tagged("NUM-DECLARED"));
             emit_numeric_class_constraint(&mut self.cs, v, &base);

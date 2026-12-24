@@ -34,7 +34,14 @@ question; a model has to.
 
 ### D1: The callee's body decides its formal; the call site is a function of (formal mode, place, liveness)
 
-1. **A formal's mode comes from the callee's own body**, by the OWN-* rules of `docs/spec/inference.md`:
+1. **Body inference decides shared versus owned, and nothing else.** Mutable lending is never inferred from a
+   body: it is declared with the explicit `edit` marker, on the parameter and at the call, and the same holds for a
+   receiver that mutates (`&mut self` in Rust). This is ADR-0002's rule for locals carried over to parameters and
+   receivers: a body edit can turn a read into a store, but it can never silently start a mutation the caller did not
+   write. Until the marker lands, OWN-MUT, OWN-MUT-RECEIVER and SELF-MUT keep today's output, and each becomes
+   a check that the marker is present (a missing or unexpected marker is an error, not a guess) when it lands.
+   Within shared versus owned, **a formal's mode comes from the callee's own body**, by the OWN-* rules of
+   `docs/spec/inference.md`:
    a read-only non-Copy formal is shared (OWN-READONLY; text as `&str`, OWN-STR-REF), a stored formal is owned
    (OWN-STORED), and a formal passed on to another call inherits that callee's formal (OWN-CALL-FORMAL, one
    fixed point over the call graph). The shape of any caller's argument never changes the formal.
@@ -47,7 +54,8 @@ question; a model has to.
    * owned formal: the argument moves at its last use on that path (MOVE-LAST-USE) and is copied otherwise
      (CLONE-USE-AFTER-MOVE). The arms of an `if` or a `match` are separate paths: a read in each arm can be that
      arm's last use, and a read in the condition does not prevent a move in an arm.
-   * mutably lent formal: `&mut place`, under ADR-0002's explicit `mut` on the binding.
+   * mutably lent formal: `&mut place`, only where the formal and the call both carry `edit` (D1.1) and the
+     binding is declared `mut` (ADR-0002). Inference never produces this case on its own.
 4. **Receivers follow the SELF-* rules.** A method that only reads `self` takes it shared (SELF-READ), also when it
    passes a field of `self` to a shared formal; it is not promoted to an owned receiver to move a field.
 
@@ -66,8 +74,11 @@ question; a model has to.
 ### D3: A `type` alias is a synonym in every position
 
 `type Name = T` introduces a synonym (SPEC-ITEM-006). The numeric solver expands aliases before it reads any
-declared type: a struct field, a tuple element, an enum payload, a formal, a return type, a `let` annotation,
-nested aliases included. A literal's width never depends on whether its type was spelled through an alias:
+declared type, nested aliases included. Every declared position reads its type through one helper,
+`declared_base` in `src/ir/constraint_gen/structure.rs`: struct fields and tuple elements, enum payload
+patterns, formals (in the body and at each call site), return types (of the function itself and of each call
+result), `let`, `const` and `static` annotations, reads of a module constant, casts (`x as Speed`), enum
+constructor arguments and the formal of an operator overload. A literal's width never depends on whether its type was spelled through an alias:
 `rotation: (0.0, 0.0, 0.0, 1.0)` for a `rotation: Quat` field emits four `f32` literals.
 
 ## The tests, flipped
@@ -79,9 +90,16 @@ Each test now asserts the decided model exactly, with no either-or alternatives:
 | gate-a, renamed `path_bytes_ffi_vec_return_moved_into_stored_formal` | `from_bytes(bytes: Vec<u8>)`, `WalSegment::from_bytes(snapshot)`, no borrow or copy | passes |
 | gate-d, renamed `path_bytes_segment_append_put_moves_stored_key_value` | `append_put(&self, key: Vec<u8>, value: Vec<u8>)`, `WalRecord::put(lsn, key, value)` | passes |
 | gate-e, renamed `path_bytes_segment_append_delete_moves_stored_key` | `append_delete(&self, key: Vec<u8>)`, `WalRecord::delete(lsn, key)` | passes |
-| `test_struct_tuple_field_with_type_alias` | exact `f32` literals for an alias field, an alias scalar field and an alias formal | passes (D3 implemented: the solver expands aliases for struct field types) |
+| `test_struct_tuple_field_with_type_alias` | exact `f32` literals for an alias field, an alias scalar field and an alias formal | passes (D3 implemented) |
+| `test_type_alias_width_in_every_declared_position` (new) | exact `f32` literals behind an alias return, formal, call result, `let`, `const` and enum payload | passes (D3 implemented); a compiler built before this change emits `const RATE: Speed = 0.5_f64`, so the `const` case fails without it |
 | `dogfood_wal_ffi_snapshot_and_path_borrow_at_call_sites` | the snapshot moves at its last use inside an `if` arm; `&self.path` at both readers | still fails: the liveness fact (`ir::liveness`, `borrowed_by_later_live_binding`) treats `segment`, whose initializer reads `snapshot` in the branch condition, as a possible borrower of it, so the move becomes a copy |
 | `dogfood_substrate_full_store_patch_part_enum_value_layout` | `key`/`value` move in both arms of `put_value` and `apply_patch_put`; `delete_key` moves into the owned formal and lends to the read-only one | still fails: the liveness fact (`ir::liveness::last_reads`) counts only the textually last read, so a read in an earlier exclusive arm is copied |
+
+Which assertions fail without the change: the tuple field behind an alias (`rotation`) and the `const` case.
+The other positions already reached `f32` through paths that expanded aliases before this ADR, so their assertions
+pin that behavior rather than test the new code. The `spin(...)` argument is one of them: a call-site argument
+takes its formal's type through `emit_call_site_constraints_declared` (`src/ir/constraint_gen.rs`, the
+`expand_aliases` call in its formal loop), which expanded aliases before this change.
 
 The two remaining failures stay in `.config/known-test-failures.txt` as conformance gaps of this ADR, not as
 characterization: both need the same liveness change (a read is a last use when every later read is on an exclusive
@@ -95,4 +113,6 @@ path; a binding whose type holds no reference cannot borrow what it was computed
 * `D-OWN-STORE-ASSIGN` is decided (owned). The field-assignment shape is a divergence to fix, not an open question.
 * The analyzer's extern policy (`declaration_stub_param_ownership`, the FFI branches of `function_analysis.rs`)
   becomes the stated rule of D2.1 and moves with the rest of the ownership decision into the solver (C5).
+* `edit` (D1.1) applies to receivers too, which replaces ADR-0050's note that receivers stay unmarked. ADR-0050
+  is still Proposed, so the two are settled together when the owner rules on either.
 * Any backend realizes the same facts: a value-semantics backend ignores lending, an ownership backend spells it.

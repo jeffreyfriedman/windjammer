@@ -252,3 +252,72 @@ pub fn standalone() -> f64 {
         rust
     );
 }
+
+// ADR-0051 D3: an alias is a synonym in every declared position, not only struct fields. Each
+// literal below gets its width only from a position declared through `Speed`; with the alias
+// left unexpanded it would default to f64.
+#[test]
+fn test_type_alias_width_in_every_declared_position() {
+    let source = r#"
+pub type Speed = f32
+
+pub enum Motion {
+    Glide(Speed),
+    Rest,
+}
+
+pub fn base() -> Speed {
+    1.0
+}
+
+pub fn doubled(s: Speed) -> Speed {
+    s * 2.0
+}
+
+pub fn boosted() -> Speed {
+    base() + 4.0
+}
+
+pub fn annotated() -> Speed {
+    let s: Speed = 1.5
+    s
+}
+
+pub fn rated() -> Speed {
+    const RATE: Speed = 0.5
+    RATE
+}
+
+pub fn glide(m: Motion) -> Speed {
+    match m {
+        Motion::Glide(v) => v * 3.0,
+        Motion::Rest => base(),
+    }
+}
+"#;
+
+    let rust = test_utils::compile_single(source);
+    for (needle, position) in [
+        ("1.0_f32", "a return declared through an alias"),
+        (
+            "s * 2.0_f32",
+            "a formal declared through an alias, read in the body",
+        ),
+        (
+            "base() + 4.0_f32",
+            "a call result whose return is declared through an alias",
+        ),
+        ("1.5_f32", "a `let` annotated with an alias"),
+        ("0.5_f32", "a `const` declared through an alias"),
+        ("v * 3.0_f32", "an enum payload declared through an alias"),
+    ] {
+        assert!(
+            rust.contains(needle),
+            "D3: {position} takes the target's f32 width (`{needle}`). Got:\n{rust}"
+        );
+    }
+    assert!(
+        !rust.contains("_f64"),
+        "D3: no literal in this program is f64. Got:\n{rust}"
+    );
+}

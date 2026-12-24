@@ -181,7 +181,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             let var = cs.fresh_var();
             param_vars.insert(param.name.clone(), var);
 
-            let base = parser_type_to_base_type(&param.type_);
+            let base = parser_type_to_base_type(&structure::expand_aliases(
+                &param.type_,
+                &analyzed.type_aliases,
+            ));
             if base != BaseType::Inferred {
                 cs.add_because(
                     Constraint::TypeIs(var, base.clone()),
@@ -784,7 +787,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 let val_var = self.walk_expression(value);
                 let var = self.resolve_var(name);
                 self.cs.add_because(Constraint::TypeEquals(var, val_var), tagged("TY-UNIFY"));
-                let base = parser_type_to_base_type(type_);
+                let base = self.declared_base(type_);
                 if base != BaseType::Inferred {
                     self.cs.add_because(Constraint::TypeIs(var, base.clone()), tagged("NUM-DECLARED"));
                     emit_numeric_class_constraint(&mut self.cs, var, &base);
@@ -797,7 +800,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 let val_var = self.walk_expression(value);
                 let var = self.resolve_var(name);
                 self.cs.add_because(Constraint::TypeEquals(var, val_var), tagged("TY-UNIFY"));
-                let base = parser_type_to_base_type(type_);
+                let base = self.declared_base(type_);
                 if base != BaseType::Inferred {
                     self.cs.add_because(Constraint::TypeIs(var, base.clone()), tagged("NUM-DECLARED"));
                     emit_numeric_class_constraint(&mut self.cs, var, &base);
@@ -1141,7 +1144,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             Expression::Cast { expr, type_, .. } => {
                 self.walk_expression(expr);
                 let result = self.cs.fresh_var();
-                let base = parser_type_to_base_type(type_);
+                let base = self.declared_base(type_);
                 if base != BaseType::Inferred {
                     self.cs.add_because(Constraint::TypeIs(result, base.clone()), tagged("NUM-CAST"));
                     emit_numeric_class_constraint(&mut self.cs, result, &base);
