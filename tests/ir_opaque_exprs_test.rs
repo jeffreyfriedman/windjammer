@@ -403,3 +403,19 @@ fn a_later_use_fixes_what_a_let_left_open() {
     );
     assert_eq!(at(&m, 5, "list")[0].ty, ValueType::List(Box::new(U8)));
 }
+
+/// A type parameter of the method must not stand in for one of the receiver's: `fold<A>` sorts before the list's `T`.
+#[test]
+fn a_methods_own_parameter_does_not_fix_the_receivers() {
+    let m = typed(
+        "fn main() {\n\
+             let mut xs = [];\n\
+             let total = xs.fold(\"\", |a, x| a);\n\
+         }\n",
+    );
+    assert_ne!(
+        at(&m, 2, "list")[0].ty,
+        ValueType::List(Box::new(ValueType::Text)),
+        "the element of `xs` is not the type of the initial value"
+    );
+}

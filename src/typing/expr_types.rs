@@ -1038,9 +1038,12 @@ impl<'a> Typer<'a> {
             let result = self.apply(&mut call, arguments, &uses, want);
             // `log.push(n)` says what an empty `log` holds.
             if on.ty.opaque() == Some(Why::Unfixed) {
-                let mut parts = call.known();
+                // The receiver as the signature declares it, so a parameter lands where it belongs.
+                let mut parts = call.receiver_parts().into_iter();
                 let known = on.ty.map_parts(&mut |t| {
-                    t.merge(parts.next().unwrap_or(t))
+                    parts
+                        .next()
+                        .and_then(|p| t.merge(&p))
                         .unwrap_or_else(|| t.clone())
                 });
                 self.refine(object, &known);

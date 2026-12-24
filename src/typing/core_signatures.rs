@@ -54,6 +54,7 @@ fn signature(
     Signature {
         generics: all,
         receiver: receiver.then_some(ValueType::Unit),
+        receiver_params: generics.iter().map(|n| core(n)).collect(),
         params,
         result,
     }

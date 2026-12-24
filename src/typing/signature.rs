@@ -10,6 +10,8 @@ pub struct Signature {
     pub generics: Vec<String>,
     /// The value it is called on, for a method.
     pub receiver: Option<ValueType>,
+    /// The type parameters of the receiver's type, in the order it declares them, where `receiver` does not say.
+    pub receiver_params: Vec<String>,
     pub params: Vec<ValueType>,
     pub result: ValueType,
 }
@@ -20,6 +22,7 @@ impl Signature {
         Signature {
             generics: Vec::new(),
             receiver: None,
+            receiver_params: Vec::new(),
             params,
             result,
         }
@@ -96,8 +99,12 @@ impl Call {
         Some(r.substitute(&self.bound))
     }
 
-    /// What each type parameter stands for now, in the signature's order by name.
-    pub(super) fn known(&self) -> impl Iterator<Item = &ValueType> {
-        self.bound.values()
+    /// What the receiver's own type parameters stand for now, in the order its type declares them.
+    pub(super) fn receiver_parts(&self) -> Vec<ValueType> {
+        self.signature
+            .receiver_params
+            .iter()
+            .map(|n| ValueType::Param(n.clone()).substitute(&self.bound))
+            .collect()
     }
 }

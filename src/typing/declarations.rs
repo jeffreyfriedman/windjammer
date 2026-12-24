@@ -46,6 +46,7 @@ impl Fields {
         Signature {
             generics: self.generics.clone(),
             receiver: None,
+            receiver_params: Vec::new(),
             params: given.map(slot).collect(),
             result: self.whole(whole),
         }
@@ -344,6 +345,7 @@ impl Declarations {
     ) {
         let generics: Vec<String> = outer.iter().chain(own).cloned().collect();
         let sig = Signature {
+            receiver_params: Vec::new(),
             receiver: owner
                 .filter(|_| params.iter().any(|p| p.name == "self"))
                 .cloned(),
