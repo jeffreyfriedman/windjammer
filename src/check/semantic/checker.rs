@@ -1417,16 +1417,15 @@ impl Visitor for Checker<'_, '_, '_> {
                 let loc = self.effective(location);
                 self.struct_literal(name, fields, &loc);
                 self.numeric_fields(name, fields);
+                if name.contains("::") {
+                    self.variant_path(name, &loc);
+                }
             }
             Expression::FieldAccess { object, field, location } => {
                 let loc = self.effective(location);
                 self.field_access(object, field, &loc);
             }
             Expression::Binary { left, op, right, .. } => self.operands(left, *op, right),
-            Expression::StructLiteral { name, location, .. } if name.contains("::") => {
-                let loc = self.effective(location);
-                self.variant_path(name, &loc);
-            }
             Expression::MacroInvocation { name, args, .. } if name == "format" => {
                 self.display_args(args);
                 self.debug_of_iterator(args);

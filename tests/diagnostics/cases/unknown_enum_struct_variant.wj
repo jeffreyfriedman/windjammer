@@ -1,0 +1,13 @@
+// expect: WJ0030
+enum Shape {
+    Circle { radius: int },
+    Square { side: int },
+}
+
+fn main() {
+    let s = Shape::Triangle { side: 3 }
+    match s {
+        Shape::Circle { radius } => println("${radius}"),
+        Shape::Square { side } => println("${side}"),
+    }
+}

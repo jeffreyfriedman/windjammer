@@ -771,7 +771,6 @@ impl IntInference {
                     crate::analyzer::SignatureRegistry::stdlib(),
                 ) || Self::expr_contains_len_call(object)
             }
-            Expression::MethodCall { object, .. } => Self::expr_contains_len_call(object),
             Expression::FieldAccess { object, .. } => Self::expr_contains_len_call(object),
             Expression::Call { function, .. } => Self::expr_contains_len_call(function),
             _ => false,
