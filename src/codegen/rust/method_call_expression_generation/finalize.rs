@@ -1964,7 +1964,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // TDD FIX (Bug #3): Extract format!() / write!-block macros in method arguments too
+        self.pass_chars_to_text_by_value(inferred_receiver_ty.as_ref(), arguments, &mut processed_args);
         let needs_format_temp = |arg_str: &str| -> bool {
             arg_str.contains("format!(") || arg_str.contains("write!(&mut __s,")
         };

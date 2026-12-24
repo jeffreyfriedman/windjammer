@@ -133,6 +133,31 @@ impl<'ast> CodeGenerator<'ast> {
         args
     }
 
+    /// `text.contains(ch)`, `text.split(ch)`: a `char` given to a method of a text is the pattern itself, passed by
+    /// value (`&char` is no pattern in Rust), whatever borrow a same-named list method (`Vec::contains(&T)`) asks for.
+    /// A closure parameter that is a reference (`filter(|c| vowels.contains(c))`) is read through it.
+    pub(super) fn pass_chars_to_text_by_value(
+        &self,
+        receiver: Option<&Type>,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        args: &mut [String],
+    ) {
+        use super::reference_depth;
+        if !receiver.is_some_and(|t| crate::codegen::rust::types::is_windjammer_text_type(reference_depth(t).1)) {
+            return;
+        }
+        for (arg, (_, expr)) in args.iter_mut().zip(arguments) {
+            let Some(ty) = self.infer_expression_type(expr) else { continue };
+            let (depth, value) = reference_depth(&ty);
+            if !matches!(value, Type::Custom(name) if name == "char") {
+                continue;
+            }
+            let written_deref = matches!(expr, Expression::Unary { .. });
+            let place = arg.trim_start_matches(|c| c == '&' || (c == '*' && !written_deref));
+            *arg = format!("{}{place}", "*".repeat(depth));
+        }
+    }
+
     /// Undo the per-closure parameter marks: the borrowed-iterator names and the `&T` comparator names.
     pub(super) fn release_closure_param_marks(&mut self, borrowed: &[String], refs: &[String]) {
         borrowed.iter().for_each(|p| { self.borrowed_iterator_vars.remove(p); });

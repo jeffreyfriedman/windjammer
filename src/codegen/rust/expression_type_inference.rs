@@ -582,15 +582,7 @@ impl<'ast> CodeGenerator<'ast> {
             // Literal expressions: unsuffixed ints are WJ `int` (i64). Narrow widths
             // (`i32` ranges, `usize` indices) come from assignment_int_target / peers —
             // not from treating bare literals as i32 (that split `year % 400` → i64 % i32).
-            Expression::Literal { value, .. } => match value {
-                Literal::Int(_) => Some(Type::Int),
-                // `0_usize`, `256_i64`, etc. — map suffix to Rust primitive name for comparisons/codegen.
-                Literal::IntSuffixed(_, suffix) => Some(Type::Custom(suffix.clone())),
-                Literal::Float(_) => Some(Type::Float),
-                Literal::Bool(_) => Some(Type::Bool),
-                Literal::String(_) => Some(Type::String),
-                _ => None,
-            },
+            Expression::Literal { value, .. } => Self::literal_type(value),
             // Binary operations: infer from operands (result usually matches operand type).
             // P3.280: when one side is default WJ `int` (i64) and the other is a specific width from a non-literal (i32 const/param), prefer the specific width so
             // `let cx = VIEWER_GRID / 2` records i32. Never let an untyped literal's
@@ -1192,6 +1184,19 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    fn literal_type(value: &Literal) -> Option<Type> {
+        match value {
+            Literal::Int(_) => Some(Type::Int),
+            // `0_usize`, `256_i64`, etc. — map suffix to Rust primitive name for comparisons/codegen.
+            Literal::IntSuffixed(_, suffix) => Some(Type::Custom(suffix.clone())),
+            Literal::Float(_) => Some(Type::Float),
+            Literal::Bool(_) => Some(Type::Bool),
+            Literal::String(_) => Some(Type::String),
+            Literal::Char(_) => Some(Type::Custom("char".to_string())),
+            _ => None,
+        }
+    }
+
     /// The type a struct literal builds (`User { .. }`: `User`), for a struct this file declares without type
     /// parameters: the element type of an unannotated list of such literals (`let users = [User { .. }]`).
     pub(in crate::codegen::rust) fn struct_literal_type(&self, e: &Expression) -> Option<Type> {
