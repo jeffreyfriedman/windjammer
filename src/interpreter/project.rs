@@ -174,6 +174,9 @@ impl Interpreter {
         self.project_loading = false;
         let impls = std::mem::take(&mut self.deferred_impls);
         reg?;
+        if let Some(m) = self.value_struct_conflict() {
+            return Err(RuntimeError::new(ErrorKind::Semantic, m));
+        }
         let inputs: Vec<crate::resolve::ParsedFile<'static>> = all
             .iter()
             .map(|f| crate::resolve::ParsedFile::new(f.module_path.clone(), f.file.clone(), f.program))

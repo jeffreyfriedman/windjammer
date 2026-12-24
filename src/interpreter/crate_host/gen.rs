@@ -269,6 +269,50 @@ mod tests {
         assert!(s.contains("let r: Option<::demo::Pair> = ::demo::f(a0);"), "{s}");
     }
 
+    fn point(q: &str, field: &str) -> WireTy {
+        WireTy::Struct { name: q.into(), fields: vec![(field.into(), WireTy::Int("i32"))] }
+    }
+
+    fn host_of(sigs: Vec<CrateFnSig>) -> super::super::CrateHost {
+        super::super::CrateHost::new(std::path::PathBuf::from("unused"), "k".into(), sigs)
+    }
+
+    #[test]
+    fn two_crates_value_structs_with_one_short_name_and_different_fields_collide() {
+        let h = host_of(vec![sig("f", vec![(Pass::Owned, point("a::Point", "x"))], WireTy::Unit), sig("g", vec![(Pass::Owned, point("b::Point", "y"))], WireTy::Unit)]);
+        let m = h.value_collision().expect("a differing collision is reported");
+        assert!(m.contains("`a::Point`") && m.contains("`b::Point`"), "{m}");
+        // the same fields under one short name are not a different shape
+        let same = host_of(vec![sig("f", vec![(Pass::Owned, point("a::Point", "x"))], WireTy::Unit), sig("g", vec![(Pass::Owned, point("b::Point", "x"))], WireTy::Unit)]);
+        assert!(same.value_collision().is_none());
+        // one struct used twice is no collision
+        let once = host_of(vec![sig("f", vec![(Pass::Owned, point("a::Point", "x"))], point("a::Point", "x"))]);
+        assert!(once.value_collision().is_none());
+    }
+
+    #[test]
+    fn a_program_struct_with_a_crate_value_structs_name_and_other_fields_is_a_conflict() {
+        let mut it = crate::interpreter::Interpreter::new();
+        it.attach_crate_host(host_of(vec![sig("f", vec![(Pass::Owned, point("a::Point", "x"))], WireTy::Unit)]));
+        assert!(it.value_struct_conflict().is_none());
+        let def = it.structs.remove("Point").expect("the crate value struct is registered");
+        let other = crate::interpreter::engine::StructDef {
+            module: 0,
+            fields: def.fields.clone(),
+            rc_name: def.rc_name.clone(),
+            rc_fields: vec![std::rc::Rc::<str>::from("y")].into(),
+            tuple: false,
+            copy: false,
+            wire: def.wire.clone(),
+            allow_unknown: false,
+        };
+        it.structs.insert("Point".to_string(), other);
+        let m = it.value_struct_conflict().expect("other fields under the crate struct's name conflict");
+        assert!(m.contains("`Point`") && m.contains("`a::Point`"), "{m}");
+        it.structs.insert("Point".to_string(), def);
+        assert!(it.value_struct_conflict().is_none());
+    }
+
     #[test]
     fn a_failed_build_names_the_value_struct_fields_it_points_at() {
         let src = "fn main() {}\n    a: <u32 as Wire>::dec(i)?, // wj-field fx::Pair.a\n    <String as Wire>::enc(self.bb, o); // wj-field fx::Pair.bb\n";

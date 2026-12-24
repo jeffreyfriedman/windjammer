@@ -86,6 +86,20 @@ impl CrateHost {
         self
     }
 
+    /// Two value structs of different crates that share a short name but not their fields: the program names a value
+    /// struct by its short name, so such a pair cannot be told apart (a value of one would be sent as the other).
+    fn value_collision(&self) -> Option<String> {
+        let short = |q: &str| q.rsplit("::").next().unwrap_or(q).to_string();
+        for (i, (qa, fa)) in self.values.iter().enumerate() {
+            for (qb, fb) in &self.values[i + 1..] {
+                if qa != qb && short(qa) == short(qb) && fa != fb {
+                    return Some(format!("the crate surfaces declare two different value structs named `{}`: `{qa}` and `{qb}`; the program names a value struct by its short name, so give one of them another name", short(qa)));
+                }
+            }
+        }
+        None
+    }
+
     pub fn serves(&self, path: &str) -> bool {
         self.sigs.contains_key(path)
     }
@@ -163,10 +177,30 @@ impl Interpreter {
         self.crate_host = Some(h);
     }
 
+    /// A value struct the program cannot name unambiguously: two crates' structs of one name with different fields, or a
+    /// struct the program declares under a crate's value-struct name with other fields. Checked after the program is
+    /// registered; a collision is an error, never a silent pick of one definition.
+    pub(crate) fn value_struct_conflict(&self) -> Option<String> {
+        let h = self.crate_host.as_ref()?;
+        if let Some(m) = h.value_collision() {
+            return Some(m);
+        }
+        for (q, fields) in &h.values {
+            let short = q.rsplit("::").next().unwrap_or(q);
+            let Some(def) = self.structs.get(short) else { continue };
+            if def.rc_fields.iter().map(|f| &**f).ne(fields.iter().map(|(f, _)| f.as_str())) {
+                return Some(format!("the program declares a struct `{short}` whose fields differ from the crate value struct `{q}`; a value struct is named by its short name, so rename one of them"));
+            }
+        }
+        None
+    }
+
     /// The crates' value structs as structs of the program (`Pair { a: 1, b: "x" }`, `p.a`), under their type name, with
-    /// the surface's fields and types. A struct the program declares itself under the same name keeps its own definition.
+    /// the surface's fields and types. A differing collision on a name is reported by `value_struct_conflict` at load.
     fn register_value_structs(&mut self, values: &[(String, Vec<(String, WireTy)>)]) {
         use super::engine::StructDef;
+        // The names and field names are leaked once per registration: a host is attached once per run (a REPL attaches
+        // its shared host to each fresh interpreter), so the leak is bounded by the number of surfaced value structs.
         for (q, fields) in values {
             let short: &'static str = Box::leak(q.rsplit("::").next().unwrap_or(q).to_string().into_boxed_str());
             if self.structs.contains_key(short) {
