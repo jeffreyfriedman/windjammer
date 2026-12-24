@@ -234,7 +234,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
 
-            return self.finish_compound_write(output, target, &value_str);
+            return self.finish_compound_write(output, target, value, &value_str);
         }
 
         if let Expression::Binary {

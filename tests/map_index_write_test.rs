@@ -14,7 +14,8 @@ fn run(mode: &str, program: &str) -> (bool, String, String) {
 
 fn prints(program: &str, expected: &str) {
     for mode in ["--interpret", "--compiled"] {
-        let (_, out, err) = run(mode, program);
+        let (ok, out, err) = run(mode, program);
+        assert!(ok, "{mode}: the program failed: {err}");
         assert_eq!(out, expected, "{mode}: {err}");
     }
 }
