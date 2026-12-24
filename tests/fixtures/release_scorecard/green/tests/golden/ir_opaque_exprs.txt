@@ -1,0 +1,2 @@
+# fixture
+ir_opaque_exprs | 0

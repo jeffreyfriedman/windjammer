@@ -4,7 +4,7 @@
  "generated_epoch": 1797958921,
  "max_age_days": 8.0,
  "green": 19,
- "amber": 10,
+ "amber": 11,
  "red": 11,
  "stale": 9,
  "missing": 23,
@@ -106,6 +106,20 @@
    "value": 0.0,
    "status": "GREEN",
    "note": "live 7 vs ratchet 19; results/explain-counts.json at 1fe01cadf432, 0.78 days old"
+  },
+  {
+   "id": "ir_opaque_exprs",
+   "criterion": 1,
+   "title": "Conformance-corpus expressions without a static type in the typed IR (recorded baseline)",
+   "unit": "expressions",
+   "dir": "max",
+   "green": 0.0,
+   "amber": 50.0,
+   "source": "file tests/golden/ir_opaque_exprs.txt",
+   "state": "ok",
+   "value": 36.0,
+   "status": "AMBER",
+   "note": "tests/golden/ir_opaque_exprs.txt"
   },
   {
    "id": "heuristic_surface",

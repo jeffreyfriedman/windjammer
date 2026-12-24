@@ -6,7 +6,7 @@ typed surface of the Rust core types (`std/rust_core.wji`): `Vec`, `VecDeque`, `
 `BTreeSet`, `Option`, `Result`, `String`, and the methods of every integer and float type (`Integer<T>`, `Float<T>`: `T` is the receiver's own type).
 
 The typed IR, part 1 (one front end), types every expression of a function body from the core surface and the program's own declarations. It is shadow only: no refusal and no code comes from it. Each module uses only modules above it (`tests/typed_declarations_test.rs`):
-- `value_type.rs` what a value is; `type_parameters.rs` what `T` stands for in one use (open in a call: no argument fixes it yet)
+- `value_type.rs` what a value is; `type_parameters.rs` what `T` stands for in one use
 - `signature.rs` what a call takes and gives; `declarations.rs` the program's fields, variants and signatures
 - `typed_body.rs` what is recorded per expression; `core_signatures.rs` the core surface as signatures
 - `operand_types.rs` literals and operators; `pattern_types.rs` the names a pattern binds; `scope.rs` the locals; `names.rs` every other name

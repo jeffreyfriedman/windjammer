@@ -28,10 +28,11 @@ use crate::parser::Type;
 
 type Arguments<'e, 'ast> = [(Option<String>, &'e Expression<'ast>)];
 
-/// A method call as written: `object.method(arguments)`.
+/// A method call as written: `object.method::<turbofish>(arguments)`.
 struct MethodCall<'e, 'ast> {
     object: &'e Expression<'ast>,
     method: &'e str,
+    turbofish: &'e [Type],
     arguments: &'e Arguments<'e, 'ast>,
 }
 
@@ -62,7 +63,14 @@ pub fn type_function(
         .return_type
         .as_ref()
         .map_or(ValueType::Unit, |r| t.names.read_type(r));
-    t.function(f);
+    // A pass that learns what a use fixes in an earlier `let` is followed by one that knows it from the start.
+    for _ in 0..4 {
+        let known = t.scopes.refinements();
+        t.function(f);
+        if t.scopes.refinements() == known {
+            break;
+        }
+    }
     t.out
 }
 
@@ -105,6 +113,7 @@ impl<'a> Typer<'a> {
     }
 
     fn function(&mut self, f: &FunctionDecl<'_>) {
+        self.scopes.restart();
         let kept = &self.solved.kept_by_caller;
         // In a trait's default method `self` is whatever type implements the trait.
         let receiver = self.names.owner.clone().unwrap_or(opaque(Why::Trait));
@@ -125,6 +134,13 @@ impl<'a> Typer<'a> {
     fn bind(&mut self, pattern: &Pattern<'_>, ty: &ValueType, own: bool) {
         for (n, t) in names_of(pattern, ty, self.names.declarations) {
             self.scopes.define(&n, t, own);
+        }
+    }
+
+    /// A use of the local `e` needs type `ty`.
+    fn refine(&mut self, e: &Expression<'_>, ty: &ValueType) {
+        if let Expression::Identifier { name, .. } = e {
+            self.scopes.refine(name, ty);
         }
     }
 
@@ -187,6 +203,8 @@ impl<'a> Typer<'a> {
                 };
                 if given.ty == ValueType::Never {
                     self.look(value, None);
+                } else if !given.default {
+                    self.refine(target, &given.ty);
                 }
             }
             Statement::Return { value, .. } => {
@@ -280,8 +298,11 @@ impl<'a> Typer<'a> {
             }
             _ => None,
         };
-        let want = declared.or(solved.clone());
-        let found = self.keep(value, want.as_ref()).ty;
+        let node = node_id(value);
+        let want = declared
+            .or(solved.clone())
+            .or_else(|| self.scopes.refined(node).cloned());
+        let Found { ty: found, default } = self.keep(value, want.as_ref());
         let ty = match (&want, solved) {
             // An index value stored in a local of another width (`let n: int = v.len()`).
             (_, Some(w)) if found.is_number() => w,
@@ -289,6 +310,11 @@ impl<'a> Typer<'a> {
             (None, _) => found,
         };
         self.bind(pattern, &ty, true);
+        if let Pattern::Identifier(n) | Pattern::MutBinding(n) = pattern {
+            if want.is_none() && (default || ty.opaque().is_some()) {
+                self.scopes.leave_open(n, node);
+            }
+        }
     }
 
     fn match_statement(
@@ -432,8 +458,14 @@ impl<'a> Typer<'a> {
                 literal(value, at.and_then(|at| self.solved.literals.get(&at)), want)
             }
             Expression::Identifier { name, .. } => {
+                if let Some(w) = want {
+                    self.refine(e, w);
+                }
                 let local = self.scopes.read(name, at);
-                local.unwrap_or_else(|| self.names.value(name, want)).into()
+                Found {
+                    ty: local.unwrap_or_else(|| self.names.value(name, want)),
+                    default: self.scopes.is_default(name),
+                }
             }
             Expression::Binary {
                 left, op, right, ..
@@ -461,12 +493,14 @@ impl<'a> Typer<'a> {
             Expression::MethodCall {
                 object,
                 method,
+                type_args,
                 arguments,
                 ..
             } => {
                 let written = MethodCall {
                     object,
                     method,
+                    turbofish: type_args.as_deref().unwrap_or(&[]),
                     arguments,
                 };
                 self.method_call(&written, want)
@@ -475,7 +509,7 @@ impl<'a> Typer<'a> {
                 self.field(object, field, want, usage).into()
             }
             Expression::StructLiteral { name, fields, .. } => {
-                self.struct_literal(name, fields).into()
+                self.struct_literal(name, fields, want).into()
             }
             Expression::MapLiteral { pairs, .. } => self.map_literal(pairs, want).into(),
             Expression::Range { start, end, .. } => {
@@ -723,7 +757,12 @@ impl<'a> Typer<'a> {
         }
     }
 
-    fn struct_literal(&mut self, name: &str, fields: &[(String, &Expression<'_>)]) -> ValueType {
+    fn struct_literal(
+        &mut self,
+        name: &str,
+        fields: &[(String, &Expression<'_>)],
+        want: Option<&ValueType>,
+    ) -> ValueType {
         let name = self.names.declared_name(name);
         let d = self.names.declarations;
         let Some(declared) = d.fields(&name) else {
@@ -735,11 +774,14 @@ impl<'a> Typer<'a> {
             None => name.rsplit([':', '.']).next().unwrap_or(&name),
         };
         let given = fields.iter().map(|(n, _)| n.as_str());
-        let call = Call::new(declared.literal(made, given));
-        for (i, (_, v)) in fields.iter().enumerate() {
-            self.keep(v, Some(&call.wants(i)));
+        let mut call = Call::new(declared.literal(made, given), Vec::new());
+        if let Some(w) = want {
+            call.expect(w);
         }
-        call.result()
+        for (i, (_, v)) in fields.iter().enumerate() {
+            self.argument(&mut call, i, v, Some(Use::Moved));
+        }
+        call.result(None)
     }
 
     fn closure(
@@ -801,21 +843,47 @@ impl<'a> Typer<'a> {
 
     // ---- calls
 
+    /// Argument `i` of `call`: it takes the type its slot wants, and what it is fixes the slot's type parameters.
+    fn argument(&mut self, call: &mut Call, i: usize, e: &Expression<'_>, usage: Option<Use>) {
+        let want = call.wants(i);
+        let found = self.expression(e, Some(&want), usage).ty;
+        call.learn(i, &found);
+    }
+
     /// Type the arguments of `call` and give its result. `uses` is what the callee does with each argument.
-    fn apply(&mut self, call: &Call, arguments: &Arguments<'_, '_>, uses: &[Use]) -> ValueType {
-        for (i, (_, e)) in arguments.iter().enumerate() {
-            self.expression(e, Some(&call.wants(i)), uses.get(i).copied());
+    fn apply(
+        &mut self,
+        call: &mut Call,
+        arguments: &Arguments<'_, '_>,
+        uses: &[Use],
+        want: Option<&ValueType>,
+    ) -> ValueType {
+        // Closures last: their parameters are fixed by the other arguments (`fold(0, |a, x| a + x)`).
+        let is_closure = |e: &Expression<'_>| matches!(e, Expression::Closure { .. });
+        for closures in [false, true] {
+            let typed = arguments.iter().map(|(_, e)| *e).enumerate();
+            for (i, e) in typed.filter(|(_, e)| is_closure(e) == closures) {
+                self.argument(call, i, e, uses.get(i).copied());
+            }
         }
-        call.result()
+        call.result(want)
     }
 
     fn call_of(
         &mut self,
         signature: Signature,
+        turbofish: &[Type],
         arguments: &Arguments<'_, '_>,
         uses: &[Use],
+        want: Option<&ValueType>,
     ) -> Found {
-        self.apply(&Call::new(signature), arguments, uses).into()
+        let given = self.type_arguments(turbofish);
+        self.apply(&mut Call::new(signature, given), arguments, uses, want)
+            .into()
+    }
+
+    fn type_arguments(&self, turbofish: &[Type]) -> Vec<ValueType> {
+        turbofish.iter().map(|t| self.names.read_type(t)).collect()
     }
 
     fn untyped_arguments(&mut self, arguments: &Arguments<'_, '_>) {
@@ -853,7 +921,7 @@ impl<'a> Typer<'a> {
             return match self.look(function, want_function.as_ref()).ty {
                 ValueType::Function { params, result } => {
                     let sig = Signature::of_value(params, *result);
-                    self.call_of(sig, arguments, &[])
+                    self.call_of(sig, &[], arguments, &[], want)
                 }
                 other => {
                     self.untyped_arguments(arguments);
@@ -865,13 +933,14 @@ impl<'a> Typer<'a> {
             // The call says what is not known; its callee is a path.
             self.name(function);
         }
-        self.named_call(&path, arguments, want)
+        self.named_call(&path, &[], arguments, want)
     }
 
     /// A call of what `path` names: a function, a variant, a built-in, or an associated function of a type.
     fn named_call(
         &mut self,
         path: &str,
+        turbofish: &[Type],
         arguments: &Arguments<'_, '_>,
         want: Option<&ValueType>,
     ) -> Found {
@@ -884,22 +953,22 @@ impl<'a> Typer<'a> {
             let leaf = path.rsplit("::").next().unwrap_or(&path);
             let uses = self.uses.get(&path).or_else(|| self.uses.get(leaf));
             let uses = uses.map_or(&[][..], Vec::as_slice);
-            return self.call_of(sig.receiver_first(), arguments, uses);
+            return self.call_of(sig.receiver_first(), turbofish, arguments, uses, want);
         }
         let moves = vec![Use::Moved; arguments.len()];
         if let Some(sig) = d.constructor(&path) {
-            return self.call_of(sig, arguments, &moves);
+            return self.call_of(sig, &[], arguments, &moves, want);
         }
         if let Some(i) = Intrinsic::from_call_name(&path) {
             let args: Vec<&Expression<'_>> = arguments.iter().map(|(_, e)| *e).collect();
             return self.built_in(i, &args, want);
         }
-        // `String::from(x)`, `Duration::from_secs(n)`.
+        // `Vec::new()`: the wanted type fixes the element.
         let of_core = path.rsplit_once("::").and_then(|(ty, name)| {
             core.associated(&self.names.read_type(&Type::Custom(ty.to_string())), name)
         });
         if let Some(sig) = of_core {
-            return self.call_of(sig, arguments, &moves);
+            return self.call_of(sig, turbofish, arguments, &moves, want);
         }
         self.untyped_arguments(arguments);
         opaque(self.names.unknown_call(&path)).into()
@@ -937,11 +1006,12 @@ impl<'a> Typer<'a> {
         let MethodCall {
             object,
             method,
+            turbofish,
             arguments,
         } = *written;
         if let Some(path) = self.path(object) {
             self.look(object, None);
-            return self.named_call(&format!("{path}::{method}"), arguments, want);
+            return self.named_call(&format!("{path}::{method}"), turbofish, arguments, want);
         }
         let core = self.names.core;
         let mut on = self.look(object, None);
@@ -958,13 +1028,23 @@ impl<'a> Typer<'a> {
             return ty.into();
         }
         if let ValueType::User(name, _) = &on.ty {
-            if let Some(t) = self.user_method(written, name) {
+            if let Some(t) = self.user_method(written, &on.ty, name, want) {
                 return t;
             }
         }
         if let Some(sig) = core.method(&on.ty, method) {
+            let mut call = Call::new(sig, self.type_arguments(turbofish));
             let uses = core.uses(&on.ty, method, arguments.len());
-            let result = self.apply(&Call::new(sig), arguments, &uses);
+            let result = self.apply(&mut call, arguments, &uses, want);
+            // `log.push(n)` says what an empty `log` holds.
+            if on.ty.opaque() == Some(Why::Unfixed) {
+                let mut parts = call.known();
+                let known = on.ty.map_parts(&mut |t| {
+                    t.merge(parts.next().unwrap_or(t))
+                        .unwrap_or_else(|| t.clone())
+                });
+                self.refine(object, &known);
+            }
             return Found {
                 default: on.default && result == on.ty,
                 ty: result,
@@ -986,10 +1066,17 @@ impl<'a> Typer<'a> {
     }
 
     /// A method, or a field that holds a function, of the user type `name`.
-    fn user_method(&mut self, written: &MethodCall<'_, '_>, name: &str) -> Option<Found> {
+    fn user_method(
+        &mut self,
+        written: &MethodCall<'_, '_>,
+        on: &ValueType,
+        name: &str,
+        want: Option<&ValueType>,
+    ) -> Option<Found> {
         let MethodCall {
             object,
             method,
+            turbofish,
             arguments,
         } = *written;
         let key = format!("{name}::{method}");
@@ -999,18 +1086,19 @@ impl<'a> Typer<'a> {
             if let Some(u @ (Use::Changed | Use::Moved)) = uses.first() {
                 self.expression(object, None, Some(*u));
             }
-            let result = self.apply(
-                &Call::new(sig.clone()),
-                arguments,
-                uses.get(1..).unwrap_or(&[]),
-            );
+            let mut call = Call::new(sig.clone(), self.type_arguments(turbofish));
+            call.on(on);
+            let result = self.apply(&mut call, arguments, uses.get(1..).unwrap_or(&[]), want);
+            if let (Some(r), Some(Why::Unfixed)) = (call.receiver(), on.opaque()) {
+                self.refine(object, &r);
+            }
             return Some(result.into());
         }
         let held = d.fields(name)?.fields.iter().find(|(n, _)| n == method);
         match held {
             Some((_, ValueType::Function { params, result })) => {
                 let sig = Signature::of_value(params.clone(), (**result).clone());
-                Some(self.call_of(sig, arguments, &[]))
+                Some(self.call_of(sig, &[], arguments, &[], want))
             }
             _ => None,
         }

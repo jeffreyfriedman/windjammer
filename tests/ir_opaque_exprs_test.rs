@@ -1,5 +1,6 @@
 //! The typed IR, part 1 (docs in src/typing/MODULE.md): how many expressions of the conformance corpus have no static
-//! type (`ValueType::Opaque`) may only fall. The recorded counts are in `tests/golden/ir_opaque_exprs.txt`; `UPDATE_GOLDEN=1` records lower ones and refuses higher ones.
+//! type (`ValueType::Opaque`) may only fall. The recorded counts are in `tests/golden/ir_opaque_exprs.txt` (the
+//! scorecard row `ir_opaque_exprs` reads the first one); `UPDATE_GOLDEN=1` records lower ones and refuses higher ones.
 //! The typed IR is shadow only, so this gate and the examples below are what holds it to its types.
 
 use std::collections::BTreeMap;
@@ -8,7 +9,7 @@ use windjammer::ir::typed::{type_module, TypedModule};
 use windjammer::lexer::Lexer;
 use windjammer::parser::Parser;
 use windjammer::typing::typed_body::{TypedExpr, Use};
-use windjammer::typing::value_type::{ValueType, Why, Width};
+use windjammer::typing::value_type::{Core, ValueType, Why, Width};
 
 const BASELINE: &str = "tests/golden/ir_opaque_exprs.txt";
 
@@ -343,4 +344,62 @@ fn an_index_with_a_signed_default_is_an_int() {
         .any(|e| Some(e.ty.clone()) == option(ValueType::INDEX)
             && e.converted_to == option(ValueType::INT)));
     assert!(index.iter().any(|e| e.ty == ValueType::INT));
+}
+
+// Type parameters.
+
+/// What a value is given fixes the type parameters of its declaration, through options, closures and the core surface.
+#[test]
+fn an_argument_fixes_a_type_parameter() {
+    let m = typed(
+        "struct Boxed<T> { value: T }\n\
+         fn first<T>(xs: Vec<T>) -> Option<T> { xs.into_iter().next() }\n\
+         fn main() {\n\
+             let b = Boxed { value: \"a\" };\n\
+             let w = first([\"x\", \"y\"]);\n\
+             let lens = [\"ab\", \"c\"].map(|t| t.len()).collect::<Vec<usize>>();\n\
+             let counts = [1, 2, 3].group_by(|x| x % 2 == 0);\n\
+             println(\"${b.value} ${w.is_some()} ${lens.len()} ${counts.len()}\");\n\
+         }\n",
+    );
+    assert_eq!(
+        at(&m, 4, "struct")[0].ty,
+        ValueType::User("Boxed".into(), vec![ValueType::Text])
+    );
+    assert_eq!(
+        at(&m, 5, "call")[0].ty,
+        ValueType::Optional(Box::new(ValueType::Text))
+    );
+    assert!(at(&m, 6, "method call")
+        .iter()
+        .any(|e| e.ty == ValueType::List(Box::new(ValueType::INDEX))));
+    let list = ValueType::List(Box::new(ValueType::INT));
+    assert_eq!(
+        at(&m, 7, "method call")[0].ty,
+        ValueType::Core(Core::Map, vec![ValueType::Bool, list])
+    );
+    assert!(
+        m.opaque().is_empty(),
+        "a generic function's own `T` is a type: {:?}",
+        m.opaque()
+    );
+}
+
+/// A later use says what a `let` left open.
+#[test]
+fn a_later_use_fixes_what_a_let_left_open() {
+    let m = typed(
+        "fn take(xs: Vec<u8>) {}\n\
+         fn main() {\n\
+             let mut log = [];\n\
+             log.push(\"a\");\n\
+             let mut bytes = [];\n\
+             take(bytes);\n\
+         }\n",
+    );
+    assert_eq!(
+        at(&m, 3, "list")[0].ty,
+        ValueType::List(Box::new(ValueType::Text))
+    );
+    assert_eq!(at(&m, 5, "list")[0].ty, ValueType::List(Box::new(U8)));
 }
