@@ -454,12 +454,12 @@ impl KMap {
         self.len() == 0
     }
 
-    /// One of the values (the same one for the same contents), for machine code's guess at their type.
+    /// One of the values, in constant time, for machine code's guess at their type (which one is not specified).
     pub fn any_value(&self) -> Option<Cow<'_, Value>> {
         match &self.store {
             Store::Tree(t) => t.values().next().map(Cow::Borrowed),
-            // the entry of the least key, as the ordered stores answer (the table's own order depends on its history)
-            Store::Table(t) => t.values().min_by(|a, b| a.0.cmp(&b.0)).map(|(_, v)| Cow::Borrowed(v)),
+            // O(1): some entry (the table's own order depends on its history). Callers use the value's type only.
+            Store::Table(t) => t.values().next().map(|(_, v)| Cow::Borrowed(v)),
             Store::Dense { slots, .. } => {
                 slots.iter().flatten().next().map(|(_, v)| Cow::Borrowed(v))
             }
@@ -1016,11 +1016,14 @@ mod tests {
                 "iteration after {what}"
             );
             assert_eq!(self.typed.len(), self.plain.len(), "len after {what}");
-            assert_eq!(
-                format!("{:?}", self.typed.any_value()),
-                format!("{:?}", self.plain.any_value()),
-                "any_value after {what}"
-            );
+            // `any_value` answers some entry (not always the same one across stores): the maps agree on its type
+            let ty = |m: &KMap| {
+                m.any_value().map(|v| match &*v {
+                    Value::Int(_, t) => format!("int {t:?}"),
+                    other => format!("{:?}", std::mem::discriminant(other)),
+                })
+            };
+            assert_eq!(ty(&self.typed), ty(&self.plain), "any_value type after {what}");
             for seed in [0u64, 5] {
                 assert_eq!(
                     format!("{:?}", self.typed.ordered(seed)),
