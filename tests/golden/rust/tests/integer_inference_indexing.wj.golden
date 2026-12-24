@@ -1,7 +1,16 @@
 #[inline]
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
+#[inline]
 pub fn test_integer_comparison_before_indexing() {
     let data = vec![1.0_f64, 2.0_f64, 3.0_f64, 4.0_f64, 5.0_f64];
-    let n = data.len() as i32;
+    let n = wj_as::<i32, _>(data.len());
     let mut idx = n / 2_i32;
     if idx >= n {
         idx = n - 1_i32;
@@ -13,7 +22,7 @@ pub fn test_integer_comparison_before_indexing() {
 #[inline]
 pub fn test_integer_arithmetic_then_indexing() {
     let nums = vec![10_i64, 20_i64, 30_i64, 40_i64, 50_i64];
-    let count = nums.len() as i32;
+    let count = wj_as::<i32, _>(nums.len());
     let offset = count / 2_i32;
     let adjusted = offset + 1_i32;
     if adjusted < count {
@@ -25,7 +34,7 @@ pub fn test_integer_arithmetic_then_indexing() {
 #[inline]
 pub fn test_percentage_calculation_then_indexing() {
     let values = vec![1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64, 8_i64, 9_i64, 10_i64];
-    let n = values.len() as i32;
+    let n = wj_as::<i32, _>(values.len());
     let pct = 50_i32;
     let numer = n * pct;
     let idx = numer / 100_i32;

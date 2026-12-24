@@ -40,7 +40,7 @@ impl Squad {
         output
     );
     assert!(
-        output.contains("wj_as!(self.members.len(), i32) / 2_i32"),
+        output.contains("wj_as::<i32, _>(self.members.len()) / 2_i32"),
         "Should have integer division. Got:\n{}",
         output
     );

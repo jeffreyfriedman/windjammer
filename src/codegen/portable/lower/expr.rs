@@ -91,7 +91,10 @@ impl<'e> Lowerer<'e> {
                 if let (Some(v), Some(k)) = (const_int(&inner), ty.int_kind()) {
                     return Ok(PExpr::new(ty, PK::Int(wrap_int(v, k.bits(), k.signed()))));
                 }
-                let from = self.resolve(&inner.ty);
+                let from = match self.resolve(&inner.ty) {
+                    Ty::Var(i) if self.usize_vars.contains(&i) => Ty::usize(),
+                    t => t,
+                };
                 if !wrapping && !fits_always(expr, &from, &ty, only_sizes(&inner, &|t| self.resolve(t))) {
                     return Ok(PExpr::new(ty.clone(), PK::Fit(inner, ty)));
                 }

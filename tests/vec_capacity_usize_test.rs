@@ -56,7 +56,7 @@ fn test() {
         "Compilation failed: {err}"
     );
 
-    assert!(rust_code.contains("with_capacity(wj_as!(size, usize))"));
+    assert!(rust_code.contains("with_capacity(wj_as::<usize, _>(size))"));
 }
 
 #[test]

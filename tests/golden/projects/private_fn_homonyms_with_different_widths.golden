@@ -46,6 +46,14 @@ pub mod parse;
 pub use ledger::*;
 pub use parse::*;
 // ==== parse.rs ====
+#[inline]
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
 #[allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -67,7 +75,7 @@ impl Mapping {
 #[inline]
 fn cell(cells: &Vec<String>, idx: i64) -> String {
     if idx < (cells.len() as i64) {
-        cells[idx as usize].clone()
+        cells[wj_as::<usize, _>(idx)].clone()
     } else {
         String::new()
     }

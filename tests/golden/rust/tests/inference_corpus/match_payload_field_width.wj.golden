@@ -1,3 +1,12 @@
+#[inline]
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[repr(C)]
 pub struct Rect {
@@ -31,7 +40,7 @@ pub fn get(&self, i: u32) -> Option<Rect> {
 }
 
 fn place(packer: &Packer, j: i32, w: f32) -> f32 {
-    let found = packer.get(j as u32);
+    let found = packer.get(wj_as::<u32, _>(j));
     let mut ox = 0.0_f32;
     let mut oy = 0.0_f32;
     match found {

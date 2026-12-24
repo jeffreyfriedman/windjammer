@@ -1,9 +1,18 @@
+#[inline]
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 
 fn wrap(text: &str, width: i64) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     let mut cur = String::new();
     for w in text.split_whitespace() {
-        if !cur.is_empty() && ((cur.len() + 1_usize + w.len()) as i64) > width {
+        if !cur.is_empty() && (wj_as::<i64, _>(cur.len() + 1_usize + w.len())) > width {
             lines.push(cur.clone());
             cur = w.to_string();
         } else {

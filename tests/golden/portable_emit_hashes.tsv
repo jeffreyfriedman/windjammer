@@ -175,7 +175,7 @@ spec/optionals/SPEC-OPT-001	cc3786498015f426	eea0e4d4d7b3bf4d	3f881b4c1941c762
 spec/optionals/SPEC-OPT-002	65bc11db8117d843	ee3bfe2ad931fd7b	baef29d099fb1f8f
 spec/optionals/SPEC-OPT-003	8bd08292157fe887	97b353e18a715405	feef46711eae27f8
 spec/optionals/SPEC-OPT-005	bf89f2e912182dde	dd9e75a726926483	9247907e3aed971f
-spec/optionals/SPEC-OPT-006	72421c90e512e8bb	1e87608634183f1e	d4f911182a56c2e9
+spec/optionals/SPEC-OPT-006	faaf563845b5d5b2	d9e7f9f3b297a6f5	b6a0c175dc957f9e
 spec/ownership/SPEC-OWN-001	99af2198db4d6b39	c1934f4b31e20ed8	4cfc312469e1818d
 spec/ownership/SPEC-OWN-002	bea6d9978d3fa7aa	66739cbf07ad9691	b29b104123a9ddf0
 spec/ownership/SPEC-OWN-003	b26556adc289f477	44a9a7b414fe11b2	41f40bdad98a484c

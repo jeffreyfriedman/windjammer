@@ -154,7 +154,7 @@ pub fn index_tiles(tiles: Vec<i32>, min: i32, max: i32) -> i32 {
     let result = test_utils::compile_single_result(src).expect("compile");
     // Critical: row as usize, NOT *row as usize (which would mean row was &i32)
     assert!(
-        result.contains("wj_as!(row, usize)"),
+        result.contains("wj_as::<usize, _>(row)"),
         "Should cast row directly to usize, got: {}",
         result
     );

@@ -1,4 +1,15 @@
 #[inline]
+#[track_caller]
+fn wj_any<T: std::convert::TryFrom<i128>, S>(n: S, number: fn(S) -> i128, low: T, high: T) -> T {
+    let n = number(n);
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) if matches!(std::any::type_name::<S>(), "f64" | "f32") => if n < 0 { low } else { high },
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
+#[inline]
 fn encode(s: &str) -> String {
     let cs: Vec<char> = s.chars().collect::<Vec<char>>();
     let mut out = String::new();
@@ -20,7 +31,7 @@ fn decode(s: &str) -> String {
     let mut out = String::new();
     let mut i = 0_usize;
     while i < cs.len() {
-        let n = cs[i + 1].to_digit(10).unwrap_or(0) as i64;
+        let n = wj_any(cs[i + 1].to_digit(10).unwrap_or(0), |n| n as i128, i64::MIN, i64::MAX);
         out = out + &cs[i].to_string().repeat(n as usize);
         i += 2;
     }

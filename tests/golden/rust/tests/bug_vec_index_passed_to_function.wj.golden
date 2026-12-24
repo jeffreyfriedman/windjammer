@@ -1,3 +1,12 @@
+#[inline]
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 
 struct Node {
@@ -27,10 +36,10 @@ pub fn test_vec_index_direct_call() {
 
 #[inline]
 fn recursive_process(nodes: &Vec<Node>, idx: i32) -> i32 {
-    if idx >= nodes.len() as i32 {
+    if idx >= wj_as::<i32, _>(nodes.len()) {
         return 0_i32;
     }
-    let node = nodes[idx as usize].clone();
+    let node = nodes[wj_as::<usize, _>(idx)].clone();
     let result = process_node(&node);
     (result + recursive_process(nodes, idx + 1_i32)) as i32
 }

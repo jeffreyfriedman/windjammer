@@ -70,7 +70,7 @@ impl Buffer {
 
     // Both sides should be usize
     assert!(
-        output.contains("self.items.len() >= wj_as!(self.max_size, usize)"),
+        output.contains("self.items.len() >= wj_as::<usize, _>(self.max_size)"),
         "Comparison should keep both sides as usize, got:\n{}",
         output
     );

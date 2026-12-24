@@ -471,6 +471,25 @@ fn a_call_into_another_package_needs_the_cast_too() {
     }
 }
 
+/// The optimizer still works on a file that has a checked cast: the bounded counter loses its overflow check.
+#[test]
+fn a_checked_cast_leaves_the_rest_of_the_file_optimized() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("main.wj"),
+        "fn low(n: int) -> u8 { n as u8 }\nfn main() {\n    let xs = [1, 2, 3]\n    let mut i = 0\n    while i < xs.len() {\n        println(\"${low(xs[i])}\")\n        i += 1\n    }\n}\n",
+    )
+    .unwrap();
+    let built = wj_in(
+        dir.path(),
+        &["build", "--no-cargo", "--no-lint", "main.wj", "-o", "out"],
+    );
+    let rust = std::fs::read_to_string(dir.path().join("out/main.rs"))
+        .unwrap_or_else(|e| panic!("{e}: {}", text(&built.stderr)));
+    assert!(rust.contains("wj_as::<u8, _>(n)"), "{rust}");
+    assert!(rust.contains("i.wrapping_add(1)"), "{rust}");
+}
+
 /// Go and JavaScript check the same casts.
 #[test]
 fn the_portable_backends_check_casts_too() {

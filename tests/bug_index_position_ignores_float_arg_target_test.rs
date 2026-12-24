@@ -63,15 +63,15 @@ fn index_position_ignores_float_element_target_of_push_and_call_args() {
         "index operands must stay int, not be cast to the element's f64:\n{rs}"
     );
     assert!(
-        rs.contains("av[wj_as!(i * cols + j, usize)]"),
+        rs.contains("av[wj_as::<usize, _>(i * cols + j)]"),
         "push argument index must keep int arithmetic:\n{rs}"
     );
     assert!(
-        rs.contains("av[wj_as!(i + j, usize)]"),
+        rs.contains("av[wj_as::<usize, _>(i + j)]"),
         "call argument index must keep int arithmetic:\n{rs}"
     );
     assert!(
-        rs.contains("av[wj_as!(start + len, usize)]"),
+        rs.contains("av[wj_as::<usize, _>(start + len)]"),
         "push argument index must keep int arithmetic:\n{rs}"
     );
     test.cargo_check().expect("cargo check");

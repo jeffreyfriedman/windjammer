@@ -1,3 +1,12 @@
+#[inline]
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 fn tally(names: Vec<String>) -> Vec<i64> {
     let mut areas: Vec<String> = Vec::new();
     let mut total: Vec<i64> = Vec::new();
@@ -16,12 +25,12 @@ fn tally(names: Vec<String>) -> Vec<i64> {
             total.push(0_i64);
             idx = (areas.len() - 1_usize) as i64;
         }
-        total[idx as usize] += 1;
+        total[wj_as::<usize, _>(idx)] += 1;
         found.push(idx);
     }
     let mut ci = 0_usize;
     while ci < found.len() {
-        let idx = found[ci] as usize;
+        let idx = wj_as::<usize, _>(found[ci]);
         total[idx] += 1;
         ci = ci.wrapping_add(1);
     }

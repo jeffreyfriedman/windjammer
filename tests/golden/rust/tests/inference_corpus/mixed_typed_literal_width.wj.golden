@@ -1,6 +1,15 @@
 #[inline]
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
+#[inline]
 fn f(seg: i32) -> u32 {
-    (2_i32 * seg + 1_i32) as u32
+    wj_as::<u32, _>(2_i32 * seg + 1_i32)
 }
 
 #[inline]

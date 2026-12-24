@@ -1,13 +1,22 @@
+#[inline]
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 fn test_cast_and_compare() {
     let x = 5_i64;
     let arr = vec![1_i64, 2_i64, 3_i64, 4_i64, 5_i64];
-    if (x as usize) < arr.len() {
+    if (wj_as::<usize, _>(x)) < arr.len() {
         println!("x is less than array length");
     }
-    if (x as usize) > 0_usize {
+    if (wj_as::<usize, _>(x)) > 0_usize {
         println!("x is positive");
     }
-    if x as usize == arr.len() {
+    if wj_as::<usize, _>(x) == arr.len() {
         println!("x equals array length");
     }
 }

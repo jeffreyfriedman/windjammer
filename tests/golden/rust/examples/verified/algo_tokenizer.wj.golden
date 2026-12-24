@@ -1,3 +1,14 @@
+#[inline]
+#[track_caller]
+fn wj_any<T: std::convert::TryFrom<i128>, S>(n: S, number: fn(S) -> i128, low: T, high: T) -> T {
+    let n = number(n);
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) if matches!(std::any::type_name::<S>(), "f64" | "f32") => if n < 0 { low } else { high },
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Copy)]
 enum Token {
     Num(i64),
@@ -28,7 +39,7 @@ fn tokenize(src: &str) -> Vec<Token> {
         if c.is_numeric() {
             let mut n = 0_i64;
             while i < chars.len() && chars[i].is_numeric() {
-                n = n * 10_i64 + chars[i].to_digit(10).unwrap_or(0) as i64;
+                n = n * 10_i64 + wj_any(chars[i].to_digit(10).unwrap_or(0), |n| n as i128, i64::MIN, i64::MAX);
                 i = i.wrapping_add(1);
             }
             toks.push(Token::Num(n));
