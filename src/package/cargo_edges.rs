@@ -43,20 +43,26 @@ fn tables(cargo: &toml::Value) -> Vec<&toml::value::Table> {
     out
 }
 
+/// The Windjammer package a Cargo dependency `spec` of the package at `dir` links by path: `(the path as written,
+/// the package directory, canonical)`. `None` for a dependency that is not a path to a Windjammer package. The one
+/// rule for "this Cargo entry is a Windjammer package": the host's manifest writer and WJ0221 both ask it.
+pub fn windjammer_link(dir: &Path, spec: &toml::Value) -> Option<(String, PathBuf)> {
+    let p = spec.get("path").and_then(|p| p.as_str())?;
+    let d = graph::dep_path(dir, p);
+    graph::is_windjammer_path_dep(&d)
+        .then(|| (p.to_string(), canon(&graph::package_of_build_output(d))))
+}
+
 /// The Windjammer packages `dir`'s parsed `Cargo.toml` links by path.
 pub fn cargo_links(dir: &Path, cargo: &toml::Value) -> Vec<CargoLink> {
     let mut out: Vec<CargoLink> = Vec::new();
     for table in tables(cargo) {
         for (key, spec) in table {
-            let Some(p) = spec.get("path").and_then(|p| p.as_str()) else {
-                continue;
-            };
-            let d = graph::dep_path(dir, p);
-            if graph::is_windjammer_path_dep(&d) {
+            if let Some((path, root)) = windjammer_link(dir, spec) {
                 let link = CargoLink {
                     key: key.clone(),
-                    path: p.to_string(),
-                    root: canon(&graph::package_of_build_output(d)),
+                    path,
+                    root,
                 };
                 if !out.contains(&link) {
                     out.push(link);
@@ -67,13 +73,81 @@ pub fn cargo_links(dir: &Path, cargo: &toml::Value) -> Vec<CargoLink> {
     out
 }
 
-/// WJ0221 for one package: each Windjammer package its `Cargo.toml` links that its `wj.toml` (`declares`) does not.
-pub fn undeclared(krate: &str, dir: &Path, declares: &[DepNode]) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
-        return Vec::new();
+/// `path` relative to the directory `from`, written with forward slashes (the form `Cargo.toml` and `wj.toml` take on
+/// every OS); `to` itself when the two share no root (another drive). Compared as text after the same sanitizing the
+/// compiled build applies, so a Windows path is handled the same on every host.
+fn relative_to(from: &Path, to: &Path) -> String {
+    use crate::cargo_toml::dependency_management::sanitize_path_for_toml;
+    let (from, to) = (sanitize_path_for_toml(from), sanitize_path_for_toml(to));
+    let parts = |s: &str| -> Vec<String> {
+        s.split('/')
+            .filter(|c| !c.is_empty() && *c != ".")
+            .map(str::to_string)
+            .collect()
     };
-    let Ok(cargo) = text.parse::<toml::Value>() else {
+    let (f, t) = (parts(&from), parts(&to));
+    // a rooted Unix path shares the root `/`; anything else (a drive) must start with the same first part
+    let root = |s: &str, p: &[String]| {
+        if s.starts_with('/') {
+            Some("/".to_string())
+        } else {
+            p.first().cloned()
+        }
+    };
+    let same_root = root(&from, &f) == root(&to, &t);
+    if !same_root {
+        return to;
+    }
+    let common = f.iter().zip(&t).take_while(|(a, b)| a == b).count();
+    let mut up: Vec<String> = vec!["..".to_string(); f.len() - common];
+    up.extend(t[common..].iter().cloned());
+    if up.is_empty() {
+        ".".to_string()
+    } else {
+        up.join("/")
+    }
+}
+
+/// The `wj.toml` line that declares `link` for the package at `dir`: the package directory (`link.root`, never a
+/// `../sib/build` output directory), relative to the package, quoted as a TOML string.
+pub fn declaration_line(dir: &Path, link: &CargoLink) -> String {
+    use crate::cargo_toml::dependency_management::toml_str;
+    let rel = relative_to(&canon(dir), &link.root);
+    format!("{} = {{ path = {} }}", toml_key(&link.key), toml_str(&rel))
+}
+
+/// A dependency key as a TOML key: bare when it is one (`wj-config`), quoted otherwise.
+fn toml_key(key: &str) -> String {
+    if !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        key.to_string()
+    } else {
+        crate::cargo_toml::dependency_management::toml_str(key)
+    }
+}
+
+/// WJ0221 for one package: each Windjammer package its `Cargo.toml` links that its `wj.toml` (`declares`) does not.
+/// A `Cargo.toml` that exists but cannot be read or parsed is an error naming the file: nothing can be said about
+/// what it links, and a check that passes then would let the undeclared edge through.
+pub fn undeclared(krate: &str, dir: &Path, declares: &[DepNode]) -> Vec<String> {
+    let manifest = dir.join("Cargo.toml");
+    if !manifest.is_file() {
         return Vec::new();
+    }
+    let cargo = match std::fs::read_to_string(&manifest)
+        .map_err(|e| e.to_string())
+        .and_then(|t| t.parse::<toml::Value>().map_err(|e| e.to_string()))
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return vec![format!(
+                "package `{krate}`: {} cannot be read as a manifest, so the Windjammer packages it links are unknown: {e}",
+                manifest.display()
+            )]
+        }
     };
     let declared: Vec<PathBuf> = declares
         .iter()
@@ -85,11 +159,10 @@ pub fn undeclared(krate: &str, dir: &Path, declares: &[DepNode]) -> Vec<String> 
         .filter(|l| !declared.contains(&l.root))
         .map(|l| {
             format!(
-                "WJ0221: package `{krate}`: its Cargo.toml links the Windjammer package `{}` ({}) but its wj.toml does not declare it; add `{} = {{ path = \"{}\" }}` under [dependencies] in {}",
+                "WJ0221: package `{krate}`: its Cargo.toml links the Windjammer package `{}` ({}) but its wj.toml does not declare it; add `{}` under [dependencies] in {}",
                 l.key,
                 l.path,
-                l.key,
-                l.path,
+                declaration_line(dir, &l),
                 dir.join("wj.toml").display()
             )
         })
@@ -229,6 +302,96 @@ mod tests {
         let err = check(&dir).expect_err("the walk must fail");
         assert!(
             err.contains("does not resolve") && !err.contains("WJ0221"),
+            "{err}"
+        );
+    }
+
+    fn suggested_path(line: &str) -> String {
+        let v: toml::Value = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+        let (_, spec) = v.as_table().unwrap().iter().next().unwrap();
+        spec.get("path").unwrap().as_str().unwrap().to_string()
+    }
+
+    /// The fix line names the package directory, never the `build` output directory the Cargo.toml path pointed at.
+    #[test]
+    fn the_fix_line_suggests_the_package_directory_not_its_build_output() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = app(
+            tmp.path(),
+            "\n[dependencies]\nsib = { path = \"../sib/build\" }\n",
+            "",
+        );
+        write(
+            &tmp.path().join("sib/build/Cargo.toml"),
+            "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        let err = check(&dir).expect_err("undeclared");
+        assert!(
+            err.contains("WJ0221") && err.contains("../sib/build"),
+            "{err}"
+        );
+        let line = err
+            .split('`')
+            .find(|p| p.starts_with("sib = "))
+            .unwrap_or_else(|| panic!("{err}"));
+        assert_eq!(suggested_path(line), "../sib", "{err}");
+    }
+
+    /// Windows-shaped paths give a valid TOML line with the right path, on every OS (the path work is textual).
+    #[test]
+    fn the_fix_line_for_a_windows_shaped_path_parses_with_the_right_path() {
+        let link = |root: &str| CargoLink {
+            key: "sib".to_string(),
+            path: "..\\sib".to_string(),
+            root: PathBuf::from(root),
+        };
+        let line = declaration_line(Path::new("C:\\x\\app"), &link("C:\\x\\sib"));
+        assert_eq!(suggested_path(&line), "../sib", "{line}");
+        let line = declaration_line(Path::new("C:\\x\\app"), &link("\\\\?\\C:\\x\\sib"));
+        assert_eq!(suggested_path(&line), "../sib", "{line}");
+        // another drive: the absolute path, forward slashes, still valid TOML
+        let line = declaration_line(Path::new("C:\\x\\app"), &link("D:\\y\\sib"));
+        assert_eq!(suggested_path(&line), "D:/y/sib", "{line}");
+    }
+
+    /// A hyphenated key is reported by its own name, and declaring it clears the report. Nothing normalizes the text.
+    #[test]
+    fn a_hyphenated_key_is_undeclared_until_it_is_declared() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        write(
+            &tmp.path().join("wj-config/wj.toml"),
+            "[package]\nname = \"wj-config\"\nversion = \"0.1.0\"\n\n[lib]\n",
+        );
+        write(
+            &tmp.path().join("wj-config/src/mod.wj"),
+            "pub fn one() -> int {\n    1\n}\n",
+        );
+        let cargo = "\n[dependencies]\nwj-config = { path = \"../wj-config\" }\n";
+        let dir = app(tmp.path(), cargo, "");
+        let err = check(&dir).expect_err("undeclared");
+        assert!(
+            err.contains("WJ0221")
+                && err.contains("`wj-config`")
+                && err.contains("wj-config = { path = \"../wj-config\" }"),
+            "{err}"
+        );
+        let dir = app(
+            tmp.path(),
+            cargo,
+            "\n[dependencies]\nwj-config = { path = \"../wj-config\" }\n",
+        );
+        assert!(check(&dir).is_ok(), "{:?}", check(&dir));
+    }
+
+    /// A Cargo.toml that exists but does not parse is an error naming the file, never a pass.
+    #[test]
+    fn a_cargo_toml_that_does_not_parse_is_an_error_naming_the_file() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = app(tmp.path(), "", "");
+        write(&dir.join("Cargo.toml"), "[package\nname = \n");
+        let err = check(&dir).expect_err("a manifest that cannot be read");
+        assert!(
+            err.contains("Cargo.toml") && err.contains("cannot be read as a manifest"),
             "{err}"
         );
     }

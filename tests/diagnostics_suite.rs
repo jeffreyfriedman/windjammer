@@ -72,13 +72,9 @@ fn a_warning_lives_in_the_warnings_table_not_the_error_table() {
         "warnings with a WJ code (give them a W code in codes_lints.rs): {misplaced:?}"
     );
     assert!(matches!(
-        codes::lookup("W0020").map(|c| c.severity),
+        codes::lookup("W0021").map(|c| c.severity),
         Some(Severity::Warning)
     ));
-    assert!(
-        codes::lookup("WJ0222").is_none(),
-        "WJ0222 moved to W0020; a code is never reused"
-    );
 }
 
 /// A code literal anywhere in `src/` (outside the registry itself and tests) must be registered.

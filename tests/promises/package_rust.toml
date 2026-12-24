@@ -16,12 +16,6 @@ args = ["explain", "WJ0221"]
 stdout_has = ["Cargo.toml", "wj.toml", "[dependencies]"]
 
 [[case]]
-name = "wj explain W0020 describes the warning for a Rust half that names a sibling's generated items"
-polarity = "positive"
-args = ["explain", "W0020"]
-stdout_has = ["ffi", "sibling"]
-
-[[case]]
 name = "an extern fn nothing defines is a W0021 warning naming the symbol and the file, and the tests that do not call it run"
 polarity = "positive"
 files = { "app/wj.toml" = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n", "app/Cargo.toml" = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n", "app/lib.rs" = "mod ffi;\ninclude!(\"gen/mod.rs\");\n", "app/ffi/mod.rs" = "#[no_mangle]\npub extern \"C\" fn app_quad_ffi(x: i64) -> i64 {\n    x * 4\n}\n", "app/src/mod.wj" = "pub mod quad\n", "app/src/quad.wj" = "extern fn app_quad_fff(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    x * 4\n}\n", "app/tests/quad_test.wj" = "use std::test\nuse crate::quad::quad\n\n@test\nfn quad_without_the_extern() {\n    assert_eq(quad(5), 20)\n}\n" }

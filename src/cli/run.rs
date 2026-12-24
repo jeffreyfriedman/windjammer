@@ -167,7 +167,7 @@ pub fn build_native(path: &Path, target_str: &str, release: bool, out: Output) -
     // generated, here as in `wj build`
     crate::check::build_gates::stop_std_modules(path, &mut |text| crate::neprintln!("{text}"))?;
     if matches!(target, crate::CompilationTarget::Rust) {
-        build_windjammer_dependencies(path, out)?;
+        crate::cli::dep_gens::build_all(path, out)?;
     }
     // Concurrent runs of one source share this directory: transpile, compile and taking the executable are one step,
     // so no process compiles a half-written file and each run executes the program of the source it read.
@@ -192,8 +192,15 @@ pub fn build_native(path: &Path, target_str: &str, release: bool, out: Output) -
 /// Transpile with the compiler's progress output on stderr, so `wj run --compiled` keeps stdout for the program
 /// (the interpreted and compiled runs must print the same bytes). Inside the `wj` binary the build runs as a
 /// child `wj build --no-cargo` with stdout redirected to stderr; elsewhere (library callers) in-process.
-fn build_quietly(path: &Path, output_dir: &Path, target: crate::CompilationTarget, out: Output) -> Result<()> {
-    let exe = std::env::current_exe().ok().filter(|e| e.file_stem().is_some_and(|s| s == "wj"));
+pub(crate) fn build_quietly(
+    path: &Path,
+    output_dir: &Path,
+    target: crate::CompilationTarget,
+    out: Output,
+) -> Result<()> {
+    let exe = std::env::current_exe()
+        .ok()
+        .filter(|e| e.file_stem().is_some_and(|s| s == "wj"));
     let (Some(exe), crate::CompilationTarget::Rust) = (exe, target) else {
         // in-process (a `wj` copy under another name, a library caller): the same lint mode as the child build below
         let _warn = RunLintsWarn::set();
@@ -267,112 +274,6 @@ impl Drop for RunLintsWarn {
 /// An incremental-compilation status line of `wj build` (not a diagnostic).
 fn is_cache_note(line: &str) -> bool {
     line.starts_with('\u{26a1}') || line.starts_with('\u{27f3}')
-}
-
-/// Build every Windjammer source package the program reaches (`package::graph::build_order`: direct and transitive,
-/// dependencies before dependents) into its `gen/` crate, which the generated `Cargo.toml` of every dependent then
-/// links (ADR-0010). A package shared by two dependents (a diamond) is therefore one crate in the Cargo graph.
-/// A package is skipped when its `gen/` was written by this compiler and is newer than its sources and than the
-/// `gen/` of each of its dependencies.
-fn build_windjammer_dependencies(path: &Path, out: Output) -> Result<()> {
-    let Some(root) = crate::module_system::project::find_manifest_dir(path) else { return Ok(()) };
-    let steps = crate::package::graph::build_order(&root).map_err(|e| anyhow::anyhow!(e))?;
-    let mut rebuilt: Vec<std::path::PathBuf> = Vec::new();
-    for step in steps {
-        let (Some(dep_root), Some(src)) = (step.node.root.clone(), step.node.source_root()) else { continue };
-        let gen = dep_root.join("gen");
-        // Two `wj run` processes (other applications sharing this package) must not write one `gen/` at once. The
-        // lock lives in the compiler's cache, so it needs no write access to the dependency's own tree.
-        let lock = std::fs::File::create(crate::cargo_cache::build_profile::run_workdir(&dep_root).join(".dep-gen.lock"))?;
-        lock.lock()?;
-        let inputs = dependency_inputs_hash(&dep_root, &src, &step.depends_on);
-        let dependency_rebuilt = step.depends_on.iter().any(|d| rebuilt.contains(d));
-        // A `gen/` another compiler wrote (or one generated under the other lint mode) is regenerated.
-        let same_compiler = crate::compiler::incremental::is_compiler_stamp_fresh_for(&gen, true);
-        let recorded = std::fs::read_to_string(gen.join(INPUTS_MARKER)).ok();
-        let fresh = same_compiler
-            && !dependency_rebuilt
-            && recorded.as_deref().map(str::trim) == Some(inputs.as_str())
-            && gen.join("Cargo.toml").is_file()
-            && links_generated_crates(&gen, &step.depends_on);
-        if !fresh {
-            crate::neprintln!(
-                "{} dependency {} ({})",
-                "Building".green().bold(),
-                step.node.name,
-                src.display()
-            );
-            build_quietly(&src, &gen, crate::CompilationTarget::Rust, out)?;
-            // recomputed: the build wrote `metadata.json`, which dependents hash
-            let _ = std::fs::write(gen.join(INPUTS_MARKER), dependency_inputs_hash(&dep_root, &src, &step.depends_on));
-            rebuilt.push(step.dir);
-        }
-        let _ = lock.unlock();
-    }
-    Ok(())
-}
-
-/// The file in a dependency's `gen/` that records the inputs it was generated from.
-const INPUTS_MARKER: &str = ".wj-dep-inputs";
-
-/// A digest of everything a dependency's `gen/` is a function of: its source files (names and contents, not
-/// mtimes: a deleted, renamed or mtime-preserving-copied file changes it), its `wj.toml`, the API files of the
-/// packages it depends on (`gen/metadata.json`), the compiler, and the lint mode.
-fn dependency_inputs_hash(dep_root: &Path, src: &Path, depends_on: &[std::path::PathBuf]) -> String {
-    use std::hash::{Hash, Hasher};
-    fn files(dir: &Path, top: bool, out: &mut Vec<std::path::PathBuf>) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
-        for e in rd.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                // the package's own generated output and build directories are not sources
-                let skipped = top && p.file_name().is_some_and(|n| n == "gen" || n == "target");
-                if !skipped && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.')) {
-                    files(&p, false, out);
-                }
-            } else {
-                out.push(p);
-            }
-        }
-    }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut list = Vec::new();
-    files(src, true, &mut list);
-    list.sort();
-    for f in &list {
-        f.strip_prefix(src).unwrap_or(f).hash(&mut h);
-        std::fs::read(f).unwrap_or_default().hash(&mut h);
-    }
-    std::fs::read(dep_root.join("wj.toml")).unwrap_or_default().hash(&mut h);
-    for d in depends_on {
-        d.hash(&mut h);
-        std::fs::read(d.join("gen").join("metadata.json")).unwrap_or_default().hash(&mut h);
-    }
-    crate::compiler::incremental::compiler_build_identity().hash(&mut h);
-    true.hash(&mut h); // the lint mode of a run's dependency builds (`RUN_LINTS_WARN`)
-    format!("{:016x}", h.finish())
-}
-
-/// Does the generated manifest in `gen` link, for each of `dependencies` (already built), the crate a manifest
-/// written now would link? A manifest written before a dependency had a `gen/` names a copy derived elsewhere from
-/// the same sources, which Cargo treats as a second package of the same name. Paths are compared as the files they
-/// name (canonical), so a symlinked, relative or absolute spelling of one directory is one directory. "Written now"
-/// means by this run's dependency build, whose lint mode (`RUN_LINTS_WARN`) this process does not have: it links a
-/// `gen/` stamped `lints=warn`, which a strict build would not.
-fn links_generated_crates(gen: &Path, dependencies: &[std::path::PathBuf]) -> bool {
-    use crate::cargo_toml::dependency_management::{sanitize_path_for_toml, windjammer_package_build_dir_for};
-    let Ok(manifest) = std::fs::read_to_string(gen.join("Cargo.toml")) else { return false };
-    let canon = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| std::path::PathBuf::from(p));
-    let linked: Vec<std::path::PathBuf> = manifest
-        .split("path = \"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .map(canon)
-        .collect();
-    dependencies.iter().all(|d| {
-        let wanted = windjammer_package_build_dir_for(sanitize_path_for_toml(&d.canonicalize().unwrap_or_else(|_| d.clone())), true);
-        linked.contains(&canon(&wanted))
-    })
 }
 
 /// `cargo build` the generated crate: cargo's JSON messages, or (diagnostics printed) the exit status of a failed build.

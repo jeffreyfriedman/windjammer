@@ -106,7 +106,11 @@ fn execute_path(opts: &RunOptions) -> i32 {
                     return 2;
                 }
             };
-            let crates = match crate_host(&target, host.as_ref().map_or(&[], |(_, sigs)| sigs)) {
+            let crates = match crate_host(
+                &target,
+                host.as_ref().map_or(&[], |(_, sigs)| sigs),
+                opts.output,
+            ) {
                 Ok(c) => c,
                 Err(m) if auto => {
                     crate::neprintln!("wj: running compiled (cargo): {}; use `wj run --compiled` to skip this check", m);
@@ -170,6 +174,7 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
 fn crate_host(
     t: &RunTarget,
     bridged: &[crate::interpreter::host_bridge::ExternSig],
+    out: super::run::Output,
 ) -> Result<Option<crate::interpreter::crate_host::CrateHost>, String> {
     let Some(root) = t.project_root.clone() else {
         return Ok(None);
@@ -183,6 +188,7 @@ fn crate_host(
         &root,
         &texts,
         &|name| bridged.iter().any(|s| s.name == name),
+        out,
         &mut |m| crate::neprintln!("{}", m),
     )?;
     Ok(p.map(super::crate_host_build::Prepared::into_host))
