@@ -157,22 +157,26 @@ impl IntInference {
             .map(|(_, sig)| sig.clone())
     }
 
-    /// `position.unwrap_or(0 - 1)`: a default below zero makes the result of an index an `int`, as `-1` does.
-    fn with_default_below_zero(
-        signature: (Vec<Type>, Option<Type>),
+    /// The parameter types and the result of a call. In `position.unwrap_or(0 - 1)` the default below zero makes the result
+    /// an `int`, as `-1` does.
+    fn method_call_signature(
+        &self,
+        object: &Expression<'_>,
         method: &str,
         arguments: &[(Option<String>, &Expression<'_>)],
-    ) -> (Vec<Type>, Option<Type>) {
+        context: Option<&Type>,
+    ) -> Option<(Vec<Type>, Option<Type>)> {
         use crate::type_inference::int_conversion_table::IntWidth;
         use crate::type_inference::int_values::{constant, width};
+        let signature = self.resolve_method_signature(object, method, arguments.len(), context)?;
         match (method, signature.0.as_slice(), arguments) {
             ("unwrap_or", [index], [(_, default)])
                 if width(index) == Some(IntWidth::Usize)
                     && constant(default, &|_| None).is_some_and(|n| n < 0) =>
             {
-                (vec![Type::Int], Some(Type::Int))
+                Some((vec![Type::Int], Some(Type::Int)))
             }
-            _ => signature,
+            _ => Some(signature),
         }
     }
 
@@ -361,9 +365,8 @@ impl IntInference {
             } => {
                 self.collect_expression_constraints(object, return_type);
 
-                if let Some((param_types, ret)) = self
-                    .resolve_method_signature(object, method, arguments.len(), return_type)
-                    .map(|signature| Self::with_default_below_zero(signature, method, arguments))
+                if let Some((param_types, ret)) =
+                    self.method_call_signature(object, method, arguments, return_type)
                 {
                     self.apply_method_param_int_constraints(
                         &param_types,
