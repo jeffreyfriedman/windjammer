@@ -86,9 +86,8 @@ impl CodeGenerator<'_> {
 
         // Handle stdlib imports FIRST (before glob handling)
         // This ensures std::ui::*, std::fs::*, etc. are properly skipped
-        if let Some(out) = self.try_generate_std_import_use(&full_path, alias) {
-            // `pub use std::fs`: the module is re-exported, the runtime types imported along with it are not
-            return if is_pub && out.starts_with("use ") { format!("pub {out}") } else { out };
+        if let Some(out) = self.generate_std_use(&full_path, alias, is_pub) {
+            return out;
         }
 
         // Skip bare "std" imports

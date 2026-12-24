@@ -49,6 +49,12 @@ impl<'ast> CodeGenerator<'ast> {
         self.call_targets = crate::resolve::resolve_program(&input).callee_def_paths();
     }
 
+    /// What the file's `use` items bring in: names with the paths they stand for, and the paths imported whole.
+    pub(crate) fn record_imports(&mut self, program: &Program<'_>) {
+        self.imported_fn_names = crate::parser::use_imports::imported_paths(&program.items);
+        self.glob_paths = crate::parser::use_imports::glob_imported_paths(&program.items);
+    }
+
     /// A bare call `name(..)` inside an impl that names a method of the impl (lowered to `self.name(..)` /
     /// `Self::name(..)`), not an imported free function of the same name.
     pub(crate) fn bare_call_is_sibling_method(&self, name: &str) -> bool {
