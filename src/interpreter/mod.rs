@@ -18,7 +18,7 @@ pub mod durable_rt;
 pub mod limits;
 pub mod mcp_host;
 pub mod effect_port;
-mod c_library;
+pub(crate) mod c_library;
 mod call;
 mod coerce;
 mod contracts;

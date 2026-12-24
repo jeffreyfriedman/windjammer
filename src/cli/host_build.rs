@@ -31,6 +31,92 @@ pub fn rust_sources(project_root: &Path, source_root: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// Linker symbols the project's Rust files export (any module depth; impl methods are not symbols).
+///
+/// The bridge shim links by *symbol name*, so this collects what the linker sees: the fn (or static) ident for
+/// `#[no_mangle]` / `#[unsafe(no_mangle)]`, and the string for `#[export_name = "x"]` / `#[unsafe(export_name = "x")]`.
+/// A plain `pub fn abs` without either attribute does not define the symbol `abs`.
+///
+/// `None` means "unknown, build the bridge" (the safe path). That is the answer when a file does not parse, when
+/// a file has an item-position macro invocation (it may generate exported symbols we cannot see), or when
+/// `wj.toml` lists Rust `[dependencies]` (the bridge links them, and they may export symbols).
+///
+/// Limits: this is a syntactic scan. Attributes produced by `cfg_attr`, and symbols exported by `extern` blocks'
+/// `#[link_name]`, are not interpreted; `#[cfg(...)]`-gated items count as exported (conservative).
+pub fn exported_symbols(project_root: &Path, rust_files: &[PathBuf]) -> Option<std::collections::HashSet<String>> {
+    if !rust_dependency_lines(project_root).is_empty() {
+        return None;
+    }
+    exported_symbols_in(rust_files)
+}
+
+/// The attribute's meta, looking through the `unsafe(...)` wrapper of edition-2024 style attributes.
+fn attr_meta(attr: &syn::Attribute) -> Option<syn::Meta> {
+    if attr.path().is_ident("unsafe") {
+        attr.parse_args::<syn::Meta>().ok()
+    } else {
+        Some(attr.meta.clone())
+    }
+}
+
+/// The symbol an item's attributes export, given the item's own ident.
+fn attr_symbol(attrs: &[syn::Attribute], ident: &syn::Ident) -> Option<String> {
+    let mut sym = None;
+    for attr in attrs {
+        match attr_meta(attr) {
+            Some(syn::Meta::Path(p)) if p.is_ident("no_mangle") => {
+                if sym.is_none() {
+                    sym = Some(ident.to_string());
+                }
+            }
+            Some(syn::Meta::NameValue(nv)) if nv.path.is_ident("export_name") => {
+                if let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value {
+                    // export_name wins over no_mangle's ident
+                    sym = Some(s.value());
+                }
+            }
+            _ => {}
+        }
+    }
+    sym
+}
+
+fn exported_symbols_in(rust_files: &[PathBuf]) -> Option<std::collections::HashSet<String>> {
+    use syn::visit::Visit;
+    #[derive(Default)]
+    struct V {
+        symbols: std::collections::HashSet<String>,
+        has_macro_item: bool,
+    }
+    impl<'a> Visit<'a> for V {
+        fn visit_item_fn(&mut self, f: &'a syn::ItemFn) {
+            self.symbols.extend(attr_symbol(&f.attrs, &f.sig.ident));
+            syn::visit::visit_item_fn(self, f);
+        }
+        fn visit_item_static(&mut self, s: &'a syn::ItemStatic) {
+            self.symbols.extend(attr_symbol(&s.attrs, &s.ident));
+            syn::visit::visit_item_static(self, s);
+        }
+        fn visit_item_macro(&mut self, m: &'a syn::ItemMacro) {
+            // `macro_rules! name { .. }` (has an ident) defines a macro; a bare `name!(..);` item invokes one
+            if m.ident.is_none() {
+                self.has_macro_item = true;
+            }
+        }
+        fn visit_item_impl(&mut self, _: &'a syn::ItemImpl) {}
+        fn visit_item_trait(&mut self, _: &'a syn::ItemTrait) {}
+    }
+    let mut v = V::default();
+    for f in rust_files {
+        let src = std::fs::read_to_string(f).ok()?;
+        v.visit_file(&syn::parse_file(&src).ok()?);
+    }
+    if v.has_macro_item {
+        return None;
+    }
+    Some(v.symbols)
+}
+
 fn fnv(h: &mut u64, bytes: &[u8]) {
     for b in bytes {
         *h = (*h ^ *b as u64).wrapping_mul(0x100000001b3);
@@ -126,5 +212,63 @@ pub fn ensure(project_root: &Path, rust_files: &[PathBuf], sigs: &[ExternSig], l
     if !out.status.success() || !lib.is_file() {
         return Err(format!("host bridge build failed:\n{}", String::from_utf8_lossy(&out.stderr)));
     }
+    // one stable line per cold build: the interpreted-share metric counts these runs as "interpreted + native bridge"
+    log(&format!("wj: native bridge built for: {}", sigs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ")));
     Ok(lib)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(src: &str) -> Option<Vec<String>> {
+        let dir = tempfile::TempDir::new().unwrap();
+        let p = dir.path().join("a.rs");
+        std::fs::write(&p, src).unwrap();
+        exported_symbols_in(&[p]).map(|s| {
+            let mut v: Vec<String> = s.into_iter().collect();
+            v.sort();
+            v
+        })
+    }
+
+    #[test]
+    fn finds_no_mangle_fns_at_any_depth_and_ignores_methods() {
+        let src = "// fn commented()\n#[no_mangle] pub extern \"C\" fn abs <T>(x: T) {}\nmod m { #[unsafe(no_mangle)] pub extern \"C\" fn inner() {} }\nstruct S; impl S { #[no_mangle] fn method() {} }\n";
+        assert_eq!(names(src), Some(vec!["abs".to_string(), "inner".to_string()]));
+    }
+
+    #[test]
+    fn export_name_is_the_symbol_not_the_rust_name() {
+        let src = "#[export_name = \"abs\"] pub extern \"C\" fn my_abs(x: i32) -> i32 { x }\n#[unsafe(export_name = \"labs\")] pub extern \"C\" fn my_labs(x: i64) -> i64 { x }\n";
+        assert_eq!(names(src), Some(vec!["abs".to_string(), "labs".to_string()]));
+    }
+
+    #[test]
+    fn plain_fn_is_not_an_exported_symbol() {
+        assert_eq!(names("pub fn abs(x: i32) -> i32 { x }\npub extern \"C\" fn labs(x: i64) -> i64 { x }\n"), Some(vec![]));
+    }
+
+    #[test]
+    fn macro_item_invocation_is_unknown_but_macro_definition_is_not() {
+        assert_eq!(names("make_exports!(abs, labs);\n"), None);
+        assert_eq!(names("mod m { make_exports! { abs } }\n"), None);
+        assert_eq!(names("macro_rules! m { () => {} }\n#[no_mangle] pub extern \"C\" fn f() {}\n"), Some(vec!["f".to_string()]));
+    }
+
+    #[test]
+    fn unparseable_file_is_unknown() {
+        assert_eq!(names("fn ("), None);
+    }
+
+    #[test]
+    fn rust_dependencies_make_the_symbols_unknown() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "#[no_mangle] pub extern \"C\" fn f() {}\n").unwrap();
+        let files = [dir.path().join("a.rs")];
+        std::fs::write(dir.path().join("wj.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n").unwrap();
+        assert_eq!(exported_symbols(dir.path(), &files).map(|s| s.len()), Some(1));
+        std::fs::write(dir.path().join("wj.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nitoa = \"1\"\n").unwrap();
+        assert_eq!(exported_symbols(dir.path(), &files), None);
+    }
 }
