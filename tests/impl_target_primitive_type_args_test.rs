@@ -63,3 +63,13 @@ fn nested_primitive_type_arguments_in_an_impl_target_are_mapped_too() {
     );
     assert!(rs.contains("impl<V> Reg<Vec<f64>, V>"), "{rs}");
 }
+
+#[test]
+fn a_map_type_argument_in_an_impl_target_is_rendered_as_the_field_type_is() {
+    let rs = generated(
+        "pub struct Reg<K, V> {\n    pub key: K,\n    pub val: V,\n}\n\npub struct Holder {\n    pub table: Map<string, int>,\n}\n\nimpl<V> Reg<Map<string, int>, V> {\n    pub fn size(self) -> int {\n        1\n    }\n}\n",
+    );
+    assert!(rs.contains("pub table: HashMap<String, i64>"), "field type changed:\n{rs}");
+    assert!(rs.contains("impl<V> Reg<HashMap<String, i64>, V>"), "impl target was not rendered like the field:\n{rs}");
+    assert!(!rs.contains("Map<string"), "{rs}");
+}

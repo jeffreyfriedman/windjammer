@@ -445,34 +445,25 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// `impl Trait for int` names a Windjammer primitive alias; Rust needs the concrete type.
     pub(super) fn rust_impl_target_name(type_name: &str) -> String {
-        fn primitive(word: &str) -> &str {
-            match word {
-                "int" => "i64",
-                "uint" => "u64",
-                "float" => "f64",
-                "string" => "String",
-                other => other,
-            }
+        match type_name {
+            "int" => "i64",
+            "uint" => "u64",
+            "float" => "f64",
+            "string" => "String",
+            other => other,
         }
-        // `Reg<int, V>`: the written type arguments name Windjammer primitives too, so every whole word of the
-        // arguments is mapped the way the bare target is; the head (`Reg`) is left as written.
-        let Some(open) = type_name.find('<') else {
-            return primitive(type_name).to_string();
-        };
-        let (head, args) = type_name.split_at(open);
-        let mut out = String::from(head);
-        let mut word = String::new();
-        for ch in args.chars() {
-            if ch.is_alphanumeric() || ch == '_' {
-                word.push(ch);
-            } else {
-                out.push_str(primitive(&word));
-                word.clear();
-                out.push(ch);
-            }
+        .to_string()
+    }
+
+    /// The Rust text of an impl's target type: the head as `rust_impl_target_name` maps it, and the parsed type
+    /// arguments (`Reg<int, Map<string, int>>`) rendered by the same mapper as every other type.
+    pub(super) fn rust_impl_target(&self, impl_block: &ImplBlock) -> String {
+        if impl_block.target_type_args.is_empty() {
+            return Self::rust_impl_target_name(&impl_block.type_name);
         }
-        out.push_str(primitive(&word));
-        out
+        let head = impl_block.type_name.split('<').next().unwrap_or(&impl_block.type_name);
+        let args: Vec<String> = impl_block.target_type_args.iter().map(|t| self.type_to_rust(t)).collect();
+        format!("{}<{}>", Self::rust_impl_target_name(head), args.join(", "))
     }
 
     pub(super) fn generate_enum(&mut self, e: &EnumDecl) -> String {
@@ -911,10 +902,10 @@ impl<'ast> CodeGenerator<'ast> {
                 output.push('>');
             }
 
-            output.push_str(&format!(" for {}", Self::rust_impl_target_name(&impl_block.type_name)));
+            output.push_str(&format!(" for {}", self.rust_impl_target(impl_block)));
         } else {
             // Inherent implementation: impl<T> Type<T>
-            output.push_str(&Self::rust_impl_target_name(&impl_block.type_name));
+            output.push_str(&self.rust_impl_target(impl_block));
         }
 
         // Generic impl header type params (for per-method where clauses).
