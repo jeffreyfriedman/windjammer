@@ -96,7 +96,7 @@ run_fmt() {
   if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
     cat "$out" >&2; die "cargo fmt exited $rc in $dir"
   fi
-  grep -qE "^error|panicked" "$out"; grc=$?
+  grep -qE "^(error|thread .*panicked)" "$out"; grc=$?
   if [ "$grc" -eq 0 ]; then cat "$out" >&2; die "rustfmt reported an error or panic in $dir"; fi
   [ "$grc" -eq 1 ] || die "grep failed on rustfmt output"
   grep -q '^Diff in ' "$out"; grc=$?
