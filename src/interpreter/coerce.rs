@@ -254,7 +254,7 @@ mod tests {
                 packed.push_value(x.clone());
                 packed.push_value(x.clone());
             }
-            let values = VecBody::Values(first.iter().cloned().collect());
+            let values = VecBody::from(first.iter().cloned().collect::<Vec<_>>());
             for b in [packed, values] {
                 let want = b.first_is(needs_coerce);
                 assert_eq!(b.first_needs_coerce(), want, "{first:?}");
