@@ -23,6 +23,9 @@
 //! Tip emits `send_int(&mut tx, i)` → E0308 expected `IntSender`, found `&mut IntSender`.
 //! Same-crate reassignment of the identical pattern does **not** prefix `&mut`.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -75,7 +78,7 @@ pub fn bump(h: Handle, delta: int) -> Handle {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.handle_pkg]\npath = \"{}\"\npackage = \"sync_src\"\n",
-            pkg_gen.display()
+            plain_paths::path_to_toml_string(&pkg_gen)
         ),
     )
     .unwrap();

@@ -85,7 +85,8 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     super::rust_calls::run(&crates, &idx, parsed, out);
     crate::debug_env::phase("check-calls-rust");
     // a call to a function a std module does not provide (`strings.index_of`)
-    super::std_calls::run(parsed, out);
+    super::std_calls::run(root, parsed, out);
+    super::std_calls::dependency_refusals(root, out);
     crate::debug_env::phase("check-calls-std");
     // a `match` whose arms name the other wrapper's variants (`Some` against a `Result`)
     super::match_variants::run(parsed, &idx, out);
@@ -294,7 +295,8 @@ fn missing_module_imports(root: &Path, parsed: &[&Parsed], by_file: &HashMap<Str
             out.push(d);
         }
     }
-    let _ = parsed;
+    // `std::caps` (internal) under any spelling, here or in a dependency; `use std::<name>` std does not have
+    super::internal_std::run(root, parsed, true, out);
 }
 
 /// Only the unresolved bare module imports of the program at these files (`wj build` and `wj run` stop on them).

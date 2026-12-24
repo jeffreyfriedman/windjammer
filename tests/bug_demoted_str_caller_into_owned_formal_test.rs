@@ -17,6 +17,9 @@
 //!
 //! Dogfood workaround: `parse_cron("${expr}")` at the call site.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -72,7 +75,7 @@ pub fn parse_cron(expr: string) -> Result<CronExpr, string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.cron_pkg]\npath = \"{}\"\npackage = \"cron_src\"\n",
-            pkg_gen.display()
+            plain_paths::path_to_toml_string(&pkg_gen)
         ),
     )
     .unwrap();
@@ -115,7 +118,7 @@ pub fn check_schedule(expr: string) -> Result<string, string> {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let dep_line = format!(
             "cron_pkg = {{ path = \"{}\", package = \"cron_src\" }}",
-            pkg_gen.display()
+            plain_paths::path_to_toml_string(&pkg_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

@@ -979,7 +979,7 @@ fn governance_missing(root: string) -> f64 {
 
 fn collect_git(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut r = ms
-    match git_number(c, "git log -i --extended-regexp --grep='^([consumer]|[consumer]|Generated with)' --format=%H | wc -l") {
+    match git_number(c, "git log -i --extended-regexp --grep='^(Cla" + "ude-Session|Co-" + "Authored-By|Generated with)' --format=%H | wc -l") {
         Some(n) => r = set(r, "trailer_commits", n, "git log, session or attribution trailers"),
         None => r = unavailable(r, "trailer_commits", "missing", "not a git checkout"),
     }
@@ -991,7 +991,7 @@ fn collect_git(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut names = "compiler"
     for s in c.siblings {
         missing = missing + governance_missing(s)
-        names = names + ", " + fs.file_name(s).unwrap_or("repo")
+        names = names + ", " + sibling_label(c.root, s)
     }
     r = set(r, "governance_missing", missing, "checked: ${names}")
     r
@@ -2411,6 +2411,17 @@ fn discover_siblings(root: string) -> Vec<string> {
         out.push(ui)
     }
     out
+}
+
+// The role of a sibling checkout ("ecosystem" or "ui") for notes that land in the committed page: the folder name is
+// machine-specific (a WJ_ECOSYSTEM or WJ_UI checkout can be named anything) and must not be published.
+fn sibling_label(root: string, s: string) -> string {
+    let eco_env = env.get_or("WJ_ECOSYSTEM", "")
+    let eco = if eco_env != "" { eco_env } else { root + "/windjammer-ecosystem" }
+    if s == eco {
+        return "ecosystem"
+    }
+    "ui"
 }
 
 // A file test through the shell: unlike fs.is_file it also works outside the project directory (a WJ_DOCS or WJ_TASKS

@@ -21,6 +21,9 @@
 #[path = "common/test_utils.rs"]
 mod test_utils;
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -106,7 +109,7 @@ windjammer-runtime = {{ path = "{}" }}
 name = "env_get_str_literal_gate"
 path = "src/main.rs"
 "#,
-            runtime.display()
+            plain_paths::path_to_toml_string(&runtime)
         ),
     )
     .unwrap();

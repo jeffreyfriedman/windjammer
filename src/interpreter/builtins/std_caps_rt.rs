@@ -1,6 +1,7 @@
 //! `caps::*`: the checks the compiled runtime (`windjammer_runtime::caps`) performs before a sink call. Generated code and
 //! hand-written bridges call them; in the interpreter they ask the run's capability gate, so a program means the same
 //! interpreted and compiled. `install` is a no-op (the runner installs the gate), `installed` says whether one is in force.
+//! `std::caps` is internal (`wj check` refuses it in user code, WJ0006); these names serve generated code and bridges.
 
 use super::*;
 use crate::ir::effect_facts::EffectKind;
@@ -51,8 +52,6 @@ pub fn register(r: &mut Registry) {
     });
     r.func("caps::install", |_, _| Ok(Value::Unit));
     r.func("caps::installed", |it, _| Ok(Value::Bool(it.caps.is_some())));
-    r.func("caps::bypass", |it, a| {
-        let f = arg(&a, 0, "bypass")?;
-        it.cap_bypass(|it| it.call_value(&f, Vec::new()))
-    });
+    // No `caps::bypass` here: lifting the gate is for the interpreter's own capability values (`Interpreter::cap_bypass`,
+    // reached only from Rust). A builtin would hand it to any program, and its closure could do anything (ADR-0009).
 }

@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 7b2696853fd6
+last_verified: 62e85bcf274e
 ---
 # Should `split` return a list?
 

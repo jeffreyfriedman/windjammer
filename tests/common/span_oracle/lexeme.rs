@@ -10,7 +10,8 @@ pub fn check_lexeme(tok: &Token, lexeme: &str, at_eof: bool) -> Result<(), Strin
         return if lexeme == fixed { Ok(()) } else { Err(format!("expected {fixed:?}")) };
     }
     match tok {
-        Ident(name) => eq(lexeme, name),
+        // `r#x` before a name that is no keyword is `x`
+        Ident(name) => eq(lexeme.strip_prefix("r#").filter(|plain| plain == name).unwrap_or(lexeme), name),
         BoolLiteral(b) => eq(lexeme, if *b { "true" } else { "false" }),
         Lifetime(n) => eq(lexeme, &format!("'{n}")),
         Decorator(n) => eq(lexeme, &format!("@{n}")),

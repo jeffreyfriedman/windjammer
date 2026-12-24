@@ -6,7 +6,7 @@ use super::collect::{base_type_name, Collected};
 use super::def::{Def, DefId, DefKind};
 use super::uses::Binding;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ns {
     Type,
     Value,
@@ -23,7 +23,10 @@ type Guard = Vec<(DefId, String, Ns)>;
 
 const MAX_ALIAS_DEPTH: u8 = 8;
 
-fn accepts(def: &Def, ns: Ns) -> bool {
+/// The crate roots of the extern prelude: in scope everywhere, and members of no external module.
+pub(super) const EXTERN_ROOTS: &[&str] = &["std", "core", "alloc"];
+
+pub(super) fn accepts(def: &Def, ns: Ns) -> bool {
     match ns {
         Ns::Type => def.in_type_ns(),
         Ns::Value => def.in_value_ns(),
@@ -136,7 +139,7 @@ impl<'a> Collected<'a> {
         }
     }
 
-    fn special_segment(&self, module: DefId, name: &str) -> Option<Vec<Found>> {
+    pub(super) fn special_segment(&self, module: DefId, name: &str) -> Option<Vec<Found>> {
         let target = match name {
             "self" => Some(module),
             "crate" => Some(self.crate_root_of(module)),
@@ -168,7 +171,7 @@ impl<'a> Collected<'a> {
     /// makes `crate::adapters::serve` the same function as `crate::adapters::http::serve`). The generated Rust module
     /// still declares `pub use self::child::*` for every child, so resolution stays lenient and `reexports.rs`
     /// reports (WJ0194) every use that depends on it; with `explicit_only` set this lookup is skipped.
-    fn lookup_child_reexports(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
+    pub(super) fn lookup_child_reexports(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
         let mut out = Vec::new();
         let mut children: Vec<DefId> = self.modules[&module]
             .items
@@ -208,7 +211,10 @@ impl<'a> Collected<'a> {
             for target in self.resolve_use_path(module, &u.segments, Ns::Type, guard) {
                 match target {
                     Found::Def(d) => out.extend(self.member(d, name, ns, guard, 0)),
-                    Found::External(p) => external_glob = Some(p),
+                    // an external crate does not export the extern prelude's crate roots: `use std::*` binds `fs`, never
+                    // `std` itself (else the glob's own head would resolve through it, to `std::std`)
+                    Found::External(p) if !EXTERN_ROOTS.contains(&name) => external_glob = Some(p),
+                    Found::External(_) => {}
                 }
             }
         }
@@ -281,10 +287,23 @@ impl<'a> Collected<'a> {
             DefKind::Module => self.lookup_in_module(def, name, ns, guard),
             DefKind::Enum if ns == Ns::Value => self.variant_named(def, name),
             DefKind::TypeAlias if depth < MAX_ALIAS_DEPTH => {
-                let Some(target) = self.alias_target_def(def) else {
+                // the target's members; an alias of a type outside the program (`type F = std::fs::File`) has the
+                // members of that path (`F::open` is `std::fs::File::open`)
+                let Some(target) = d.alias_target.as_ref() else {
                     return Vec::new();
                 };
-                self.member(target, name, ns, guard, depth + 1)
+                let segs: Vec<String> = target.split("::").map(str::to_string).collect();
+                let mut out = Vec::new();
+                for t in self.resolve_use_path(d.module, &segs, Ns::Type, guard) {
+                    match t {
+                        Found::Def(t) => out.extend(self.member(t, name, ns, guard, depth + 1)),
+                        Found::External(mut p) => {
+                            p.push(name.to_string());
+                            out.push(Found::External(p));
+                        }
+                    }
+                }
+                dedupe(out)
             }
             _ => Vec::new(),
         }
