@@ -367,16 +367,15 @@ pub(crate) fn build_library_multipass(
         target,
     );
     let mut dep_registry = SignatureRegistry::new();
+    // The files analyzed again are decided by this build; only the others are known from their sidecars.
+    let unwritten = crate::metadata::build_sidecars::Unwritten::of(reanalysis_set.iter().map(|&i| sources[i].0.as_path()), &cache_root);
     {
         let mut dep_copy_structs = Vec::new();
         let mut dep_struct_fields: HashMap<String, Vec<Vec<String>>> = HashMap::new();
         for root in &dep_roots {
             crate::metadata::merge_wj_meta_signatures_from_dir_inner_pub(
-                root,
-                &cache_root,
-                &mut dep_registry,
-                &mut dep_copy_structs,
-                &mut dep_struct_fields,
+                root, &cache_root, &unwritten,
+                &mut dep_registry, &mut dep_copy_structs, &mut dep_struct_fields,
             );
         }
         // Qualified `dep_crate::fn` call sites need crate-prefix aliases.
@@ -416,7 +415,7 @@ pub(crate) fn build_library_multipass(
     // Merge same-crate `.wj.meta` AFTER dependency filtering. Do not drop again —
     // a second `drop_dependency_signatures_for_local_types` would delete bare
     // `Type::method` keys from defining-module metas (cross-file &str).
-    crate::metadata::merge_wj_meta_signatures_for_crate_build(&src_base, &cache_root, &mut global_registry);
+    crate::metadata::merge_wj_meta_signatures_for_crate_build(&src_base, &cache_root, &unwritten, &mut global_registry);
     let mut global_float_signatures: HashMap<
         String,
         (

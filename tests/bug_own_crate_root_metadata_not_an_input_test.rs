@@ -38,7 +38,7 @@ fn test_crate_build_does_not_merge_its_own_root_metadata() {
     let tmp = project_with_stale_root_metadata();
     let src = tmp.path().join("crate/src");
     let mut registry = windjammer::analyzer::SignatureRegistry::new();
-    windjammer::metadata::merge_wj_meta_signatures_for_crate_build(&src, &tmp.path().join("cache"), &mut registry);
+    windjammer::metadata::merge_wj_meta_signatures_for_crate_build(&src, &tmp.path().join("cache"), &Default::default(), &mut registry);
     assert!(
         registry.get_signature("Probe::area").is_none(),
         "the crate's own earlier metadata.json must not feed its build: {:?}",

@@ -26,44 +26,12 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
     Ok(modules)
 }
 
-/// `modules` reordered so a module comes after the modules it imports with `use crate::..` (a stable depth-first
-/// order: the declared order otherwise). Each file is generated from the metadata of the files already generated, so
-/// a caller generated before its callee's module sees the callee's default signatures (`push2(g.clone(), ..)`,
-/// `chk("lit")`). Modules importing each other keep their declared order.
+/// `modules` reordered so a module comes after the modules it takes names from with `use crate::..` (a stable
+/// depth-first order: the declared order otherwise). Each file is generated from the metadata of the files already
+/// generated, so a caller generated before its callee's module sees the callee's default signatures
+/// (`push2(g.clone(), ..)`, `chk("lit")`) and is generated again (`compiler::settling`). Modules importing each other
+/// keep their declared order.
 fn callees_first(modules: Vec<PathBuf>, roots: &[PathBuf]) -> Vec<PathBuf> {
-    fn imports(file: &Path, roots: &[PathBuf]) -> Vec<PathBuf> {
-        let Ok(source) = std::fs::read_to_string(file) else { return Vec::new() };
-        let Ok((_parser, program)) = super::parse_wj_source(file, &source) else { return Vec::new() };
-        let mut out = Vec::new();
-        for item in &program.items {
-            let crate::parser::Item::Use { path, .. } = item else { continue };
-            let joined = path.join("::");
-            let Some(rest) = joined.strip_prefix("crate::") else { continue };
-            // `a::b::{c, d}`: the module `a::b`, or `a::b::c` when `c` is itself a module.
-            let (base, names) = match rest.split_once("::{") {
-                Some((base, group)) => (base, group.trim_end_matches('}').split(',').map(|n| n.trim().to_string()).collect::<Vec<_>>()),
-                None => (rest, Vec::new()),
-            };
-            let base: Vec<&str> = base.split("::").filter(|s| !s.is_empty()).collect();
-            let mut candidates = vec![base.iter().map(|s| s.to_string()).collect::<Vec<_>>()];
-            candidates.extend(names.into_iter().filter(|n| !n.is_empty() && n != "*").map(|n| base.iter().map(|s| s.to_string()).chain([n]).collect()));
-            for segs in candidates {
-                // The longest prefix naming a module file (`a::b::f` is the function `f` of module `a::b`).
-                let found = (1..=segs.len()).rev().find_map(|k| {
-                    roots.iter().find_map(|root| {
-                        let rel = segs[..k].join("/");
-                        [root.join(format!("{rel}.wj")), root.join(&rel).join("mod.wj")].into_iter().find(|p| p.is_file())
-                    })
-                });
-                if let Some(f) = found.filter(|f| !same_file(f, file)) {
-                    if !out.contains(&f) {
-                        out.push(f);
-                    }
-                }
-            }
-        }
-        out
-    }
     fn visit(i: usize, deps: &[Vec<usize>], state: &mut [u8], out: &mut Vec<usize>) {
         if state[i] != 0 {
             return;
@@ -75,16 +43,94 @@ fn callees_first(modules: Vec<PathBuf>, roots: &[PathBuf]) -> Vec<PathBuf> {
         state[i] = 2;
         out.push(i);
     }
-    let deps: Vec<Vec<usize>> = modules
-        .iter()
-        .map(|m| imports(m, roots).iter().filter_map(|d| modules.iter().position(|x| same_file(x, d))).collect())
-        .collect();
+    let names: Vec<ModuleNames> = modules.iter().map(|m| ModuleNames::of(m, &modules)).collect();
+    let deps: Vec<Vec<usize>> = (0..modules.len()).map(|i| names_taken_from(i, &modules, &names, roots)).collect();
     let mut state = vec![0u8; modules.len()];
     let mut order = Vec::new();
     for i in 0..modules.len() {
         visit(i, &deps, &mut state, &mut order);
     }
     order.into_iter().map(|i| modules[i].clone()).collect()
+}
+
+/// What a module file of the build says about names: its `use` paths, the items it declares and its child modules
+/// (places in the list of the build's modules).
+#[derive(Default)]
+struct ModuleNames {
+    uses: Vec<String>,
+    items: Vec<String>,
+    children: Vec<usize>,
+}
+
+impl ModuleNames {
+    fn of(file: &Path, modules: &[PathBuf]) -> ModuleNames {
+        use crate::parser::Item;
+        let mut out = ModuleNames::default();
+        let Ok(source) = std::fs::read_to_string(file) else { return out };
+        let Ok((_parser, program)) = super::parse_wj_source(file, &source) else { return out };
+        let dir = file.parent().unwrap_or(Path::new("."));
+        let child_dir = dir.join(file.file_stem().unwrap_or_default());
+        for item in &program.items {
+            match item {
+                Item::Use { path, .. } => out.uses.push(path.join("::")),
+                Item::Mod { name, items, .. } if items.is_empty() => {
+                    let places = [dir.join(format!("{name}.wj")), dir.join(name).join("mod.wj"), child_dir.join(format!("{name}.wj"))];
+                    out.children.extend(modules.iter().position(|m| m != file && places.iter().any(|p| same_file(p, m))));
+                }
+                _ => out.items.extend(declared_name(item).map(str::to_string)),
+            }
+        }
+        out
+    }
+}
+
+/// The modules file `i` takes names from: the module each `use crate::a::b::name` leads to, through the re-exports of
+/// a directory module (`crate::shapes::Circle` declared in `shapes/circle.wj`), and then its own child modules.
+fn names_taken_from(i: usize, modules: &[PathBuf], names: &[ModuleNames], roots: &[PathBuf]) -> Vec<usize> {
+    /// The modules under `at` (itself and its children, as far as their names are re-exported) that declare `name`;
+    /// all of them for a glob or the module itself.
+    fn declaring(at: usize, name: Option<&str>, names: &[ModuleNames], seen: &mut Vec<usize>, out: &mut Vec<usize>) {
+        if seen.contains(&at) {
+            return;
+        }
+        seen.push(at);
+        for &c in &names[at].children {
+            declaring(c, name, names, seen, out);
+        }
+        if name.is_none_or(|n| names[at].items.iter().any(|d| d == n)) {
+            out.push(at);
+        }
+    }
+    let mut out = Vec::new();
+    for joined in &names[i].uses {
+        let Some(rest) = joined.strip_prefix("crate::") else { continue };
+        // `a::b::{c, d}`: the module `a::b`, or `a::b::c` when `c` is itself a module.
+        let (base, group) = match rest.split_once("::{") {
+            Some((base, group)) => (base, group.trim_end_matches('}').split(',').map(str::trim).filter(|n| !n.is_empty()).collect::<Vec<_>>()),
+            None => (rest, Vec::new()),
+        };
+        let base: Vec<&str> = base.split("::").filter(|s| !s.is_empty()).collect();
+        let paths: Vec<Vec<&str>> = if group.is_empty() { vec![base] } else { group.into_iter().map(|n| base.iter().copied().chain([n]).collect()).collect() };
+        for segs in paths {
+            // The longest prefix naming a module file (`a::b::f` is the function `f` of module `a::b`).
+            let found = (1..=segs.len()).rev().find_map(|k| {
+                roots.iter().find_map(|root| {
+                    let rel = segs[..k].join("/");
+                    [root.join(format!("{rel}.wj")), root.join(&rel).join("mod.wj")].into_iter().find(|p| p.is_file()).map(|p| (k, p))
+                })
+            });
+            let Some((k, at)) = found.and_then(|(k, f)| modules.iter().position(|m| same_file(m, &f)).map(|at| (k, at))) else { continue };
+            let name = segs.get(k).copied().filter(|n| *n != "*");
+            let from = out.len();
+            declaring(at, name, names, &mut Vec::new(), &mut out);
+            if out.len() == from {
+                out.push(at);
+            }
+        }
+    }
+    out.extend(&names[i].children);
+    out.retain(|d| *d != i);
+    out
 }
 
 /// The directories the modules of the single-file build of `entry` are looked up in, the entry's own first.
@@ -122,24 +168,26 @@ fn module_rel_path(roots: &[PathBuf], module: &Path) -> PathBuf {
     canon(module).strip_prefix(canon(root)).map(Path::to_path_buf).unwrap_or_else(|_| module.strip_prefix(root).unwrap_or(module).to_path_buf())
 }
 
+/// The name a top-level item declares in its module.
+fn declared_name<'a>(item: &'a crate::parser::Item<'_>) -> Option<&'a str> {
+    use crate::parser::Item;
+    match item {
+        Item::Function { decl, .. } => Some(decl.name.as_str()),
+        Item::Struct { decl, .. } => Some(decl.name.as_str()),
+        Item::Enum { decl, .. } => Some(decl.name.as_str()),
+        Item::Trait { decl, .. } => Some(decl.name.as_str()),
+        Item::Const { name, .. } | Item::Static { name, .. } | Item::Mod { name, .. } => Some(name.as_str()),
+        Item::TypeAlias { name, .. } => Some(name.as_str()),
+        _ => None,
+    }
+}
+
 /// The first segments of the `use crate::<module>::...` paths of `program` that name no item the program itself
 /// declares: they name modules of the crate root, i.e. siblings of the entry file (decided by declaration: an item
 /// the entry declares, `fn`/`struct`/`enum`/`trait`/`const`/`static`/`mod`, is not a module).
 fn crate_root_modules_used(program: &crate::parser::Program<'_>) -> Vec<String> {
     use crate::parser::Item;
-    let declared: Vec<&str> = program
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Function { decl, .. } => Some(decl.name.as_str()),
-            Item::Struct { decl, .. } => Some(decl.name.as_str()),
-            Item::Enum { decl, .. } => Some(decl.name.as_str()),
-            Item::Trait { decl, .. } => Some(decl.name.as_str()),
-            Item::Const { name, .. } | Item::Static { name, .. } | Item::Mod { name, .. } => Some(name.as_str()),
-            Item::TypeAlias { name, .. } => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
+    let declared: Vec<&str> = program.items.iter().filter_map(declared_name).collect();
     let mut used: Vec<String> = Vec::new();
     for item in &program.items {
         if let Item::Use { path, .. } = item {
