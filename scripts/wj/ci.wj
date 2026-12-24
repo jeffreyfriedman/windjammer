@@ -3467,6 +3467,18 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("e4", "repeat=3 against a tree whose own shard.wj lacks --repeat is refused, naming repeat= and shard.wj", 0, if strings.contains(r_rep, "repeat=") && strings.contains(r_rep, "scripts/ci/shard.wj") && strings.contains(r_rep, "silently ignored") { 0 } else { 1 }, r_rep) && ok
         ok = show("e4", "nocapture=1 against that tree is refused, naming nocapture=", 0, if strings.contains(r_nc, "nocapture=") && strings.contains(r_nc, "scripts/ci/shard.wj") { 0 } else { 1 }, r_nc) && ok
         ok = show("e4", "no refusal for a job without options on that old tree, nor for options on a tree that lacks the files or carries the harness copies", 0, if option_plumbing_refusal(w.src, old_sha, m_none) == "" && option_plumbing_refusal(w.src, w.sha, m_rep) == "" && option_plumbing_refusal(w.src, w.sha, m_nc) == "" { 0 } else { 1 }, option_plumbing_refusal(w.src, w.sha, m_rep)) && ok
+        // the workflow probe, and each option by its own marker: a tree whose copies know repeat but not nocapture takes repeat= and refuses nocapture=
+        let gen = "set -e; cd " + quote(w.src) + "; export GIT_AUTHOR_NAME=selftest GIT_AUTHOR_EMAIL=selftest@example.invalid GIT_COMMITTER_NAME=selftest GIT_COMMITTER_EMAIL=selftest@example.invalid; "
+        let old_wf = out_of(gen + "git checkout -q -b old-wf " + w.sha + "; mkdir -p .github/workflows; printf 'name: offload\\n' > .github/workflows/offload.yml; git add .github/workflows/offload.yml; git commit -q -m 'pre-54 offload.yml'; git rev-parse HEAD")
+        let rep_only = out_of(gen + "git checkout -q -b repeat-only " + w.sha + "; mkdir -p .github/workflows scripts/ci; printf 'env:\\n  SHARD_REPEAT: 1\\n' > .github/workflows/offload.yml; printf '%s\\n' --repeat > scripts/ci/shard.wj; git add .github/workflows/offload.yml scripts/ci/shard.wj; git commit -q -m 'repeat only'; git rev-parse HEAD")
+        let both = out_of(gen + "git checkout -q -b both-options " + w.sha + "; mkdir -p .github/workflows scripts/ci; printf 'env:\\n  SHARD_REPEAT: 1\\n  SHARD_NOCAPTURE: 0\\n' > .github/workflows/offload.yml; printf '%s\\n' --repeat --nocapture > scripts/ci/shard.wj; git add .github/workflows/offload.yml scripts/ci/shard.wj; git commit -q -m 'both options'; git rev-parse HEAD")
+        let r_wf = option_plumbing_refusal(w.src, old_wf, m_rep)
+        ok = show("e4", "repeat=3 against a tree whose own offload.yml lacks SHARD_REPEAT is refused, naming offload.yml", 0, if strings.contains(r_wf, ".github/workflows/offload.yml") && strings.contains(r_wf, "SHARD_REPEAT") { 0 } else { 1 }, r_wf) && ok
+        let r_ro = option_plumbing_refusal(w.src, rep_only, m_nc)
+        ok = show("e4", "copies that know repeat but not nocapture: nocapture=1 is refused (SHARD_NOCAPTURE), repeat=3 is not", 0, if strings.contains(r_ro, "SHARD_NOCAPTURE") && option_plumbing_refusal(w.src, rep_only, m_rep) == "" { 0 } else { 1 }, r_ro) && ok
+        ok = show("e4", "copies that know both options refuse neither", 0, if option_plumbing_refusal(w.src, both, m_rep) == "" && option_plumbing_refusal(w.src, both, m_nc) == "" { 0 } else { 1 }, option_plumbing_refusal(w.src, both, m_nc)) && ok
+        let c4 = cmd_submit(w.cfg, ["--sha", rep_only, "--job", "tests:a_test,nocapture=1", "--repo", w.src, "--lane", "2"])
+        ok = show("e4", "submit of nocapture=1 on the repeat-only tree exits 4 and takes no lane", 4, c4, "") && ok
         let c3 = cmd_submit(w.cfg, ["--sha", old_sha, "--job", "tests:a_test,repeat=3", "--repo", w.src, "--lane", "2"])
         ok = show("e4", "submit of repeat=3 on the old-shard tree exits 4 and takes no lane", 4, c3, "") && ok
         drop_world(w)
