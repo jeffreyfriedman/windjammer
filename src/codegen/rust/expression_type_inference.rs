@@ -392,7 +392,7 @@ impl<'ast> CodeGenerator<'ast> {
                 type_args,
                 ..
             } => {
-                if let Some(t) = self.enumerable_call_type(expr) {
+                if let Some(t) = self.enumerable_call_type(expr).or_else(|| self.declared_turbofish_return(object, method, type_args.as_deref())) {
                     return Some(t); // ADR-0018 enumerable surface (stdlib_surface)
                 }
                 // Explicit turbofish return target: `collect::<Vec<char>>()`, …
@@ -879,6 +879,18 @@ impl<'ast> CodeGenerator<'ast> {
             1 => Some((**err).clone()),
             _ => None,
         }
+    }
+
+    /// `text.parse::<int>()` is a `Result<int, string>`: the result the declaration gives, with the method's own type
+    /// parameter (`parse<F>(self) -> Result<F, String>`) taken from the turbofish.
+    fn declared_turbofish_return(&self, receiver: &Expression<'ast>, method: &str, type_args: Option<&[Type]>) -> Option<Type> {
+        let [annotated] = type_args? else { return None };
+        let receiver = self.infer_expression_type(receiver)?;
+        let name = crate::ir::stdlib_tables::surface_type_name(Self::peel_references(&receiver))?;
+        let (_, generics, _, ret) = self.core_surface().declared(name, method)?;
+        let [param] = generics.as_slice() else { return None };
+        let bound = std::collections::HashMap::from([(param.clone(), annotated.clone())]);
+        Some(Self::apply_generic_subst(&ret?, &bound))
     }
 
     /// Receivers to try for method return lookup: the type itself, then Deref payloads.
