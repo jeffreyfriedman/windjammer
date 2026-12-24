@@ -37,7 +37,8 @@ pub fn predict(rust: &str, source: &str, file: &str) -> Vec<Diagnostic> {
     clashes(rust).iter().map(|c| diagnostic(c, source, file)).collect()
 }
 
-/// Every place in a generated Rust file where two different integer widths must be one type.
+/// Every place in a generated Rust file where two different integer widths must be one type, and every number its type
+/// does not hold.
 pub fn clashes(rust: &str) -> Vec<Clash> {
     let Ok(f) = syn::parse_file(rust) else { return Vec::new() };
     let items = collect_items(&f);

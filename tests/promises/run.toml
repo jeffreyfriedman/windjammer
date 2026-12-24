@@ -542,8 +542,8 @@ stdout_has = ["still-here"]
 name = "repl warns when the compiled build would reject an input and still runs it"
 polarity = "positive"
 args = ["repl"]
-stdin = "let five = 5\nlet add5 = |x: int| x + five\nprintln(\"${add5(1)}\")\n"
-stdout_has = ["6"]
+stdin = "let five: i32 = 5\nlet pair = |x: int| [x, five]\nprintln(\"${pair(1).len()}\")\n"
+stdout_has = ["2"]
 stderr_has = ["warning: the compiled build would reject this"]
 
 [[case]]

@@ -224,11 +224,28 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// `300_u8`: a number the program wrote and its place does not hold (rustc's `overflowing_literals`).
+    fn literal(&mut self, number: &syn::LitInt, negated: bool) -> Ty {
+        let ty = Ty::int(number.suffix());
+        let (signed, bits) = match number.suffix().split_at_checked(1) {
+            Some((sign, "size")) => (sign == "i", 64),
+            Some((sign, bits)) => (sign == "i", bits.parse::<u32>().unwrap_or(128)),
+            None => return ty,
+        };
+        let largest = if signed { (1u128 << (bits.min(127) - 1)) - 1 + u128::from(negated) } else { u128::MAX >> (128 - bits.min(128)) };
+        if bits < 128 && number.base10_parse::<u128>().is_ok_and(|value| value > largest) {
+            let needed = if bits < 64 { "i64" } else { "i128" };
+            let var = Some(number.base10_digits().to_string());
+            self.found.push(Clash { function: self.function.clone(), expr: number.to_string(), left: ty.clone(), right: Ty::int(needed), var });
+        }
+        ty
+    }
+
     pub fn expr(&mut self, e: &syn::Expr) -> Ty {
         use syn::Expr as E;
         match e {
             E::Lit(l) => match &l.lit {
-                syn::Lit::Int(i) => Ty::int(i.suffix()),
+                syn::Lit::Int(i) => self.literal(i, false),
                 syn::Lit::Str(_) => Ty::Ref(Box::new(Ty::StrSlice)),
                 _ => Ty::Unknown,
             },
@@ -239,7 +256,10 @@ impl<'a> Walker<'a> {
                 self.items.of(&c.ty, self.self_ty.as_deref())
             }
             E::Unary(u) => {
-                let t = self.expr(&u.expr);
+                let t = match (&u.op, &*u.expr) {
+                    (syn::UnOp::Neg(_), E::Lit(syn::ExprLit { lit: syn::Lit::Int(i), .. })) => self.literal(i, true),
+                    _ => self.expr(&u.expr),
+                };
                 match u.op {
                     syn::UnOp::Deref(_) => match t {
                         Ty::Ref(x) => *x,

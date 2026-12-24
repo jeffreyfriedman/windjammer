@@ -62,7 +62,8 @@ pub fn local_struct_field_table(
     fields
 }
 
-/// Tuple-variant payloads (`Val::Int(i64)`) are positional fields of `Val::Int` (NUM-FIELD-DECLARED). An enum in a
+/// Tuple-variant payloads (`Val::Int(i64)`) are positional fields of `Val::Int` (NUM-FIELD-DECLARED), and a struct
+/// variant's fields (`Rule::Within { most: int }`) are the fields of `Rule::Within`. An enum in a
 /// nested `mod shapes { .. }` block is keyed by its module path (`shapes::Token::Num`), as its structs are.
 fn merge_variant_payloads_from_items(
     items: &[Item<'_>],
@@ -73,18 +74,13 @@ fn merge_variant_payloads_from_items(
         match item {
             Item::Enum { decl, .. } => {
                 for v in &decl.variants {
-                    if let crate::parser::EnumVariantData::Tuple(tys) = &v.data {
-                        let payload = tys
-                            .iter()
-                            .enumerate()
-                            .map(|(i, t)| (i.to_string(), t.clone()))
-                            .collect();
-                        let key = qualify_struct_key(
-                            module_prefix,
-                            &format!("{}::{}", decl.name, v.name),
-                        );
-                        fields.insert(key, payload);
-                    }
+                    let payload = match &v.data {
+                        crate::parser::EnumVariantData::Tuple(tys) => tys.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect(),
+                        crate::parser::EnumVariantData::Struct(named) => named.iter().cloned().collect(),
+                        crate::parser::EnumVariantData::Unit => continue,
+                    };
+                    let key = qualify_struct_key(module_prefix, &format!("{}::{}", decl.name, v.name));
+                    fields.insert(key, payload);
                 }
             }
             Item::Mod { name, items, .. } => {

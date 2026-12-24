@@ -72,6 +72,7 @@ fn certain_width_mixes_are_found() {
     assert_eq!(n("fn main() { let v: Vec<i64> = Vec::new(); let k = 2_i64; if v.len() > k {} }"), 1, "usize from len() against int");
     assert_eq!(n("fn main() { let o: Option<i64> = None; let d = 0_i32; let x = o.unwrap_or(d); }"), 1, "unwrap_or default");
     assert_eq!(n("struct P { x: i64 }\nfn main() { let a = 1_i32; let p = P { x: a }; }"), 1, "struct field");
+    assert_eq!(n("fn main() { let big = 300_u8; let low = -129_i8; }"), 2, "a number its type does not hold");
 }
 
 #[test]
@@ -91,6 +92,7 @@ fn uncertain_or_valid_shapes_are_not_reported() {
         ("trait impl methods are not inherent", "struct S;\ntrait T { fn f(&self, n: i32) -> i32; }\nimpl T for S { fn f(&self, n: i32) -> i32 { n } }\nfn main() { let s = S; let a = s.f(1_i32); }"),
         ("a generic function", "fn id<T>(t: T) -> T { t }\nfn main() { let a = id(1_i32) + 2_i32; }"),
         ("comparison of one width", "fn main() { let a = 1_i32; if a > 2_i32 {} }"),
+        ("the ends of a type", "fn main() { let a = -128_i8; let b = 255_u8; let c = 9223372036854775807_i64; let d = -9223372036854775808_i64; }"),
         ("pow takes u32", "fn main() { let a = 2_i64; let b = a.pow(3_u32); }"),
     ] {
         let found = clashes(rust);
@@ -113,23 +115,34 @@ fn the_found_shapes_are_rejected_by_rustc() {
     }
 }
 
+/// A program the interpreter runs and rustc rejects: one list holds an `int` and an `i32`.
+const TWO_WIDTHS: &str = "fn main() {\n    let five: i32 = 5\n    let pair = |x: int| [x, five]\n    println(\"${pair(1).len()}\")\n}\n";
+
+fn two_widths(dir: &Path) -> PathBuf {
+    let f = dir.join("two_widths.wj");
+    std::fs::write(&f, TWO_WIDTHS).unwrap();
+    f
+}
+
 #[test]
-fn drift_repros_of_the_families_are_predicted() {
-    let repros = root().join("tests/drift_corpus/repros");
-    {
-        let (f, line) = ("let_literal_captured_by_closure.wj", 5);
-        let d = predicted_widths(&repros.join(f));
-        assert!(!d.is_empty(), "{f}: no prediction");
-        assert!(d.iter().all(|x| x.code == "WJ0003"), "{f}: {d:?}");
-        let at = d[0].primary_span.as_ref().map(|s| s.line_start);
-        assert!(at.is_some_and(|l| l <= line + 6), "{f}: placed at {at:?}");
-    }
+fn a_list_of_two_widths_is_predicted_where_it_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = predicted_widths(&two_widths(tmp.path()));
+    assert!(!d.is_empty() && d.iter().all(|x| x.code == "WJ0003"), "{d:?}");
+    assert_eq!(d[0].primary_span.as_ref().map(|s| s.line_start), Some(3), "{d:?}");
+}
+
+/// The drift corpus's own case of the family compiles: a number with no written type takes the closure parameter's.
+#[test]
+fn a_literal_captured_by_a_closure_is_not_predicted() {
+    assert!(predicted_widths(&root().join("tests/drift_corpus/repros/let_literal_captured_by_closure.wj")).is_empty());
 }
 
 /// `wj check` reports the prediction as an error; an interpreted run warns before the program's output and runs it.
 #[test]
 fn check_errs_and_the_interpreted_run_warns_and_runs() {
-    let f = root().join("tests/drift_corpus/repros/let_literal_captured_by_closure.wj");
+    let tmp = tempfile::tempdir().unwrap();
+    let f = two_widths(tmp.path());
     let wj = env!("CARGO_BIN_EXE_wj");
     let c = std::process::Command::new(wj).arg("check").arg(&f).output().unwrap();
     assert_eq!(c.status.code(), Some(1), "check: {}", String::from_utf8_lossy(&c.stdout));
@@ -137,7 +150,7 @@ fn check_errs_and_the_interpreted_run_warns_and_runs() {
     let r = std::process::Command::new(wj).args(["run", "--interpret"]).arg(&f).output().unwrap();
     let err = String::from_utf8_lossy(&r.stderr);
     assert_eq!(r.status.code(), Some(0), "{err}");
-    assert_eq!(String::from_utf8_lossy(&r.stdout), "6\n");
+    assert_eq!(String::from_utf8_lossy(&r.stdout), "2\n");
     assert!(err.contains("warning[WJ0003]: this runs interpreted, but the compiled build would reject it"), "{err}");
     assert!(err.contains("the interpreter runs it; rustc is stricter"), "{err}");
 }
@@ -147,16 +160,16 @@ fn check_errs_and_the_interpreted_run_warns_and_runs() {
 #[test]
 fn the_interpreted_warning_never_changes_stdout_or_the_exit_status() {
     let tmp = tempfile::tempdir().unwrap();
-    let body = |five: &str| format!("use std::process\n\nfn main() {{\n    {five}\n    let add5 = |x: int| x + five\n    println(\"${{add5(1)}}\")\n    process::exit(3)\n}}\n");
+    let body = |five: &str| format!("use std::process\n\nfn main() {{\n    {five}\n    let pair = |x: int| [x, five]\n    println(\"${{pair(1).len()}}\")\n    process::exit(3)\n}}\n");
     let warned = tmp.path().join("warned.wj");
     let clean = tmp.path().join("clean.wj");
-    std::fs::write(&warned, body("let five = 5")).unwrap();
+    std::fs::write(&warned, body("let five: i32 = 5")).unwrap();
     std::fs::write(&clean, body("let five: int = 5")).unwrap();
     let run = |f: &Path| std::process::Command::new(env!("CARGO_BIN_EXE_wj")).args(["run", "--interpret"]).arg(f).output().unwrap();
     let (w, c) = (run(&warned), run(&clean));
     assert!(String::from_utf8_lossy(&w.stderr).contains("warning[WJ0003]"), "the clash is predicted: {}", String::from_utf8_lossy(&w.stderr));
     assert!(!String::from_utf8_lossy(&c.stderr).contains("WJ0003"), "the workaround is not: {}", String::from_utf8_lossy(&c.stderr));
-    assert_eq!(w.stdout, b"6\n");
+    assert_eq!(w.stdout, b"2\n");
     assert_eq!(w.stdout, c.stdout, "stdout is the program's alone");
     assert_eq!(w.status.code(), Some(3));
     assert_eq!(w.status.code(), c.status.code(), "the exit status is the program's");
@@ -166,7 +179,7 @@ fn the_interpreted_warning_never_changes_stdout_or_the_exit_status() {
 fn the_documented_workaround_builds_and_is_not_reported() {
     let tmp = tempfile::tempdir().unwrap();
     let f = tmp.path().join("five.wj");
-    std::fs::write(&f, "fn main() {\n    let five: int = 5\n    let add5 = |x: int| x + five\n    println(\"${add5(1)}\")\n}\n").unwrap();
+    std::fs::write(&f, "fn main() {\n    let five: int = 5\n    let pair = |x: int| [x, five]\n    println(\"${pair(1).len()}\")\n}\n").unwrap();
     assert!(predicted_widths(&f).is_empty());
     let rust = built_rust(&f).expect("builds");
     assert!(rustc_rejects(&rust).is_none(), "{rust}");
@@ -217,7 +230,8 @@ fn predictions_across_the_corpora() {
             // `windjammer_runtime` is not linked here: its E0432/E0433 do not stop type checking, so E0308 is still reported.
             // A name defined twice in the program (E0428) would, on some rustc versions, hide it: that is a broken program.
             assert!(!err.contains("E0428"), "{rel}: the program defines a name twice, fix the program:\n{err}");
-            assert!(err.contains("E0308"), "{rel}: rustc rejects it, but not with E0308:\n{err}");
+            // A number its type does not hold has no code of its own in rustc.
+            assert!(err.contains("E0308") || err.contains("literal out of range for"), "{rel}: rustc rejects it, but not with E0308:\n{err}");
             hits.push(format!("{rel} {}", d.len()));
         }
     }
@@ -252,8 +266,6 @@ fn predictions_across_the_corpora() {
         "tests/dogfood/voxel_raymarch.wj 4",
         // `int_element_compared_with_len_and_used_as_index` and `struct_field_read_moves_literal_to_i32` were pinned here while
         // rustc rejected their build; the width-13 merge (23231c430) fixed the emitted widths, so they are no longer predicted.
-        "tests/drift_corpus/repros/let_literal_captured_by_closure.wj 1",
-        "tests/engine_parity/closure_params.wj 1",
         // the vecpass interpreter-soundness programs (docs/design/interp-soundness/vecretag.md): an untyped literal list passed to a
         // `Vec<iN>` / `Vec<f32>` formal is retagged by the interpreter; compiled, rustc rejects the width mix (E0308), as predicted
         "tests/engine_parity/vec_retag_int.wj 12",
@@ -265,8 +277,6 @@ fn predictions_across_the_corpora() {
         "tests/error_system_e2e/test_type_errors.wj 1",
         "tests/fixtures/library_multipass/postgres_query_vec_params.wj 1",
         "tests/fixtures/library_multipass/u64_index_len_compare.wj 1",
-        "tests/inference_corpus/closure_len_width.wj 1",
-        "tests/spec/closures/SPEC-CLOS-009.wj 1",
     ];
     assert_eq!(hits, pinned, "files with a width prediction changed (scanned {} files)", files.len());
 }

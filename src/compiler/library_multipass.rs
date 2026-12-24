@@ -769,7 +769,7 @@ pub(crate) fn build_library_multipass(
     let step4b_analyze_start = Instant::now();
     let mut step_done = 0usize;
     let mut step4b_analyzed_count = 0usize;
-    let library_consts = std::sync::Arc::new(Analyzer::library_const_types(&parsed_programs));
+    let library_types = crate::analyzer::LibraryTypes::from_programs(&parsed_programs);
     let mut step4b_skipped_count = 0usize;
     {
         let user_in_reanalysis = user_file_indices
@@ -864,7 +864,7 @@ pub(crate) fn build_library_multipass(
             &global_copy_structs,
             &global_struct_fields,
             &struct_defining_module_paths,
-            &library_consts,
+            &library_types,
             &trait_receivers,
             enable_lint,
         )
@@ -1285,7 +1285,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_explicit_copy_types_registry((*global_explicit_copy_structs_arc).clone());
             codegen.set_non_copy_types_registry((*global_non_copy_types_arc).clone());
             codegen.set_global_struct_field_types((*global_struct_fields).clone());
-            codegen.set_library_const_types(&library_consts);
+            codegen.set_library_const_types(&library_types.consts);
             codegen.set_global_enum_variant_types((*global_enum_variant_types).clone());
             super::library_codegen_inputs::apply_stdlib_api_types(&mut codegen, &needed_stdlib_modules, config);
             codegen.set_output_position(&analysis.output_file, output, src_base.as_path());
@@ -1586,7 +1586,7 @@ fn analyze_file_for_step4b(
         HashMap<String, HashMap<String, crate::parser::ast::types::Type>>,
     >,
     struct_defining_module_paths: &std::sync::Arc<HashMap<String, Vec<Vec<String>>>>,
-    library_consts: &std::sync::Arc<HashMap<String, crate::parser::ast::types::Type>>,
+    library_types: &crate::analyzer::LibraryTypes,
     trait_receivers: &std::sync::Arc<crate::analyzer::trait_receivers::TraitReceivers>,
     enable_lint: bool,
 ) -> Result<Step4bFileAnalysis, String> {
@@ -1605,7 +1605,7 @@ fn analyze_file_for_step4b(
         struct_defining_module_paths.clone(),
     );
     analyzer.ownership_preconverged = true;
-    analyzer.seed_module_const_types(library_consts.clone());
+    analyzer.seed_library_types(library_types);
     analyzer.trait_receivers = trait_receivers.clone();
 
     analyzer

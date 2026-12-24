@@ -84,7 +84,7 @@ fn test_construction() -> i32 {
     let rgba = Color::Rgba(255_i32, 255_i32, 255_i32, 255_i32);
     let _circle = Shape::Circle(10.0_f32);
     let _rect = Shape::Rectangle(5.0_f32, 10.0_f32);
-    (test_color_match(rgb) + test_color_match(rgba)) as i32
+    test_color_match(rgb) + test_color_match(rgba)
 }
 
 #[inline]

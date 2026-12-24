@@ -32,6 +32,6 @@ fn recursive_process(nodes: &Vec<Node>, idx: i32) -> i32 {
     }
     let node = nodes[idx as usize].clone();
     let result = process_node(&node);
-    (result + recursive_process(nodes, idx + 1_i32)) as i32
+    result + recursive_process(nodes, idx + 1_i32)
 }
 

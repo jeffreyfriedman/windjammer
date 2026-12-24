@@ -41,9 +41,9 @@ fn test_triangle() -> f32 {
 #[inline]
 fn has_large_dimension(shape: Shape) -> bool {
     match shape {
-        Shape::Circle { radius: r } => r > (10.0_f64 as f32),
-        Shape::Rectangle { width: w, height: _ } => w > (10.0_f64 as f32),
-        Shape::Triangle { base: _, height: h } => h > (10.0_f64 as f32),
+        Shape::Circle { radius: r } => r > 10.0_f32,
+        Shape::Rectangle { width: w, height: _ } => w > 10.0_f32,
+        Shape::Triangle { base: _, height: h } => h > 10.0_f32,
     }
 }
 

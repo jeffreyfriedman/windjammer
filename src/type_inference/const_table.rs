@@ -123,6 +123,12 @@ impl ConstTable {
     }
 }
 
+/// `module::NAME` for a constant declared at `location`: how the program's other files name it.
+pub(crate) fn qualified_name(location: &crate::parser::SourceLocation, name: &str) -> Option<String> {
+    let module = module_of_file(&location.as_ref()?.file.to_string_lossy())?;
+    Some(format!("{module}::{name}"))
+}
+
 fn module_of_file(file: &str) -> Option<String> {
     let path = std::path::Path::new(file);
     let stem = path.file_stem().and_then(|s| s.to_str())?;

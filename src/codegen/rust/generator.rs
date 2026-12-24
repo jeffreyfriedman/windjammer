@@ -418,6 +418,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) ir_module: Option<crate::ir::pipeline::IrModule>,
     /// Hard errors for boundary calls with no registry signature (fail closed — no guesses).
     pub(crate) boundary_signature_errors: std::cell::RefCell<Vec<String>>,
+    /// Numbers of a type nothing settles that a cast would have cut (NUM-UNSETTLED): `refuse_unsettled_numbers`.
+    pub(crate) unsettled_numbers: std::cell::RefCell<Vec<crate::codegen::rust::solver_widths::UnsettledNumber>>,
 }
 
 // RECURSION GUARD MACRO: Check depth before entering recursive functions
@@ -641,6 +643,7 @@ impl<'ast> CodeGenerator<'ast> {
             ir_module_functions: Vec::new(),
             ir_module: None,
             boundary_signature_errors: std::cell::RefCell::new(Vec::new()),
+            unsettled_numbers: Default::default(),
         }
     }
 

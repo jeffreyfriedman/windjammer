@@ -57,14 +57,14 @@ run by the book's tests.
 ## The REPL tells you what the compiler would say
 
 The REPL runs in the interpreter, and the interpreter runs everything that would run compiled. A few inputs are valid for
-the interpreter yet would be refused by the compiled build, such as mixing two integer widths in one expression. The
+the interpreter yet would be refused by the compiled build, such as mixing two integer widths in one list. The
 REPL warns about those and then runs them anyway, so you learn while you explore:
 
 ```sh,verify
-$ printf 'let five = 5\nlet add5 = |x: int| x + five\nadd5(1)\n' | wj repl 2>&1 | grep -c "the compiled build would reject this"
+$ printf 'let five: i32 = 5\nlet pair = |x: int| [x, five]\npair(1).len()\n' | wj repl 2>&1 | grep -c "the compiled build would reject this"
 1
-$ printf 'let five = 5\nlet add5 = |x: int| x + five\nadd5(1)\n' | wj repl 2>/dev/null
-6
+$ printf 'let five: i32 = 5\nlet pair = |x: int| [x, five]\npair(1).len()\n' | wj repl 2>/dev/null
+2
 ```
 
 The same checks are what [Interpreter or compiled](interpreter-or-compiled.md) describes for whole programs. When an idea

@@ -874,7 +874,7 @@ impl<'ast> CodeGenerator<'ast> {
                         self.usize_variables.remove(vn);
                         self.local_var_types.insert(vn.to_string(), Type::Uint);
                     }
-                } else if self.assignment_int_target_type.is_none() {
+                } else if self.assignment_int_target_type.is_none() && !Self::passes_a_number(value) {
                     if let Some(vn) = var_name {
                         if let Some(elem) = self
                             .local_var_types

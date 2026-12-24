@@ -61,10 +61,10 @@ fn a_program_with_other_effects_is_built_but_not_run_again() {
 #[test]
 fn a_build_the_interpreter_runs_but_rustc_rejects_fails_verification() {
     let d = tempfile::tempdir().unwrap();
-    // drift family A: the backend types `five` as i32 beside the i64 parameter (ledgered, docs/drift/findings.md)
-    let f = program(d.path(), "five.wj", "fn main() {\n    let five = 5\n    let add5 = |x: int| x + five\n    println(\"${add5(1)}\")\n}\n");
+    // one list of an `int` and an `i32`: the interpreter has one integer type, rustc needs one element type
+    let f = program(d.path(), "five.wj", "fn main() {\n    let five: i32 = 5\n    let pair = |x: int| [x, five]\n    println(\"${pair(1).len()}\")\n}\n");
     let (out, err, code) = verify(&f, "");
-    assert_eq!(out, "6\n", "{err}");
+    assert_eq!(out, "2\n", "{err}");
     assert_eq!(code, Some(1), "{err}");
     assert!(err.contains("the interpreter ran the program, but the compiled build failed"), "{err}");
 }

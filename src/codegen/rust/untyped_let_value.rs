@@ -1,6 +1,6 @@
 //! Initializer of a `let` without a type annotation.
 
-use crate::parser::Expression;
+use crate::parser::{Expression, Literal};
 
 use super::{string_utilities, CodeGenerator};
 
@@ -27,5 +27,16 @@ impl<'ast> CodeGenerator<'ast> {
         }
         // CLONE-USE-AFTER-MOVE: `let t = s` with `s` read again copies `s`.
         self.copy_if_read_again(value, s)
+    }
+
+    /// `let chunk = conn.read(4096)?`: the call takes a number of its own, which is no element of the list it returns.
+    pub(in crate::codegen::rust) fn passes_a_number(value: &Expression<'ast>) -> bool {
+        match value {
+            Expression::TryOp { expr, .. } => Self::passes_a_number(expr),
+            Expression::MethodCall { arguments, .. } => {
+                arguments.iter().any(|(_, arg)| matches!(arg, Expression::Literal { value: Literal::Int(_), .. }))
+            }
+            _ => false,
+        }
     }
 }

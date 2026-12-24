@@ -368,7 +368,7 @@ mod owned_but_not_returned_tests {
             str_ref_optimizable_params: HashSet::new(),
             module_path: Vec::new(),
             module_const_types: Default::default(),
-            type_aliases: Default::default(),
+            type_aliases: Default::default(), generic_types: Default::default(),
             imported_paths: Default::default(), param_traits: Default::default(),
         };
 

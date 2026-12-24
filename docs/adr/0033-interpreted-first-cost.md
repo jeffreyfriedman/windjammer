@@ -217,7 +217,7 @@ predictable families, and `--verify` (or the opt-in background build) becomes th
   widths must be one type. The checker's in-process Rust is the trigger; the build's own output (`wj build --no-cargo
   --no-lint`, a child process inside `wj`) is what is reported on. `wj check` reports WJ0003 errors; `wj run
   --interpret` prints them as warnings and runs. Gate: `tests/width_prediction_test.rs`.
-  - Reported: `let_literal_captured_by_closure`, `literal_in_option_field_arm`, `shadow_match_binding_literal`,
+  - Reported when this was written: `let_literal_captured_by_closure`, `literal_in_option_field_arm`, `shadow_match_binding_literal`,
     `shadowed_option_literal_arms`, `62_vec_alias_semantics`, the value-position programs `closure_params`,
     `closures_compiled` and `option_arm_values`, the inference-corpus program `closure_len_width`, a library fixture,
     a spec program (`SPEC-CLOS-009`) and a compute shader written as `.wj`; outside the scanned corpora, `scripts/wj/spec_oracle.wj` (its build emits

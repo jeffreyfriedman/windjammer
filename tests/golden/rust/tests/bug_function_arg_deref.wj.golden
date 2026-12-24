@@ -1,6 +1,6 @@
 #[inline]
 fn add_numbers(a: i32, b: i32) -> i32 {
-    (a + b) as i32
+    a + b
 }
 
 #[inline]

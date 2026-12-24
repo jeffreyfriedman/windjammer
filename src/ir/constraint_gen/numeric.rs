@@ -35,14 +35,18 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let field_var = self.cs.fresh_var();
         let _ = obj_var;
         let fields = self.struct_field_types.unwrap_or_else(|| empty_struct_field_types());
-        match crate::ir::expr_static_type::declared_type_of(expr, &self.analyzed.decl, fields)
-            .or_else(|| self.local_struct_field_type(object, expr, fields))
+        let on_receiver = self.field_of_generic(object, expr);
+        let declared = || {
+            crate::ir::expr_static_type::declared_type_of(expr, &self.analyzed.decl, fields).or_else(|| self.local_struct_field_type(object, expr, fields))
+        };
+        match on_receiver.unwrap_or_else(declared)
             .or_else(|| match expr {
                 // `m.metallic` where `m` is a loop element or a method result of a declared struct type.
                 Expression::FieldAccess { field, .. } => self.declared_field_type(&self.static_type(object)?, field),
                 _ => None,
             })
-            .map(|ty| parser_type_to_base_type(&ty))
+            .or_else(|| self.composed_static_type(expr))
+            .map(|ty| self.base_of(&ty))
             .filter(|b| *b != BaseType::Inferred)
         {
             Some(base) => {
@@ -116,7 +120,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let Some(payload) = self.variant_payload_fields(callee) else { return };
         for (i, (&v, (_, a))) in arg_vars.iter().zip(arguments.iter()).enumerate() {
             let Some(ty) = payload.get(&i.to_string()) else { continue };
-            let base = parser_type_to_base_type(ty);
+            let base = self.base_of(ty);
             // A named payload type (a struct, or the enum's own generic `T`) fixes no width.
             if base == BaseType::Inferred || crate::ir::constraints::contains_named(&base) {
                 continue;
@@ -138,7 +142,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     .parameters
                     .iter()
                     .find(|p| &p.name == name)
-                    .map(|p| parser_type_to_base_type(&p.type_))
+                    .map(|p| self.base_of(&p.type_))
             }),
             // `let b = Box { .. }`: the struct.
             Expression::StructLiteral { name, .. } => Some(BaseType::Custom(name.clone())),
@@ -146,7 +150,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             Expression::Call { function, arguments, .. } => {
                 let name = Self::extract_callee_name(function)?;
                 let sig = self.resolve_free_callee_signature(&name, arguments.len())?;
-                sig.return_type.as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred)
+                sig.return_type.as_ref().map(|t| self.base_of(t)).filter(|b| *b != BaseType::Inferred)
             }
             // `let parts = strings.split(text, "-")`: a module function's declared return type.
             Expression::MethodCall { object, method, arguments, .. } => {
@@ -155,12 +159,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     return None;
                 }
                 let sig = self.resolve_callee_signature(&format!("{}::{}", name, method), arguments.len())?;
-                sig.return_type.as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred)
+                sig.return_type.as_ref().map(|t| self.base_of(t)).filter(|b| *b != BaseType::Inferred)
             }
             other => {
                 let fields = self.struct_field_types.unwrap_or_else(|| empty_struct_field_types());
                 crate::ir::expr_static_type::declared_type_of(other, &self.analyzed.decl, fields)
-                    .map(|t| parser_type_to_base_type(&t))
+                    .map(|t| self.base_of(&t))
             }
         }
     }
@@ -283,7 +287,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         // NUM-USIZE (ADR-0028): a length or count whose user signature returns `usize` is an index source
         // (core-type lengths are typed by the surface above). An unresolved receiver may be a user type
         // with its own `len`: its width is unknown.
-        let declared_ret = sig.as_ref().filter(|_| !surface).and_then(|s| s.return_type.as_ref()).map(parser_type_to_base_type);
+        let declared_ret = sig.as_ref().filter(|_| !surface).and_then(|s| s.return_type.as_ref()).map(|t| self.base_of(t));
         let index_source = !surface && arguments.is_empty() && is_index_source_method(method) && declared_ret == Some(BaseType::Usize);
         self.emit_call_result_type_constraints(result, sig.as_ref().filter(|_| !surface && !index_source), Some(method.as_str()), Some(obj_var));
         if arguments.is_empty() && is_index_source_method(method) && !surface && !index_source && receiver_type.is_none() {
@@ -419,7 +423,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let (Expression::Identifier { name: ctor, .. }, [(_, Expression::Identifier { name, .. })]) = (&**function, arguments.as_slice()) else {
             return;
         };
-        let payload = match (parser_type_to_base_type(rt), ctor.as_str()) {
+        let payload = match (self.base_of(rt), ctor.as_str()) {
             (BaseType::Result(t, _), "Ok") | (BaseType::Option(t), "Some") => *t,
             (BaseType::Result(_, e), "Err") => *e,
             _ => return,
@@ -442,6 +446,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// The static type of an expression, from declarations and the typed core surface (option C, stage C1).
     /// `None` when a part of it is not declared: callers then keep their previous behavior.
     pub(super) fn static_type(&self, expr: &Expression<'ast>) -> Option<Type> {
+        let declared = self.declared_static_type(expr).or_else(|| self.composed_static_type(expr))?;
+        Some(super::structure::expand_aliases(&declared, &self.analyzed.type_aliases))
+    }
+
+    fn declared_static_type(&self, expr: &Expression<'ast>) -> Option<Type> {
         match expr {
             Expression::Identifier { name, .. } => {
                 let var = self.bound_var(name);
@@ -461,7 +470,13 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             Expression::Unary { op: crate::parser::ast::operators::UnaryOp::MutRef, operand, .. } => {
                 self.static_type(operand).map(|t| Type::MutableReference(Box::new(t)))
             }
-            Expression::StructLiteral { name, .. } => Some(Type::Custom(name.clone())),
+            Expression::StructLiteral { name, fields, .. } => Some(self.struct_literal_type(name, fields)),
+            // `[Ev { at: 1 }, Ev { at: 2 }]`: a list of `Ev`, so a closure over it reads declared fields.
+            Expression::Array { elements, .. } => {
+                let mut types = elements.iter().map(|e| self.static_type(e));
+                let element = types.next()??;
+                (types.all(|t| t.as_ref() == Some(&element)) && !contains_unfixed(&element)).then(|| Type::Vec(Box::new(element)))
+            }
             Expression::MethodCall { object, method, type_args, arguments, .. } => {
                 // `strings.split(text, "-")`: a module function's declared return type.
                 if let Expression::Identifier { name, .. } = &**object {
@@ -500,6 +515,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             Expression::Binary { left, op, .. } => self.operator_impl_result(op, left),
             Expression::FieldAccess { object, field, .. } => {
                 let fields = self.struct_field_types.unwrap_or_else(|| empty_struct_field_types());
+                if let Some(on_receiver) = self.field_of_generic(object, expr) {
+                    return on_receiver;
+                }
                 crate::ir::expr_static_type::declared_type_of(expr, &self.analyzed.decl, fields)
                     .or_else(|| self.declared_field_type(&self.static_type(object)?, field))
             }
@@ -524,7 +542,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     let ty = ret.unwrap_or_else(|| crate::typing::core_surface::self_type(type_name, &generics));
                     return Some(ty).filter(|t| !contains_generic(t));
                 }
-                self.resolve_free_callee_signature(&name, arguments.len())?.return_type.clone()
+                self.instantiated_return(self.resolve_free_callee_signature(&name, arguments.len())?, arguments)
             }
             other => {
                 let fields = self.struct_field_types.unwrap_or_else(|| empty_struct_field_types());
@@ -538,6 +556,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// The declared type of field `field` of a struct-typed value (`None` for a field the struct table does not
     /// declare, or a receiver that is not a struct).
     pub(super) fn declared_field_type(&self, receiver: &Type, field: &str) -> Option<Type> {
+        let receiver = super::value_types::behind_pointer(receiver);
         let base = crate::ir::receiver_type::type_to_struct_base(receiver)?;
         let fields = self.struct_field_types?;
         // The struct the file imports under this name (a homonym in another module is another struct), or the path
@@ -548,7 +567,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let ty = by_identity
             .or_else(|| crate::type_inference::struct_field_registry::lookup_struct_field_map(fields, &base, &HashMap::new(), &HashMap::new()))?
             .get(field)?;
-        Some(strip_refs(ty).clone()).filter(|t| !contains_generic(t))
+        self.of_receiver(receiver, strip_refs(ty)).filter(|t| !contains_generic(t))
     }
 
     /// Binds a `for` pattern. `for line in text.lines()`: a plain loop binding has the declared element type of the
@@ -556,8 +575,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn bind_loop_pattern(&mut self, pattern: &Pattern<'ast>, iterable: &Expression<'ast>) -> ConstraintVar {
         let element = self.surface_shape(iterable).and_then(|t| sequence_element(&t));
         let loop_var = self.bind_pattern(pattern);
-        if let (Some(t), Pattern::Identifier(_) | Pattern::MutBinding(_)) = (element, pattern) {
-            self.var_static_types.insert(loop_var, t);
+        match (element, pattern) {
+            (Some(t), Pattern::Identifier(_) | Pattern::MutBinding(_)) => {
+                self.var_static_types.insert(loop_var, t);
+            }
+            (Some(t), _) => self.record_pattern_static_types(pattern, &t),
+            _ => {}
         }
         loop_var
     }
@@ -632,7 +655,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn user_receiver_type(&self, object: &Expression<'ast>) -> Option<String> {
         let t = self.static_type(object)?;
         let t = strip_refs(&t);
-        if !matches!(t, Type::Custom(_)) || crate::typing::core_surface::surface_type_name(t).is_some() {
+        if !matches!(t, Type::Custom(_) | Type::Parameterized(..)) || crate::typing::core_surface::surface_type_name(t).is_some() {
             return None;
         }
         crate::ir::receiver_type::type_to_struct_base(t)
@@ -697,7 +720,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn user_method_return(&self, receiver: &Type, method: &str, arg_count: usize) -> Option<Type> {
         let base = crate::ir::receiver_type::type_to_struct_base(receiver)?;
         let ret = self.resolve_type_member(&base, method, arg_count)?.return_type.clone()?;
-        let ret = if is_self_type(&ret) { Type::Custom(base) } else { ret };
+        let ret = if is_self_type(&ret) { Self::own_type(receiver, base) } else { self.of_receiver(receiver, &ret)? };
         Some(ret).filter(|t| !contains_generic(t) && *t != Type::Infer)
     }
 }
@@ -707,7 +730,7 @@ pub(super) fn is_self_type(t: &Type) -> bool {
     matches!(t, Type::Custom(n) if n == "Self")
 }
 
-fn strip_refs(t: &Type) -> &Type {
+pub(super) fn strip_refs(t: &Type) -> &Type {
     match t {
         Type::Reference(i) | Type::MutableReference(i) => strip_refs(i),
         other => other,
@@ -725,7 +748,7 @@ pub(super) fn numeric_base_of(t: &Type) -> Option<BaseType> {
     .then_some(b)
 }
 
-fn contains_generic(t: &Type) -> bool {
+pub(super) fn contains_generic(t: &Type) -> bool {
     match t {
         Type::Generic(_) => true,
         Type::Infer => false,
@@ -739,8 +762,8 @@ fn contains_generic(t: &Type) -> bool {
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// A module `const` / `static` has its declared type (`const SIZE: i32`): the class is modeled.
     pub(super) fn type_module_constant(&mut self, name: &str, v: ConstraintVar) {
-        let Some(ty) = self.analyzed.module_const_types.get(name) else { return };
-        let base = parser_type_to_base_type(ty);
+        let Some(ty) = self.analyzed.module_const_types.get(name.strip_prefix("crate::").unwrap_or(name)) else { return };
+        let base = self.base_of(ty);
         if base != BaseType::Inferred {
             self.cs.add_because(Constraint::TypeIs(v, base.clone()), tagged("NUM-DECLARED"));
             emit_numeric_class_constraint(&mut self.cs, v, &base);
@@ -784,6 +807,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let (Pattern::Identifier(n) | Pattern::MutBinding(n)) = pattern else { return };
         if let Some(t) = static_ty {
             self.var_static_types.insert(bound_var, t);
+        }
+        if matches!(value, Expression::Closure { .. }) {
+            self.local_closures.insert(bound_var);
         }
         if declared.is_none() && is_borrow_initializer(value) {
             self.numeric_unmodelled.borrowed_bindings.push(n.clone());

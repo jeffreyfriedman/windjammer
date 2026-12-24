@@ -569,38 +569,11 @@ impl<'ast> CodeGenerator<'ast> {
         // Signed i32 must NOT go this path — negatives wrap on `as usize`. Prefer
         // casting `.len()` to `i32` via `expression_narrow_signed_width_for_len_compare`
         // (P3.338 / `test_len_compared_to_i32_variable`).
-        let mut skip_mixed_int_promotion = solver_agreed;
-        if is_comparison && !solver_agreed {
-            let narrow_unsigned = |expr: &Expression<'ast>| {
-                self.infer_expression_type(expr).is_some_and(|t| {
-                    matches!(t, Type::Uint)
-                        || matches!(t, Type::Custom(n) if n == "u32" || n == "u64")
-                })
-            };
-            if narrow_unsigned(left) && right_is_usize {
-                left_str = format!("{left_str} as usize");
-                skip_mixed_int_promotion = true;
-            } else if narrow_unsigned(right) && left_is_usize {
-                right_str = format!("{right_str} as usize");
-                skip_mixed_int_promotion = true;
-            } else if !skip_mixed_int_promotion && right_is_usize && !left_is_usize {
-                // Skip when loop-scan already chose `i as usize` vs bare `.len()`.
-                if let Some(width) = self.expression_narrow_signed_width_for_len_compare(left) {
-                    right_str = format!("({right_str} as {width})");
-                    skip_mixed_int_promotion = true;
-                } else if let Some(width) = self.expression_unsigned_width_for_len_cast(left) {
-                    right_str = format!("({right_str} as {width})");
-                    skip_mixed_int_promotion = true;
-                }
-            } else if !skip_mixed_int_promotion && left_is_usize && !right_is_usize {
-                if let Some(width) = self.expression_narrow_signed_width_for_len_compare(right) {
-                    left_str = format!("({left_str} as {width})");
-                    skip_mixed_int_promotion = true;
-                } else if let Some(width) = self.expression_unsigned_width_for_len_cast(right) {
-                    left_str = format!("({left_str} as {width})");
-                    skip_mixed_int_promotion = true;
-                }
-            }
+        let widened = !solver_agreed && (is_comparison || is_arithmetic) && self.widen_mixed_operands((left, &mut left_str), (right, &mut right_str));
+        let mut skip_mixed_int_promotion = solver_agreed || widened;
+        let uncast = (self.is_unsettled(left) || self.is_unsettled(right)).then(|| (Self::written_cast(left, &left_str), Self::written_cast(right, &right_str)));
+        if is_comparison && !skip_mixed_int_promotion {
+            skip_mixed_int_promotion = self.cast_len_to_compared_width((left, &mut left_str, left_is_usize), (right, &mut right_str, right_is_usize));
         }
 
         if usize_signed_int_cast_will_apply && !skip_mixed_int_promotion {
@@ -924,6 +897,11 @@ impl<'ast> CodeGenerator<'ast> {
         // Mixed `usize` + `i32` in `+` / `-` (dogfooding: voxel grid coordinates).
         if !solver_agreed && is_arithmetic && matches!(op, BinaryOp::Add | BinaryOp::Sub) {
             self.promote_usize_i32_mixed_add_sub(left, right, &mut left_str, &mut right_str);
+        }
+
+        if let Some((l, r)) = uncast {
+            self.refuse_cut_to_a_guess((left, &l, &left_str), right);
+            self.refuse_cut_to_a_guess((right, &r, &right_str), left);
         }
 
         // E0277: mixed f32/f64 (inference + `as f32` vs default `_f64` literals).
