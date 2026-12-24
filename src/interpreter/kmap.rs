@@ -204,12 +204,20 @@ fn dense_fits(max: usize, len: usize) -> bool {
     max < (2 * len).max(16)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Keys hashed on this thread (each `finish` is one hash, a table's rehash on growth included).
+    static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A small multiplicative hasher (keys are integers and short strings; the order is never observed).
 #[derive(Default)]
 struct Fx(u64);
 
 impl Hasher for Fx {
     fn finish(&self) -> u64 {
+        #[cfg(test)]
+        HASHED.with(|c| c.set(c.get() + 1));
         self.0
     }
     /// Eight bytes per round (a string key costs one multiply per word, not per byte), the tail as one word.
@@ -325,8 +333,13 @@ impl KMap {
     /// An array to a table (a hash-exact key without a slot, or too far past the others, arrives).
     fn spread(&mut self) {
         self.demote();
-        if let Store::Dense { slots, .. } = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) {
-            self.store = Store::Table(slots.into_iter().flatten().map(|(k, v)| (HKey::of(&k.0).expect("an integer key"), (k, v))).collect());
+        if let Store::Dense { slots, len } = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) {
+            // The length is known, so the table is sized once for it and the key that is arriving. `collect` over
+            // the flattened slots cannot (its size hint has no lower bound), and would regrow and rehash every
+            // entry at each doubling: the table moves, with its 100 byte entries, about twice over.
+            let mut t = HashMap::with_capacity_and_hasher(len + 1, BuildHasherDefault::<Fx>::default());
+            t.extend(slots.into_iter().flatten().map(|(k, v)| (HKey::of(&k.0).expect("an integer key"), (k, v))));
+            self.store = Store::Table(t);
         }
     }
 
@@ -884,6 +897,24 @@ mod tests {
             s.insert(int(i * 1000), Value::Unit);
         }
         assert!(matches!(s.store, Store::Table(_)));
+    }
+
+    /// An array that turns into a table sizes it once: every entry is hashed once (a table grown by doubling
+    /// hashes each again at every regrowth), and there is room for the arriving key without growing.
+    #[test]
+    fn spread_sizes_the_table_for_the_arrays_length() {
+        let mut m = KMap::hash_map(BTreeMap::new());
+        for i in 0..1000i128 {
+            m.insert(int(i), Value::Unit);
+        }
+        assert_eq!(m.store_kind(), "dense");
+        let before = HASHED.with(|c| c.get());
+        m.insert(int(5_000_000), Value::Unit);
+        let hashed = HASHED.with(|c| c.get()) - before;
+        let Store::Table(t) = &m.store else { panic!("a far key makes a table, not {}", m.store_kind()) };
+        assert_eq!(t.len(), 1001);
+        // 1000 moved entries, the arriving key's own lookup and insert: no rehash on growth
+        assert!(hashed <= 1000 + 2, "hashed {hashed} times for 1001 keys");
     }
 
     macro_rules! same {
