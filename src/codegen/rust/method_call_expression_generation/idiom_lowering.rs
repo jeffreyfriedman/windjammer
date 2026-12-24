@@ -117,6 +117,11 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// `self.text[0..self.text.len() - 2]` (the parser's `slice`) becomes an index of a range: it only reads `self`.
+    pub(in crate::codegen::rust) fn is_index_of_range(&self, receiver_type: Option<&str>, method: &str, arguments: usize) -> bool {
+        matches!(method, "slice" | "substring") && arguments == 2 && !self.receiver_defines_method(receiver_type, method)
+    }
+
     /// Does the receiver's (user) type define `method`? Then the call is not the stdlib one of that name.
     pub(in crate::codegen::rust) fn receiver_defines_method(&self, receiver_type: Option<&str>, method: &str) -> bool {
         receiver_type.is_some_and(|rt| self.method_exists_on_type_name(rt, method))

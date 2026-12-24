@@ -1455,7 +1455,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Split borrows on different fields (self.dash.activate(&mut self.player)) need no temp.
         let receiver_borrows_self = self.codegen_expression_traces_to_self(object);
         let mut self_borrow_temps: Vec<(String, String)> = Vec::new();
-        let args = if receiver_borrows_self {
+        let args = if receiver_borrows_self && !self.is_index_of_range(receiver_type_name.as_deref(), method, arguments.len()) {
             let needs_extraction = arguments.iter().any(|(_label, arg)| {
                 self.expression_borrows_self(arg) && !self.disjoint_self_field_accesses(object, arg)
             });
