@@ -142,8 +142,10 @@ name = "run --allow-network performs real requests"
 polarity = "positive"
 files = { "m.wj" = "use std::http\n\nfn main() {\n    match http::get(\"http://127.0.0.1:9/hello\") {\n        Ok(r) => println(\"${r.status_code()}\"),\n        Err(e) => println(\"ERR ${e}\"),\n    }\n}\n" }
 args = ["run", "--interpret", "--allow-network", "{w}/m.wj"]
-stdout_has = ["ERR Connection refused"]
-output_lacks = ["network access is disabled"]
+# Each OS words a refused connection its own way ("Connection refused", "actively refused it"); what the promise needs
+# is that the request was really tried: an error, and not the disabled-network one or Winsock failing to load (10106).
+stdout_has = ["ERR ", "refused"]
+output_lacks = ["network access is disabled", "os error 10106"]
 
 [[case]]
 name = "run --allow-network still reports parse errors"
