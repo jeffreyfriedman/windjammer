@@ -24,9 +24,9 @@ const WJ: &str = env!("CARGO_BIN_EXE_wj");
 /// runs from `pkg/`, so `../data/...` is the repo-relative spelling that used to work from the root.
 fn run(body: &str) -> (bool, String) {
     // not under the system temp directory: a read there is "the test's own business" and never flagged
-    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
-    fs::create_dir_all(&base).unwrap();
-    let dir = TempDir::new_in(&base).unwrap();
+    let base = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"));
+    fs::create_dir_all(base).unwrap();
+    let dir = TempDir::new_in(base).unwrap();
     let files = [
         ("pkg/wj.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n[lib]\n\n[capabilities]\nfs.read = [\"../**\"]\n".to_string()),
         ("data/present.txt", "hello".to_string()),
@@ -47,7 +47,7 @@ fn a_missing_named_file_fails_the_test_and_names_path_and_directory() {
     assert!(!ok, "the test must fail:\n{text}");
     assert!(text.contains("skips_what_it_cannot_read ... FAILED"), "{text}");
     assert!(text.contains("../data/absent.txt") && text.contains("does not exist"), "the path as written:\n{text}");
-    assert!(text.contains("working directory") && text.contains("/pkg"), "the directory it resolved against:\n{text}");
+    assert!(text.contains("working directory") && text.contains("pkg"), "the directory it resolved against (on Windows with a \\\\?\\ prefix):\n{text}");
 }
 
 #[test]

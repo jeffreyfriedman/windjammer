@@ -41,7 +41,7 @@ At the builtin that failed, not at the call site: `fs::read_to_string` (`builtin
 
 ## Why a runtime error and not a prediction
 
-The owner's rule is that interpreter predictions warn and never refuse: before the run, the interpreter guesses (a
+Interpreter predictions warn and never refuse: before the run, the interpreter guesses (a
 preflight reads the source and says "this will not work"), and a wrong guess must not stop a program that would have run.
 This is not a guess. The file was read, it was missing, and the test is about to report success on the strength of a
 check that never ran. The failure is of the test, after it ran, on a fact the run observed; nothing is refused up

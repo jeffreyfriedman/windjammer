@@ -758,7 +758,7 @@ fn run_one_test(
         scratch
             .iter()
             .map(|s| s.path().to_path_buf())
-            .chain([std::env::temp_dir()])
+            .chain([super::caps::system_temp_dir()])
             .collect(),
     );
     let outcome = match it.load_test_program(&spec.file) {
