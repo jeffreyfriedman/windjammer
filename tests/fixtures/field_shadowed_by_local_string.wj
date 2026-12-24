@@ -1,0 +1,46 @@
+// #125: a string binding or string const named like a struct field must not change the field's type.
+const label: string = "tag"
+
+struct Counter {
+    pub value: int,
+}
+
+struct Label {
+    pub value: string,
+}
+
+struct Item {
+    pub label: int,
+}
+
+fn double(n: int) -> int {
+    n * 2
+}
+
+fn shout(s: string) -> string {
+    "${s}!"
+}
+
+fn scoped(flag: bool) -> int {
+    if flag {
+        let value = "caption"
+        println(value)
+    }
+    let value = 7
+    double(value)
+}
+
+fn main() {
+    let value = "caption"
+    let c = Counter { value: 7 }
+    let l = Label { value: "hi" }
+    println(value)
+    println(double(c.value))
+    let n: int = c.value + 1
+    println(n)
+    println(shout(l.value))
+    let it = Item { label: 5 }
+    println(double(it.label))
+    println(shout(label))
+    println(scoped(true))
+}
