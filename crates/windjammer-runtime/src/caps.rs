@@ -6,13 +6,16 @@
 //!
 //! Matching is `caps_core`, the same source the interpreter and `wj check` use.
 
-use crate::caps_core::grant::{Denial, Grant};
+use crate::caps_core::grant::{reserved_env, reserved_env_denial, Denial, Grant, TOOLCHAIN_ENV};
 use crate::caps_core::kind::EffectKind;
 use std::cell::Cell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static GRANT: OnceLock<Grant> = OnceLock::new();
+
+/// The running toolchain's path, captured from [`TOOLCHAIN_ENV`] by [`seal_environment`].
+static TOOLCHAIN: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 thread_local! {
     /// Nonzero while a capability value (`cap::Net`, ...) performs an operation it already validated.
@@ -201,17 +204,45 @@ pub fn net_connect(url: &str) {
 pub fn net_listen(addr: &str) {
     check(&EffectKind::NetListen, Some(addr));
 }
+/// Capture the toolchain path `wj run` hands over ([`TOOLCHAIN_ENV`]) and remove the variable from the process
+/// environment; the first call does it, later calls return the captured value.
+///
+/// A compiled program has no hook that runs before `main` in every build (the grant install is emitted only when a
+/// check is left for run time), so the capture runs at the boundary instead: every runtime entry point through which
+/// program code reads or writes the environment or starts a child ([`env_read`], [`env_write`], [`env_read_all`],
+/// [`process`]) calls this first. Program code therefore never sees the variable, cannot change the captured value,
+/// and its children do not inherit it.
+pub fn seal_environment() -> Option<&'static Path> {
+    TOOLCHAIN
+        .get_or_init(|| {
+            let exe = std::env::var_os(TOOLCHAIN_ENV)
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from);
+            std::env::remove_var(TOOLCHAIN_ENV);
+            exe
+        })
+        .as_deref()
+}
+
 pub fn env_read(name: &str) {
+    seal_environment();
     check(&EffectKind::EnvRead, Some(name));
 }
+/// A reserved variable ([`reserved_env`]) is refused with or without an installed grant.
 pub fn env_write(name: &str) {
+    seal_environment();
+    if reserved_env(name) {
+        fault(reserved_env_denial(name));
+    }
     check(&EffectKind::EnvWrite, Some(name));
 }
 pub fn process(program: &str) {
+    seal_environment();
     check(&EffectKind::Process, Some(program));
 }
 /// Enumerating the environment needs `env.read` for every name.
 pub fn env_read_all() {
+    seal_environment();
     check(&EffectKind::EnvRead, Some("*"));
 }
 /// A database connection string: a `postgres://` URL is a network connection, anything else a file.

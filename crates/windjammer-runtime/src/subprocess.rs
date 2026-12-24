@@ -99,15 +99,18 @@ fn pop_line(lines: &LineQueue) -> Result<String, String> {
 }
 
 /// The program name `wj` names the running toolchain, not whatever `wj` a PATH holds: `wj run --compiled` tells the
-/// program which one through `WJ_TOOLCHAIN_EXE`, and the interpreter answers with its own executable (the same contract,
-/// `std_proc.rs`). Without a running toolchain `wj` is an error, never a PATH lookup. Every other name is used as given.
+/// program which one through `WJ_TOOLCHAIN_EXE`, captured once before program code can touch the environment
+/// (`caps::seal_environment`), and the interpreter answers with its own executable (the same contract, `std_proc.rs`).
+/// Without a running toolchain `wj` is an error, never a PATH lookup. Every other name is used as given.
 pub fn resolve_program(name: &str) -> Result<std::path::PathBuf, String> {
     if name != "wj" {
         return Ok(std::path::PathBuf::from(name));
     }
-    match std::env::var_os("WJ_TOOLCHAIN_EXE") {
-        Some(p) if !p.is_empty() => Ok(std::path::PathBuf::from(p)),
-        _ => Err("spawn wj: no running wj toolchain (run the program with `wj run`)".to_string()),
+    match crate::caps::seal_environment() {
+        Some(p) => Ok(p.to_path_buf()),
+        None => {
+            Err("spawn wj: no running wj toolchain (run the program with `wj run`)".to_string())
+        }
     }
 }
 

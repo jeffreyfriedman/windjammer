@@ -72,3 +72,91 @@ fn the_compiled_program_spawns_the_running_toolchain_not_a_wj_on_the_path() {
     let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(out.status.success() && text.contains("line: wj ") && !text.contains("decoy"), "{text}");
 }
+
+/// Run `main` with `wj run <backend> --no-lint <flags> main.wj` in a fresh directory; `env` is set on `wj run` itself.
+fn run_backend(
+    backend: &str,
+    main: &str,
+    flags: &[&str],
+    env: &[(&str, &str)],
+) -> (tempfile::TempDir, bool, String) {
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("main.wj"), main).unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_wj"));
+    cmd.args(["run", backend, "--no-lint"])
+        .args(flags)
+        .arg("main.wj")
+        .current_dir(tmp.path());
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("wj run");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (tmp, out.status.success(), text)
+}
+
+/// `WJ_TOOLCHAIN_EXE` is the launcher's, not the program's: a program granted `env.write=*` and `process=wj` cannot
+/// re-point `wj` at another binary by setting it (the name is computed, so the compiled build leaves the check to run
+/// time). The decoy would write a marker file; it must never run, under either backend.
+#[cfg(unix)]
+#[test]
+fn a_program_cannot_re_point_wj_through_wj_toolchain_exe() {
+    use std::os::unix::fs::PermissionsExt;
+    for backend in ["--interpret", "--compiled"] {
+        let decoy_dir = tempfile::TempDir::new().unwrap();
+        let marker = decoy_dir.path().join("decoy_ran");
+        let decoy = decoy_dir.path().join("decoy.sh");
+        std::fs::write(
+            &decoy,
+            format!("#!/bin/sh\necho decoy\ntouch '{}'\n", marker.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&decoy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let main = MAIN.replace(
+            "fn main() {\n",
+            &format!("use std::env\n\nfn main() {{\n    let part = \"EXE\"\n    env::set(\"WJ_TOOLCHAIN_${{part}}\", \"{}\")\n", decoy.display()),
+        );
+        let (_tmp, ok, text) = run_backend(
+            backend,
+            &main,
+            &["--allow", "process=wj", "--allow", "env.write=*"],
+            &[],
+        );
+        assert!(!marker.exists(), "{backend}: the decoy ran\n{text}");
+        assert!(
+            !ok && !text.contains("\ndecoy\n")
+                && text.contains("WJ_TOOLCHAIN_EXE is reserved for the wj toolchain"),
+            "{backend}: {text}"
+        );
+    }
+}
+
+/// Program code never sees `WJ_TOOLCHAIN_EXE`, even when the shell that started `wj run` set one: it reads as unset under
+/// either backend, and `spawn("wj")` afterwards still runs the toolchain the runtime captured.
+#[test]
+fn reading_wj_toolchain_exe_from_a_program_returns_nothing() {
+    let main = MAIN.replace(
+        "fn main() {\n",
+        "use std::env\n\nfn main() {\n    match env::get(\"WJ_TOOLCHAIN_EXE\") {\n        Some(v) => println(\"seen: ${v}\"),\n        None => println(\"unset\"),\n    }\n",
+    );
+    for backend in ["--interpret", "--compiled"] {
+        let (_tmp, ok, text) = run_backend(
+            backend,
+            &main,
+            &["--allow", "process=wj", "--allow", "env.read=*"],
+            &[("WJ_TOOLCHAIN_EXE", "/outer/shell/value")],
+        );
+        assert!(
+            ok && text.contains("unset") && !text.contains("seen: "),
+            "{backend}: {text}"
+        );
+        assert!(
+            text.contains("line: wj ") && text.contains("exit 0"),
+            "{backend}: {text}"
+        );
+    }
+}
