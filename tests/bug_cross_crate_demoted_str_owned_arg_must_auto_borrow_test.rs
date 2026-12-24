@@ -17,6 +17,9 @@
 //! Ecosystem `apps/a downstream package`: `glob_filter(pattern, paths)` and `walk_files(root)` emit E0308
 //! (`expected &str, found String`) when callee metadata lives in `.a downstream package/lib.wj.meta`.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -53,7 +56,7 @@ fn patch_dep(
     let cargo_toml = fs::read_to_string(cargo_toml_path).expect("read Cargo.toml");
     let dep_line = format!(
         "{dep_key} = {{ path = \"{}\", package = \"{package}\" }}",
-        pkg_gen.display()
+        plain_paths::path_to_toml_string(&pkg_gen)
     );
     let mut lines: Vec<String> = cargo_toml
         .lines()
@@ -129,8 +132,8 @@ pub fn walk_files(root: string) -> Result<Vec<string>, string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.glob_pkg]\npath = \"{}\"\npackage = \"glob_src\"\n\n[dependencies.walk_pkg]\npath = \"{}\"\npackage = \"walk_src\"\n",
-            glob_gen.display(),
-            walk_gen.display()
+            plain_paths::path_to_toml_string(&glob_gen),
+            plain_paths::path_to_toml_string(&walk_gen)
         ),
     )
     .unwrap();
