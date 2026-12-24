@@ -1,0 +1,53 @@
+// Element-wise f32 add loops, which compiled Rust runs in vector lanes: lengths below, at and above the 4 and 8
+// lane widths, a bound shorter than the arrays, and an in-place add. The bits must be the same in every engine.
+fn ramp(n: usize, start: f32, step: f32) -> Vec<f32> {
+    let mut v: Vec<f32> = Vec::new()
+    let mut x: f32 = start
+    for k in 0..n {
+        v.push(x)
+        x += step
+    }
+    v
+}
+
+fn add(a: Vec<f32>, b: Vec<f32>) -> Vec<f32> {
+    let mut out: Vec<f32> = ramp(a.len(), 0.0, 0.0)
+    for i in 0..a.len() {
+        out[i] = a[i] + b[i]
+    }
+    out
+}
+
+fn add_prefix(a: Vec<f32>, b: Vec<f32>, n: usize) -> Vec<f32> {
+    let mut out: Vec<f32> = ramp(a.len(), 100.0, 0.0)
+    for i in 0..n {
+        out[i] = a[i] + b[i]
+    }
+    out
+}
+
+fn add_in_place(start: f32, b: Vec<f32>) -> Vec<f32> {
+    let mut out: Vec<f32> = ramp(b.len(), start, 0.3)
+    for i in 0..b.len() {
+        out[i] = out[i] + b[i]
+    }
+    out
+}
+
+fn show(tag: string, v: Vec<f32>) {
+    println("${tag} len ${v.len()}")
+    let mut i = 0
+    while i < v.len() {
+        println("${v[i].to_bits():08x}")
+        i += 1
+    }
+}
+
+fn main() {
+    let lengths: Vec<usize> = [3, 4, 5, 8, 17]
+    for n in lengths {
+        show("add", add(ramp(n, 0.1, 0.7), ramp(n, 16777216.0, 1.0)))
+        show("in place", add_in_place(0.2, ramp(n, 0.1, 0.7)))
+    }
+    show("prefix", add_prefix(ramp(17, 0.1, 0.7), ramp(17, 0.2, 0.9), 11))
+}

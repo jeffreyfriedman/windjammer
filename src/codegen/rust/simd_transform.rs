@@ -3,10 +3,10 @@
 //! See `crate::analyzer::simd_loops` for legality / pattern detection.
 
 use crate::analyzer::simd_loops::{
-    analyze_for_loop_simd, half_open_range_from_zero, SimdLoopPattern,
+    analyze_for_loop_simd, half_open_range_from_zero, is_f32_sequence, SimdLoopPattern,
 };
 use crate::codegen::rust::CodeGenerator;
-use crate::parser::{Expression, Pattern, Statement};
+use crate::parser::{Expression, Literal, Pattern, Statement, Type};
 use crate::CompilationTarget;
 
 /// If the `for` loop matches a SIMD pattern, emit an arch-specific block; otherwise `None`.
@@ -21,6 +21,20 @@ pub fn try_emit_simd_for_loop<'ast>(
     }
     let simd_pat = analyze_for_loop_simd(pattern, iterable, body)?;
     let upper = half_open_range_from_zero(iterable)?;
+    if let SimdLoopPattern::F32ArrayAddInto {
+        out_array,
+        slice_a,
+        slice_b,
+        ..
+    } = &simd_pat
+    {
+        let all_f32 = [out_array, slice_a, slice_b]
+            .iter()
+            .all(|name| binding_type(gen, name).is_some_and(is_f32_sequence));
+        if !all_f32 || !is_usize_bound(gen, upper) {
+            return None;
+        }
+    }
     let bound_rust = gen.generate_expression(upper);
 
     match simd_pat {
@@ -50,6 +64,40 @@ pub fn try_emit_simd_for_loop<'ast>(
             &slice_a,
             &slice_b,
         )),
+    }
+}
+
+/// Resolved type of a local or parameter. Other names (implicit `self` fields, constants) are not matched.
+fn binding_type<'a>(gen: &'a CodeGenerator<'_>, name: &str) -> Option<&'a Type> {
+    gen.local_var_types.get(name).or_else(|| {
+        gen.current_function_params
+            .iter()
+            .find(|p| p.name == name)
+            .map(|p| &p.type_)
+    })
+}
+
+/// Whether the loop bound is a `usize` in the emitted Rust, so it can be compared with lengths and index directly:
+/// a literal, a `usize` binding, or `.len()` of a binding.
+fn is_usize_bound(gen: &CodeGenerator<'_>, upper: &Expression<'_>) -> bool {
+    let is_usize = |ty: &Type| matches!(ty, Type::Custom(name) if name == "usize");
+    match upper {
+        Expression::Literal {
+            value: Literal::Int(n),
+            ..
+        } => *n >= 0,
+        Expression::Identifier { name, .. } => binding_type(gen, name).is_some_and(is_usize),
+        Expression::MethodCall {
+            object,
+            method,
+            arguments,
+            ..
+        } => {
+            method == "len"
+                && arguments.is_empty()
+                && matches!(&**object, Expression::Identifier { name, .. } if binding_type(gen, name).is_some())
+        }
+        _ => false,
     }
 }
 
@@ -309,10 +357,17 @@ fn emit_f32_array_add(
     out.push_str("{\n");
     gen.indent_level += 1;
     let i1 = gen.indent();
+    // `__wj_len` is the source bound, never shortened: the scalar tail runs up to it, so an index past the end
+    // panics at the same element, with the same message and the same earlier writes as the plain loop. Only the
+    // vector chunks, which skip bounds checks, stay within `__wj_fit`.
     out.push_str(&i1);
     out.push_str(&format!(
-        "let __wj_len = ({bound}).min({out}.len()).min({a}.len()).min({b}.len());\n",
-        bound = bound_rust,
+        "let __wj_len: usize = {bound};\n",
+        bound = bound_rust
+    ));
+    out.push_str(&i1);
+    out.push_str(&format!(
+        "let __wj_fit = __wj_len.min({out}.len()).min({a}.len()).min({b}.len());\n",
         out = out_arr,
         a = slice_a,
         b = slice_b
@@ -343,7 +398,7 @@ fn emit_f32_array_add(
     gen.indent_level += 1;
     let iax = gen.indent();
     out.push_str(&iax);
-    out.push_str("let __wj_chunks_avx = __wj_len / 8_usize;\n");
+    out.push_str("let __wj_chunks_avx = __wj_fit / 8_usize;\n");
     out.push_str(&iax);
     out.push_str("for __wj_c in 0..__wj_chunks_avx {\n");
     gen.indent_level += 1;
@@ -384,7 +439,7 @@ fn emit_f32_array_add(
     gen.indent_level += 1;
     let sse = gen.indent();
     out.push_str(&sse);
-    out.push_str("let __wj_chunks = __wj_len / 4_usize;\n");
+    out.push_str("let __wj_chunks = __wj_fit / 4_usize;\n");
     out.push_str(&sse);
     out.push_str("for __wj_c in 0..__wj_chunks {\n");
     gen.indent_level += 1;
@@ -451,7 +506,7 @@ fn emit_f32_array_add(
     out.push_str(&ia2);
     out.push_str(&format!("let __wj_bp = {b}.as_ptr();\n", b = slice_b));
     out.push_str(&ia2);
-    out.push_str("let __wj_chunks = __wj_len / 4_usize;\n");
+    out.push_str("let __wj_chunks = __wj_fit / 4_usize;\n");
     out.push_str(&ia2);
     out.push_str("for __wj_c in 0..__wj_chunks {\n");
     gen.indent_level += 1;

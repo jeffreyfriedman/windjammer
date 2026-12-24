@@ -3,7 +3,7 @@
 //! Used by Rust codegen (`simd_transform`) to emit `std::arch` SIMD blocks with
 //! scalar tails. This module does **not** rewrite the AST; it only analyzes it.
 
-use crate::parser::{BinaryOp, CompoundOp, Expression, Pattern, Statement};
+use crate::parser::{BinaryOp, CompoundOp, Expression, Pattern, Statement, Type};
 
 /// Recognized SIMD-friendly loop shapes (Rust `f32` lanes).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +22,18 @@ pub enum SimdLoopPattern {
         slice_a: String,
         slice_b: String,
     },
+}
+
+/// Whether `ty` is a contiguous sequence of `f32` (`Vec<f32>` or `[f32; N]`, possibly borrowed): the only
+/// element type the `f32` lanes can load and store.
+pub fn is_f32_sequence(ty: &Type) -> bool {
+    let element = match ty {
+        Type::Reference(inner) | Type::MutableReference(inner) => return is_f32_sequence(inner),
+        Type::Vec(element) | Type::Array(element, _) => element.as_ref(),
+        Type::Parameterized(name, args) if name == "Vec" && args.len() == 1 => &args[0],
+        _ => return false,
+    };
+    matches!(element, Type::Custom(name) if name == "f32")
 }
 
 fn expr_identifier_name<'ast>(expr: &'ast Expression<'ast>) -> Option<&'ast str> {
@@ -414,6 +426,23 @@ mod tests {
             }
             other => panic!("unexpected pattern {:?}", other),
         }
+    }
+
+    #[test]
+    fn only_f32_sequences_fit_f32_lanes() {
+        let vec_of = |name: &str| Type::Vec(Box::new(Type::Custom(name.to_string())));
+        assert!(is_f32_sequence(&vec_of("f32")));
+        assert!(is_f32_sequence(&Type::MutableReference(Box::new(vec_of(
+            "f32"
+        )))));
+        assert!(is_f32_sequence(&Type::Array(
+            Box::new(Type::Custom("f32".to_string())),
+            8
+        )));
+        assert!(!is_f32_sequence(&vec_of("f64")));
+        assert!(!is_f32_sequence(&vec_of("i32")));
+        assert!(!is_f32_sequence(&Type::Vec(Box::new(Type::Float))));
+        assert!(!is_f32_sequence(&Type::Custom("f32".to_string())));
     }
 
     #[test]

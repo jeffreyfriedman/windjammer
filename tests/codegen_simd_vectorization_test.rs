@@ -100,3 +100,23 @@ pub fn wj_vadd(out: Vec<f32>, a: Vec<f32>, b: Vec<f32>) -> () {
         "portable fallback should clamp length"
     );
 }
+
+#[test]
+fn rust_backend_keeps_non_f32_array_add_loops_scalar() {
+    for element in ["f64", "i32"] {
+        let input = format!(
+            r#"
+pub fn wj_vadd(out: Vec<{element}>, a: Vec<{element}>, b: Vec<{element}>) -> () {{
+    for i in 0..out.len() {{
+        out[i] = a[i] + b[i]
+    }}
+}}
+"#
+        );
+        let generated = parse_and_generate_rust(&input, "simd_vadd_scalar_test.wj");
+        assert!(
+            !generated.contains("std::arch"),
+            "f32 intrinsics emitted for {element}:\n{generated}"
+        );
+    }
+}
