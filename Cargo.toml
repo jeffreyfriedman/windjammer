@@ -793,3 +793,9 @@ path = "tests/interpreter_std_sync_names_test.rs"
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# Every tracked text file resolves to eol=lf (Windows CRLF checkouts broke byte-exact asserts):
+#   cargo test --test gitattributes_fixture_eol
+[[test]]
+name = "gitattributes_fixture_eol"
+path = "tests/gitattributes_fixture_eol_test.rs"
