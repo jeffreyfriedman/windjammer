@@ -201,7 +201,19 @@ impl<'ast> CodeGenerator<'ast> {
         Some(first.clone())
     }
 
+    /// The path a pattern names `variant` by. Of an enum the file knows by its variants alone (`use shapes::Round::*`
+    /// without `Round` itself) the enum's name is not in scope, and the variant's is.
     fn qualify_enum_variant_path(&self, variant: &str, scrutinee_ty: Option<&Type>) -> String {
+        let path = self.enum_variant_path(variant, scrutinee_ty);
+        let enum_name = path.strip_suffix(variant).and_then(|p| p.strip_suffix("::")).unwrap_or("");
+        let opened = |glob: &String| glob.rsplit("::").next() == Some(enum_name);
+        if !variant.contains("::") && !self.imported_fn_names.contains_key(enum_name) && self.glob_paths.iter().any(opened) {
+            return variant.to_string();
+        }
+        path
+    }
+
+    fn enum_variant_path(&self, variant: &str, scrutinee_ty: Option<&Type>) -> String {
         if variant.contains("::") {
             return variant.to_string();
         }
