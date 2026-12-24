@@ -347,3 +347,17 @@ fn a_dependency_declares_exactly_the_types_its_metadata_lists() {
     // a crate whose metadata lists no types declares nothing we know of
     assert_eq!(registry.dependency_declares_type("other", "Node"), None);
 }
+
+#[test]
+fn metadata_without_declared_types_is_rebuilt_from_the_crate_source() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    // metadata written before `declared_types` existed
+    std::fs::write(tmp.path().join("metadata.json"), serde_json::to_string(&CrateMetadata::new()).unwrap()).unwrap();
+    std::fs::write(tmp.path().join("lib.rs"), "pub struct Node;\npub trait Visitor {}\n").unwrap();
+    let mut registry = crate::analyzer::SignatureRegistry::new();
+    let external = HashMap::from([("dep".to_string(), tmp.path().to_path_buf())]);
+    merge_external_crate_metadata_with_aliases(&external, &mut registry, None);
+    assert_eq!(registry.dependency_declares_type("dep", "Node"), Some(true));
+    assert_eq!(registry.dependency_declares_type("dep", "Visitor"), Some(true));
+    assert_eq!(registry.dependency_declares_type("dep", "Missing"), Some(false));
+}
