@@ -11,8 +11,8 @@ use crate::cli::run::Output;
 use crate::package::graph::{BuildStep, DepNode, PackageGraph};
 use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
 use crate::package::own_rust::{
-    crate_modules_used, module_files, root_uses, rust_mods, rust_path_roots, wj_files,
-    wj_use_module, RootUse, RustMod,
+    crate_modules_used, module_files, root_uses, rust_declared_mods, rust_mods, rust_path_roots,
+    wj_files, wj_use_module, RootUse, RustMod,
 };
 use crate::package::rust_surface_gen::cfg::{self, Cfg, Env, HostTarget};
 use crate::parser::{FunctionDecl, Item, Type};
@@ -572,9 +572,20 @@ fn wj_wanted_modules(programs: &[&crate::parser::Program<'_>]) -> BTreeSet<Strin
 
 /// The direct Windjammer dependencies a package declares in its `wj.toml` (`declares`, from the project's package
 /// graph) that its mounted Rust files name as a crate (`types::Key`), as siblings. Only a package with no Cargo
-/// manifest of its own qualifies: its Rust is the `gen/` crate the compiled build links.
-fn rust_siblings(declares: &[DepNode], inputs: &[PathBuf]) -> Vec<Sibling> {
-    let used: BTreeSet<String> = inputs.iter().flat_map(|f| rust_path_roots(f)).collect();
+/// manifest of its own qualifies: its Rust is the `gen/` crate the compiled build links. A first path segment that names
+/// a module of the package itself (`is_local`, or a `mod` the mounted files declare) is that module, not a crate: a local
+/// `mod types` next to a dependency named `types` links nothing.
+fn rust_siblings(
+    declares: &[DepNode],
+    inputs: &[PathBuf],
+    is_local: &dyn Fn(&str) -> bool,
+) -> Vec<Sibling> {
+    let declared: BTreeSet<String> = inputs.iter().flat_map(|f| rust_declared_mods(f)).collect();
+    let used: BTreeSet<String> = inputs
+        .iter()
+        .flat_map(|f| rust_path_roots(f))
+        .filter(|r| !declared.contains(r) && !is_local(r))
+        .collect();
     let mut out: Vec<Sibling> = Vec::new();
     for n in declares
         .iter()
@@ -992,7 +1003,8 @@ fn package_half(krate: &str, dir: &Path, declares: &[DepNode], host: &HostTarget
     // the host links the sibling's generated crate itself unless the package's own Cargo manifest already names it
     // (in `[dependencies]` or in a `[target.*.dependencies]` table)
     let named: BTreeSet<String> = written_deps(dir, &cargo).keys().map(|k| k.replace('-', "_")).collect();
-    let siblings: Vec<Sibling> = rust_siblings(declares, &inputs)
+    let is_local = |name: &str| all_modules.iter().any(|m| m.name == name) || is_wj_module(name);
+    let siblings: Vec<Sibling> = rust_siblings(declares, &inputs, &is_local)
         .into_iter()
         .filter(|sib| !named.contains(&sib.key))
         .collect();
@@ -2614,6 +2626,25 @@ mod tests {
             .map(|s| s.key.as_str())
             .collect();
         assert_eq!(keys, vec!["types"], "{:?}", halves.notes);
+    }
+
+    #[test]
+    fn a_local_module_named_like_a_dependency_links_no_sibling() {
+        // `ffi/store.rs` declares its own `mod types` and uses `types::Key`: that is the module, not the sibling `types`
+        let tmp = tempfile::tempdir().unwrap();
+        sibling(tmp.path(), "types");
+        let app = app_with(
+            tmp.path(),
+            &["types"],
+            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = types::Key { id };\n    k.id + 1\n}\n",
+        );
+        let halves = collect(&app);
+        assert_eq!(halves.crates.len(), 1, "{:?}", halves.notes);
+        assert!(
+            halves.crates[0].siblings.is_empty(),
+            "{:?}",
+            halves.crates[0].siblings
+        );
     }
 
     #[test]

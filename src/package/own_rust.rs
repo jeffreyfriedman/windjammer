@@ -495,6 +495,24 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
     v.0.names
 }
 
+/// The names of the modules a Rust file declares (`mod x;` and `mod x { .. }`, at any depth, test-only ones too): a path
+/// whose first segment is one of them names that module, not a crate. A file that does not parse declares none.
+pub(crate) fn rust_declared_mods(file: &Path) -> BTreeSet<String> {
+    use syn::visit::Visit;
+    struct Mods(BTreeSet<String>);
+    impl<'ast> Visit<'ast> for Mods {
+        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+            self.0.insert(m.ident.to_string());
+            syn::visit::visit_item_mod(self, m);
+        }
+    }
+    let mut v = Mods(BTreeSet::new());
+    if let Some(parsed) = parse_rs(file) {
+        v.visit_file(&parsed);
+    }
+    v.0
+}
+
 /// The first path segment of every multi-segment path and `use` in a Rust file (`types` for `types::Key` and for
 /// `use types::{Key, Id}`): the crates and modules the file names. Decided from the parsed items, so comments and
 /// string literals do not count. A file that does not parse names nothing.
