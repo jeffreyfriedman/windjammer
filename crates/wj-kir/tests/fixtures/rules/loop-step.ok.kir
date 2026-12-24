@@ -1,0 +1,12 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+body {
+  %0 = const u32 0
+  %1 = const u32 8
+  loop %2 from %0 to %1 step 1 {
+    yield
+  }
+  yield
+}

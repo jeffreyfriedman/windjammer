@@ -1,0 +1,7 @@
+kir 2
+kernel k
+profile exact
+group 32 32 2
+body {
+  yield
+}

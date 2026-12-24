@@ -1,0 +1,11 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+mem @0 lane u32 4 read_write
+body {
+  %0 = const u32 0
+  %1 = const u32 1
+  %2 = atomic add relaxed group @0 [%0] %1
+  yield
+}

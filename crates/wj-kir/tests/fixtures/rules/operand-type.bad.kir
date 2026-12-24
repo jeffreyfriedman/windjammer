@@ -1,0 +1,10 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+body {
+  %0 = const u32 1
+  %1 = const f32 0x40000000
+  %2 = add %0 %1
+  yield
+}

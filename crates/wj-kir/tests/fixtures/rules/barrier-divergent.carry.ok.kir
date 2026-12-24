@@ -1,0 +1,20 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+body {
+  %0 = const u32 0
+  %1 = const u32 4
+  %2 = loop %3 from %0 to %1 step 1 carry %4 init %0 {
+    %5 = cmp eq %3 %0
+    if %5 {
+      barrier group
+      yield
+    } else {
+      yield
+    }
+    %6 = add %4 %1
+    yield %6
+  }
+  yield
+}

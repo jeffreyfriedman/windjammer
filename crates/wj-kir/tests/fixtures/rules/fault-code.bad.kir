@@ -1,0 +1,9 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+body {
+  %0 = const bool false
+  fault 0 %0
+  yield
+}

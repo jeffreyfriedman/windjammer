@@ -5799,6 +5799,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wj-kir"
+version = "0.50.0"
+
+[[package]]
 name = "wj_gpu"
 version = "0.50.0"
 dependencies = [

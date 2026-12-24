@@ -1,0 +1,8 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+body {
+  fence acq_rel device
+  yield
+}

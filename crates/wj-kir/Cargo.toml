@@ -1,0 +1,15 @@
+[package]
+name = "wj-kir"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The Windjammer kernel IR: per-lane SSA device code, its validator and its canonical text form"
+repository = "https://github.com/jeffreyfriedman/windjammer"
+# Not published until a published crate depends on it.
+publish = false
+
+[lib]
+name = "wj_kir"
+path = "src/lib.rs"

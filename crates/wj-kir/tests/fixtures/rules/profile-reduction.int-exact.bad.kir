@@ -1,0 +1,10 @@
+kir 2
+kernel k
+profile int-exact
+group 64 1 1
+body {
+  %0 = builtin lane.x
+  %1 = convert f32 nearest_even %0
+  %2 = subgroup prefix_sum %1
+  yield
+}

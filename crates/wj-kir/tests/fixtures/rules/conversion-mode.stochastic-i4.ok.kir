@@ -1,0 +1,10 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+body {
+  %0 = const f32 0x3fc00000
+  %1 = builtin lane.x
+  %2 = convert i4 nearest_even %0
+  yield
+}

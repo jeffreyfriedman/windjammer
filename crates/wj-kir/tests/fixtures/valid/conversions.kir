@@ -1,0 +1,35 @@
+kir 2
+kernel conversions
+profile exact
+group 64 1 1
+mem @0 device q4<32> 1024 read
+mem @1 device f8e5m2 64 read_write
+mem @2 device bf16 64 read_write
+mem @3 device f64 64 read_write
+mem @4 device i8 64 read_write
+mem @5 constant nvf4<16> 64 read
+param $0 u32
+body {
+  %0 = builtin lane.x
+  %1 = load @0 [%0]
+  %2 = convert f32 nearest_even %1
+  %3 = convert f8e5m2 nearest_even %2
+  store @1 [%0] %3
+  %4 = param $0
+  %5 = convert bf16 stochastic %4 %2
+  store @2 [%0] %5
+  %6 = convert f64 %2
+  %7 = const f64 0x8000000000000000
+  %8 = copysign %6 %7
+  store @3 [%0] %8
+  %9 = convert i32 toward_zero %2
+  %10 = convert i8 wrap %9
+  store @4 [%0] %10
+  %11 = const f16 0x7e01
+  %12 = convert f32 %11
+  %13 = convert u32 toward_zero %12
+  %14 = load @5 [%0]
+  %15 = convert f16 nearest_even %14
+  %16 = convert f64 %10
+  yield
+}

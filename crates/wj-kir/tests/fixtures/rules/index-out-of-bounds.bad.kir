@@ -1,0 +1,11 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+mem @0 device u32 4 read_write
+body {
+  %0 = const u32 4
+  %1 = const u32 7
+  store @0 [%0] %1
+  yield
+}

@@ -1,0 +1,8 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+subgroup 48
+body {
+  yield
+}

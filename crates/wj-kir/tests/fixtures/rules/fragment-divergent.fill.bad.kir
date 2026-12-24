@@ -1,0 +1,19 @@
+kir 2
+kernel k
+profile fma_ok
+group 32 1 1
+mem @0 device f16 1024 read
+mem @1 device f32 1024 read_write
+body {
+  %0 = const f32 0x00000000
+  %1 = builtin lane.x
+  %2 = const u32 0
+  %3 = cmp eq %1 %2
+  if %3 {
+    %4 = frag_fill frag<c,f32,16x16> %0
+    yield
+  } else {
+    yield
+  }
+  yield
+}
