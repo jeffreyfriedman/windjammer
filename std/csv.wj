@@ -70,31 +70,3 @@ fn write_with_headers(headers: &[string], records: &[Vec<string>]) -> Result<str
         Err(_) => Err(csv.Error.from(std.io.Error.new(std.io.ErrorKind.InvalidData, "Invalid UTF-8")))
     }
 }
-
-// Parse CSV from bytes
-fn parse_bytes(data: &[u8]) -> Result<Vec<Vec<string>>, string> {
-    let mut reader = csv.Reader.from_reader(data)
-    let mut records = Vec.new()
-    
-    for result in reader.records() {
-        let record = result?
-        let row: Vec<string> = record.map(|field| "${field}").collect()
-        records.push(row)
-    }
-    
-    Ok(records)
-}
-
-// Create a CSV reader with custom delimiter
-fn reader_with_delimiter(data: string, delimiter: u8) -> csv.ReaderBuilder {
-    csv.ReaderBuilder.new()
-        .delimiter(delimiter)
-        .from_reader(data.as_bytes())
-}
-
-// Create a CSV writer with custom delimiter
-fn writer_with_delimiter(delimiter: u8) -> csv.WriterBuilder {
-    csv.WriterBuilder.new()
-        .delimiter(delimiter)
-        .from_writer([])
-}

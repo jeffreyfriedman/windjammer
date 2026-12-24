@@ -5,12 +5,6 @@
 
 // Basic Random Generation
 
-fn random<T>() -> T {
-    // Implementation wraps: rand::random::<T>()
-    // Type inference determines what to generate
-    // For now, placeholder
-}
-
 fn range(min: int, max: int) -> int {
     // WJ API name; codegen maps to windjammer_runtime::random::int_range(min, max).
     min

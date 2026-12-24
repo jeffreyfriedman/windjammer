@@ -105,10 +105,10 @@ fn config_matches_the_runtime() {
 }
 
 #[test]
-fn legacy_config_hooks_are_loud() {
+fn the_removed_config_hooks_are_not_functions_of_std_config() {
     let (_, err, code) = run("use std::config\nfn main() {\n    println(config::get_or(\"k\", \"d\"))\n}\n");
     assert_ne!(code, 0);
-    assert!(err.contains("no `std::config::get_or`") && err.contains("use `std::config::resolve_text`"), "{err}");
+    assert!(err.contains("get_or") && err.contains("std::config"), "{err}");
 }
 
 const DB: &str = r##"use std::db
@@ -199,10 +199,10 @@ fn db_sqlite_matches_python_sqlite3() {
 }
 
 #[test]
-fn db_postgres_and_csv_builders_are_loud() {
+fn db_postgres_is_loud_and_the_csv_builders_are_gone() {
     let (out, _, _) = run("use std::db\nfn main() {\n    match db::connect(\"postgres://localhost/x\") {\n        Ok(_) => println(\"ok\"),\n        Err(e) => println(e),\n    }\n}\n");
     assert!(out.starts_with("postgres is not available in the interpreter"), "{out}");
     let (_, err, code) = run("use std::csv\nfn main() {\n    let r = csv::reader_with_delimiter(\"a;b\", 59)\n}\n");
     assert_ne!(code, 0);
-    assert!(err.contains("csv::reader_with_delimiter") && err.contains("csv::parse"), "{err}");
+    assert!(err.contains("reader_with_delimiter") && err.contains("std::csv"), "{err}");
 }

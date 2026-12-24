@@ -44,14 +44,3 @@ fn resolve_text(
     Err("" + "")
 }
 
-/// Backend configuration for WASM proxy (legacy project config).
-pub struct BackendConfig {
-    pub url: string,
-    pub api_key: Option<string>,
-    pub timeout: int,
-}
-
-pub fn get_backend() -> Option<BackendConfig> { None }
-pub fn has_backend() -> bool { false }
-pub fn get(key: string) -> Option<string> { None }
-pub fn get_or(key: string, default: string) -> string { default }

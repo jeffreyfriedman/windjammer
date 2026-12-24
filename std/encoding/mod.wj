@@ -120,29 +120,3 @@ pub fn form_parse(text: string) -> Vec<(string, string)> {
 pub fn form_stringify(pairs: Vec<(string, string)>) -> string {
     // Compiler generates: windjammer_runtime::encoding::form_stringify
 }
-
-//===============================================
-// JSON ENCODING (for convenience)
-//===============================================
-
-/// Encode value to JSON string
-pub fn json_encode<T>(value: T) -> Result<string, string> {
-    // Compiler generates platform-specific implementation:
-    // - Native: serde_json::to_string(&value)
-    // - WASM: JSON.stringify(value)
-}
-
-/// Decode JSON string to value
-pub fn json_decode<T>(data: string) -> Result<T, string> {
-    // Compiler generates platform-specific implementation:
-    // - Native: serde_json::from_str(&data)
-    // - WASM: JSON.parse(data)
-}
-
-/// Encode value to pretty JSON string
-pub fn json_encode_pretty<T>(value: T) -> Result<string, string> {
-    // Compiler generates platform-specific implementation:
-    // - Native: serde_json::to_string_pretty(&value)
-    // - WASM: JSON.stringify(value, null, 2)
-}
-

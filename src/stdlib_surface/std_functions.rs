@@ -8,7 +8,7 @@
 #[path = "std_functions_table.rs"]
 mod table;
 
-pub use table::{INTERPRETED_ONLY, STD_FUNCTIONS, STD_ITEMS};
+pub use table::{STD_FUNCTIONS, STD_ITEMS};
 
 /// The functions of std module `module`, or `None` when the table does not cover the module (then nothing is
 /// known to be missing from it).
@@ -24,28 +24,6 @@ pub fn modules() -> impl Iterator<Item = &'static str> {
 /// `Some(false)` only when `module` is covered and has no function `name`.
 pub fn exists(module_name: &str, name: &str) -> Option<bool> {
     module(module_name).map(|fs| fs.contains(&name))
-}
-
-/// Whether the interpreter runs `module::name` and the compiled runtime has no such function.
-pub fn interpreted_only(module: &str, name: &str) -> bool {
-    INTERPRETED_ONLY.iter().any(|(m, fs)| *m == module && fs.contains(&name))
-}
-
-/// What a program calls in place of an [`INTERPRETED_ONLY`] function: something both engines run.
-pub fn instead(module: &str, name: &str) -> Option<&'static str> {
-    Some(match (module, name) {
-        ("cli", "app") => "cli::new",
-        ("config", _) => "config::resolve_text",
-        ("crypto", "hash_password_with_cost") => "crypto::hash_password",
-        ("csv", "writer_with_delimiter") => "csv::write",
-        ("csv", _) => "csv::parse",
-        ("encoding", "json_decode") => "json::parse",
-        ("encoding", "json_encode") => "json::to_string",
-        ("encoding", "json_encode_pretty") => "json::to_string_pretty",
-        ("random", _) => "random::range",
-        ("time", _) => "time::Duration::from_secs",
-        _ => return None,
-    })
 }
 
 /// The non-function items of std module `module`, or `None` when the item table does not cover the module (then no

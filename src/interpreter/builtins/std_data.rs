@@ -409,19 +409,7 @@ fn register_regex(r: &mut Registry) {
 // ================================================================ csv/url/mime
 
 fn register_csv_url_mime(r: &mut Registry) {
-    // std declares these as returning the Rust `csv` crate's builder types, which have no
-    // Windjammer surface (and no runtime counterpart): loud, pointing at the supported API
-    r.func("csv::reader_with_delimiter", |_, _| {
-        Err(unsupported("`csv::reader_with_delimiter` returns the Rust csv crate's builder, which has no Windjammer API; use `csv::parse`"))
-    });
-    r.func("csv::writer_with_delimiter", |_, _| {
-        Err(unsupported("`csv::writer_with_delimiter` returns the Rust csv crate's builder, which has no Windjammer API; use `csv::write`"))
-    });
     r.func("csv::parse", |_, a| Ok(core_value(csv_core::parse(&arg_str(&a, 0, "parse")?))));
-    r.func("csv::parse_bytes", |it, a| {
-        let b = bytes_of(it, arg(&a, 0, "parse_bytes")?)?;
-        Ok(core_value(csv_core::parse(&String::from_utf8_lossy(&b))))
-    });
     r.func("csv::parse_with_headers", |_, a| Ok(core_value(csv_core::parse_with_headers(&arg_str(&a, 0, "parse_with_headers")?))));
     r.func("csv::write", |it, a| Ok(core_value(csv_core::write(&core_arg::<Vec<Vec<String>>>(it, &a, 0, "write")?))));
     r.func("csv::write_with_headers", |it, a| {
@@ -719,10 +707,6 @@ fn register_time(r: &mut Registry) {
     r.native("DateTime", "add_minutes", |_, v, a| Ok(dt(dt_of(v)? + chrono::Duration::minutes(arg_int(&a, 0, "add_minutes")? as i64))));
     r.native("DateTime", "add_seconds", |_, v, a| Ok(dt(dt_of(v)? + chrono::Duration::seconds(arg_int(&a, 0, "add_seconds")? as i64))));
     r.native("DateTime", "clone", |_, v, _| Ok(v.clone()));
-    r.func("time::duration_days", |_, a| Ok(super::time::duration(arg_int(&a, 0, "duration_days")? * 86_400 * 1_000_000_000)));
-    r.func("time::duration_hours", |_, a| Ok(super::time::duration(arg_int(&a, 0, "duration_hours")? * 3_600 * 1_000_000_000)));
-    r.func("time::duration_minutes", |_, a| Ok(super::time::duration(arg_int(&a, 0, "duration_minutes")? * 60 * 1_000_000_000)));
-    r.func("time::duration_seconds", |_, a| Ok(super::time::duration(arg_int(&a, 0, "duration_seconds")? * 1_000_000_000)));
     r.func("time::parse_duration_ms", |_, a| Ok(match parse_duration_ms(arg_str(&a, 0, "parse_duration_ms")?.as_str()) {
         Ok(n) => Value::ok(Value::Int(n as i128, IntTy::I64)),
         Err(m) => Value::err(s(&m)),

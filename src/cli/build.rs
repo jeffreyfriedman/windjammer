@@ -111,11 +111,9 @@ pub fn execute(
             }
         }
         // the error checks of every file of the program, the list `wj test` stops on too
-        let program = crate::check::Program::at(path)?;
-        crate::check::build_gates::stop(&program, &mut |text| crate::neprintln!("{text}"))?;
-        if ["rust", "wasm", "webassembly"].contains(&target_str.to_lowercase().as_str()) {
-            crate::check::build_gates::stop_compiled(&program, &mut |text| crate::neprintln!("{text}"))?;
-        }
+        crate::check::build_gates::stop(&crate::check::Program::at(path)?, &mut |text| {
+            crate::neprintln!("{text}")
+        })?;
         follow_lock(path, options.locked)?;
         let config = with_project_facts(config, path, library)?;
 

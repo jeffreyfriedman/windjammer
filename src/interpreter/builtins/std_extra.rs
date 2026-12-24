@@ -123,12 +123,6 @@ pub fn register(r: &mut Registry) {
             Err(e) => Value::err(s(&e.to_string())),
         })
     });
-    r.func("crypto::hash_password_with_cost", |_, a| {
-        Ok(match bcrypt::hash(arg_str(&a, 0, "hash_password_with_cost")?.as_str(), arg_int(&a, 1, "hash_password_with_cost")? as u32) {
-            Ok(h) => Value::ok(s(&h)),
-            Err(e) => Value::err(s(&e.to_string())),
-        })
-    });
     r.func("crypto::verify_password", |_, a| {
         let (password, hash) = (arg_str(&a, 0, "verify_password")?, arg_str(&a, 1, "verify_password")?);
         if hash.starts_with("$argon2") {
