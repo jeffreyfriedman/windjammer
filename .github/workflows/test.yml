@@ -23,6 +23,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+        with:
+          # Pull requests need history to compute the merge-base for the format check.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
       
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -42,7 +45,14 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-registry-
       
+      - name: Check formatting (pull request: only hunks the PR adds)
+        if: github.event_name == 'pull_request'
+        env:
+          FMT_BASE_REF: origin/${{ github.base_ref }}
+        run: bash scripts/ci/fmt-pr-hunks.sh "$FMT_BASE_REF" HEAD
+
       - name: Check formatting
+        if: github.event_name != 'pull_request'
         run: cargo fmt --all -- --check
       
       - name: Run clippy
