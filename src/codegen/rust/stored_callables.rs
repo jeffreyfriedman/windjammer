@@ -131,8 +131,7 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// The call `(object.field)(args)` of a callable field. An argument that is an index expression is a value
     /// moved out of the collection: the callable's declared formal takes it by value (`fn(Item)`), so it is
-    /// cloned unless its type is `Copy`; a formal declared as a reference or `string` (emitted `&str`) keeps the
-    /// borrow.
+    /// generated as an owned value (cloned unless `Copy`); a formal declared as a reference or text keeps the borrow.
     pub(in crate::codegen::rust) fn callable_field_call(
         &mut self,
         object: &Expression<'ast>,
@@ -147,26 +146,21 @@ impl<'ast> CodeGenerator<'ast> {
             },
             _ => Vec::new(),
         };
-        let formal_is_copy: Vec<bool> = formals.iter().map(|f| self.is_type_copy(f)).collect();
         let obj = self.generate_expression(object);
         let mut args: Vec<String> = Vec::new();
         for (i, (_, a)) in arguments.iter().enumerate() {
-            let text = self.generate_expression(a);
+            // An element moved out of a collection into a by-value formal is generated in an owned value context,
+            // as every other owned slot is: `generate_index` clones it unless its type is `Copy`.
             let by_value = matches!(a, Expression::Index { .. })
                 && formals.get(i).is_some_and(|f| {
-                    !matches!(f, Type::Reference(_) | Type::MutableReference(_) | Type::String)
-                        && !matches!(f, Type::Custom(n) if n == "string")
+                    !matches!(f, Type::Reference(_) | Type::MutableReference(_))
+                        && !crate::codegen::rust::types::is_windjammer_text_type(f)
                 });
-            if !by_value {
-                args.push(text);
-                continue;
-            }
-            let owned = text.strip_prefix('&').unwrap_or(&text).to_string();
-            if formal_is_copy.get(i).copied().unwrap_or(false) || owned.ends_with(".clone()") {
-                args.push(owned);
-            } else {
-                args.push(format!("{owned}.clone()"));
-            }
+            let prev_owned = self.in_owned_value_context;
+            self.in_owned_value_context |= by_value;
+            let text = self.generate_expression(a);
+            self.in_owned_value_context = prev_owned;
+            args.push(text);
         }
         format!("({obj}.{field})({})", args.join(", "))
     }
