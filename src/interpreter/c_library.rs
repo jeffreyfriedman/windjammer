@@ -18,34 +18,39 @@ pub(crate) struct Scalars {
     pub floats: Vec<f64>,
 }
 
-#[cfg(unix)]
-pub(crate) fn symbol(name: &str) -> Option<*const ()> {
-    use libloading::os::unix::Library;
-    for lib in std::iter::once(Library::this()).chain(crate::platform::extra_c_libraries()) {
-        // SAFETY: only the address is taken; it is called after the signature check in `call`.
-        if let Ok(s) = unsafe { lib.get::<*const ()>(name.as_bytes()) } {
-            let p = *s;
-            if !p.is_null() {
-                return Some(p);
-            }
+/// The process's C libraries (`platform::CLibraries`), opened at the first lookup and kept open for the interpreter's life,
+/// and the symbol addresses found in them. Every extern call asks for its symbol twice (the served check at the call,
+/// `callable`, then `call_c_library`), so a found address is remembered: it stays valid while the libraries are open. A miss
+/// is not remembered (the process image's global scope can grow), and a miss traps the call anyway.
+#[derive(Default)]
+pub(crate) struct CLibrary {
+    libs: std::cell::OnceCell<crate::platform::CLibraries>,
+    found: std::cell::RefCell<std::collections::HashMap<String, usize>>,
+}
+
+impl CLibrary {
+    pub(crate) fn symbol(&self, name: &str) -> Option<*const ()> {
+        if let Some(&addr) = self.found.borrow().get(name) {
+            return Some(addr as *const ());
         }
+        let p = self.libs.get_or_init(crate::platform::CLibraries::open).symbol(name)?;
+        self.found.borrow_mut().insert(name.to_string(), p as usize);
+        Some(p)
     }
-    None
+
+    /// Can the C library serve this extern fn: the symbol exists and every type is a scalar (no `f32`, no strings).
+    pub(crate) fn callable(&self, sig: &ExternSig) -> bool {
+        scalar_signature(sig) && self.symbol(&sig.name).is_some()
+    }
 }
 
-#[cfg(not(unix))]
-pub(crate) fn symbol(_name: &str) -> Option<*const ()> {
-    None
-}
-
-/// Can the C library serve this extern fn: the symbol exists and every type is a scalar (no `f32`, no strings).
-pub(crate) fn callable(sig: &ExternSig) -> bool {
+/// Every type of the extern fn is a scalar the dispatch below can pass (no `f32`, no strings, at most 6 integers and 4 doubles).
+fn scalar_signature(sig: &ExternSig) -> bool {
     let scalar = |a: &Abi| matches!(a, Abi::Int(_) | Abi::Bool | Abi::Unit) || matches!(a, Abi::Float("f64"));
     sig.params.iter().all(|(_, a)| scalar(a) && *a != Abi::Unit)
         && scalar(&sig.ret)
         && sig.params.iter().filter(|(_, a)| matches!(a, Abi::Float(_))).count() <= 4
         && sig.params.iter().filter(|(_, a)| !matches!(a, Abi::Float(_))).count() <= 6
-        && symbol(&sig.name).is_some()
 }
 
 macro_rules! dispatch {
@@ -82,7 +87,7 @@ impl Interpreter {
     /// Call `extern fn f` in the C library.
     pub(crate) fn call_c_library(&mut self, f: &FuncDef, args: Vec<Value>) -> R {
         self.cap_gate_ffi(&f.name)?;
-        let Some(p) = symbol(&f.name) else {
+        let Some(p) = self.c_library.symbol(&f.name) else {
             return Err(unsupported(format!(
                 "extern function `{}`: no host bridge provides it and the C library has no such symbol (the compiled build cannot link it either)",
                 f.name

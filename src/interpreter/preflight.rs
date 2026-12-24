@@ -37,7 +37,7 @@ pub(crate) fn unserved_extern(name: &str, span: Option<Span>) -> RuntimeError {
 /// `crate_fn`: does the crate host serve this `crate::function` path (ADR-0031).
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
 /// `deferred`: an unserved `extern fn` is recorded there (once per extern, at its first call site) instead of refusing the
-/// program. It feeds only the up-front warning (`runner::warn_unbridged_externs`): the trap is decided at the call itself
+/// program. It feeds only the up-front warning (`Interpreter::unbridged_extern_warnings`): the trap is decided at the call itself
 /// (`call.rs`), by the same predicate (`Interpreter::extern_served`), so every route to the call reaches it.
 pub fn check(
     _files: &[LoadedFile],

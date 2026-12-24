@@ -351,6 +351,8 @@ pub struct Interpreter {
     /// call traps when it executes, so a run (or a test) that never reaches it is unaffected. One entry per extern, in
     /// first-call-site order, valued by the `ffi.extern_fn` refusal with the first call site's span.
     pub(crate) unbridged_externs: Vec<(String, RuntimeError)>,
+    /// The process's C libraries for scalar `extern fn`s, opened at the first lookup, with the symbols found so far.
+    pub(crate) c_library: super::c_library::CLibrary,
     /// Bridge library for `extern fn` (ADR-0020), when the project provides Rust code.
     pub(crate) host: Option<std::rc::Rc<super::host_bridge::HostLib>>,
     /// Rust crate dependencies called through the crate host (ADR-0031).
@@ -481,6 +483,7 @@ impl Interpreter {
             project_loading: false,
             deferred_impls: Vec::new(),
             unbridged_externs: Vec::new(),
+            c_library: Default::default(),
             host: None,
             crate_host: None,
             hot: None,
