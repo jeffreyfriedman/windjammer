@@ -47,16 +47,9 @@ pub fn home_dir() -> Option<String> {
     get("HOME")
 }
 
-/// The temporary directory (`std::env::temp_dir`)
-#[cfg(not(target_arch = "wasm32"))]
+/// The temporary directory: `caps_core::grant::temp_dir` (the grant's scratch dir when it has one, else the system one)
 pub fn temp_dir() -> String {
-    std::env::temp_dir().to_string_lossy().to_string()
-}
-
-/// The temporary directory: the virtual `/tmp` on wasm32, where `std::env::temp_dir` panics
-#[cfg(target_arch = "wasm32")]
-pub fn temp_dir() -> String {
-    "/tmp".to_string()
+    crate::caps_core::grant::temp_dir(crate::caps::installed()).to_string_lossy().to_string()
 }
 
 /// Get all environment variables

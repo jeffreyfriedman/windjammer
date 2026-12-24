@@ -158,7 +158,20 @@ fn flatten_use(tree: &syn::UseTree, prefix: &mut Vec<String>, out: &mut Vec<(Vec
     }
 }
 
+/// The string of a `#[path = "..."]` attribute, if the item has one.
+fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
+    attrs.iter().find(|a| a.path().is_ident("path")).map(|a| match &a.meta {
+        syn::Meta::NameValue(syn::MetaNameValue {
+            value: syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }),
+            ..
+        }) => s.value(),
+        _ => panic!("malformed #[path] attribute"),
+    })
+}
+
 /// Parse `file` (and, recursively, its `mod x;` children) into `mods`, keyed by module path from the crate root.
+/// A child is found as rustc finds it: `#[path = "p"]` is `p` relative to the declaring file's directory (and the
+/// loaded file's own children resolve from its directory), else `<child_dir>/x.rs` or `<child_dir>/x/mod.rs`.
 fn load_rt_module(mods: &mut BTreeMap<Vec<String>, RtModule>, path: Vec<String>, file: &Path, child_dir: &Path) {
     let src = fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
     let ast = syn::parse_file(&src).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
@@ -180,13 +193,26 @@ fn load_rt_module(mods: &mut BTreeMap<Vec<String>, RtModule>, path: Vec<String>,
                 let mut child_path = path.clone();
                 child_path.push(name.clone());
                 m.children.insert(name.clone(), (is_pub(&md.vis), child_path.clone()));
-                pending_children.push((name, child_path));
+                pending_children.push((name, child_path, path_attr(&md.attrs)));
             }
             _ => {}
         }
     }
     mods.insert(path, m);
-    for (name, child_path) in pending_children {
+    for (name, child_path, attr) in pending_children {
+        if let Some(rel) = attr {
+            let target = file.parent().unwrap().join(&rel);
+            if !target.is_file() {
+                panic!(
+                    "module `{name}` declared in {} has #[path = {rel:?}], but {} does not exist",
+                    file.display(),
+                    target.display()
+                );
+            }
+            let dir = target.parent().unwrap().to_path_buf();
+            load_rt_module(mods, child_path, &target, &dir);
+            continue;
+        }
         let flat = child_dir.join(format!("{name}.rs"));
         let nested = child_dir.join(&name).join("mod.rs");
         if flat.is_file() {
@@ -458,5 +484,42 @@ fn an_implemented_std_function_still_runs_in_both_spellings() {
     for call in ["math::sqrt(4.0)", "math.sqrt(4.0)"] {
         let (out, err, code) = run_call("math", call);
         assert_eq!((out.as_str(), code), ("before\nafter\n", 0), "{call}: {err}");
+    }
+}
+
+/// The module walker follows `#[path = ".."] mod x;` as rustc does (relative to the declaring file's directory), and a
+/// declared module whose file is missing is still an error, with or without `#[path]`.
+#[test]
+fn the_module_walker_follows_path_attributes_and_rejects_missing_modules() {
+    let t = tempfile::tempdir().unwrap();
+    let src = t.path().join("src");
+    let w = |rel: &str, body: &str| {
+        let p = src.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    };
+    w("lib.rs", "pub mod core;\n");
+    w("core/mod.rs", "#[path = \"../platform/x.rs\"]\npub mod plat;\npub fn here() {}\n");
+    w("platform/x.rs", "pub fn there() {}\npub mod inner;\n");
+    w("platform/inner.rs", "pub fn deep() {}\n");
+    let mut mods = BTreeMap::new();
+    load_rt_module(&mut mods, Vec::new(), &src.join("lib.rs"), &src);
+    let mut names = BTreeSet::new();
+    emit_rt_names(&mods, &["core".to_string()], "core", &mut names);
+    let want: BTreeSet<String> =
+        ["core::here", "core::plat::there", "core::plat::inner::deep"].iter().map(|s| s.to_string()).collect();
+    assert_eq!(names, want);
+
+    for (bad, expect) in
+        [("#[path = \"../platform/gone.rs\"]\npub mod plat;\n", "does not exist"), ("pub mod gone;\n", "has neither")]
+    {
+        w("core/mod.rs", bad);
+        let err = std::panic::catch_unwind(|| {
+            let mut mods = BTreeMap::new();
+            load_rt_module(&mut mods, Vec::new(), &src.join("lib.rs"), &src);
+        })
+        .expect_err(bad);
+        let msg = err.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(msg.contains(expect), "{bad}: {msg}");
     }
 }

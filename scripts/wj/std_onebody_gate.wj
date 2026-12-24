@@ -11,12 +11,17 @@
 //   (b) logic beyond a leaf: counted. tests/ledgers/std_onebody_baseline.txt records every counted pair as
 //       `key | size` (interpreter body tokens + runtime body tokens). The ratchet only goes down, target 0:
 //       a counted pair that is not in the baseline, or whose size grew, fails; so does a baseline or primitives entry
-//       whose pair no longer exists (lower the ledger), and a primitives entry without a reason.
+//       whose pair no longer exists (lower the ledger), and a primitives entry without a reason;
+//   (c) every body of the key (every runtime item and every interpreter registration, in any file) is EXACTLY one call
+//       into the shared core (`caps_core::` / `effect_facts::`) in an allowlisted shape (see the delegation section:
+//       allowlisted arguments, tail conversions and `Value` wrappers; no other statement, branch, closure, operator or
+//       `?`): one body, not counted.
 //
 //   wj run --interpret scripts/wj/std_onebody_gate.wj [--root DIR] [--baseline FILE] [--primitives FILE]
 //                                                      [--write] [--top N] [--list]
 //
 // Run from the repository root (or pass --root). --write stores the current counted pairs as the baseline.
+//
 // Keys: `mod::name` for a module function, `Type.name` for a method. Sizes count significant tokens of the body (identifiers and
 // numbers as one token each, every other character except whitespace, brackets `(){}[]`, `,` and `;` as one), never
 // physical lines: rustfmt (line breaks, trailing commas, braces around a closure body) cannot grow or shrink a body, a
@@ -30,6 +35,7 @@ struct Item {
     size: usize,
     file: string,
     line: usize,
+    shared: bool,
 }
 
 fn ident_char(c: char) -> bool {
@@ -268,6 +274,382 @@ fn measure(lines: Vec<string>, line: usize, col: usize, open: char, close: char)
     n
 }
 
+// Index of the last line (for the delegation check; sizes come from `measure`) of the item that starts at (line, col): the first line where the bracket depth returns
+// to 0 after the first `open`. `lines` are comment- and literal-stripped.
+fn end_line(lines: Vec<string>, line: usize, col: usize, open: char, close: char) -> usize {
+    let mut depth = 0
+    let mut seen = false
+    let mut l = line
+    while l < lines.len() {
+        let cs: Vec<char> = lines[l].chars().collect()
+        let mut i = if l == line { col } else { 0 }
+        while i < cs.len() {
+            if cs[i] == open {
+                depth = depth + 1
+                seen = true
+            } else if cs[i] == close {
+                depth = depth - 1
+                if seen && depth <= 0 {
+                    return l
+                }
+            } else if cs[i] == ';' && !seen && open == '{' {
+                return l
+            }
+            i = i + 1
+        }
+        l = l + 1
+    }
+    lines.len() - 1
+}
+
+// ---- delegation: a body that is exactly one call into the shared core (rule (c) of the header) ----
+//
+// A body delegates only when, after comments/literals are stripped and whitespace is collapsed (so rustfmt line breaks
+// do not matter), it is ONE call whose callee is a plain path into the shared core (SHARED_CORE), whose arguments are
+// each an allowed form (ARG_ACCESSORS, a path, a field access, a literal), followed only by TAIL_CONVERSIONS, and for an
+// interpreter closure wrapped only in RESULT_WRAPPERS. Everything is matched against the explicit lists below; a shape
+// that is not listed is logic and the pair is counted. Widen a list only for a real pair that needs it, with a test.
+// A key delegates only when EVERY body for it does: every runtime item (cfg variants included) and every interpreter
+// registration in every file (`every_body_delegates`).
+
+// Callee prefixes of the shared core: `caps_core` is compiled into the runtime and, as `ir::effect_facts`, into the
+// compiler/interpreter from the same source, so a call through either name is one body.
+const SHARED_CORE: string = "caps_core:: crate::caps_core:: effect_facts:: crate::ir::effect_facts::"
+// No-argument methods allowed after the call, each a pure representation conversion needed to carry the core's result
+// across the engine boundary (`PathBuf` -> `Cow<str>` -> `String`, what env::temp_dir needs). Nothing that can fail,
+// panic or rewrite the value: not `.unwrap()`, `.to_uppercase()`, `.trim()`, ...
+const TAIL_CONVERSIONS: string = "to_string_lossy to_string"
+// The only calls allowed as an argument, each exact: the installed grant as each engine holds it (interpreter
+// `it.cap_grant()`, runtime `crate::caps::installed()`). Besides these an argument may only be a path (`x`, `a::B`), a
+// field access (`s.f`), either one borrowed with `&`, or a literal. No operator, no cast, no closure, no other call.
+const ARG_ACCESSORS: string = "it.cap_grant() crate::caps::installed()"
+// The only wrappers allowed around an interpreter body's call, outermost first, each at most once: `Ok(` (a native
+// returns `R<Value>`) and the `Value` constructor of the result type (env::temp_dir returns a string). Not any
+// `Value::<fn>(`: a helper on `Value` can hold logic.
+const RESULT_WRAPPERS: string = "Ok( Value::str("
+
+fn collapse_ws(text: string) -> string {
+    let mut out = ""
+    let mut gap = false
+    for c in text.chars() {
+        if c.is_whitespace() {
+            gap = out != ""
+        } else {
+            if gap {
+                out += " "
+                gap = false
+            }
+            out += "${c}"
+        }
+    }
+    out
+}
+
+// Index of the `)` matching the `(` at `open`, or the length when unbalanced.
+fn close_of(cs: Vec<char>, open: usize) -> usize {
+    let mut depth = 0
+    let mut i = open
+    while i < cs.len() {
+        if cs[i] == '(' {
+            depth = depth + 1
+        } else if cs[i] == ')' {
+            depth = depth - 1
+            if depth == 0 {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    cs.len()
+}
+
+fn has_forbidden(body: string) -> bool {
+    for ch in ["?", "|", "=", ";", "{", "}"] {
+        if body.contains(ch) {
+            return true
+        }
+    }
+    let mut word = ""
+    let mut words: Vec<string> = Vec::new()
+    for c in body.chars() {
+        if c.is_alphanumeric() || c == '_' {
+            word += "${c}"
+        } else {
+            if word != "" {
+                words.push(word)
+            }
+            word = ""
+        }
+    }
+    if word != "" {
+        words.push(word)
+    }
+    for k in ["let", "if", "match", "for", "while", "loop", "return", "else", "move", "unsafe", "fn"] {
+        if words.contains(k) {
+            return true
+        }
+    }
+    false
+}
+
+// `s` is `seg` joined by `sep`, each segment a non-empty run of identifier characters.
+fn idents_joined(s: string, sep: string) -> bool {
+    if s == "" {
+        return false
+    }
+    let segs: Vec<string> = s.split(sep).collect()
+    for g in segs {
+        if g == "" {
+            return false
+        }
+        for c in g.chars() {
+            if !ident_char(c) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+// A path (`x`, `a::b::C`) optionally followed by field accesses (`s.f.g`): no call, no operator.
+fn is_place(s: string) -> bool {
+    if s == "" {
+        return false
+    }
+    let parts: Vec<string> = s.split(".").collect()
+    if !idents_joined(parts[0], "::") {
+        return false
+    }
+    let mut k = 1
+    while k < parts.len() {
+        if !idents_joined(parts[k], "::") || parts[k].contains("::") {
+            return false
+        }
+        k = k + 1
+    }
+    true
+}
+
+// A literal as `strip` + `collapse_ws` leave it: a number, a string (`"` + `~`/spaces + `"`) or a char (`' '`).
+fn is_literal(s: string) -> bool {
+    let cs: Vec<char> = s.chars().collect()
+    if cs.len() == 0 {
+        return false
+    }
+    if cs[0].is_ascii_digit() {
+        for c in cs {
+            if !(c.is_alphanumeric() || c == '_' || c == '.') {
+                return false
+            }
+        }
+        return true
+    }
+    if s == "' '" || s == "''" {
+        return true
+    }
+    if cs.len() >= 2 && cs[0] == '"' && cs[cs.len() - 1] == '"' {
+        let mut k = 1
+        while k < cs.len() - 1 {
+            if !(cs[k] == '~' || cs[k] == ' ') {
+                return false
+            }
+            k = k + 1
+        }
+        return true
+    }
+    false
+}
+
+// One argument of the shared call: an exact ARG_ACCESSORS entry, a literal, or a (borrowed) path / field access.
+fn is_allowed_arg(a0: string) -> bool {
+    let a = a0.trim().to_string()
+    let accessors: Vec<string> = ARG_ACCESSORS.split(" ").collect()
+    if accessors.contains(a) {
+        return true
+    }
+    if is_literal(a) {
+        return true
+    }
+    let mut p = a
+    if p.starts_with("&") {
+        p = p[1..].trim().to_string()
+    }
+    is_place(p)
+}
+
+// The argument list `args` (between the call's parentheses) splits at top-level commas into allowed arguments.
+fn args_allowed(args: string) -> bool {
+    let cs: Vec<char> = args.chars().collect()
+    let mut parts: Vec<string> = Vec::new()
+    let mut cur = ""
+    let mut depth = 0
+    for c in cs {
+        if c == '(' {
+            depth = depth + 1
+        } else if c == ')' {
+            depth = depth - 1
+        }
+        if c == ',' && depth == 0 {
+            parts.push(cur)
+            cur = ""
+        } else {
+            cur += "${c}"
+        }
+    }
+    parts.push(cur)
+    // a trailing comma (rustfmt) leaves one empty last part; no arguments at all is one empty part
+    if parts.len() >= 1 && parts[parts.len() - 1].trim() == "" {
+        parts.pop()
+    }
+    for p in parts {
+        if !is_allowed_arg(p) {
+            return false
+        }
+    }
+    true
+}
+
+// `body` (already collapsed, no outer braces) is one shared-core call, with RESULT_WRAPPERS allowed when `wrap`.
+fn is_one_shared_call(body0: string, wrap: bool) -> bool {
+    let mut body = body0.trim().to_string()
+    if body.ends_with(";") {
+        body = body[..body.len() - 1].trim().to_string()
+    }
+    if body == "" || has_forbidden(body) {
+        return false
+    }
+    // wrappers, outermost first, each at most once and each closing at the very end
+    if wrap {
+        let wrappers: Vec<string> = RESULT_WRAPPERS.split(" ").collect()
+        for head in wrappers {
+            if body.starts_with(head) {
+                let cs: Vec<char> = body.chars().collect()
+                if close_of(cs, head.len() - 1) != cs.len() - 1 {
+                    return false
+                }
+                body = body[head.len()..body.len() - 1].trim().to_string()
+                if body.ends_with(",") {
+                    body = body[..body.len() - 1].trim().to_string()
+                }
+            }
+        }
+    }
+    let mut ok = false
+    let cores: Vec<string> = SHARED_CORE.split(" ").collect()
+    for pre in cores {
+        if body.starts_with(pre) {
+            ok = true
+        }
+    }
+    if !ok {
+        return false
+    }
+    // the callee: a plain path up to the first `(`
+    let cs: Vec<char> = body.chars().collect()
+    let mut i = 0
+    while i < cs.len() && cs[i] != '(' {
+        i = i + 1
+    }
+    if i >= cs.len() || !idents_joined(body[..i].to_string(), "::") {
+        return false
+    }
+    let end = close_of(cs, i)
+    if end >= cs.len() {
+        return false
+    }
+    if !args_allowed(body[i + 1..end].to_string()) {
+        return false
+    }
+    // then only listed no-argument conversions
+    let convs: Vec<string> = TAIL_CONVERSIONS.split(" ").collect()
+    let mut tail = body[end + 1..].trim().to_string()
+    while tail != "" {
+        if !tail.starts_with(".") {
+            return false
+        }
+        let k = match tail.find("()") {
+            Some(k) => k,
+            None => { return false },
+        }
+        let name = tail[1..k].to_string()
+        if !convs.contains(name) {
+            return false
+        }
+        tail = tail[k + 2..].trim().to_string()
+    }
+    true
+}
+
+// A runtime fn / method whose whole body (lines `from..=to`) is one shared-core call.
+fn delegates_fn(code: Vec<string>, from: usize, to: usize) -> bool {
+    let mut text = ""
+    let mut l = from
+    while l <= to && l < code.len() {
+        text += "${code[l]}\n"
+        l = l + 1
+    }
+    let t = collapse_ws(text)
+    // the body starts at the first `{` after the signature and ends at the last `}`
+    let open = match t.find("{") {
+        Some(i) => i,
+        None => { return false },
+    }
+    let tc: Vec<char> = t.chars().collect()
+    let mut close = tc.len()
+    let mut k = tc.len()
+    while k > 0 {
+        k = k - 1
+        if tc[k] == '}' {
+            close = k
+            break
+        }
+    }
+    if close >= tc.len() || close <= open {
+        return false
+    }
+    is_one_shared_call(t[open + 1..close].to_string(), false)
+}
+
+// An interpreter registration (`r.func("k", |it, a| BODY)`, starting at column `col` of line `from`): BODY is one
+// shared-core call, wrapped only in RESULT_WRAPPERS; a `{ .. }` block holding just that is the same.
+fn delegates_native(code: Vec<string>, from: usize, col: usize, to: usize) -> bool {
+    let mut text = ""
+    let mut l = from
+    while l <= to && l < code.len() {
+        let line = code[l]
+        if l == from {
+            text += "${line[col..].to_string()}\n"
+        } else {
+            text += "${line}\n"
+        }
+        l = l + 1
+    }
+    let t = collapse_ws(text)
+    let p1 = match t.find("|") {
+        Some(i) => i,
+        None => { return false },
+    }
+    let after1 = t[p1 + 1..].to_string()
+    let p2 = match after1.find("|") {
+        Some(i) => i,
+        None => { return false },
+    }
+    let rest = after1[p2 + 1..].to_string().trim().to_string()
+    // drop the registration's closing `)` (and a trailing `;`)
+    let mut r = rest
+    if r.ends_with(";") {
+        r = r[..r.len() - 1].trim().to_string()
+    }
+    if !r.ends_with(")") {
+        return false
+    }
+    r = r[..r.len() - 1].trim().to_string()
+    if r.starts_with("{") && r.ends_with("}") {
+        r = r[1..r.len() - 1].trim().to_string()
+    }
+    is_one_shared_call(r, true)
+}
+
 // `Type` of an `impl ... Type {` / `impl Trait for Type {` header line (column 0), "" when it is not one.
 fn impl_type(line: string) -> string {
     if !line.starts_with("impl") {
@@ -362,7 +744,8 @@ fn scan_defs(root: string, ext: string) -> Vec<Item> {
             }
             if key != "" {
                 let col = indent
-                out.push(Item { key: key, size: measure(code, l, col, '{', '}'), file: f, line: l + 1 })
+                let end = end_line(code, l, col, '{', '}')
+                out.push(Item { key: key, size: measure(code, l, col, '{', '}'), file: f, line: l + 1, shared: delegates_fn(code, l, end) })
             }
             l = l + 1
         }
@@ -422,7 +805,8 @@ fn scan_interp(root: string) -> Vec<Item> {
                             }
                         }
                         if key != "" {
-                            out.push(Item { key: key, size: measure(code, l, at, '(', ')'), file: f, line: l + 1 })
+                            let end = end_line(code, l, at, '(', ')')
+                            out.push(Item { key: key, size: measure(code, l, at, '(', ')'), file: f, line: l + 1, shared: delegates_native(code, l, at, end) })
                         }
                     },
                     None => {},
@@ -481,6 +865,22 @@ fn find_item(items: Vec<Item>, key: string) -> Option<Item> {
         }
     }
     best
+}
+
+// Rule (c) for one key: EVERY body for it delegates, i.e. every item of `items` with that key (all runtime items,
+// cfg variants included, not just the one `find_item` sizes; all interpreter registrations in every file, not just the
+// first). One body with logic makes the key a counted duplicate. False when there is no body at all.
+fn every_body_delegates(items: Vec<Item>, key: string) -> bool {
+    let mut any = false
+    for it in items {
+        if it.key == key {
+            if !it.shared {
+                return false
+            }
+            any = true
+        }
+    }
+    any
 }
 
 // `key | value` lines of a ledger (comments and blank lines skipped).
@@ -638,7 +1038,7 @@ fn main() {
                         size = size + other.size
                     }
                 }
-                pairs.push(Item { key: it.key, size: size + r.size, file: it.file, line: it.line })
+                pairs.push(Item { key: it.key, size: size + r.size, file: it.file, line: it.line, shared: every_body_delegates(interp, it.key) && every_body_delegates(runtime, it.key) })
             },
             None => {},
         }
@@ -655,9 +1055,13 @@ fn main() {
     }
     let mut counted: Vec<Item> = Vec::new()
     let mut leaves = 0
+    let mut shared_n = 0
     for p in pairs {
         if prim_keys.contains(p.key) {
             leaves = leaves + 1
+        } else if p.shared {
+            // both bodies are one call into the shared core: one meaning, one implementation (no second body to drift)
+            shared_n = shared_n + 1
         } else {
             counted.push(p)
         }
@@ -666,13 +1070,13 @@ fn main() {
     // std declarations too; each is one counted entry (size = number of methods / distinct names).
     let cap_n = count_lines("${rt_root}/cap.rs", "    pub fn ", "")
     if cap_n > 0 {
-        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1 })
+        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1, shared: false })
     }
     let sim_n = sim_answer_names("${root}/src/interpreter/effect_port/sim.rs")
     if sim_n > 0 {
-        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1 })
+        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1, shared: false })
     }
-    println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted")
+    println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted, ${shared_n} delegating to the shared core")
     // top offenders
     let mut ranked = counted
     ranked.sort_by(|a, b| b.size.cmp(a.size))

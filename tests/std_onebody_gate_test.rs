@@ -305,3 +305,195 @@ fn a_native_without_a_declared_std_function_is_not_a_pair() {
     assert!(ok, "{out}");
     assert!(out.contains("0 pairs"), "{out}");
 }
+
+/// Both bodies are one call into the shared core (`caps_core::` / `effect_facts::`): one body, not a duplicate.
+#[test]
+fn bodies_that_both_call_the_shared_core_are_not_duplicates() {
+    let Some(eco) = ecosystem() else { return };
+    let t = planted();
+    fs::write(t.path().join("crates/windjammer-runtime/src/m.rs"), "pub fn dup(x: i64) -> i64 {\n    crate::caps_core::m::dup(x)\n}\n").unwrap();
+    fs::write(
+        t.path().join("src/interpreter/builtins/m.rs"),
+        "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |it, a| Ok(Value::str(crate::ir::effect_facts::m::dup(it.cap_grant()))));\n}\n",
+    )
+    .unwrap();
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "");
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(ok, "{out}");
+    assert!(out.contains("0 counted, 1 delegating"), "{out}");
+}
+
+/// Logic put back into the interpreter registration (next to the shared call) is a duplicate again.
+#[test]
+fn logic_beside_the_shared_call_in_one_body_is_still_counted() {
+    let Some(eco) = ecosystem() else { return };
+    let t = planted();
+    fs::write(t.path().join("crates/windjammer-runtime/src/m.rs"), "pub fn dup(x: i64) -> i64 {\n    crate::caps_core::m::dup(x)\n}\n").unwrap();
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "");
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(!ok, "{out}");
+    assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
+}
+
+fn plant_both(t: &tempfile::TempDir, rt: &str, interp: &str) {
+    fs::write(t.path().join("crates/windjammer-runtime/src/m.rs"), rt).unwrap();
+    fs::write(t.path().join("src/interpreter/builtins/m.rs"), interp).unwrap();
+}
+
+fn run_planted(rt: &str, interp: &str) -> Option<(bool, String)> {
+    let eco = ecosystem()?;
+    let t = planted();
+    plant_both(&t, rt, interp);
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "");
+    Some(gate(&eco, t.path(), &b, &p))
+}
+
+/// Both sides carry real logic (`let` + `if`) and one incidental shared call each: still a duplicate.
+#[test]
+fn real_logic_on_both_sides_with_an_incidental_shared_call_is_still_counted() {
+    let rt = "pub fn dup(x: i64) -> i64 {\n    let a = crate::caps_core::m::helper(x);\n    if a > 3 {\n        return a - 1;\n    }\n    a + 1\n}\n";
+    let interp = "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n        let x = crate::ir::effect_facts::m::helper(int(&a, 0)?);\n        if x > 3 {\n            return Ok(Value::int(x - 1));\n        }\n        Ok(Value::int(x + 1))\n    });\n}\n";
+    let Some((ok, out)) = run_planted(rt, interp) else { return };
+    assert!(!ok, "{out}");
+    assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
+}
+
+/// rustfmt splits the single call across lines on both sides: still one body.
+#[test]
+fn a_shared_call_split_across_lines_by_rustfmt_is_delegating() {
+    let rt = "pub fn dup(x: i64) -> String {\n    crate::caps_core::m::dup(\n        x,\n        crate::caps::installed(),\n    )\n    .to_string_lossy()\n    .to_string()\n}\n";
+    let interp = "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |it, a| {\n        Ok(Value::str(\n            crate::ir::effect_facts::m::dup(\n                0,\n                it.cap_grant(),\n            )\n            .to_string_lossy()\n            .to_string(),\n        ))\n    });\n}\n";
+    let Some((ok, out)) = run_planted(rt, interp) else { return };
+    assert!(ok, "{out}");
+    assert!(out.contains("0 counted, 1 delegating"), "{out}");
+}
+
+/// A delegating body with a second statement is a body with logic.
+#[test]
+fn a_delegating_body_with_a_second_statement_is_counted() {
+    let rt = "pub fn dup(x: i64) -> i64 {\n    crate::caps_core::m::dup(x)\n}\n";
+    let interp = "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n        log_it();\n        Ok(Value::str(crate::ir::effect_facts::m::dup(it.cap_grant())))\n    });\n}\n";
+    let Some((ok, out)) = run_planted(rt, interp) else { return };
+    assert!(!ok, "{out}");
+    assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
+}
+
+// ---- rule (c) allowlists: each logic-bearing shape below was once accepted as "delegating" (review 3 of #167) ----
+
+/// A runtime body in the real delegating shape (env::temp_dir): one shared call, the installed grant, a conversion tail.
+const RT_DELEGATES: &str =
+    "pub fn dup() -> String {\n    crate::caps_core::m::dup(crate::caps::installed()).to_string_lossy().to_string()\n}\n";
+
+/// An interpreter registration of `m::dup` whose closure body is `body`.
+fn native(body: &str) -> String {
+    format!("pub fn register(r: &mut Registry) {{\n    r.func(\"m::dup\", |it, _| {body});\n}}\n")
+}
+
+/// The interpreter side of the real delegating shape.
+const INTERP_DELEGATES: &str =
+    "Ok(Value::str(crate::ir::effect_facts::m::dup(it.cap_grant()).to_string_lossy().to_string()))";
+
+fn assert_new(rt: &str, interp: &str, what: &str) {
+    let Some((ok, out)) = run_planted(rt, interp) else { return };
+    assert!(!ok, "{what}: {out}");
+    assert!(out.contains("NEW duplicate with logic: m::dup"), "{what}: {out}");
+    assert!(out.contains("0 delegating"), "{what}: {out}");
+}
+
+/// Every allowlisted shape at once still delegates: `Ok(Value::str(..))`, both core prefixes, the grant accessors, a
+/// path, a borrowed field access, number/string/char literals, a trailing comma, `.to_string_lossy().to_string()`, and
+/// a second registration in another file that delegates too.
+#[test]
+fn the_allowlisted_real_shapes_delegate() {
+    let Some(eco) = ecosystem() else { return };
+    let t = planted();
+    plant_both(
+        &t,
+        "pub fn dup(x: i64) -> String {\n    caps_core::m::dup(crate::caps::installed(), x, &self.f, 7, \"a b\", 'c',)\n        .to_string_lossy()\n        .to_string()\n}\n",
+        &native(&format!("{{\n        {INTERP_DELEGATES}\n    }}")),
+    );
+    fs::write(
+        t.path().join("src/interpreter/builtins/m2.rs"),
+        native("Ok(Value::str(effect_facts::m::dup(it.cap_grant(), crate::m::NAME).to_string()))"),
+    )
+    .unwrap();
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "");
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(ok, "{out}");
+    assert!(out.contains("0 counted, 1 delegating"), "{out}");
+    // and the real shapes alone
+    let Some((ok, out)) = run_planted(RT_DELEGATES, &native(INTERP_DELEGATES)) else { return };
+    assert!(ok, "{out}");
+    assert!(out.contains("0 counted, 1 delegating"), "{out}");
+}
+
+/// Plant 1: a method chain after the call that is not a listed representation conversion changes the meaning.
+#[test]
+fn plant_method_chain_after_the_shared_call_is_counted() {
+    for body in [
+        "Ok(Value::str(effect_facts::m::dup(it.cap_grant()).to_uppercase().trim_end()))",
+        "Ok(Value::str(effect_facts::m::dup(it.cap_grant()).unwrap()))",
+        "Ok(Value::str(effect_facts::m::dup(it.cap_grant()).to_string_lossy().to_string().to_lowercase()))",
+    ] {
+        assert_new(RT_DELEGATES, &native(body), body);
+    }
+    let rt = "pub fn dup() -> String {\n    crate::caps_core::m::dup(crate::caps::installed()).to_lowercase().trim().to_string()\n}\n";
+    assert_new(rt, &native(INTERP_DELEGATES), "runtime chain");
+}
+
+/// Plant 2: operators, casts and calls to anything but a listed accessor inside the arguments are logic.
+#[test]
+fn plant_logic_in_the_shared_call_arguments_is_counted() {
+    for body in [
+        "Ok(Value::str(effect_facts::m::dup(it.cap_grant(), a + 1)))",
+        "Ok(Value::str(effect_facts::m::dup(helper(a))))",
+        "Ok(Value::str(effect_facts::m::dup((it.arg(&a, 0) * 2 + 7) % 13 - helper(x).wrapping_neg())))",
+        "Ok(Value::str(effect_facts::m::dup(x as u8, !b)))",
+        "Ok(Value::str(effect_facts::m::dup(it.cap_grant().unwrap())))",
+        "Ok(Value::str(effect_facts::m::dup(-1)))",
+    ] {
+        assert_new(RT_DELEGATES, &native(body), body);
+    }
+    let rt = "pub fn dup(a: i64) -> String {\n    crate::caps_core::m::dup(a + 1).to_string()\n}\n";
+    assert_new(rt, &native(INTERP_DELEGATES), "runtime argument arithmetic");
+}
+
+/// Plant 3: a second body for the key with logic (an interpreter registration in another file, or a smaller cfg'd
+/// runtime variant that the largest-item pick would not see) makes the key counted.
+#[test]
+fn plant_a_second_body_with_logic_is_counted() {
+    let Some(eco) = ecosystem() else { return };
+    let t = planted();
+    plant_both(&t, RT_DELEGATES, &native(INTERP_DELEGATES));
+    fs::write(
+        t.path().join("src/interpreter/builtins/b.rs"),
+        "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n        let x = int(&a, 0)?;\n        let b = (x + 1) * 2;\n        Ok(Value::int(b - 2))\n    });\n}\n",
+    )
+    .unwrap();
+    let b = ledger(t.path(), "baseline.txt", "");
+    let p = ledger(t.path(), "prims.txt", "");
+    let (ok, out) = gate(&eco, t.path(), &b, &p);
+    assert!(!ok, "second interpreter body: {out}");
+    assert!(out.contains("NEW duplicate with logic: m::dup"), "{out}");
+    assert!(out.contains("0 delegating"), "{out}");
+    // runtime side: a smaller cfg'd variant with logic beside the delegating one
+    let rt = format!("#[cfg(unix)]\n{RT_DELEGATES}#[cfg(windows)]\npub fn dup() -> String {{\n    x + 1\n}}\n");
+    assert_new(&rt, &native(INTERP_DELEGATES), "second runtime body");
+}
+
+/// Plant 4: only the listed `Value` constructor wraps the call; any other `Value::<fn>(` can hold logic.
+#[test]
+fn plant_an_unlisted_value_wrapper_is_counted() {
+    for body in [
+        "Ok(Value::from_anything_with_logic(effect_facts::m::dup(it.cap_grant())))",
+        "Ok(Value::int(effect_facts::m::dup(it.cap_grant())))",
+        "Ok(Value::str(Value::str(effect_facts::m::dup(it.cap_grant()))))",
+        "Some(Value::str(effect_facts::m::dup(it.cap_grant())))",
+    ] {
+        assert_new(RT_DELEGATES, &native(body), body);
+    }
+}
