@@ -1,7 +1,8 @@
 //! The spool's file primitives (design §2.2, §3.2, §3.3 T3/T4/T8). The worker opens its directories once, by
 //! descriptor, and reaches every file relative to them (`openat`, `renameat`, `unlinkat`), never by path, so a
-//! directory swapped for a symlink afterwards redirects nothing. A job file must be a regular file with one link,
-//! owned by this user and within the size cap; a bell must be a FIFO. Unix only.
+//! directory swapped for a symlink afterwards redirects nothing. A spool directory must be this user's and writable by
+//! nobody else. A job file must be a regular file with one link, owned by this user and within the size cap; a bell
+//! must be a FIFO, and counts as a client's only when this user owns it. Unix only.
 
 use std::ffi::{CStr, CString};
 use std::io;
@@ -56,7 +57,7 @@ fn bad(why: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, why)
 }
 
-/// Open a directory by path (startup only): not a symlink, a directory, owned by this user.
+/// Open a directory by path (startup only): not a symlink, a directory, owned by this user, writable by nobody else.
 pub fn open_dir(p: &Path) -> io::Result<Fd> {
     let c = cpath(p)?;
     // SAFETY: `c` is a valid C string.
@@ -84,6 +85,10 @@ fn own_dir(fd: Fd) -> io::Result<Fd> {
     }
     if st.st_uid != uid() {
         return Err(bad("a spool directory owned by another user"));
+    }
+    // whoever can write here can plant jobs, and replace results and bells
+    if st.st_mode & 0o022 != 0 {
+        return Err(bad("a spool directory writable by its group or by others (remove that with `chmod go-w`)"));
     }
     Ok(fd)
 }
@@ -272,17 +277,55 @@ pub fn ring(dir: &Fd, name: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Is anybody listening on the FIFO `dir/name`? (`ENXIO` or a missing FIFO: no.) Writes nothing.
-pub fn alive(dir: &Fd, name: &str) -> bool {
-    let Ok(c) = cstr(name) else { return false };
-    // SAFETY: `dir` is open, `c` a valid C string.
-    let r = unsafe { libc::openat(dir.0, c.as_ptr(), libc::O_WRONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
-    match check(r) {
-        Ok(fd) => {
-            let fd = Fd(fd);
-            stat(&fd).is_ok_and(|st| is(&st, libc::S_IFIFO))
-        }
-        Err(_) => false,
+/// What a look at a bell says about who listens there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bell {
+    /// This user's FIFO, with a reader.
+    Listening,
+    /// Nobody: no reader (`ENXIO`), nothing by that name (`ENOENT`), or something that is not this user's FIFO.
+    Gone,
+    /// The look itself failed (say `EMFILE` or `EINTR`): it says nothing about the listener.
+    Unknown,
+}
+
+/// Is anybody listening on the FIFO `dir/name`? Writes nothing.
+pub fn alive(dir: &Fd, name: &str) -> Bell {
+    alive_as(dir, name, uid(), open_bell)
+}
+
+/// The open `alive` makes: for writing, not blocking, so a FIFO without a reader fails with `ENXIO`.
+fn open_bell(dir: &Fd, name: &CStr) -> io::Result<Fd> {
+    // SAFETY: `dir` is open, `name` a valid C string.
+    let r = unsafe { libc::openat(dir.0, name.as_ptr(), libc::O_WRONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+    check(r).map(Fd)
+}
+
+/// `alive` for the bells of `owner`, opening with `open` (both are arguments so a test can stand in another user or a
+/// failing open).
+///
+/// A FIFO of another user is `Gone`, not merely refused: every client is this user, so such a file is not the bell the
+/// client made, and the client cannot be woken through it. Keeping its buffers would hold device memory for as long as
+/// somebody else kept that FIFO open. The owner is looked at before the open, which the other user's mode could refuse.
+fn alive_as(dir: &Fd, name: &str, owner: libc::uid_t, open: impl FnOnce(&Fd, &CStr) -> io::Result<Fd>) -> Bell {
+    let Ok(c) = cstr(name) else { return Bell::Gone };
+    let ours = |st: &libc::stat| is(st, libc::S_IFIFO) && st.st_uid == owner;
+    // SAFETY: an all-zero `stat` is a valid out-parameter; `dir` is open, `c` a valid C string.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if let Err(e) = check(unsafe { libc::fstatat(dir.0, c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) }) {
+        return if e.raw_os_error() == Some(libc::ENOENT) { Bell::Gone } else { Bell::Unknown };
+    }
+    if !ours(&st) {
+        return Bell::Gone;
+    }
+    match open(dir, &c) {
+        // the name may have changed hands since the look above
+        Ok(fd) => match stat(&fd) {
+            Ok(st) if ours(&st) => Bell::Listening,
+            Ok(_) => Bell::Gone,
+            Err(_) => Bell::Unknown,
+        },
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENXIO) | Some(libc::ENOENT)) => Bell::Gone,
+        Err(_) => Bell::Unknown,
     }
 }
 
@@ -349,12 +392,71 @@ pub fn lock(dir: &Fd, name: &str) -> io::Result<Option<Fd>> {
 mod tests {
     use super::*;
 
+    /// A directory `open_dir` accepts whatever the umask.
+    fn private_dir(p: &Path) {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(p).expect("dir");
+    }
+
+    /// A fresh spool directory holding one FIFO, `c.bell`.
+    fn bell_dir(tag: &str) -> (std::path::PathBuf, Fd) {
+        let base = std::fs::canonicalize(std::env::temp_dir()).expect("temp dir");
+        let p = base.join(format!("wjgw-{tag}-{}", std::process::id()));
+        private_dir(&p);
+        let dir = open_dir(&p).expect("open");
+        make_fifo(&dir, "c.bell").expect("fifo");
+        (p, dir)
+    }
+
+    #[test]
+    fn a_bell_is_listening_only_while_it_has_a_reader() {
+        let (p, dir) = bell_dir("reader");
+        assert_eq!(alive(&dir, "c.bell"), Bell::Gone, "no reader");
+        let reader = listen(&dir, "c.bell").expect("listen");
+        assert_eq!(alive(&dir, "c.bell"), Bell::Listening);
+        drop(reader);
+        assert_eq!(alive(&dir, "c.bell"), Bell::Gone, "the reader left");
+        assert_eq!(alive(&dir, "missing.bell"), Bell::Gone);
+        std::fs::write(p.join("file.bell"), b"").expect("file");
+        assert_eq!(alive(&dir, "file.bell"), Bell::Gone, "a regular file");
+        std::os::unix::fs::symlink(p.join("c.bell"), p.join("link.bell")).expect("link");
+        let _reader = listen(&dir, "c.bell").expect("listen");
+        assert_eq!(alive(&dir, "link.bell"), Bell::Gone, "a link to a listening bell");
+        std::fs::remove_dir_all(&p).ok();
+    }
+
+    /// Making a file another user owns takes root, so the test asks on behalf of another user instead.
+    #[test]
+    fn a_bell_of_another_user_is_not_the_clients() {
+        let (p, dir) = bell_dir("owner");
+        let _reader = listen(&dir, "c.bell").expect("listen");
+        assert_eq!(alive_as(&dir, "c.bell", uid(), open_bell), Bell::Listening);
+        assert_eq!(alive_as(&dir, "c.bell", uid() + 1, open_bell), Bell::Gone);
+        // its owner's mode may refuse the open: that must not turn it into an unknown
+        let refused = |_: &Fd, _: &CStr| Err(io::Error::from_raw_os_error(libc::EACCES));
+        assert_eq!(alive_as(&dir, "c.bell", uid() + 1, refused), Bell::Gone);
+        std::fs::remove_dir_all(&p).ok();
+    }
+
+    #[test]
+    fn a_transient_open_error_does_not_say_the_client_is_gone() {
+        let (p, dir) = bell_dir("transient");
+        let failing = |errno: libc::c_int| alive_as(&dir, "c.bell", uid(), move |_, _| Err(io::Error::from_raw_os_error(errno)));
+        for errno in [libc::EMFILE, libc::ENFILE, libc::EINTR, libc::ENOMEM, libc::EACCES] {
+            assert_eq!(failing(errno), Bell::Unknown, "errno {errno}");
+        }
+        for errno in [libc::ENXIO, libc::ENOENT] {
+            assert_eq!(failing(errno), Bell::Gone, "errno {errno}");
+        }
+        std::fs::remove_dir_all(&p).ok();
+    }
+
     /// The client polls for a result while the worker renames it into place: a poll that finds nothing removes nothing.
     #[test]
     fn polling_for_a_result_never_deletes_it() {
         let base = std::fs::canonicalize(std::env::temp_dir()).expect("temp dir");
         let p = base.join(format!("wjgw-poll-{}", std::process::id()));
-        std::fs::create_dir_all(&p).expect("dir");
+        private_dir(&p);
         let dir = open_dir(&p).expect("open");
         let (taken, next) = std::sync::mpsc::channel::<()>();
         std::thread::scope(|s| {

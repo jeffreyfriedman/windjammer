@@ -49,12 +49,12 @@ fn status() -> ExitCode {
     let Some(root) = wj_gpu_worker::client::default_root() else { return ExitCode::from(5) };
     let dir = match wj_gpu_worker::spool::open_dir(&root) {
         Ok(d) => d,
-        Err(_) => {
-            println!("no spool at {}", root.display());
+        Err(e) => {
+            println!("no spool at {}: {e}", root.display());
             return ExitCode::from(1);
         }
     };
-    if !wj_gpu_worker::spool::alive(&dir, wj_gpu_worker::worker::BELL) {
+    if wj_gpu_worker::spool::alive(&dir, wj_gpu_worker::worker::BELL) != wj_gpu_worker::spool::Bell::Listening {
         println!("no worker listening at {}", root.display());
         return ExitCode::from(1);
     }

@@ -6,8 +6,9 @@ use crate::caps::Caps;
 use crate::kir::{self, Data, Kernel, Width};
 use crate::proto::{self, Code, Reply, Request, Upload};
 use crate::residency::Residency;
-use crate::spool::{self, Fd};
+use crate::spool::{self, Bell, Fd};
 use std::io;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -124,7 +125,8 @@ fn open(root: &Path) -> io::Result<Option<Spool>> {
 
 /// Serve the spool at `root` with `dev` until `stop` is set (and the bell rung) or the device fails for good.
 pub fn serve_with(root: &Path, dev: &mut dyn Device, caps: &Caps, stop: &AtomicBool) -> io::Result<Stopped> {
-    std::fs::create_dir_all(root)?;
+    // 0700 whatever the umask: `open` refuses a spool others can write
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(root)?;
     let Some(sp) = open(root)? else { return Ok(Stopped::AlreadyServing) };
     spool::write_file(&sp.root, STATUS, status_text(dev).as_bytes())?;
     let mut errors = 0u32;
@@ -136,8 +138,9 @@ pub fn serve_with(root: &Path, dev: &mut dyn Device, caps: &Caps, stop: &AtomicB
         }
         spool::wait(&sp.bell, 1000);
         held.sync(dev.epoch());
-        // a client that stopped listening on its bell is gone: its buffers are freed
-        held.retain_clients(|client| spool::alive(&sp.ring, &format!("{client}.bell")), dev);
+        // a client that stopped listening on its bell is gone: its buffers are freed. A look that failed for another
+        // reason frees nothing; the next pass looks again.
+        held.retain_clients(|client| spool::alive(&sp.ring, &format!("{client}.bell")) != Bell::Gone, dev);
         let names: Vec<String> = spool::list(&sp.inq)?.into_iter().filter(|n| spool::valid_name(n, ".job")).collect();
         let mut per_client: std::collections::HashMap<String, usize> = Default::default();
         for (taken, name) in names.iter().enumerate() {

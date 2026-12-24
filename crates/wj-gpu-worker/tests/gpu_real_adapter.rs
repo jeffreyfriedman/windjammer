@@ -264,7 +264,9 @@ impl Device for WgpuDevice {
 fn spool() -> PathBuf {
     let base = std::fs::canonicalize(std::env::temp_dir()).expect("temp dir");
     let p = base.join(format!("wjgra-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()));
-    std::fs::create_dir_all(&p).expect("spool");
+    // private whatever the umask: the worker refuses a spool others can write
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&p).expect("spool");
     p
 }
 
