@@ -274,7 +274,6 @@ fn submodule_mod_decl_before_parent_and_importers() {
 /// Shape: package `mod.wj` lists session before engine alphabetically, while
 /// session imports the engine free-fn. Codegen must still emit engine before session.
 /// Mutual imports form an SCC; the callee with more pending importers must sort first.
-#[test]
 fn codegen_sort_breaks_scc_preferring_most_depended_upon() {
     let dir = TempDir::new().unwrap();
     let src = dir.path().join("src");

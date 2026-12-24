@@ -1,6 +1,6 @@
 //! Every diagnostic an agent commonly meets carries a concrete one-line `help:` and, where the fix is mechanical, a
 //! machine-applicable edit: applying it (`wj check --fix`) leaves a program that `wj check` accepts. The corpus is the set
-//! of diagnostics seen in the pilot-7 haiku failures ([consumer]/pilot7-analysis.md).
+//! of diagnostics seen in the pilot-7 haiku failures (internal-docs/pilot7-analysis.md).
 
 #![cfg(any(
     not(any(

@@ -1,5 +1,5 @@
 //! `wj install-dev`: atomically install a `wj` binary (default: the one running) to a managed location
-//! (default `$CARGO_HOME/bin/wj`, else `~/.cargo/bin/wj`), keeping a timestamped backup, refusing to
+//! (default `$CARGO_HOME/bin/wj`, else `~/.cargo/bin/wj`; `wj.exe` on Windows), keeping a timestamped backup, refusing to
 //! downgrade without `--force`, and verifying that the installed binary runs `--version`.
 
 use super::doctor::probe;
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 pub const KEEP_BACKUPS: usize = 5;
 
 pub fn default_dest() -> Result<PathBuf, String> {
-    Ok(cargo_home().ok_or("cannot determine the home directory")?.join("bin").join("wj"))
+    Ok(cargo_home().ok_or("cannot determine the home directory")?.join("bin").join(crate::platform::exe_name("wj")))
 }
 
 /// Cargo's home: `$CARGO_HOME`, else `~/.cargo` (also where `wj rust-surface` finds unpacked crate sources).

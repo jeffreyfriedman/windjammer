@@ -46,7 +46,7 @@ fn main() {
             }
         },
         Some("book-regen") => {
-            let wj = args.iter().position(|a| a == "--wj").and_then(|i| args.get(i + 1)).map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("wj"))));
+            let wj = args.iter().position(|a| a == "--wj").and_then(|i| args.get(i + 1)).map(PathBuf::from).or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join(format!("wj{}", std::env::consts::EXE_SUFFIX)))));
             match wj.filter(|p| p.exists()) {
                 None => {
                     eprintln!("book-regen needs the compiler: pass --wj PATH (or put wj next to wj-docs)");

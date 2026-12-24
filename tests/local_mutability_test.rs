@@ -65,6 +65,16 @@ fn core_methods_declared_mut_self_change_the_binding() {
     fixed(src);
 }
 
+/// `r#x` is the name `x`: the report marks it as it is written, and the fix goes before the prefix, not into the name.
+#[test]
+fn a_binding_written_with_a_raw_name_is_marked_and_fixed_as_written() {
+    let src = "fn grow(v: Vec<int>) {\n    v.push(1)\n}\nfn main() {\n    let r#x = 1\n    r#x = 2\n    let r#w = [1]\n    grow(r#w)\n    println(\"${x} ${w.len()}\")\n}\n";
+    let marked: Vec<_> = found(src).into_iter().map(|f| (f.0, f.1)).collect();
+    assert_eq!(marked, [("r#x".to_string(), "r#x".to_string()), ("r#w".to_string(), "r#w".to_string())]);
+    let out = fixed(src);
+    assert!(out.contains("let mut r#x = 1") && out.contains("let mut r#w = [1]"), "{out}");
+}
+
 #[test]
 fn assignments_to_the_binding_its_fields_and_elements() {
     let src = "struct P {\n    x: int,\n}\nfn main() {\n    let k = 0\n    k += 1\n    let j = 1\n    j = 2\n    let p = P { x: 1 }\n    p.x = 5\n    let v = [1, 2, 3]\n    v[0] = 9\n    println(\"${k} ${j} ${p.x} ${v[0]}\")\n}\n";

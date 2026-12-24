@@ -69,11 +69,24 @@ pub fn check(kind: &EffectKind, resource: Option<&str>) {
 }
 
 /// Run `f` with the ambient checks bypassed (a capability value validated the operation itself).
-pub fn bypass<T>(f: impl FnOnce() -> T) -> T {
+///
+/// Crate-private: only this crate's capability values (`cap::Net`, ...) may lift the gate, and only around the one
+/// operation they checked. A program reaches the runtime through `std::*`, which never re-exports this (ADR-0009).
+/// The gate comes back when `f` returns or unwinds.
+///
+/// ```compile_fail
+/// windjammer_runtime::caps::bypass(|| ());
+/// ```
+pub(crate) fn bypass<T>(f: impl FnOnce() -> T) -> T {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BYPASS.with(|b| b.set(b.get() - 1));
+        }
+    }
     BYPASS.with(|b| b.set(b.get() + 1));
-    let r = f();
-    BYPASS.with(|b| b.set(b.get() - 1));
-    r
+    let _restore = Restore;
+    f()
 }
 
 /// Open a file for reading and decide on the path of the open file, not on the name (a name can be re-pointed between a check and

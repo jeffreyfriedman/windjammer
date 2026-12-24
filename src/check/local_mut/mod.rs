@@ -130,7 +130,7 @@ fn diagnostic(f: &Found, ix: &SourceIndex<'_>, loc: &super::locate::Locator<'_>,
     let keyword = if f.binding.kind == Kind::For { "for" } else { "let" };
     let end = f.binding.stmt_end.as_ref().map(|l| ix.offset(l.line, l.column))?;
     let at_name = decl::binding_offset(ix.text(), masked, end, keyword, name)?;
-    let declared = ix.span(at_name, at_name + name.len()).with_label("declared without `mut`");
+    let declared = ix.span(at_name.start, at_name.end).with_label("declared without `mut`");
     let changed = loc.word(&f.at, name)?.with_label(label(f));
     let message = match f.change {
         Change::Assign { .. } => format!("`{name}` is assigned after its declaration but is not declared `mut`"),
@@ -147,7 +147,7 @@ fn diagnostic(f: &Found, ix: &SourceIndex<'_>, loc: &super::locate::Locator<'_>,
             .with_fix(Fix {
                 description: format!("declare `{name}` as `mut`"),
                 applicability: Applicability::MachineApplicable,
-                edits: vec![Edit { span: ix.span(at_name, at_name), replacement: "mut ".to_string() }],
+                edits: vec![Edit { span: ix.span(at_name.start, at_name.start), replacement: "mut ".to_string() }],
             }),
     )
 }

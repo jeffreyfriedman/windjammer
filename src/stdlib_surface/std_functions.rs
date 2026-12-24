@@ -16,6 +16,11 @@ pub fn module(module: &str) -> Option<&'static [&'static str]> {
     STD_FUNCTIONS.iter().find(|(m, _)| *m == module).map(|(_, fs)| *fs)
 }
 
+/// Every std module either table covers.
+pub fn modules() -> impl Iterator<Item = &'static str> {
+    STD_FUNCTIONS.iter().map(|(m, _)| *m).chain(STD_ITEMS.iter().map(|(m, _)| *m))
+}
+
 /// `Some(false)` only when `module` is covered and has no function `name`.
 pub fn exists(module_name: &str, name: &str) -> Option<bool> {
     module(module_name).map(|fs| fs.contains(&name))

@@ -151,6 +151,34 @@ mod tests {
         }
     }
 
+    /// `wj new` writes these bodies verbatim, and `include_str!` embeds whatever the checkout holds. A Windows
+    /// checkout with `core.autocrlf=true` used to turn every template into CRLF, so a fresh project failed `wj fmt
+    /// --check` and the installed-binary smoke tests (t-77cc01). `.gitattributes` pins `templates/**` to LF; this
+    /// catches a template that still reaches the binary with a `\r`.
+    #[test]
+    fn embedded_templates_have_lf_line_endings() {
+        for (template, path, body) in EMBEDDED {
+            assert!(
+                !body.contains('\r'),
+                "templates/{template} ({path}) was embedded with CRLF line endings; \
+                 `.gitattributes` must keep `templates/** text eol=lf` (t-64faa0)"
+            );
+        }
+    }
+
+    /// The rule itself, checked on every OS: on Linux and macOS a checkout is LF either way, so without this a
+    /// deleted rule would only show up on a Windows machine.
+    #[test]
+    fn gitattributes_pins_templates_to_lf() {
+        let attrs = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".gitattributes"))
+            .expect("read .gitattributes");
+        assert!(
+            attrs.lines().any(|l| l.split_whitespace().collect::<Vec<_>>() == ["templates/**", "text", "eol=lf"]),
+            "`.gitattributes` must contain `templates/** text eol=lf`: `wj new` embeds the templates byte for byte, \
+             and a CRLF checkout breaks fmt on the generated project (t-64faa0)"
+        );
+    }
+
     /// ADR-0021 (owner decision D-ffi): `ffi` is denied by default, so a template whose sources declare an `extern fn`
     /// (a host bridge) must ship the exact `[capabilities] ffi` line that lets it run.
     #[test]

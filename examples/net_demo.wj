@@ -29,7 +29,7 @@ async fn main() {
     println("Example 2: GET with Headers")
     println("---------------------------")
     
-    let mut headers = Map::new()
+    let mut headers = HashMap::new()
     headers.insert("User-Agent", "Windjammer/1.0")
     headers.insert("Accept", "application/json")
     
@@ -49,7 +49,7 @@ async fn main() {
     println("Example 3: POST Request")
     println("-----------------------")
     
-    let mut post_headers = Map::new()
+    let mut post_headers = HashMap::new()
     post_headers.insert("Content-Type", "application/json")
     
     let json_body = r#"{"title": "Test Post", "body": "This is a test", "userId": 1}"#    
@@ -68,7 +68,7 @@ async fn main() {
     println("Example 4: PUT Request")
     println("----------------------")
     
-    let mut put_headers = Map::new()
+    let mut put_headers = HashMap::new()
     put_headers.insert("Content-Type", "application/json")
     
     let update_body = r#"{"title": "Updated Title", "body": "Updated content", "userId": 1}"#    
@@ -102,7 +102,7 @@ async fn main() {
     println("Example 6: Custom Request")
     println("-------------------------")
     
-    let mut custom_headers = Map::new()
+    let mut custom_headers = HashMap::new()
     custom_headers.insert("Accept", "application/json")
     
     match send_request(
