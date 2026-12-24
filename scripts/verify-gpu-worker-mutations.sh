@@ -17,19 +17,20 @@ mutate() {
     perl -0pi -e "$expr" "$file"
     if cmp -s "$file" "$file.mutbak"; then
         echo "NOT APPLIED  $file  $expr"
-        mv "$file.mutbak" "$file"; survivors=$((survivors + 1)); return
+        mv "$file.mutbak" "$file"; touch "$file"; survivors=$((survivors + 1)); return
     fi
     if cargo test -q -p wj-gpu-worker "$@" >"$TMPF" 2>&1; then r=passed; else r=failed; fi
     # a run that executed 0 tests (filter matched nothing / compiled out) proves nothing either way
     if [ "$r" = passed ] && [ "$(tc_sum "$TMPF")" -eq 0 ]; then
-        echo "NOT RUN (tests compiled out)  $file  $expr  ($*)"; notrun=$((notrun + 1)); mv "$file.mutbak" "$file"; return
+        echo "NOT RUN (tests compiled out)  $file  $expr  ($*)"; notrun=$((notrun + 1)); mv "$file.mutbak" "$file"; touch "$file"; return
     fi
     case "$want/$r" in
         kill/failed) echo "killed       $file  $expr  ($*)" ;;
         spare/passed) echo "spared (ok)  $file  $expr  ($*)" ;;
         *) echo "UNEXPECTED   $want $r  $file  $expr  ($*)"; survivors=$((survivors + 1)) ;;
     esac
-    mv "$file.mutbak" "$file"
+    # a restored file must be newer than the mutant's build, or cargo keeps the mutant
+    mv "$file.mutbak" "$file"; touch "$file"
 }
 trap 'rm -f "$TMPF"; for f in $C/src/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
 # S1: a job file reached through a second link is read
@@ -44,7 +45,7 @@ mutate kill $C/src/spool.rs 's/    if !is\(&stat\(&fd\)\?, libc::S_IFIFO\) \{\r?
 mutate kill $C/src/kir.rs 's/if k\.ops\.len\(\) > caps\.max_ops/if k.ops.len() > caps.max_ops + 1/' --lib caps_fail_closed_at_the_limit
 mutate kill $C/src/worker.rs 's/\*count > caps\.max_inflight_per_client/*count > caps.max_inflight_per_client + 1/' --test worker c1_one_client
 # F1: device errors never stop the worker
-mutate kill $C/src/worker.rs 's/\*errors \+= 1;/*errors = 0;/' --test worker f1_device_faults
+mutate kill $C/src/worker.rs 's/\*self\.errors \+= 1;/*self.errors = 0;/' --test worker f1_device_faults
 # N1: an environment read in the worker
 mutate kill $C/src/worker.rs 's/\z/\nfn _probe() -> Option<String> { std::env::var("X").ok() }\n/' --test worker n1_
 # V1: a load outside its buffer passes validation
@@ -56,9 +57,27 @@ mutate spare $C/src/worker.rs 's/Err\(_\) \| Ok\(Err\(spool::Refused::NotAJobFil
 # F3: a result that cannot be written (its name is a directory in out/) ends the worker
 mutate kill $C/src/worker.rs 's/if spool::write_file\(&sp\.out, &res, &proto::encode_reply\(&reply, width\)\)\.is_ok\(\) \{/spool::write_file(\&sp.out, \&res, \&proto::encode_reply(\&reply, width))?;\n            {/' --test worker f3_
 # F4: a timeout the client's own deadline caused counts as a device fault
-mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => true,/' --test worker f4_client_caused
+mutate kill $C/src/worker.rs 's/DeviceError::Timeout => deadline_ms as u64 >= self\.caps\.max_job_ms,/DeviceError::Timeout => true,/' --test worker f4_client_caused
 # F4: a timeout under the worker's own cap is not counted
-mutate kill $C/src/worker.rs 's/DeviceError::Timeout => job\.deadline_ms as u64 >= caps\.max_job_ms,/DeviceError::Timeout => false,/' --test worker f4_a_timeout_under
+mutate kill $C/src/worker.rs 's/DeviceError::Timeout => deadline_ms as u64 >= self\.caps\.max_job_ms,/DeviceError::Timeout => false,/' --test worker f4_a_timeout_under
+# Resident buffers. Namespace: a name is looked up under every client, for read and bind, then for release
+mutate kill $C/src/residency.rs 's/self\.clients\.get\(client\)\?\.get\(&name\)\.copied\(\)/let _ = client; self.clients.values().find_map(|m| m.get(&name)).copied()/' --test worker one_client_cannot
+mutate kill $C/src/residency.rs 's/self\.clients\.get_mut\(client\)/self.clients.iter_mut().find(|(_, m)| m.contains_key(&name)).map(|(_, m)| m)/' --test worker one_client_cannot
+# Caps: bytes per client, buffers per client, bytes over all clients
+mutate kill $C/src/residency.rs 's/if own > caps\.max_resident_bytes/if false/' --test worker resident_byte_cap
+mutate kill $C/src/residency.rs 's/if count > caps\.max_resident_bufs/if false/' --test worker resident_buffer_count_cap
+mutate kill $C/src/residency.rs 's/if total > caps\.max_resident_total_bytes/if false/' --test worker resident_total_cap
+# Release: the device keeps the slot; the name stays held
+mutate kill $C/src/residency.rs 's/        dev\.free\(h\.slot\);\n/        let _ = dev;\n/' --test worker a_release_frees
+mutate kill $C/src/residency.rs 's/let Some\(h\) = mine\.remove\(&name\)/let Some(h) = mine.get(&name).copied()/' --test worker a_release_frees
+# A departed client keeps its buffers
+mutate kill $C/src/residency.rs 's/let keep = live\(client\);/let keep = live(client) || true;/' --test worker a_client_that_left
+# Device loss: the names survive the destroyed device
+mutate kill $C/src/worker.rs 's/            self\.dev\.reset\(\);\n/\n/' --test worker a_lost_device
+# A failed run keeps the buffer it was writing
+mutate kill $C/src/worker.rs 's/doomed\.extend\(/let _ = (/' --test worker a_failed_run
+# Transport: a poll that finds no result removes the name anyway
+mutate kill $C/src/spool.rs 's/if !matches!\(&opened, Err\(e\) if e\.kind\(\) == io::ErrorKind::NotFound\)/if true/' --lib polling_for_a_result
 echo "survivors: $survivors  not run: $notrun"
 [ "$survivors" -eq 0 ] || exit 1
 [ "$notrun" -eq 0 ] || exit 3

@@ -3,8 +3,9 @@
 //! One job at a time. Nothing in `out/` is ever read (T8); no path is built from a file's contents (T3).
 
 use crate::caps::Caps;
-use crate::kir::{self, Kernel, Width};
-use crate::proto::{self, Code, Kind, Reply};
+use crate::kir::{self, Data, Kernel, Width};
+use crate::proto::{self, Code, Reply, Request, Upload};
+use crate::residency::Residency;
 use crate::spool::{self, Fd};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -51,14 +52,26 @@ pub struct Output {
     pub flags: Vec<u32>,
 }
 
-/// A compute device. The worker hands it validated kernels only.
+/// A compute device. The worker hands it validated kernels only. Its resident buffers are named by slot numbers the
+/// worker assigns: a device never sees a client or a client's names.
 pub trait Device {
     /// A stable key for the adapter and driver (calibration and bars are per key).
     fn key(&self) -> String;
     /// The widths that passed the contract probe.
     fn admitted(&self) -> Admitted;
-    /// Run a validated kernel before `deadline`.
+    /// Keep `data` (floats at `width`) as the buffer `slot`.
+    fn store(&mut self, slot: u64, width: Width, data: Data) -> Result<(), DeviceError>;
+    /// Free the buffer `slot` (a slot the device no longer holds is fine).
+    fn free(&mut self, slot: u64);
+    /// Elements `lo..lo + n` of the buffer `slot` (the worker has checked the range).
+    fn load(&mut self, slot: u64, lo: u64, n: u64) -> Result<Data, DeviceError>;
+    /// Run a validated kernel before `deadline`. In a `Data::Resident` buffer `name` is the slot to bind; a written one
+    /// keeps the lanes the kernel stores.
     fn run(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError>;
+    /// Destroy the device's state (after a loss or a timeout at the worker's cap): every slot is gone.
+    fn reset(&mut self);
+    /// A count that changes whenever the device dropped its slots; the worker then forgets every resident name.
+    fn epoch(&self) -> u64;
 }
 
 /// The status file's text (advisory: the client verifies every result regardless, T13).
@@ -115,12 +128,16 @@ pub fn serve_with(root: &Path, dev: &mut dyn Device, caps: &Caps, stop: &AtomicB
     let Some(sp) = open(root)? else { return Ok(Stopped::AlreadyServing) };
     spool::write_file(&sp.root, STATUS, status_text(dev).as_bytes())?;
     let mut errors = 0u32;
+    let mut held = Residency::new(dev.epoch());
     loop {
         if stop.load(Ordering::SeqCst) {
             spool::remove(&sp.root, STATUS);
             return Ok(Stopped::Asked);
         }
         spool::wait(&sp.bell, 1000);
+        held.sync(dev.epoch());
+        // a client that stopped listening on its bell is gone: its buffers are freed
+        held.retain_clients(|client| spool::alive(&sp.ring, &format!("{client}.bell")), dev);
         let names: Vec<String> = spool::list(&sp.inq)?.into_iter().filter(|n| spool::valid_name(n, ".job")).collect();
         let mut per_client: std::collections::HashMap<String, usize> = Default::default();
         for (taken, name) in names.iter().enumerate() {
@@ -133,7 +150,7 @@ pub fn serve_with(root: &Path, dev: &mut dyn Device, caps: &Caps, stop: &AtomicB
                 Err(_) | Ok(Err(spool::Refused::NotAJobFile)) => continue, // removed unread, no answer
                 Ok(Err(spool::Refused::TooBig)) => (Reply::Err(Code::Cap), Width::F32),
                 Ok(Ok(_)) if over => (Reply::Err(Code::Busy), Width::F32),
-                Ok(Ok(bytes)) => run_job(&bytes, dev, caps, &mut errors),
+                Ok(Ok(bytes)) => Server { dev: &mut *dev, caps, errors: &mut errors, held: &mut held, client: &client }.answer(&bytes),
             };
             let res = name.replace(".job", ".res");
             // a result that cannot be written (its name is a directory, say) is dropped: the client times out
@@ -148,49 +165,144 @@ pub fn serve_with(root: &Path, dev: &mut dyn Device, caps: &Caps, stop: &AtomicB
     }
 }
 
-/// Decode, validate and run one job.
-fn run_job(bytes: &[u8], dev: &mut dyn Device, caps: &Caps, errors: &mut u32) -> (Reply, Width) {
-    match proto::job_kind(bytes) {
-        Err(proto::Bad(c)) => return (Reply::Err(c), Width::F32),
-        Ok(Kind::Panel) => return (Reply::Err(Code::Unsupported), Width::F32),
-        Ok(Kind::Compute) => {}
-    }
-    let job = match proto::decode_job(bytes, caps) {
-        Ok(j) => j,
-        Err(proto::Bad(c)) => return (Reply::Err(c), Width::F32),
-    };
-    let k = &job.kernel;
-    if let Err(e) = kir::validate(k, caps) {
-        let code = if matches!(e, kir::Invalid::Cap(_)) { Code::Cap } else { Code::InvalidIr };
-        return (Reply::Err(code), k.width);
-    }
-    if !dev.admitted().admits(k.width) {
-        return (Reply::Err(Code::WidthNotAdmitted), k.width);
-    }
-    let ms = (job.deadline_ms as u64).min(caps.max_job_ms);
-    match dev.run(k, Instant::now() + Duration::from_millis(ms)) {
-        Ok(o) => {
-            *errors = 0;
-            let flagged = o.flags.len() as u32;
-            (Reply::Ok { outs: o.outs, flagged, flags: o.flags }, k.width)
-        }
-        Err(e) => {
-            // only the device's own faults count towards stopping the worker: a timeout the client's deadline
-            // caused (shorter than the worker's cap), or a job too big for the device's memory, is the job's
-            let device_fault = match e {
-                DeviceError::Lost => true,
-                DeviceError::Timeout => job.deadline_ms as u64 >= caps.max_job_ms,
-                DeviceError::OutOfMemory => false,
-            };
-            if device_fault {
-                *errors += 1;
+/// What answering one job of `client` needs.
+struct Server<'a> {
+    dev: &'a mut dyn Device,
+    caps: &'a Caps,
+    errors: &'a mut u32,
+    held: &'a mut Residency,
+    client: &'a str,
+}
+
+impl Server<'_> {
+    /// Decode, check and carry out one job: the reply, and the width its lanes are written at.
+    fn answer(mut self, bytes: &[u8]) -> (Reply, Width) {
+        let job = match proto::decode_job(bytes, self.caps) {
+            Ok(j) => j,
+            Err(proto::Bad(c)) => return (Reply::Err(c), Width::F32),
+        };
+        self.held.sync(self.dev.epoch());
+        let mut width = Width::F32;
+        let reply = match job.request {
+            Request::Run { uploads, kernel } => {
+                width = kernel.width;
+                self.run(job.deadline_ms, uploads, kernel)
             }
-            let c = match e {
-                DeviceError::Lost => Code::DeviceLost,
-                DeviceError::Timeout => Code::Timeout,
-                DeviceError::OutOfMemory => Code::OutOfMemory,
+            Request::Upload { width, upload } => self.upload(job.deadline_ms, width, upload),
+            Request::Release { names } => self.release(&names),
+            Request::Read { name, lo, n } => self.read(job.deadline_ms, name, lo, n),
+        };
+        (reply.unwrap_or_else(Reply::Err), width)
+    }
+
+    fn run(&mut self, deadline_ms: u32, uploads: Vec<Upload>, mut k: Kernel) -> Result<Reply, Code> {
+        if let Err(e) = kir::validate(&k, self.caps) {
+            return Err(if matches!(e, kir::Invalid::Cap(_)) { Code::Cap } else { Code::InvalidIr });
+        }
+        if !self.dev.admitted().admits(k.width) {
+            return Err(Code::WidthNotAdmitted);
+        }
+        // every check comes before anything is kept
+        self.held.fits(self.client, k.width, &uploads, self.caps)?;
+        for (i, b) in k.bufs.iter().enumerate() {
+            let Data::Resident { name, kind, len } = b.data else { continue };
+            let found = match uploads.iter().find(|u| u.name == name) {
+                Some(u) => (k.width, u.data.kind(), u.data.len() as u64),
+                None => self.held.find(self.client, name).map(|h| (h.width, h.kind, h.len)).ok_or(Code::UnknownBuffer)?,
             };
-            (Reply::Err(c), k.width)
+            // a float buffer has the width it was uploaded at; an integer buffer is the same at either
+            if (found.1, found.2) != (kind, len) || (kind == kir::BufKind::Float && found.0 != k.width) {
+                return Err(Code::InvalidIr);
+            }
+            // a written buffer is bound once: the validator's role checks assume buffers do not alias
+            if b.written && k.bufs.iter().enumerate().any(|(j, o)| j != i && matches!(o.data, Data::Resident { name: n, .. } if n == name)) {
+                return Err(Code::InvalidIr);
+            }
+        }
+        // what a failed run leaves unknown: its uploads and the resident buffers it writes
+        let mut doomed: Vec<u64> = uploads.iter().map(|u| u.name).collect();
+        doomed.extend(k.bufs.iter().filter(|b| b.written).filter_map(|b| match b.data {
+            Data::Resident { name, .. } => Some(name),
+            _ => None,
+        }));
+        for u in uploads {
+            if let Err(e) = self.held.store(self.client, k.width, u, self.dev) {
+                self.drop_names(&doomed);
+                return Err(self.device_error(e, deadline_ms));
+            }
+        }
+        for b in &mut k.bufs {
+            if let Data::Resident { name, .. } = &mut b.data {
+                *name = self.held.find(self.client, *name).ok_or(Code::UnknownBuffer)?.slot;
+            }
+        }
+        let ms = (deadline_ms as u64).min(self.caps.max_job_ms);
+        match self.dev.run(&k, Instant::now() + Duration::from_millis(ms)) {
+            Ok(o) => {
+                *self.errors = 0;
+                let flagged = o.flags.len() as u32;
+                Ok(Reply::Ok { outs: o.outs, flagged, flags: o.flags })
+            }
+            Err(e) => {
+                self.drop_names(&doomed);
+                Err(self.device_error(e, deadline_ms))
+            }
+        }
+    }
+
+    fn upload(&mut self, deadline_ms: u32, width: Width, upload: Upload) -> Result<Reply, Code> {
+        if upload.data.kind() == kir::BufKind::Float && !self.dev.admitted().admits(width) {
+            return Err(Code::WidthNotAdmitted);
+        }
+        self.held.fits(self.client, width, std::slice::from_ref(&upload), self.caps)?;
+        match self.held.store(self.client, width, upload, self.dev) {
+            Ok(()) => Ok(Reply::Done),
+            Err(e) => Err(self.device_error(e, deadline_ms)),
+        }
+    }
+
+    fn release(&mut self, names: &[u64]) -> Result<Reply, Code> {
+        if self.drop_names(names) {
+            Ok(Reply::Done)
+        } else {
+            Err(Code::UnknownBuffer)
+        }
+    }
+
+    fn read(&mut self, deadline_ms: u32, name: u64, lo: u64, n: u64) -> Result<Reply, Code> {
+        let h = self.held.find(self.client, name).ok_or(Code::UnknownBuffer)?;
+        if n == 0 || lo.checked_add(n).is_none_or(|end| end > h.len) {
+            return Err(Code::Malformed);
+        }
+        match self.dev.load(h.slot, lo, n) {
+            Ok(data) => Ok(Reply::Data { width: h.width, data }),
+            Err(e) => Err(self.device_error(e, deadline_ms)),
+        }
+    }
+
+    /// Release the client's own `names`; `false` when it did not hold one of them.
+    fn drop_names(&mut self, names: &[u64]) -> bool {
+        names.iter().fold(true, |all, n| self.held.release(self.client, *n, self.dev) && all)
+    }
+
+    /// A failed device call as its reply code. Nothing is retried. A loss, or a timeout at the worker's own cap,
+    /// destroys the device's state (every client's buffers) and counts towards stopping the worker: a timeout the
+    /// client's deadline caused (shorter than the cap), or a job too big for the device's memory, is the job's.
+    fn device_error(&mut self, e: DeviceError, deadline_ms: u32) -> Code {
+        let device_fault = match e {
+            DeviceError::Lost => true,
+            DeviceError::Timeout => deadline_ms as u64 >= self.caps.max_job_ms,
+            DeviceError::OutOfMemory => false,
+        };
+        if device_fault {
+            *self.errors += 1;
+            self.dev.reset();
+            self.held.sync(self.dev.epoch());
+        }
+        match e {
+            DeviceError::Lost => Code::DeviceLost,
+            DeviceError::Timeout => Code::Timeout,
+            DeviceError::OutOfMemory => Code::OutOfMemory,
         }
     }
 }

@@ -322,7 +322,7 @@ fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Opt
         bar(it, site, g, "the worker's device did not pass the contract probe at this width");
         return None;
     }
-    let r = client.submit(&Job { deadline_ms: DEADLINE_MS, kernel: k });
+    let r = client.submit(&Job::run(DEADLINE_MS, k));
     match r {
         Ok(Reply::Ok { flagged: 0, outs, .. }) => Some(outs),
         Ok(Reply::Ok { flagged, .. }) => {
@@ -331,6 +331,11 @@ fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Opt
         }
         Ok(Reply::Err(c)) => {
             bar(it, site, g, &format!("the worker refused it ({})", c.text()));
+            None
+        }
+        // `decode_reply` accepts only a run's shape for a run
+        Ok(Reply::Done | Reply::Data { .. }) => {
+            bar(it, site, g, "the worker answered another shape");
             None
         }
         Err(f) => {
