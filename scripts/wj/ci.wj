@@ -7,7 +7,7 @@
 //        nocapture=1 passes --nocapture. Unknown options and bad values are refused (exit 4): A tested commit whose own scripts/ci/shard.wj or offload.yml predates the options is refused too (they would be silently ignored). e.g. tests:test_crate_mut_receiver_test,test_framework_lib_name_test,repeat=10,nocapture=1
 //        take a lane (--lane N pins one; else the first free: full/linux/windows/mutants try 1,2,3,4, tests:/suite: try 3,4,1,2), make branch ci/lane-N = SHA + job-spec commit
 //        in --repo, run the public-push gates G1b-G1d, GB and the workflow and matrix gates on that branch, PUSH it to ci/lane-N of the public
-//        repository (`git -C REPO push PUBLIC_URL refs/heads/ci/lane-N:refs/heads/ci/lane-N`, so the clone's pre-push hook checks it too),
+//        repository by sha (`git -C REPO push --no-follow-tags PUBLIC_URL <job commit sha>:refs/heads/ci/lane-N`, so the clone's pre-push hook checks it too),
 //        check that the remote lane is the gated commit, and write the ticket. No scrub mirror and no private checkout are involved: any clone can submit.
 //        The job-spec commit records the PR's merge base (trailers Platform-cfg-base / Platform-cfg-allow-introduce, read by
 //        scripts/ci/platform-cfg-merge-base.sh on the lane): merge-base(SHA, next/v0.50.0), refreshed from every remote that
@@ -238,9 +238,11 @@ fn lane_name(n: int) -> string {
     "ci/lane-" + n.to_string()
 }
 
-// the one push (or delete) of a lane: from cfg.repo to the public URL, exactly one lane ref. Outside the selftest the URL is the fixed
-// public one; a lane name that is not exactly ci/lane-1..4 and a repo that is not set are refused.
-fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
+// the one push (or delete) of a lane: from cfg.repo to the public URL, exactly one lane ref. A push names the gated commit by its sha
+// (`<sha>:refs/heads/ci/lane-N`), never the local branch, so what is pushed is what was gated even if the local ref moves; and
+// --no-follow-tags, so a push.followTags setting cannot publish tag objects G1c never scanned. Outside the selftest the URL is the
+// fixed public one; a lane name that is not exactly ci/lane-1..4, a source that is not a full sha and a repo that is not set are refused.
+fn line_for(cfg: Cfg, lane: string, src: string, del: bool) -> Result<string, string> {
     if !lane_ok(lane) {
         return Err("G1d: lane name '" + lane + "' is not exactly one of ci/lane-1, ci/lane-2, ci/lane-3, ci/lane-4")
     }
@@ -252,17 +254,19 @@ fn line_for(cfg: Cfg, lane: string, del: bool) -> Result<string, string> {
     }
     if del {
         Ok("git -C " + quote(cfg.repo) + " push " + cfg.push_url + " --delete refs/heads/" + lane)
+    } else if !is_sha40(src) {
+        Err("G1d: the push source '" + src + "' is not a full commit sha")
     } else {
-        Ok("git -C " + quote(cfg.repo) + " push " + cfg.push_url + " refs/heads/" + lane + ":refs/heads/" + lane)
+        Ok("git -C " + quote(cfg.repo) + " push --no-follow-tags " + cfg.push_url + " " + src + ":refs/heads/" + lane)
     }
 }
 
-fn push_cmd(cfg: Cfg, lane: string) -> Result<string, string> {
-    line_for(cfg, lane, false)
+fn push_cmd(cfg: Cfg, lane: string, sha: string) -> Result<string, string> {
+    line_for(cfg, lane, sha, false)
 }
 
 fn delete_cmd(cfg: Cfg, lane: string) -> Result<string, string> {
-    line_for(cfg, lane, true)
+    line_for(cfg, lane, "", true)
 }
 
 // ---- gates on the lane branch in the repository (G1b, G1c) -------------------------------------------------------------------
@@ -316,6 +320,22 @@ fn load_patterns(cfg: Cfg) -> Vec<string> {
         }
     }
     out
+}
+
+// A failed G1c scan never echoes its stderr: git, rg and perl quote the regex they could not compile, and that regex is the
+// forbidden patterns. The refusal names the exit code and the line number(s), in the patterns file, of each pattern that does not
+// compile as a Perl regex (the pattern is read from the file by perl itself, so it never reaches a command line or this message).
+fn scan_failed(cfg: Cfg, what: string, status: int) -> string {
+    let probe = run("command -v perl >/dev/null 2>&1 || exit 3; perl -ne 'chomp; s/^\\s+|\\s+$//g; next if $_ eq \"\" || /^#/; s/^text://; print \"$.\\n\" unless eval { qr/$_/; 1 }' " + quote(cfg.patterns) + " 2>/dev/null")
+    let bad = strings.join(strings.split_lines(strings.trim(probe.out)), ", ")
+    let why = if probe.status != 0 {
+        "the patterns could not be checked"
+    } else if bad.len() > 0 {
+        "pattern line(s) " + bad + " of " + cfg.patterns + " do not compile"
+    } else {
+        "every pattern in " + cfg.patterns + " compiles"
+    }
+    "G1c: " + what + " scan failed (exit " + status.to_string() + "); " + why + "; its stderr is withheld because it can quote the patterns"
 }
 
 fn alternation(pats: Vec<string>) -> string {
@@ -387,11 +407,13 @@ fn delta_paths(cfg: Cfg, lane: string, shas: Vec<string>, re: string) -> Out {
     run("WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
 }
 
+// body() drops the header of each file diff (from `diff --git` to its first hunk): its `--- a/NAME` and `+++ b/NAME` lines are
+// names, not content, and names are scanned by delta_paths, which skips deletions, so removing a forbidden-named file is not refused.
 // The matcher of diff_scan: one process over the whole diff stream. rg (PCRE2) when installed, perl otherwise; both compile the
 // alternation ONCE and keep every commit header plus every +/- line that matches (anywhere in the line, the +/- included, lookbehinds
 // seeing the real context). --no-unicode = byte semantics: in PCRE2's invalid-UTF mode `.` cannot step over an invalid byte, so a match
 // after one (Latin-1 text, binary blobs under --text) would be skipped and G1c would fail open. The old jq program recompiled the regex for every line and took minutes on 150 commits (exit 1 = no match is fine).
-const SCAN_FILTER: string = "scan() { if [ -z \"$WJ_SCAN_NO_RG\" ] && command -v rg >/dev/null 2>&1; then rg -a -i --no-unicode --pcre2 -N --no-heading -e \"^@@C |^(?=[+-]).*?(?:$WJ_SCAN_RE)\"; rc=$?; else perl -ne 'BEGIN{$re=qr/$ENV{WJ_SCAN_RE}/i} print if /^\\@\\@C / || (/^[+-]/ && /$re/)'; rc=$?; fi; [ $rc -le 1 ]; }; "
+const SCAN_FILTER: string = "body() { perl -ne 'if (/^\\@\\@C /) { $h = 0; print; next } if (/^diff --git /) { $h = 1; next } $h = 0 if /^\\@\\@ /; print unless $h'; }; scan() { if [ -z \"$WJ_SCAN_NO_RG\" ] && command -v rg >/dev/null 2>&1; then rg -a -i --no-unicode --pcre2 -N --no-heading -e \"^@@C |^(?=[+-]).*?(?:$WJ_SCAN_RE)\"; rc=$?; else perl -ne 'BEGIN{$re=qr/$ENV{WJ_SCAN_RE}/i} print if /^\\@\\@C / || (/^[+-]/ && /$re/)'; rc=$?; fi; [ $rc -le 1 ]; }; "
 
 // the cache key of one scan: the FULL sha of the lane head, every excluded public sha (sorted), the regex and the binary flag.
 // The scan is a pure function of these (a commit's diff never changes under its sha), so a repeated submit at the same shas skips it.
@@ -401,7 +423,7 @@ fn diff_scan_key(head: string, shas: Vec<string>, re: string, binary: bool) -> s
         return ""
     }
     let pub_list = strings.join(shas, "\n")
-    out_of("{ printf '%s\\n' scan-v2 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
+    out_of("{ printf '%s\\n' scan-v3 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
 }
 
 // short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (PCRE, case-insensitive).
@@ -429,7 +451,7 @@ fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary:
         revs = revs + "^" + s + "\n"
     }
     let script = "set -o pipefail; " + SCAN_FILTER + "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.repo) + " log --stdin -m " + (if binary { "--text " } else { "" })
-        + "-p --format='@@C %h' | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
+        + "-p --format='@@C %h' | body | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
     let o = run("WJ_SCAN_NO_RG=" + (if force_perl { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
     if o.status == 0 && key != "" {
         run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
@@ -461,7 +483,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     for field in ["--grep", "--author", "--committer"] {
         let o = log_range(cfg, lane, shas, "-P -i --format=%h " + field + "=" + quote(all))
         if o.status != 0 {
-            return refuse(10, "G1c: " + field + " scan failed: " + strings.trim(o.err))
+            return refuse(10, scan_failed(cfg, field, o.status))
         }
         if strings.trim(o.out).len() > 0 {
             return refuse(10, "G1c: a forbidden pattern in " + field + " of commit(s) " + strings.replace(strings.trim(o.out), "\n", " "))
@@ -470,7 +492,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     // names: a diff shows a pure rename, or an empty file, without a +/- line
     let names = delta_paths(cfg, lane, shas, all)
     if names.status != 0 {
-        return refuse(10, "G1c: file name scan failed: " + strings.trim(names.err))
+        return refuse(10, scan_failed(cfg, "file name", names.status))
     }
     if strings.trim(names.out).len() > 0 {
         return refuse(10, "G1c: a forbidden file name in the delta: " + strings.replace(strings.trim(names.out), "\n", " "))
@@ -490,7 +512,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     if plain.len() > 0 {
         let o = diff_scan(cfg, lane, shas, alternation(plain), true)
         if o.status != 0 {
-            return refuse(10, "G1c: blob history scan failed: " + strings.trim(o.err))
+            return refuse(10, scan_failed(cfg, "blob history", o.status))
         }
         if strings.trim(o.out).len() > 0 {
             return refuse(10, "G1c: a forbidden pattern in a blob changed by commit(s) " + strings.replace(strings.trim(o.out), "\n", " "))
@@ -499,7 +521,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     if texty.len() > 0 {
         let o = diff_scan(cfg, lane, shas, alternation(texty), false)
         if o.status != 0 {
-            return refuse(10, "G1c: text blob history scan failed: " + strings.trim(o.err))
+            return refuse(10, scan_failed(cfg, "text blob history", o.status))
         }
         if strings.trim(o.out).len() > 0 {
             return refuse(10, "G1c: a forbidden text pattern in a blob changed by commit(s) " + strings.replace(strings.trim(o.out), "\n", " "))
@@ -508,7 +530,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     if plain.len() > 0 {
         let g = run("git " + r + " grep -a -l -i -P -e " + quote(alternation(plain)) + " " + quote(lane) + " --")
         if g.status > 1 {
-            return refuse(10, "G1c: blob scan failed: " + strings.trim(g.err))
+            return refuse(10, scan_failed(cfg, "blob", g.status))
         }
         if g.status == 0 {
             return refuse(10, "G1c: a forbidden pattern in a blob of " + lane + ": " + strings.replace(strings.trim(g.out), "\n", " "))
@@ -517,7 +539,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     if texty.len() > 0 {
         let g = run("git " + r + " grep -I -l -i -P -e " + quote(alternation(texty)) + " " + quote(lane) + " --")
         if g.status > 1 {
-            return refuse(10, "G1c: blob scan failed: " + strings.trim(g.err))
+            return refuse(10, scan_failed(cfg, "blob", g.status))
         }
         if g.status == 0 {
             return refuse(10, "G1c: a forbidden text pattern in a blob of " + lane + ": " + strings.replace(strings.trim(g.out), "\n", " "))
@@ -1258,7 +1280,7 @@ fn all_gates(cfg: Cfg, lane: string, local_sha: string) -> Gated {
     if g4b.code != 0 {
         return Gated { gate: g4b, mirror_sha: s.tested, mirror_j: s.job_commit }
     }
-    let g5 = lane_gate_command(cfg, lane)
+    let g5 = lane_gate_command(cfg, lane, s.job_commit)
     Gated { gate: g5, mirror_sha: s.tested, mirror_j: s.job_commit }
 }
 
@@ -1279,11 +1301,34 @@ fn gate_matrix(cfg: Cfg, job_commit: string) -> Gate {
     pass()
 }
 
-fn lane_gate_command(cfg: Cfg, lane: string) -> Gate {
-    match push_cmd(cfg, lane) {
+fn lane_gate_command(cfg: Cfg, lane: string, job_commit: string) -> Gate {
+    match push_cmd(cfg, lane, job_commit) {
         Ok(_) => pass(),
         Err(e) => refuse(10, e),
     }
+}
+
+// The push of a gated lane. Refused before any push unless the commit the gates read (gated_j) is the job commit submit made
+// (local_j) and the local lane ref still names it; then the line pushes local_j by sha, so a ref that moves after this check still
+// cannot change what is published.
+fn push_gated(cfg: Cfg, lane: string, local_j: string, gated_j: string) -> Gate {
+    if !is_sha40(local_j) || gated_j != local_j {
+        return refuse(10, "G1b: the gates read " + lane + " at '" + gated_j + "', not the job commit " + local_j + " submit made; nothing pushed")
+    }
+    let now_j = strings.trim(git_in(cfg.repo, "rev-parse --verify -q refs/heads/" + lane).out)
+    if now_j != local_j {
+        return refuse(10, "G1b: the local " + lane + " moved after the gates ('" + now_j + "', gated " + local_j + "); nothing pushed")
+    }
+    let line = match push_cmd(cfg, lane, local_j) {
+        Ok(c) => c,
+        Err(e) => { return refuse(10, e) },
+    }
+    say("submit: " + line)
+    let p = run(line)
+    if p.status != 0 {
+        return refuse(10, "the push exited " + p.status.to_string() + ": " + strings.trim(p.err))
+    }
+    pass()
 }
 
 // ---- submit ---------------------------------------------------------------------------------------------------------------------
@@ -1389,7 +1434,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
     // refuse early when the push line is not the fixed one, when no forbidden patterns are loaded (G1c would refuse after the lane is
     // taken), and when WJ_CI_HOME cannot hold the lane lock (take_lane would read that as "busy")
     let rcfg = with_repo(cfg, repo)
-    match push_cmd(rcfg, "ci/lane-1") {
+    match push_cmd(rcfg, "ci/lane-1", sha) {
         Ok(_) => {},
         Err(e) => {
             say("submit: " + e)
@@ -1431,19 +1476,10 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         cleanup_failed_submit(cfg, repo, lane, n)
         return gb.code
     }
-    // the push itself: the batch commit plus its job-spec commit, gated above, through the clone's own pre-push hook
-    let line = match push_cmd(rcfg, lane) {
-        Ok(c) => c,
-        Err(e) => {
-            say("submit: REFUSED (10): " + e)
-            cleanup_failed_submit(cfg, repo, lane, n)
-            return 10
-        },
-    }
-    say("submit: " + line)
-    let p = run(line)
-    if p.status != 0 {
-        say("submit: REFUSED (10): the push exited " + p.status.to_string() + ": " + strings.trim(p.err))
+    // the push itself: the job commit the gates read, by sha (its parent is the batch commit), through the clone's own pre-push hook
+    let pg = push_gated(rcfg, lane, local_j, g.mirror_j)
+    if pg.code != 0 {
+        say("submit: REFUSED (10): " + pg.msg)
         cleanup_failed_submit(cfg, repo, lane, n)
         return 10
     }
@@ -1970,18 +2006,19 @@ fn gap_case(real: Cfg, name: string) -> bool {
         // G1d outside the selftest: the push runs from the submitting repo to the fixed public URL. `want` is an independent literal,
         // never the line builder's own output
         let c = with_repo(cfg_from_env(), "/x/clone")
-        let want = "git -C " + quote("/x/clone") + " push https://github.com/windjammerdev/windjammer refs/heads/ci/lane-1:refs/heads/ci/lane-1"
+        let want = "git -C " + quote("/x/clone") + " push --no-follow-tags https://github.com/windjammerdev/windjammer 1111111111111111111111111111111111111111:refs/heads/ci/lane-1"
         let want_del = "git -C " + quote("/x/clone") + " push https://github.com/windjammerdev/windjammer --delete refs/heads/ci/lane-1"
-        let got = push_cmd(c, "ci/lane-1") ?? ""
+        let got = push_cmd(c, "ci/lane-1", "1111111111111111111111111111111111111111") ?? ""
         let a = show("g6", "cfg_from_env builds the push line to the public URL", 0, if got == want { 0 } else { 1 }, got)
         let gotd = delete_cmd(c, "ci/lane-1") ?? ""
         let e = show("g6", "and the matching --delete line", 0, if gotd == want_del { 0 } else { 1 }, gotd)
         // outside the selftest another URL, or no repository, refuses instead of building a line
         let mut url = c
         url.push_url = "https://example.invalid/windjammer"
-        let d = show("g6", "a push URL other than the public one is refused outside the selftest (push and delete)", 10, if refused(push_cmd(url, "ci/lane-1")) == 10 && refused(delete_cmd(url, "ci/lane-1")) == 10 { 10 } else { 0 }, "")
-        let b = show("g6", "no repository to push from is refused", 10, refused(push_cmd(cfg_from_env(), "ci/lane-1")), "")
-        return a && b && d && e
+        let d = show("g6", "a push URL other than the public one is refused outside the selftest (push and delete)", 10, if refused(push_cmd(url, "ci/lane-1", "1111111111111111111111111111111111111111")) == 10 && refused(delete_cmd(url, "ci/lane-1")) == 10 { 10 } else { 0 }, "")
+        let b = show("g6", "no repository to push from is refused", 10, refused(push_cmd(cfg_from_env(), "ci/lane-1", "1111111111111111111111111111111111111111")), "")
+        let f = show("g6", "a push source that is not a full sha (a branch name) is refused", 10, refused(push_cmd(c, "ci/lane-1", "refs/heads/ci/lane-1")), "")
+        return a && b && d && e && f
     }
     if name == "o3" {
         // force on: the harness's shard.wj replaces the base's own and is logged "forced"; force off (o1) keeps the base's
@@ -2114,8 +2151,83 @@ fn gap_case(real: Cfg, name: string) -> bool {
     if name == "g8f" || name == "g8g" || name == "g8h" || name == "g8l" || name == "g8n" || name == "g8o" {
         return g8_hidden_case(real, name)
     }
+    if name == "g8i" || name == "g8j" || name == "g8k" || name == "g8m" || name == "g8p" || name == "g8q" {
+        return g8_scan_case(real, name)
+    }
     say("unknown gap case " + name)
     false
+}
+
+// G1c failure modes and scale, on the lane alone (on L0, so the public leak of g8_world is not in the lane):
+// g8i: a pattern that does not compile fails the history scan (rg and perl), it never counts as clean.
+// g8j: a delta blob missing from the repository fails the history scan and the gate.
+// g8k: 3000 clean new files (more than one shell argument can list), plus the removal of a published forbidden file name, pass. The
+// removal shows the name only in the diff header (--- a/NAME), which the history scan drops; names are delta_paths' job.
+// g8m: a forbidden word in mixed case inside a new blob refuses in the history scan itself (rg and perl both match case-blind).
+// g8p: a refusal for a pattern that does not compile names its line in the patterns file and never prints the pattern.
+// g8q: a content line shaped like a diff header is still scanned (only real file headers are dropped).
+fn g8_scan_case(real: Cfg, name: string) -> bool {
+    let fresh = "git read-tree $L0; b=$(blob fresh); git update-index --add --cacheinfo 100644,$b,new.txt; TOP=$(git commit-tree $(git write-tree) -p $L0 -m delta)"
+    if name == "g8i" {
+        let w = g8_world(real, name, fresh)
+        let shas = public_shas(w.cfg) ?? Vec::new()
+        let r = diff_scan_with(w.cfg, w.lane, shas, "zz(unclosed", true, false)
+        let p = diff_scan_with(w.cfg, w.lane, shas, "zz(unclosed", true, true)
+        let ok = show(name, "a pattern that does not compile fails the history scan (rg and perl), it does not count as clean", 1, if r.status != 0 && p.status != 0 { 1 } else { 0 }, "rg " + r.status.to_string() + " perl " + p.status.to_string())
+        drop_world(w)
+        return ok
+    }
+    if name == "g8j" {
+        let w = g8_world(real, name, fresh + "; rm -f \"$(git rev-parse --git-path objects)/$(echo $b | cut -c1-2)/$(echo $b | cut -c3-)\"")
+        let o = diff_scan(w.cfg, w.lane, public_shas(w.cfg) ?? Vec::new(), "zz-forbidden-zz", true)
+        let mut ok = show(name, "a delta blob that cannot be read fails the history scan, it does not count as clean", 1, if o.status != 0 { 1 } else { 0 }, "status " + o.status.to_string())
+        ok = gate_case(name, "and the gate refuses", g8_gate(w), 10, "scan failed") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "g8k" {
+        let extra = "git read-tree $L0; git update-index --add --cacheinfo 100644,$(git rev-parse $L0:tests/a_test.rs),zz-forbidden-zz.rs; P2=$(git commit-tree $(git write-tree) -p $L0 -m public-name); git push -q ../remote.git $P2:refs/heads/g8k-public"
+            + "; printf '0 %040d\\t%s\\n' 0 zz-forbidden-zz.rs | git update-index --index-info; W=$GIT_INDEX_FILE.many; mkdir -p \"$W/many\"; awk -v d=\"$W/many\" 'BEGIN{for(i=0;i<3000;i++){f=d \"/a-file-with-a-long-name-\" i \".txt\"; print i > f; close(f)}}'; M=$(pwd); (cd \"$W\" && GIT_DIR=$M/.git GIT_WORK_TREE=. git add many); TOP=$(git commit-tree $(git write-tree) -p $P2 -m delta)"
+        let w = g8_world(real, name, extra)
+        let n = out_of("git -C " + quote(w.cfg.repo) + " ls-tree -r --name-only refs/heads/" + w.lane + " many | wc -l")
+        let mut ok = show(name, "fixture: the lane adds 3000 files", 3000, n.parse::<int>().unwrap_or(0), n)
+        ok = gate_case(name, "3000 clean new files and the removal of a published forbidden name pass (no false positive)", g8_gate(w), 0, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "g8m" {
+        let w = g8_world(real, name, "git read-tree $L0; git update-index --add --cacheinfo 100644,$(blob delta-ZZ-Forbidden-ZZ),delta.txt; TOP=$(git commit-tree $(git write-tree) -p $L0 -m delta)")
+        let shas = public_shas(w.cfg) ?? Vec::new()
+        let r = diff_scan_with(w.cfg, w.lane, shas, "zz-forbidden-zz", true, false)
+        let p = diff_scan_with(w.cfg, w.lane, shas, "zz-forbidden-zz", true, true)
+        let mut ok = show(name, "a mixed-case forbidden word in a new blob is found by the history scan (rg and perl)", 1, if r.status == 0 && p.status == 0 && strings.trim(r.out) != "" && strings.trim(p.out) != "" { 1 } else { 0 }, "rg [" + strings.trim(r.out) + "] perl [" + strings.trim(p.out) + "]")
+        ok = gate_case(name, "and the gate refuses it as a blob change", g8_gate(w), 10, "a forbidden pattern in a blob changed by commit") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "g8q" {
+        // the header filter of the history scan drops only real file headers: a content line that looks like one ("++ b/NAME" is
+        // "+++ b/NAME" in the diff), added in one commit and removed in the next so only history holds it, still refuses
+        let w = g8_world(real, name, "git read-tree $L0; git update-index --add --cacheinfo 100644,$(blob \"++ b/zz-forbidden-zz\"),h.txt; T1=$(git commit-tree $(git write-tree) -p $L0 -m add); printf '0 %040d\\t%s\\n' 0 h.txt | git update-index --index-info; TOP=$(git commit-tree $(git write-tree) -p $T1 -m remove)")
+        let g = g8_gate(w)
+        let mut ok = gate_case(name, "a forbidden word on a content line shaped like a diff header, only in history, refuses", g, 10, "a forbidden pattern in a blob changed by commit")
+        // both commits: the add ("+++ b/..." in the diff) and the removal ("-++ b/...")
+        let named = strings.split(strings.trim(strings.replace(g.gate.msg, "G1c: a forbidden pattern in a blob changed by commit(s) ", "")), " ").len()
+        ok = show(name, "both the commit that adds the line (shown as +++) and the one that removes it are named", 2, named, g.gate.msg) && ok
+        drop_world(w)
+        return ok
+    }
+    // g8p
+    let w = g8_world(real, name, fresh)
+    let mut c = w.cfg
+    c.patterns = w.dir + "/bad-patterns.txt"
+    run("printf '%s\\n' '# comment' 'zz-forbidden-zz' 'zzunclosed(' > " + quote(c.patterns))
+    let g = gate_scan(c, w.lane)
+    let mut ok = show(name, "a pattern that does not compile refuses (exit 10)", 10, g.code, "")
+    ok = show(name, "naming its line in the patterns file", 1, if strings.contains(g.msg, "line(s) 3 of") { 1 } else { 0 }, g.msg) && ok
+    ok = show(name, "and never printing the pattern", 0, if strings.contains(g.msg, "zzunclosed") { 1 } else { 0 }, "") && ok
+    drop_world(w)
+    ok
 }
 
 // G1c over merges. Fixture in the world repo: public commit P holds leak.txt (a forbidden blob) and is published (pushed to the
@@ -2294,6 +2406,21 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "e1" || name == "m13" || name == "a1" || name == "r2" || name == "r3" || name.starts_with("g8") {
         return gap_case(real, name)
     }
+    if name == "z1" {
+        // the 0-PASS guard: a run where nothing failed but nothing passed either (every case skipped, or no tally at all) exits 1
+        // and says why; a run with a PASS and no FAIL exits 0; a failed case exits 1
+        let none: Vec<string> = Vec::new()
+        let s = selftest_verdict(none, "0", "0", "12")
+        let mut ok = show("z1", "a run with 0 PASS (all SKIP) exits nonzero", 1, s.code, s.msg)
+        ok = show("z1", "and says why", 1, if strings.contains(s.msg, "0 PASS") { 1 } else { 0 }, s.msg) && ok
+        let e = selftest_verdict(Vec::new(), "", "", "")
+        ok = show("z1", "a run that left no tally (no PASS count at all) exits nonzero", 1, e.code, e.msg) && ok
+        let g = selftest_verdict(Vec::new(), "3", "0", "1")
+        ok = show("z1", "a run with a PASS and no FAIL exits 0", 0, g.code, g.msg) && ok
+        let f = selftest_verdict(["x9"], "3", "0", "0")
+        ok = show("z1", "a failed case exits nonzero even with PASS lines", 1, f.code, f.msg) && ok
+        return ok
+    }
     if name == "d1" {
         // d1: diff_scan is cached by the FULL sha set and scans in one pass. A poisoned cache entry proves a repeat at the same sha reads
         // the cache; a new lane head must NOT reuse it (a key that ignores the sha is red); rg, perl and the old jq program agree.
@@ -2360,8 +2487,8 @@ fn run_case(real: Cfg, name: string) -> bool {
         let w2 = make_world(real, "b0e", "", "suite:linux:2", 2, Vec::new())
         let code = submit_in(w2)
         let t = read_ticket(w2.cfg, tid(w2)) ?? blank_ticket()
-        let want = "git -C " + quote(w2.src) + " push " + w2.dir + "/remote.git refs/heads/ci/lane-1:refs/heads/ci/lane-1"
-        let cmd_ok = push_cmd(w2.cfg, "ci/lane-1") ?? "" == want
+        let want = "git -C " + quote(w2.src) + " push --no-follow-tags " + w2.dir + "/remote.git " + t.local_j + ":refs/heads/ci/lane-1"
+        let cmd_ok = push_cmd(w2.cfg, "ci/lane-1", t.local_j) ?? "" == want
         let pushed = out_of("git -C " + quote(w2.dir + "/remote.git") + " rev-parse --verify -q refs/heads/ci/lane-1")
         let parent = out_of("git -C " + quote(w2.dir + "/remote.git") + " rev-parse --verify -q refs/heads/ci/lane-1^")
         let b = show("b0", "end-to-end submit exits 0, ticket written, lane taken, and the remote lane is the job commit on the batch commit", 0, if code == 0 && t.mirror_sha == w2.sha && t.lane == "ci/lane-1" && cmd_ok && pushed == t.local_j && t.mirror_j == t.local_j && parent == w2.sha { 0 } else { 1 }, "submit exit " + code.to_string() + " remote " + pushed)
@@ -2410,6 +2537,29 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w)
         return ok
     }
+    if name == "pm1" {
+        // the push is tied to the gated commit: a lane ref moved after the gates (here to a commit carrying a forbidden term the gates
+        // never read), or a gated commit that is not the job commit, is refused before any push; the clean case pushes that sha exactly
+        let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
+        let remote = quote(w.dir + "/remote.git")
+        let lj = out_of("git -C " + quote(w.src) + " rev-parse refs/heads/ci/lane-1")
+        let g = gates_code(w)
+        let mut ok = show("pm1", "the lane passes the gates, which read its job commit", 0, if g.gate.code == 0 && g.mirror_j == lj { 0 } else { 1 }, g.gate.msg)
+        let moved = job_on(w.src, "zz-forbidden-zz", lj)
+        run("git -C " + quote(w.src) + " update-ref refs/heads/ci/lane-1 " + moved)
+        let p1 = push_gated(w.cfg, "ci/lane-1", lj, g.mirror_j)
+        ok = show("pm1", "a lane ref moved after the gates is refused before any push (exit 10)", 10, p1.code, p1.msg) && ok
+        ok = show("pm1", "and nothing reached the remote lane", 1, run("git -C " + remote + " rev-parse --verify -q refs/heads/ci/lane-1").status, "") && ok
+        run("git -C " + quote(w.src) + " update-ref refs/heads/ci/lane-1 " + lj)
+        let p2 = push_gated(w.cfg, "ci/lane-1", lj, w.sha)
+        ok = show("pm1", "a gated commit that is not the job commit is refused before any push (exit 10)", 10, p2.code, p2.msg) && ok
+        ok = show("pm1", "and nothing reached the remote lane", 1, run("git -C " + remote + " rev-parse --verify -q refs/heads/ci/lane-1").status, "") && ok
+        let p3 = push_gated(w.cfg, "ci/lane-1", lj, g.mirror_j)
+        let head = out_of("git -C " + remote + " rev-parse --verify -q refs/heads/ci/lane-1")
+        ok = show("pm1", "unmoved, the gated sha itself is pushed (exit 0, remote lane == gated job commit)", 0, if p3.code == 0 && head == lj { 0 } else { 1 }, p3.msg + " remote " + head) && ok
+        drop_world(w)
+        return ok
+    }
     if name == "m1b" {
         // a forbidden pattern written only on the lane branch: G1c finds it in a blob
         let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
@@ -2446,7 +2596,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
         let mut all = true
         for bad in ["ci/lane-1:refs/heads/main", "ci/lane-5", "ci/lane-3x", "ci/lane-0", "ci/lane-10", "ci/lane-03", "ci/lane-*", "ci/lane-", "ci/lane-3 --force", "ci/lane-1 --force", "refs/heads/ci/lane-1", "ci/lane-1:ci/lane-1", "main"] {
-            let r = push_cmd(w.cfg, bad)
+            let r = push_cmd(w.cfg, bad, w.sha)
             let got = match r {
                 Ok(_) => 0,
                 Err(_) => 10,
@@ -2638,9 +2788,9 @@ fn run_case(real: Cfg, name: string) -> bool {
         let mut all = true
         for n in [1, 2, 3, 4] {
             let l = "ci/lane-" + n.to_string()
-            let want = "git -C " + quote(w.cfg.repo) + " push " + w.cfg.push_url + " refs/heads/" + l + ":refs/heads/" + l
+            let want = "git -C " + quote(w.cfg.repo) + " push --no-follow-tags " + w.cfg.push_url + " " + w.sha + ":refs/heads/" + l
             let wantd = "git -C " + quote(w.cfg.repo) + " push " + w.cfg.push_url + " --delete refs/heads/" + l
-            let pushed = push_cmd(w.cfg, l) ?? ""
+            let pushed = push_cmd(w.cfg, l, w.sha) ?? ""
             let deleted = delete_cmd(w.cfg, l) ?? ""
             if !show("m4b", "lane name '" + l + "' accepted for push and delete with the exact line", 0, if pushed == want && deleted == wantd { 0 } else { 1 }, "") {
                 all = false
@@ -3002,7 +3152,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "h2", "pd1", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8l", "g8n", "g8o", "o1", "o3", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "h2", "pd1", "pm1", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8l", "g8n", "g8o", "g8i", "g8j", "g8k", "g8m", "g8p", "g8q", "o1", "o3", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "sc1", "z1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
@@ -3053,16 +3203,21 @@ fn cmd_selftest(cfg: Cfg, args: Vec<string>) -> int {
     let ns = out_of("grep -c '^SKIP' " + quote(tally) + " 2>/dev/null || true")
     run("rm -f " + quote(tally))
     say("selftest total: " + ncases.to_string() + " cases, " + np + " PASS, " + nf + " FAIL, " + ns + " SKIP")
+    let v = selftest_verdict(failed, np, nf, ns)
+    say(v.msg)
+    v.code
+}
+
+// the exit of a selftest run from its tally: any failed case or FAIL line is 1; so is a run with 0 PASS (all skipped, or nothing
+// ran), which proves nothing; else 0
+fn selftest_verdict(failed: Vec<string>, np: string, nf: string, ns: string) -> Gate {
     if failed.len() > 0 || nf != "0" {
-        say("selftest FAILED: " + strings.join(failed, " "))
-        return 1
+        return refuse(1, "selftest FAILED: " + strings.join(failed, " "))
     }
-    if np == "0" {
-        say("selftest FAILED: no case passed (" + ns + " skipped); a run with 0 PASS proves nothing")
-        return 1
+    if np == "0" || np == "" {
+        return refuse(1, "selftest FAILED: no case passed (" + ns + " skipped); a run with 0 PASS proves nothing")
     }
-    say("selftest OK" + (if ns != "0" { " (" + ns + " skipped)" } else { "" }) + ": every gate passed its clean case and refused each mutant")
-    0
+    Gate { code: 0, msg: "selftest OK" + (if ns != "0" { " (" + ns + " skipped)" } else { "" }) + ": every gate passed its clean case and refused each mutant" }
 }
 
 fn main() {
