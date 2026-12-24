@@ -1,0 +1,11 @@
+// `split` returns a list (ADR-0044), so `.len()` on it is valid. The compiled runtime still returns an iterator, and
+// WJ0035 (an iterator used as a list) refuses it only where the receiver's type is known: a parameter or a local, not a
+// field or a loop variable.
+struct Row {
+    line: string,
+}
+
+fn main() {
+    let row = Row { line: "a|b|c" }
+    println(row.line.split("|").len())
+}

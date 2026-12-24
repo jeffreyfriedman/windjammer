@@ -90,6 +90,15 @@ fn main() {
     checks.push(Check { name: "an entry without a case fails", out: run_ledger(wj, dir, agree, "zz | walker=a resolved=b compiled=c | x | owner: gate-harness\n", "", ""), exit: 1, needle: "not in the corpus" })
     checks.push(Check { name: "a line without an owner fails", out: run_ledger(wj, dir, split, "b | walker=pass resolved=fail compiled=pass | planted\n", "", ""), exit: 1, needle: "unowned   b" })
     checks.push(Check { name: "a line with an unknown stream fails", out: run_ledger(wj, dir, split, "b | walker=pass resolved=fail compiled=pass | planted | owner: nobody\n", "", ""), exit: 1, needle: "not a known stream" })
+    // --first: a line says which rustc error stops the compiled build, or that none does
+    let failing = "b\texit0:1:1\texit0:1:1\texit1:0:17\n"
+    let stops = "b | walker=exit0:1:1 resolved=exit0:1:1 compiled=exit1:0:17 | planted"
+    let own = "| owner: gate-harness\n"
+    checks.push(Check { name: "a first error passes", out: run_ledger(wj, dir, failing, "${stops} first=E0308@b.rs:3:4 ${own}", "--first", ""), exit: 0, needle: "" })
+    checks.push(Check { name: "a line without a first error fails", out: run_ledger(wj, dir, failing, "${stops} ${own}", "--first", ""), exit: 1, needle: "nofirst   b" })
+    checks.push(Check { name: "a first error without a place fails", out: run_ledger(wj, dir, failing, "${stops} first=E0308 ${own}", "--first", ""), exit: 1, needle: "nofirst   b" })
+    checks.push(Check { name: "a failed build has a first error", out: run_ledger(wj, dir, failing, "${stops} first=none ${own}", "--first", ""), exit: 1, needle: "nofirst   b" })
+    checks.push(Check { name: "an output difference has none", out: run_ledger(wj, dir, split, "b | walker=pass resolved=fail compiled=pass | planted first=none ${own}", "--first", ""), exit: 0, needle: "" })
     checks.push(Check { name: "too few cases fail", out: run_ledger(wj, dir, agree, "", "--min-cases 5", ""), exit: 1, needle: "vacuous" })
     checks.push(Check { name: "an empty run fails", out: run_ledger(wj, dir, "", "", "--min-cases 1", ""), exit: 1, needle: "vacuous" })
     // --prune removes a vanished divergence from the ledger file, and only that

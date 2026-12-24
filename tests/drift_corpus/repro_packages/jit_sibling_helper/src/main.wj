@@ -1,0 +1,16 @@
+use helper::span
+fn odd_part(n: int) -> int {
+    let mut s = n
+    while s >= 10 && s % 10 == 0 { s = s / 10 }
+    s
+}
+fn main() {
+    let mut total = 0
+    for i in 0..400 {
+        match span(i) {
+            Ok(r) => { total = total + odd_part(r.step) },
+            Err(_) => {},
+        }
+    }
+    println("${total}")
+}

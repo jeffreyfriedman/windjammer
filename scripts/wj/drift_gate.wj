@@ -17,6 +17,8 @@
 //              prefix; every divergence is in tests/drift_corpus/fuzz_divergences.txt or the gate fails
 //   corpus     (plus 40 generated value-kind x position programs, drift_gen.wj) ecosystem tests + value-position programs: walker, resolved and compiled agree, or the
 //              divergence is in tests/drift_corpus/known_divergences.txt (a shrink-only ledger)
+//   first-errors  (with --compiled live) every known divergence still stops on the rustc error its ledger line names
+//              (drift_first.wj)
 // `--fast` skips the cargo steps (selftest, fuzz, corpus and spec only) and prints how many it skipped. A `wj` older than
 // this checkout's compiler sources fails the gate (STALE) unless `--allow-stale`. WJ_CARGO_WRAPPER prefixes every cargo and
 // compiled run (a build-slot gate); DRIFT_BASE_REF (default: the current branch's upstream, else the merge-base with origin/HEAD) names the ref the ledger may only
@@ -316,7 +318,7 @@ fn corpus_step(wj: string, compiled: string, prune: bool, adopt: string) -> Step
     let mut cases = ""
     let adopt_arg = if adopt != "" { "--adopt '${adopt}'" } else { "" }
     if ok {
-        match sh("${wj} run --interpret scripts/wj/drift_ledger.wj ${results} ${LEDGER} --min-cases ${MIN_CASES} ${base_arg} ${if prune { "--prune" } else { "" }} ${adopt_arg} 2>&1") {
+        match sh("${wj} run --interpret scripts/wj/drift_ledger.wj ${results} ${LEDGER} --first --min-cases ${MIN_CASES} ${base_arg} ${if prune { "--prune" } else { "" }} ${adopt_arg} 2>&1") {
             Ok(r) => {
                 let first = report_lines(r.stdout)
                 if first.len() > 0 {
@@ -543,6 +545,9 @@ fn main() {
     }
     steps.push(fuzz_step(wj, fuzz_long))
     steps.push(corpus_step(wj, compiled, prune, adopt))
+    if compiled == "live" {
+        steps.push(wj_step("first-errors", wj, "scripts/wj/drift_first.wj ${wj}"))
+    }
     steps.push(spec_step(wj, compiled))
     let mut t = new(["step", "cases", "verdict", "seconds"])
     let mut failed = 0

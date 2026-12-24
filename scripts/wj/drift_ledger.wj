@@ -1,6 +1,6 @@
 // The drift budget: compares one differential run against the ledger of known divergences.
 //
-//   wj run scripts/wj/drift_ledger.wj <results.tsv> <ledger.txt> [--min-cases N] [--base-ledger FILE]
+//   wj run scripts/wj/drift_ledger.wj <results.tsv> <ledger.txt> [--min-cases N] [--base-ledger FILE] [--first]
 //
 // results.tsv rows: id <TAB> walker <TAB> resolved <TAB> compiled (an outcome token each; `skip` = not run).
 // A case diverges when its non-`skip` tokens are not all equal. ledger.txt lines: `id | signature | reason`
@@ -14,6 +14,8 @@
 //             DRIFT_ALLOW_GROWTH=1 permits it for the change that records a new finding)
 //   unowned   a ledger line without `owner: STREAM`, or with a stream that is not in OWNERS below: every known divergence
 //             has a stream that is responsible for closing it
+//   nofirst   with --first, a ledger line without the first rustc error of its compiled build in its reason
+//             (`first=E0308@FILE:LINE:COL`, or `first=none` where the build succeeds): drift_first.wj records it
 //   vacuous   fewer than --min-cases rows compared
 // `--adopt REASON` (with DRIFT_ALLOW_GROWTH=1) appends every `new` divergence to the ledger with that reason: the
 // way a re-recorded baseline introduces its findings in one deliberate step.
@@ -71,6 +73,7 @@ fn signature(r: Row) -> string {
 struct Entry {
     id: string,
     sig: string,
+    reason: string,
     owner: string,
 }
 
@@ -92,9 +95,24 @@ fn parse_ledger(text: string) -> Vec<Entry> {
             }
             k += 1
         }
-        out.push(Entry { id: strings.trim(f[0]), sig: sig, owner: owner })
+        out.push(Entry { id: strings.trim(f[0]), sig: sig, reason: if f.len() > 2 { f[2] } else { "" }, owner: owner })
     }
     out
+}
+
+// Does the reason say where the compiled build stops: a rustc code and a place in the generated Rust, or `none` where the
+// build succeeds?
+fn names_first_error(e: Entry) -> bool {
+    let failed = strings.ends_with(e.sig, " compiled=exit1:0:17")
+    for word in strings.split_whitespace(e.reason) {
+        if word == "first=none" {
+            return !failed
+        }
+        if strings.starts_with(word, "first=E") {
+            return failed && strings.contains(word, "@") && strings.split(word, ":").len() == 3
+        }
+    }
+    false
 }
 
 fn find_entry(es: Vec<Entry>, id: string) -> Option<Entry> {
@@ -127,6 +145,7 @@ fn main() {
     let mut min_cases = 1
     let mut base = ""
     let mut prune = false
+    let mut first = false
     let mut adopt = ""
     let mut i = 3
     while i < args.len() {
@@ -135,6 +154,8 @@ fn main() {
             i += 1
         } else if args[i] == "--prune" {
             prune = true
+        } else if args[i] == "--first" {
+            first = true
         } else if args[i] == "--adopt" {
             adopt = args[i + 1]
             i += 1
@@ -177,6 +198,9 @@ fn main() {
             problems.push("unowned   ${e.id}  no `| owner: STREAM` (one of: ${OWNERS})")
         } else if !owners.contains(e.owner) {
             problems.push("unowned   ${e.id}  `${e.owner}` is not a known stream (one of: ${OWNERS})")
+        }
+        if first && !names_first_error(e) {
+            problems.push("nofirst   ${e.id}  no first rustc error in its reason (scripts/wj/drift_first.wj --record writes it)")
         }
         match find_row(rows, e.id) {
             None => problems.push("stale     ${e.id}  not in the corpus: remove it from the ledger"),

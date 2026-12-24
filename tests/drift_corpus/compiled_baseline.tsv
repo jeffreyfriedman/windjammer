@@ -1945,3 +1945,13 @@ tests/drift_corpus/repros/must_refuse_match_arm_option_next_to_unit.wj	exit1:0:1
 tests/drift_corpus/repros/must_refuse_map_field_move_out_of_borrow.wj#mainerr	none	
 tests/drift_corpus/repros/must_refuse_map_field_move_out_of_borrow.wj#refused	rejected	
 tests/drift_corpus/repros/must_refuse_map_field_move_out_of_borrow.wj	exit1:0:17	
+tests/drift_corpus/net/gap_stream_without_mut.wj#mainerr	none	
+tests/drift_corpus/net/gap_stream_without_mut.wj	exit1:0:17	
+tests/drift_corpus/repros/gap_loop_item_returned_from_field.wj#mainerr	none	
+tests/drift_corpus/repros/gap_loop_item_returned_from_field.wj	exit1:0:17	
+tests/drift_corpus/repros/gap_moved_into_list_in_loop.wj#mainerr	none	
+tests/drift_corpus/repros/gap_moved_into_list_in_loop.wj	exit1:0:17	
+tests/drift_corpus/repros/gap_split_len.wj#mainerr	none	
+tests/drift_corpus/repros/gap_split_len.wj	exit1:0:17	
+tests/drift_corpus/repros/gap_substring_concat.wj#mainerr	none	
+tests/drift_corpus/repros/gap_substring_concat.wj	exit1:0:17	

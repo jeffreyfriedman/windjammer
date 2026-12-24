@@ -1,0 +1,8 @@
+// `.substring` was removed (ADR-0039). The interpreter still runs it, and the compiled build writes `String + String`.
+fn swap(digits: string) -> string {
+    digits.substring(2, 4) + digits.substring(0, 2)
+}
+
+fn main() {
+    println(swap("1234"))
+}
