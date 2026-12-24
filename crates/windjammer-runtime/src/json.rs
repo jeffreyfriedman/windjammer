@@ -96,12 +96,7 @@ pub fn number_f64(n: f64) -> Result<Value, String> {
         .ok_or_else(|| "Invalid number".to_string())
 }
 
-/// Create a JSON string value
-pub fn string(s: &str) -> Value {
-    Value::String(s.to_string())
-}
-
-/// Create JSON string value (the name `std/json.wj` declares)
+/// Create a JSON string value (`json::string` cannot be written in Windjammer: `string` is a type name)
 pub fn json_string(s: &str) -> Value {
     crate::json_core::json_string(s)
 }
