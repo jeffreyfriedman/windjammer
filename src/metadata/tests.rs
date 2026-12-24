@@ -250,7 +250,12 @@ fn test_project_root_metadata_overrides_stale_wj_cache() {
 
     let mut registry = crate::analyzer::SignatureRegistry::new();
     let mut analyzer = crate::analyzer::Analyzer::new();
-    merge_wj_meta_signatures_and_copy_structs(&proj.join("src"), tmp.path(), &mut registry, &mut analyzer);
+    merge_wj_meta_signatures_and_copy_structs(
+        &proj.join("src"),
+        tmp.path(),
+        &mut registry,
+        &mut analyzer,
+    );
 
     let sig = registry
         .get_signature("VoxelRenderer::set_camera")
@@ -297,13 +302,20 @@ fn wj_meta_sidecar_is_trusted_only_when_current() {
     let now = compiler_build_identity();
     let h = hash_source("fn f() {}\n");
 
-    assert!(wj_meta_is_current(&meta_path, None, &meta_with_fingerprint(now.clone(), h)), "matching sidecar is current");
+    assert!(
+        wj_meta_is_current(&meta_path, None, &meta_with_fingerprint(now.clone(), h)),
+        "matching sidecar is current"
+    );
     assert!(
         !wj_meta_is_current(&meta_path, None, &meta_with_fingerprint(now.clone(), h ^ 1)),
         "source text changed since the sidecar was written: stale"
     );
     assert!(
-        !wj_meta_is_current(&meta_path, None, &meta_with_fingerprint("other-build".into(), h)),
+        !wj_meta_is_current(
+            &meta_path,
+            None,
+            &meta_with_fingerprint("other-build".into(), h)
+        ),
         "written by another compiler build: stale"
     );
     assert!(
@@ -312,7 +324,11 @@ fn wj_meta_sidecar_is_trusted_only_when_current() {
     );
     // No source left (deleted, or never there): nothing proves the entry current, so it is ignored.
     std::fs::remove_file(&src).unwrap();
-    assert!(!wj_meta_is_current(&meta_path, None, &meta_with_fingerprint(now, h)));
+    assert!(!wj_meta_is_current(
+        &meta_path,
+        None,
+        &meta_with_fingerprint(now, h)
+    ));
 }
 
 #[test]
@@ -323,25 +339,41 @@ fn stale_sidecar_registers_no_signatures() {
     let mut meta = meta_with_fingerprint(compiler_build_identity(), 12345); // wrong content hash
     meta.functions.insert(
         "stale_fn".to_string(),
-        serde_json::from_str(r#"{"params":[],"return_type":null,"is_associated":false,"parent_type":null}"#).unwrap(),
+        serde_json::from_str(
+            r#"{"params":[],"return_type":null,"is_associated":false,"parent_type":null}"#,
+        )
+        .unwrap(),
     );
-    std::fs::write(dir.path().join("m.wj.meta"), serde_json::to_string(&meta).unwrap()).unwrap();
+    std::fs::write(
+        dir.path().join("m.wj.meta"),
+        serde_json::to_string(&meta).unwrap(),
+    )
+    .unwrap();
     let mut registry = crate::analyzer::SignatureRegistry::new();
     merge_wj_meta_signatures_from_dir_only(dir.path(), &mut registry);
-    assert!(registry.get_signature("stale_fn").is_none(), "a stale sidecar must not feed the registry");
+    assert!(
+        registry.get_signature("stale_fn").is_none(),
+        "a stale sidecar must not feed the registry"
+    );
 }
 
 #[test]
 fn a_dependency_declares_exactly_the_types_its_metadata_lists() {
     let tmp = tempfile::TempDir::new().unwrap();
-    let meta = CrateMetadata { declared_types: Some(vec!["Node".into(), "Visitor".into()]), ..CrateMetadata::new() };
+    let meta = CrateMetadata {
+        declared_types: Some(vec!["Node".into(), "Visitor".into()]),
+        ..CrateMetadata::new()
+    };
     let path = tmp.path().join("metadata.json");
     std::fs::write(&path, serde_json::to_string(&meta).unwrap()).unwrap();
     let mut registry = crate::analyzer::SignatureRegistry::new();
     let external = HashMap::from([("dep".to_string(), tmp.path().to_path_buf())]);
     merge_external_crate_metadata_with_aliases(&external, &mut registry, None);
     assert_eq!(registry.dependency_declares_type("dep", "Node"), Some(true));
-    assert_eq!(registry.dependency_declares_type("dep", "Visitor"), Some(true));
+    assert_eq!(
+        registry.dependency_declares_type("dep", "Visitor"),
+        Some(true)
+    );
     // a misspelled or missing type is not declared: the file keeps `use super::Nod` and rustc names it
     assert_eq!(registry.dependency_declares_type("dep", "Nod"), Some(false));
     // a crate whose metadata lists no types declares nothing we know of
@@ -352,12 +384,57 @@ fn a_dependency_declares_exactly_the_types_its_metadata_lists() {
 fn metadata_without_declared_types_is_rebuilt_from_the_crate_source() {
     let tmp = tempfile::TempDir::new().unwrap();
     // metadata written before `declared_types` existed
-    std::fs::write(tmp.path().join("metadata.json"), serde_json::to_string(&CrateMetadata::new()).unwrap()).unwrap();
-    std::fs::write(tmp.path().join("lib.rs"), "pub struct Node;\npub trait Visitor {}\n").unwrap();
+    std::fs::write(
+        tmp.path().join("metadata.json"),
+        serde_json::to_string(&CrateMetadata::new()).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("lib.rs"),
+        "pub struct Node;\npub trait Visitor {}\n",
+    )
+    .unwrap();
     let mut registry = crate::analyzer::SignatureRegistry::new();
     let external = HashMap::from([("dep".to_string(), tmp.path().to_path_buf())]);
     merge_external_crate_metadata_with_aliases(&external, &mut registry, None);
     assert_eq!(registry.dependency_declares_type("dep", "Node"), Some(true));
-    assert_eq!(registry.dependency_declares_type("dep", "Visitor"), Some(true));
-    assert_eq!(registry.dependency_declares_type("dep", "Missing"), Some(false));
+    assert_eq!(
+        registry.dependency_declares_type("dep", "Visitor"),
+        Some(true)
+    );
+    assert_eq!(
+        registry.dependency_declares_type("dep", "Missing"),
+        Some(false)
+    );
+}
+
+#[test]
+fn stale_metadata_named_by_its_file_is_rebuilt_from_the_source_beside_it() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    // metadata written before `declared_types` existed, passed as `--metadata dep=<dir>/metadata.json`
+    let meta_file = tmp.path().join("metadata.json");
+    std::fs::write(
+        &meta_file,
+        serde_json::to_string(&CrateMetadata::new()).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(tmp.path().join("lib.rs"), "pub mod ast;\n").unwrap();
+    std::fs::write(
+        tmp.path().join("ast.rs"),
+        "pub struct Node;\n\npub struct\n    Span<T>\n{\n    pub at: T,\n}\n",
+    )
+    .unwrap();
+    let mut registry = crate::analyzer::SignatureRegistry::new();
+    let external = HashMap::from([("dep".to_string(), meta_file)]);
+    merge_external_crate_metadata_with_aliases(&external, &mut registry, None);
+    assert_eq!(registry.dependency_declares_type("dep", "Node"), Some(true));
+    assert_eq!(
+        registry.dependency_declares_type("dep", "Span"),
+        Some(true),
+        "a declaration across several lines"
+    );
+    assert_eq!(
+        registry.dependency_declares_type("dep", "Missing"),
+        Some(false)
+    );
 }

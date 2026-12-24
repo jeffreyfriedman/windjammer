@@ -478,7 +478,8 @@ pub fn is_string_const_identifier(
     auto_clone: Option<&crate::auto_clone::AutoCloneAnalysis>,
     module_string_consts: Option<&std::collections::HashSet<String>>,
 ) -> bool {
-    module_string_consts.is_some_and(|s| s.contains(name)) || auto_clone.is_some_and(|a| a.string_literal_vars.contains(name))
+    module_string_consts.is_some_and(|s| s.contains(name))
+        || auto_clone.is_some_and(|a| a.string_literal_vars.contains(name))
 }
 
 /// Callee borrows a string parameter: Rust will receive `&str` or `&String`.
@@ -1234,10 +1235,13 @@ pub fn rewrite_demoted_text_param_str_clones_in_rust_expr(
         ) {
             continue;
         }
-        *expr_str = crate::codegen::rust::expression_utilities::replace_whole_binding(expr_str, &format!("{}.clone()", p.name), &format!("{}.to_string()", p.name));
+        *expr_str = crate::codegen::rust::expression_utilities::replace_whole_binding(
+            expr_str,
+            &format!("{}.clone()", p.name),
+            &format!("{}.to_string()", p.name),
+        );
     }
 }
-
 
 /// Rewrite `name` only as a full identifier token.
 ///
@@ -1671,6 +1675,42 @@ mod tests {
         assert!(
             already_owned_string_expr(&arg_str),
             "empty lit into emitted String must own, got {arg_str}"
+        );
+    }
+
+    #[test]
+    fn a_text_literal_to_an_extern_fn_keeps_its_ffi_conversion() {
+        use crate::analyzer::{FunctionSignature, OwnershipMode};
+        use crate::parser::Expression;
+        use crate::test_utils::test_alloc_expr;
+
+        // `extern fn draw_label(text: string)`, registered with a borrowed `&str` parameter: the generated declaration
+        // takes an `FfiString`, so the call site's `string_to_ffi(..)` is the conversion, not a wrapping to peel back to
+        // the bare literal.
+        let sig = FunctionSignature {
+            name: "draw_label".into(),
+            param_types: vec![Type::Reference(Box::new(Type::Custom("str".into())))],
+            formal_param_types: vec![Type::String],
+            param_ownership: vec![OwnershipMode::Borrowed],
+            return_type: None,
+            return_ownership: OwnershipMode::Owned,
+            has_self_receiver: false,
+            is_extern: true,
+            emitted_rust_ref_params: None,
+            string_ref_string_formal_params: None,
+            field_extract_params: None,
+            forwarding_borrow_params: None,
+        };
+        let arg = test_alloc_expr(Expression::Literal {
+            value: Literal::String("hello".into()),
+            location: None,
+        });
+        let converted = "windjammer_runtime::ffi::string_to_ffi(\"hello\".to_string())";
+        let mut arg_str = converted.to_string();
+        finalize_string_literal_call_site_arg(Some(&sig), 0, None, arg, &mut arg_str, None, None);
+        assert_eq!(
+            arg_str, converted,
+            "an extern text argument keeps its conversion"
         );
     }
 
