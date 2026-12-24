@@ -73,15 +73,8 @@ mcp::get_raw
 mcp::get_string
 mcp::get_strings
 mcp::quote
-random::alphanumeric
-random::ascii
-random::bool_with_probability
-random::bytes
 random::random
 random::range
-random::range_inclusive
-random::sample
-random::seeded
 time::duration_days
 time::duration_hours
 time::duration_minutes

@@ -2,10 +2,10 @@
 //! remaining `std::strings` helpers. Semantics mirror `crates/windjammer-runtime` (same results,
 //! same error strings: they are the host's `io::Error` texts).
 
-use super::core_value::core_value;
+use super::core_value::{core_arg, core_value};
 use super::*;
 use crate::interpreter::native::{downcast, Native};
-use crate::interpreter::{log_core, path_core};
+use crate::interpreter::{log_core, path_core, random_core};
 use rand::{Rng as _, SeedableRng};
 use std::any::Any;
 use std::path::Path;
@@ -179,13 +179,6 @@ fn shuffle_values(rng: &mut rand::rngs::StdRng, mut items: Vec<Value>) -> Vec<Va
     use rand::seq::SliceRandom;
     items.shuffle(rng);
     items
-}
-
-fn alnum(rng: &mut rand::rngs::StdRng, n: usize, ascii: bool) -> String {
-    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    (0..n)
-        .map(|_| if ascii { rng.gen_range(0x20u8..0x7f) as char } else { A[rng.gen_range(0..A.len())] as char })
-        .collect()
 }
 
 pub fn register(r: &mut Registry) {
@@ -383,7 +376,7 @@ fn register_process_and_random(r: &mut Registry) {
     });
     r.func("random::bool", |it, _| Ok(Value::Bool(it.rng().gen::<bool>())));
     r.func("random::bool_with_probability", |it, a| {
-        Ok(Value::Bool(it.rng().gen_bool(arg_f64(&a, 0, "bool_with_probability")?.clamp(0.0, 1.0))))
+        Ok(core_value(random_core::bool_with_probability(core_arg::<f64>(it, &a, 0, "bool_with_probability")?, it.rng())))
     });
     r.func("random::shuffle", |it, a| {
         let items = it.to_items(arg(&a, 0, "shuffle")?)?;
@@ -398,17 +391,13 @@ fn register_process_and_random(r: &mut Registry) {
         Ok(Value::some(items[i].clone()))
     });
     r.func("random::sample", |it, a| {
-        let items = it.to_items(arg(&a, 0, "sample")?)?;
-        let n = (arg_int(&a, 1, "sample")?.max(0) as usize).min(items.len());
-        Ok(Value::vec(shuffle_values(it.rng(), items).into_iter().take(n).collect()))
+        Ok(core_value(random_core::sample(core_arg::<Vec<Value>>(it, &a, 0, "sample")?, core_arg::<i64>(it, &a, 1, "sample")?, it.rng())))
     });
-    r.func("random::alphanumeric", |it, a| Ok(Value::str(alnum(it.rng(), arg_usize(&a, 0, "alphanumeric")?, false))));
-    r.func("random::ascii", |it, a| Ok(Value::str(alnum(it.rng(), arg_usize(&a, 0, "ascii")?, true))));
-    r.func("random::bytes", |it, a| {
-        let n = arg_usize(&a, 0, "bytes")?;
-        let b: Vec<u8> = (0..n).map(|_| it.rng().gen::<u8>()).collect();
-        Ok(bytes_value(&b))
+    r.func("random::alphanumeric", |it, a| {
+        Ok(core_value(random_core::alphanumeric(core_arg::<usize>(it, &a, 0, "alphanumeric")?, it.rng())))
     });
+    r.func("random::ascii", |it, a| Ok(core_value(random_core::ascii(core_arg::<usize>(it, &a, 0, "ascii")?, it.rng()))));
+    r.func("random::bytes", |it, a| Ok(core_value(random_core::bytes(core_arg::<usize>(it, &a, 0, "bytes")?, it.rng()))));
     r.func("random::seeded", |_, a| {
         Ok(Value::Native(Rc::new(RngObj(RefCell::new(rand::rngs::StdRng::seed_from_u64(arg_int(&a, 0, "seeded")? as u64))))))
     });

@@ -600,3 +600,13 @@ fn a_primitives_entry_for_a_shared_body_fails() {
     assert!(!ok, "{out}");
     assert!(out.contains("primitives entry not needed: both bodies of m::dup only call rows_core::dup"), "{out}");
 }
+
+/// Each engine's own random generator, passed to the shared body, still delegates; a value drawn on the way does not.
+#[test]
+fn a_shared_call_given_each_engines_generator_delegates() {
+    let runtime = |rng: &str| format!("pub fn dup(n: usize) -> String {{\n    crate::rows_core::dup(n, {rng})\n}}\n");
+    let interp = |rng: &str| native(&format!("Ok(core_value(rows_core::dup(core_arg::<usize>(it, &a, 0, \"dup\")?, {rng})))"));
+    assert_delegates(&runtime("rand::thread_rng()"), &interp("it.rng()"), "each engine's generator");
+    assert_new(&runtime("rand::thread_rng()"), &interp("it.rng().gen()"), "a value drawn in the interpreter");
+    assert_new(&runtime("rand::thread_rng().gen()"), &interp("it.rng()"), "a value drawn in the runtime");
+}

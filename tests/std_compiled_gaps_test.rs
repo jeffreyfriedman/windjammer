@@ -135,3 +135,49 @@ fn main() {
     assert_eq!(interpreted, [line("ERROR", "failed code=7"), line("WARN", "slow ms=80"), line("INFO", "started port=3000")]);
     assert_eq!(log_lines("--compiled", program), interpreted);
 }
+
+/// The values themselves differ from run to run, so each line states what holds for every one of them.
+#[test]
+fn random_values_keep_their_limits_in_both_engines() {
+    let program = r#"use std::random
+
+fn main() {
+    let mut low = false
+    let mut high = false
+    for _ in 0..200 {
+        let n = random.range_inclusive(1, 3)
+        assert(n >= 1 && n <= 3)
+        low = low || n == 1
+        high = high || n == 3
+    }
+    println("${low} ${high} ${random.range_inclusive(5, 5)}")
+    println("${random.bool_with_probability(0.0)} ${random.bool_with_probability(1.0)} ${random.bool_with_probability(7.5)}")
+    let id = random.alphanumeric(400)
+    println("${id.len()} ${id.chars().all(|c| c.is_ascii_alphanumeric())} ${random.alphanumeric(0) == ""}")
+    let text = random.ascii(400)
+    println("${text.len()} ${text.chars().all(|c| c >= ' ' && c <= '~')}")
+    println("${random.bytes(16).len()}")
+    let mut all = random.sample(vec![1, 2, 3, 4], 9)
+    all.sort()
+    println("${all:?} ${random.sample(vec![1, 2, 3, 4], 2).len()} ${random.sample(vec![1, 2, 3, 4], -1).len()}")
+}
+"#;
+    assert_eq!(verified("random", program), "true true 5\nfalse true true\n400 true true\n400 true\n16\n[1, 2, 3, 4] 2 0\n");
+}
+
+#[test]
+fn a_seeded_generator_gives_the_same_values_in_both_engines() {
+    let program = r#"use std::random
+
+fn main() {
+    let rng = random.seeded(42)
+    println("${rng.range(0, 1000)} ${rng.range(0, 1000)} ${rng.range(-5, 5)}")
+    println("${rng.shuffle(vec![1, 2, 3, 4, 5]):?}")
+    let again = random.seeded(42)
+    let same = random.seeded(42)
+    println("${again.range(0, 1000) == same.range(0, 1000)}")
+}
+"#;
+    let out = verified("random-seeded", program);
+    assert!(out.ends_with("\ntrue\n"), "{out}");
+}

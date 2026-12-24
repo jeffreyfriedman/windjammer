@@ -87,6 +87,8 @@ pub mod process;
 pub mod property;
 #[cfg(feature = "base")]
 pub mod random;
+#[cfg(feature = "base")]
+mod random_core;
 #[cfg(feature = "regex")]
 mod regex_core;
 #[cfg(feature = "regex")]

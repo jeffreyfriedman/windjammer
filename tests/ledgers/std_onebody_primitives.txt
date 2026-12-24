@@ -65,6 +65,11 @@ uuid::v4 | entropy source behind the random capability
 random::bool | entropy source behind the random capability
 random::float | entropy source behind the random capability
 Rng.range | entropy source behind the random capability
+Rng.float | entropy source behind the random capability
+Rng.bool | entropy source behind the random capability
+Rng.shuffle | entropy source behind the random capability
+random::range_inclusive | entropy source behind the random capability
+random::seeded | entropy source behind the random capability
 cap::clock | capability grant check: the interpreter's grant table is the host side
 cap::env | capability grant check: the interpreter's grant table is the host side
 cap::fs | capability grant check: the interpreter's grant table is the host side
