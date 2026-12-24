@@ -297,7 +297,7 @@ fn pair_tokens(wj: string, dir: string, files: Vec<string>) -> HashMap<string, s
                         let code = as_i64(get(doc, "exit") ?? Json::Null) ?? -1
                         let stdout = as_str(get(doc, "stdout") ?? Json::Null) ?? ""
                         let stderr = as_str(get(doc, "stderr") ?? Json::Null) ?? ""
-                        out.insert("${file}|${engine}", "exit${code}:${checksum(stdout)}${panic_loc(stderr, code as int)}")
+                        let _ = out.insert("${file}|${engine}", "exit${code}:${checksum(stdout)}${panic_loc(stderr, code as int)}")
                     },
                     Err(_) => {},
                 }

@@ -137,7 +137,7 @@ fn by_category(catalog: HashMap<string, Item>) -> Vec<(string, int)> {
     for (_, item) in catalog {
         let key = category_name(item.category)
         let now = stock.get(&key).copied().unwrap_or(0)
-        stock.insert(key, now + item.quantity)
+        let _ = stock.insert(key, now + item.quantity)
     }
     let mut out: Vec<(string, int)> = stock.into_iter().collect()
     out.sort_by(|a, b| a.0.cmp(&b.0))

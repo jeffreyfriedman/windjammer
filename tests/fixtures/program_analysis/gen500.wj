@@ -22,7 +22,7 @@ fn tally_1(recs: Vec<Rec1>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }
@@ -62,7 +62,7 @@ fn tally_2(recs: Vec<Rec2>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }
@@ -102,7 +102,7 @@ fn tally_3(recs: Vec<Rec3>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }
@@ -142,7 +142,7 @@ fn tally_4(recs: Vec<Rec4>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }
@@ -182,7 +182,7 @@ fn tally_5(recs: Vec<Rec5>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }
@@ -222,7 +222,7 @@ fn tally_6(recs: Vec<Rec6>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }
@@ -262,7 +262,7 @@ fn tally_7(recs: Vec<Rec7>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }
@@ -302,7 +302,7 @@ fn tally_8(recs: Vec<Rec8>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }
@@ -342,7 +342,7 @@ fn tally_9(recs: Vec<Rec9>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }
@@ -382,7 +382,7 @@ fn tally_10(recs: Vec<Rec10>) -> HashMap<int, int> {
     for r in recs {
         let key = r.score % 5
         let now = m.get(&key).copied().unwrap_or(0)
-        m.insert(key, now + r.id)
+        let _ = m.insert(key, now + r.id)
     }
     m
 }

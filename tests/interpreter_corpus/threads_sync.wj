@@ -79,7 +79,7 @@ fn main() {
         w += 1
     }
     for h in hs {
-        h.join().unwrap_or(0)
+        let _ = h.join().unwrap_or(0)
     }
     let final_count = match counter.lock() {
         Ok(g) => *g,

@@ -78,7 +78,7 @@ impl NoteStore {
             if note_id == id {
                 continue
             }
-            kept.insert(note_id, note)
+            let _ = kept.insert(note_id, note)
         }
         self.notes = kept
         Ok(())

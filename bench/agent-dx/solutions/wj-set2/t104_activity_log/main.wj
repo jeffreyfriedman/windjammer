@@ -25,7 +25,7 @@ fn main() {
         counts.insert(p[0], counts.get(p[0]).unwrap_or(0) + 1)
         totals.insert(p[0], totals.get(p[0]).unwrap_or(0) + secs)
         let key = "${p[0]} ${p[1]}"
-        acts.insert(key, acts.get(key).unwrap_or(0) + 1)
+        let _ = acts.insert(key, acts.get(key).unwrap_or(0) + 1)
     }
     let mut names: Vec<string> = []
     let mut sums: Vec<int> = []

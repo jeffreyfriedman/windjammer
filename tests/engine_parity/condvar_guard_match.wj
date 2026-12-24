@@ -55,7 +55,7 @@ fn main() {
         }))
         i += 1
     }
-    for h in hs { h.join() }
+    for h in hs { let _ = h.join() }
     let order = match log.lock() { Ok(g) => g.clone(), Err(_) => Vec::new() }
     // every "before" entry (0..3) precedes every "after" entry (10..13)
     let mut ok = true

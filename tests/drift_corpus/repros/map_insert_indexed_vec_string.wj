@@ -9,7 +9,7 @@ fn main() {
         let act = ps[1]
         let cur = best.get(u).unwrap_or("")
         if act < cur || cur == "" {
-            best.insert(u, act)
+            let _ = best.insert(u, act)
         }
     }
     println("${best.get("ann").unwrap_or("")}")

@@ -125,7 +125,7 @@ fn main() {
         } else if edit.kind >= 0 {
             buf = apply(buf, edit)
             undo.push(edit)
-            if undo.len() > 5 { undo.remove(0) }
+            if undo.len() > 5 { let _ = undo.remove(0) }
             redo = []
         }
     }

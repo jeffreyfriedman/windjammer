@@ -203,7 +203,7 @@ fn test_history_is_capped() {
     let ann = login(h, "ann")
     h.receive(ann, "{\"kind\":\"join\",\"room\":\"r\"}", 1)
     for i in 0..10 {
-        h.receive(ann, "{\"kind\":\"say\",\"room\":\"r\",\"text\":\"m${i}\"}", 2)
+        let _ = h.receive(ann, "{\"kind\":\"say\",\"room\":\"r\",\"text\":\"m${i}\"}", 2)
     }
     let out = h.receive(ann, "{\"kind\":\"history\",\"room\":\"r\"}", 3)
     let body = to_conn(out, ann)[0].clone()

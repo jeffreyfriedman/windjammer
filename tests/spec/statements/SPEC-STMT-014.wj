@@ -1,0 +1,17 @@
+// spec: SPEC-STMT-014
+// mode: check-error
+// expect-error: WJ0003: mismatched types: an `if` without `else` ends with a value, and nothing uses it
+// oracle: check
+fn grade(kind: int, late: bool) -> int {
+    if late {
+        match kind { 1 => 10, _ => 20 }
+//~     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ERROR WJ0003 nothing uses it
+    }
+    kind
+}
+
+fn main() {
+    let mut seen: HashMap<int, int> = HashMap::new()
+    for i in 0..3 { let _ = seen.insert(i, i) }
+    print("${grade(1, true)} ${seen.len()}")
+}

@@ -91,7 +91,7 @@ impl Container {
     pub fn remove_item(self, id: NodeId) {
         let idx = self.find_index(id)
         if idx >= 0 {
-            self.ids.remove(idx as usize)
+            let _ = self.ids.remove(idx as usize)
         }
     }
 }

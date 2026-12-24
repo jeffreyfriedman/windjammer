@@ -38,9 +38,9 @@ fn main() {
                 }
             }
             if cmd == "set" {
-                data.insert(key, p[2].parse::<i64>().unwrap_or(0))
+                let _ = data.insert(key, p[2].parse::<i64>().unwrap_or(0))
             } else {
-                data.remove(key)
+                let _ = data.remove(key)
             }
         } else if cmd == "get" {
             match data.get(p[1]) {
@@ -61,9 +61,9 @@ fn main() {
                 Some(frame) => {
                     for s in frame {
                         if s.existed {
-                            data.insert(s.key, s.old)
+                            let _ = data.insert(s.key, s.old)
                         } else {
-                            data.remove(s.key)
+                            let _ = data.remove(s.key)
                         }
                     }
                 }

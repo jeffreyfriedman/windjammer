@@ -23,7 +23,7 @@ impl Graph {
             node.tag = tag
         }
         if !self.index.contains_key(tag) {
-            self.index.insert(tag, [id])
+            let _ = self.index.insert(tag, [id])
         }
     }
 }

@@ -50,7 +50,7 @@ fn main() {
             let idx = cache.find(k)
             if idx >= 0 {
                 cache.keys.remove(idx as usize)
-                cache.vals.remove(idx as usize)
+                let _ = cache.vals.remove(idx as usize)
             }
             cache.keys.push(k)
             cache.vals.push(v)

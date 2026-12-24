@@ -122,10 +122,10 @@ fn main() {
     let mut q = 0
     while q < 64 {
         if q % 3 == 0 {
-            z.insert(q, 0)
+            let _ = z.insert(q, 0)
         }
         if q % 3 == 1 {
-            z.insert(q, -q)
+            let _ = z.insert(q, -q)
         }
         q += 1
     }

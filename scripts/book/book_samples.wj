@@ -33,7 +33,7 @@ fn lines_of(text: string) -> Vec<string> {
         out.push(strings.trim_end(l))
     }
     while out.len() > 0 && out[out.len() - 1] == "" {
-        out.pop()
+        let _ = out.pop()
     }
     out
 }

@@ -651,7 +651,7 @@ fn run_mode(args: Vec<string>) -> bool {
         }
         measured.push(m)
         if !keep {
-            measured.pop()
+            let _ = measured.pop()
         }
     }
     let mut rows: Vec<Row> = Vec::new()

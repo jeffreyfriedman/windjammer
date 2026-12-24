@@ -18,7 +18,7 @@ impl Lru {
     fn put(self, k: string, v: int) {
         if !self.data.contains_key(&k) && self.order.len() as int >= self.cap {
             let oldest = self.order.remove(0)
-            self.data.remove(&oldest)
+            let _ = self.data.remove(&oldest)
         }
         self.data.insert(k, v)
         self.touch(k)

@@ -371,7 +371,7 @@ impl W {
             seen[d] = true
             path.push(d)
             if self.dfs(x, d, newroot, seen, path) { return true }
-            path.remove(path.len() - 1)
+            let _ = path.remove(path.len() - 1)
         }
         false
     }

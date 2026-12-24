@@ -44,7 +44,7 @@ pub fn parse(content: string) -> HashMap<string, string> {
         }
         let value = strings.join(value_parts, "=")
         if key.len() > 0 {
-            map.insert(key, strings.trim(value))
+            let _ = map.insert(key, strings.trim(value))
         }
     }
     map

@@ -12,46 +12,78 @@
 ))]
 
 //! Trailing `match` with `Err(e) => Err(e)` inside `if` must compile as function return.
-//! `wj-todo-cli` `parse_command` `edit` branch class.
 
-#[path = "common/test_utils.rs"]
-mod test_utils;
+//! A `match` with `Err(e) => Err(e)` at the end of an `if` without `else` (`parse_command`'s `edit` branch) is refused
+//! until the program says `return` or `let _ =` (D187). The compiled build used to turn it into `return match`, while
+//! the interpreter threw the value away and went on: one program, two results.
 
-#[path = "common/integration_test_helpers.rs"]
-mod integration_test_helpers;
+#[path = "common/scratch.rs"]
+mod scratch;
 
-use integration_test_helpers::MultiFileTest;
+const PARSE_EDIT: &str = r#"fn parse_id(token: string) -> Result<int, string> {
+    if token == "" {
+        return Err("empty id")
+    }
+    Ok(1)
+}
 
-const PARSE_EDIT: &str = include_str!("fixtures/library_multipass/parse_edit_if_match_err.wj");
+/// `wj-todo-cli` `parse_command` `edit` branch class: trailing `match` inside `if` must return.
+pub fn parse_edit_branch(args: Vec<string>) -> Result<int, string> {
+    if args.len() == 0 {
+        return Err("usage")
+    }
+    let verb = args[0]
+    if verb == "edit" {
+        if args.len() < 3 {
+            return Err("usage: edit <id> <title>")
+        }
+        match parse_id(args[1]) {
+            Ok(id) => Ok(id),
+            Err(e) => Err(e),
+        }
+    }
+    Err("unknown verb")
+}
+"#;
+const MAIN: &str = r#"
+fn main() {
+    match parse_edit_branch(["edit", "1", "title"]) {
+        Ok(id) => println("id ${id}"),
+        Err(e) => println("error ${e}"),
+    }
+}
+"#;
 
-#[test]
-fn if_block_match_err_arm_must_compile_as_function_return() {
-    let generated = test_utils::compile_single(PARSE_EDIT);
-    assert!(
-        generated.contains("return match"),
-        "if-block trailing match must emit return match; got:\n{generated}"
-    );
+fn wj(program: &str, tag: &str, args: &[&str]) -> (bool, String) {
+    let dir = scratch::Scratch::new(tag);
+    std::fs::write(dir.join("main.wj"), program).unwrap();
+    let o = std::process::Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(args)
+        .arg("main.wj")
+        .current_dir(dir.path())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
 }
 
 #[test]
-fn if_block_match_err_arm_multipass_must_cargo_check() {
-    let mut project = MultiFileTest::new();
-    project.add_file(
-        "mod.wj",
-        r#"
-pub mod commands
-pub use commands::parse_edit_branch
-"#,
-    );
-    project.add_file("commands.wj", PARSE_EDIT);
+fn if_block_match_err_arm_is_refused_by_every_command() {
+    let program = format!("{PARSE_EDIT}{MAIN}");
+    for (tag, args) in [("check", &["check"][..]), ("interpret", &["run", "--interpret"]), ("compiled", &["run", "--compiled"]), ("build", &["build", "--no-cargo", "-o", "out"])] {
+        let (ok, text) = wj(&program, tag, args);
+        assert!(!ok && text.contains("WJ0003"), "`wj {}` accepted a lost `match` value:\n{text}", args.join(" "));
+        assert!(text.contains("write `return match ..`") && text.contains("write `let _ = match ..`"), "{text}");
+        assert!(!text.contains("id 1") && !text.contains("error unknown verb"), "the program ran:\n{text}");
+    }
+}
 
-    project
-        .compile()
-        .expect("parse_edit_branch multipass compile should succeed")
-        .get("commands.rs")
-        .expect("commands.rs");
-
-    project
-        .cargo_check()
-        .expect("if-block trailing match must cargo-check via return match unify");
+#[test]
+fn if_block_match_err_arm_rewritten_runs_the_same_in_both_engines() {
+    let program = format!("{PARSE_EDIT}{MAIN}");
+    for (word, expect) in [("return ", "id 1"), ("let _ = ", "error unknown verb")] {
+        let rewritten = program.replacen("        match parse_id", &format!("        {word}match parse_id"), 1);
+        let (ok, text) = wj(&rewritten, "rewritten", &["run", "--verify"]);
+        assert!(ok && text.contains(expect), "{word}:\n{text}");
+    }
 }

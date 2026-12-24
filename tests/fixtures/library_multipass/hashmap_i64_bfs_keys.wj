@@ -13,7 +13,7 @@ pub fn bfs_distance(map: HashMap<i64, i64>, vertex: i64) -> i64 {
 pub fn bfs_visit(map: HashMap<i64, i64>, source: i64) -> HashMap<i64, i64> {
     let mut distances = map
     if !distances.contains_key(source) {
-        distances.insert(source, 0)
+        let _ = distances.insert(source, 0)
     }
     distances
 }

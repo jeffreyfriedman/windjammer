@@ -138,7 +138,7 @@ fn say(msg: string) {
     // selftest tally: one word per PASS/FAIL/SKIP line, counted by cmd_selftest (the file is per interpreter process)
     if msg.starts_with("PASS ") || msg.starts_with("FAIL ") || msg.starts_with("SKIP ") {
         let word = msg[0..4].to_string().trim()
-        run("echo " + word + " >> " + quote(tally_path()))
+        let _ = run("echo " + word + " >> " + quote(tally_path()))
     }
 }
 
@@ -593,7 +593,7 @@ fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary:
         + "-p --format='@@C %h' | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
     let o = run("WJ_SCAN_NO_RG=" + (if force_perl { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
     if o.status == 0 && key != "" {
-        run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
+        let _ = run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
     }
     o
 }
@@ -2014,7 +2014,7 @@ fn make_world(real: Cfg, tag: string, known: string, job: string, mode: int, ext
         rebuild_mirror(cfg)
     } else if mode == 1 {
         rebuild_mirror(cfg)
-        make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
+        let _ = make_job_commit(cfg, src, sha, lane, "selftest", job, m, extra, world_trailers(src, sha), "")
     }
     World { cfg: cfg, dir: dir, src: src, sha: sha, lane: lane }
 }

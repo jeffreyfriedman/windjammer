@@ -59,6 +59,7 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0195 | a WJSL shader calls a function that is no WGSL builtin, constructor, struct or `fn` in the shader |
 | WJ0196 | a WJSL shader holds a character the lexer cannot tokenize, such as a `#` line (use `//`) |
 | WJ0020 | `string + int`, arithmetic on strings, or declared `int` mixed with declared `float` |
+| WJ0003 (unused value) | an `if` without `else` or a loop body that ends with a value, a call's included (`seen.insert(x)`, `match n { .. }`): write `let _ = ..` or `return ..` (SPEC-STMT-014); `wj fix` writes `let _ =` where it is the only reading |
 | WJ0003 (return) | literal of the wrong type returned from a function |
 | WJ0021 | duplicate top-level definition |
 | WJ0023 | forbidden Rust pattern (`.as_str()`, redundant `@derive`) |

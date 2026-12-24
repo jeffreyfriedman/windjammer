@@ -56,7 +56,7 @@ pub fn escape_html(text: string) -> string {
 pub fn render_html(template: string, vars: HashMap<string, string>) -> string {
     let mut safe = HashMap::new()
     for (key, value) in vars {
-        safe.insert(key, escape_html(value))
+        let _ = safe.insert(key, escape_html(value))
     }
     render(template, safe)
 }
@@ -217,10 +217,10 @@ fn list_contains(items: Vec<string>, needle: string) -> bool {
 fn merge_maps(base: HashMap<string, string>, overrides: HashMap<string, string>) -> HashMap<string, string> {
     let mut out = HashMap::new()
     for (key, value) in base {
-        out.insert(key, value)
+        let _ = out.insert(key, value)
     }
     for (key, value) in overrides {
-        out.insert(key, value)
+        let _ = out.insert(key, value)
     }
     out
 }

@@ -81,7 +81,7 @@ fn main() {
             r.clear()
         }
         if n % 7 == 3 {
-            r.remove(&k)
+            let _ = r.remove(&k)
         }
         n += 1
     }

@@ -5,7 +5,7 @@ fn count_unique(items: Vec<int>) -> int {
     let mut seen = HashSet::new()
     for item in &items {
         if *item > 0 {
-            seen.insert(*item)
+            let _ = seen.insert(*item)
         }
     }
     seen.len() as int

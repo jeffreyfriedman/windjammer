@@ -39,7 +39,7 @@ fn main() {
                 Some(p) => {
                     let k = sub(t.clone(), 0, p).trim().to_string()
                     let v = sub(t.clone(), p + 1, t.len()).trim().to_string()
-                    values.insert(section.clone() + "." + k, v)
+                    let _ = values.insert(section.clone() + "." + k, v)
                 }
                 None => {}
             }

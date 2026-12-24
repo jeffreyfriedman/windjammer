@@ -88,7 +88,7 @@ fn dotenv_to_config_map(raw: HashMap<string, string>) -> HashMap<string, string>
     for (key, value) in raw {
         let mapped = map_dotenv_key(key)
         if strings.len(mapped) > 0 {
-            out.insert(mapped, value)
+            let _ = out.insert(mapped, value)
         }
     }
     out

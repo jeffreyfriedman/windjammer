@@ -227,7 +227,7 @@ struct SimNetwork {
 impl SimNetwork {
     fn release_held(self) {
         if self.queue.len() > 0 {
-            self.queue.pop()
+            let _ = self.queue.pop()
         }
     }
 
