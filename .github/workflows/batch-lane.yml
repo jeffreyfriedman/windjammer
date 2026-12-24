@@ -1,0 +1,206 @@
+# Batch lane: one offload run on a lane branch is the merge signal for a whole batch of approved pull requests.
+#
+# Fires on the same pushes as offload.yml: the four lane branches ci/lane-1, ci/lane-2, ci/lane-3 and ci/lane-4. When the lane head
+# carries .ci/batch.txt (one "PR_NUMBER HEAD_SHA" line per member, 1 to 10 members; format in scripts/ci/batch_members.sh), this
+# workflow
+#   1. checks the file, that every member head is merged into the tested tree (the lane head's parent) and that the offload matrix
+#      runs on Linux, macOS and Windows (read-only token, the only job that runs code from the tree);
+#   2. posts a pending `batch-lane` commit status on every member head and cancels the queued or running pull_request workflow runs
+#      of those heads, since the lane run replaces them (PRs into the default branch are left alone: its ruleset requires a check);
+#   3. waits for the Offload run of the same lane head and posts its verdict (success, failure or error) as the `batch-lane`
+#      status on every member head, with the Offload run as the link.
+# A lane head without .ci/batch.txt (an ordinary offload ticket) runs only step 1, which finds nothing and stops.
+# A member with no `batch-lane` status on its head counts as not tested: the lane never ran, was canceled before the claim, or the
+# member list failed the write jobs' own re-validation (1 to 10 entries, positive PR numbers, 40-hex lowercase shas).
+# offload.yml itself stays read-only and unchanged: the write permissions live here, per job, and the write jobs run only the
+# inline shell below (gh + jq), never a file from the tested tree. Every action is pinned by full commit sha.
+name: Batch lane
+run-name: "batch ${{ github.ref_name }} ${{ github.sha }}"
+
+on:
+  push:
+    branches: ['ci/lane-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: batch-lane-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  members:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      members: ${{ steps.m.outputs.members }}
+      count: ${{ steps.m.outputs.count }}
+      tested: ${{ steps.m.outputs.tested }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The batch file reader refuses malformed batches (must-fail fixture)
+        shell: bash
+        run: |
+          if [ -f .ci/batch.txt ]; then sh scripts/ci/selftest/batch_members_selftest.sh; fi
+      - id: m
+        name: Read .ci/batch.txt; every member head must be in the tested tree and the matrix must cover three OSes
+        shell: bash
+        run: |
+          set -eu
+          tested=$(git rev-parse HEAD^)
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+          if [ ! -f .ci/batch.txt ]; then
+            echo "no .ci/batch.txt: an ordinary offload ticket, not a batch"
+            echo "count=0" >> "$GITHUB_OUTPUT"
+            echo "members=[]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          members=$(sh scripts/ci/batch_members.sh .ci/batch.txt --tested "$tested" --matrix .ci/matrix.json)
+          echo "batch of $(jq length <<<"$members") on ${GITHUB_REF_NAME}, tested tree $tested:"
+          jq -r '.[] | "  #\(.pr) \(.sha)"' <<<"$members"
+          echo "count=$(jq length <<<"$members")" >> "$GITHUB_OUTPUT"
+          echo "members=$members" >> "$GITHUB_OUTPUT"
+
+  claim:
+    needs: members
+    if: needs.members.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      statuses: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      LANE: ${{ github.ref_name }}
+      MEMBERS: ${{ needs.members.outputs.members }}
+      TESTED: ${{ needs.members.outputs.tested }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Re-validate the member list (fail closed)
+        id: validate
+        shell: bash
+        run: |
+          set -eu
+          # the list came through a job output: check it again here, since this job holds a write scope
+          jq -e 'type == "array" and length >= 1 and length <= 10
+                 and all(.[]; type == "object" and (keys == ["pr", "sha"])
+                   and (.pr | type == "number" and . >= 1 and . == floor)
+                   and (.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")))
+                 and ((map(.pr) | unique | length) == length) and ((map(.sha) | unique | length) == length)' <<<"$MEMBERS" > /dev/null \
+            || { echo "::error::the member list is not 1 to 10 distinct entries, each a positive PR number and a 40-hex lowercase sha; no status is posted"; exit 1; }
+          [[ $TESTED =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::the tested tree '$TESTED' is not a 40-hex lowercase sha"; exit 1; }
+      - name: Pending status on every member head; cancel their per-PR runs
+        shell: bash
+        run: |
+          set -u
+          default=$(gh api "repos/$REPO" --jq .default_branch)
+          rc=0
+          while read -r pr sha; do
+            gh api -X POST "repos/$REPO/statuses/$sha" -f state=pending -f context=batch-lane \
+              -f target_url="$RUN_URL" -f description="$LANE: testing in a batch, tested tree ${TESTED:0:12}" > /dev/null \
+              || { echo "::error::#$pr: cannot post the pending status on $sha"; rc=1; }
+            info=$(gh api "repos/$REPO/pulls/$pr" --jq '[.state, .head.sha, .base.ref] | join("|")') || { echo "::warning::#$pr: cannot read the PR; its runs are left alone"; continue; }
+            IFS="|" read -r state head base <<<"$info"
+            if [ "$state" != open ]; then echo "#$pr is $state: its runs are left alone"; continue; fi
+            if [ "$head" != "$sha" ]; then echo "::warning::#$pr moved to $head after the batch was cut; the lane result goes on $sha only and the runs of the new head are left alone"; continue; fi
+            if [ "$base" = "$default" ]; then echo "#$pr targets $default, whose ruleset requires a check: its runs are left alone"; continue; fi
+            # a head sha that is also open as a PR into the default branch keeps its runs (its ruleset requires a check)
+            # protect the sha when any other open PR (any base, fork or not) shares it; an unreadable or surprising lookup cancels nothing
+            prs_of=$(gh api "repos/$REPO/commits/$sha/pulls?per_page=100" 2> /dev/null) \
+              || { echo "::warning::#$pr: cannot list the PRs of $sha; its runs are left alone"; continue; }
+            others=$(jq -r --argjson pr "$pr" 'if (type == "array" and any(.[]; .number == $pr and .state == "open")) then [.[] | select(.state == "open" and .number != $pr)] | length else "unknown" end' <<<"$prs_of" 2> /dev/null) \
+              || others=unknown
+            if [ "$others" != 0 ]; then echo "#$pr: $sha is shared with another open PR or the lookup is uncertain ($others): its runs are left alone"; continue; fi
+            # cancel only the runs that name this very PR and its base; a run with an empty pull_requests list (a fork run) is left alone
+            runs=$(gh api "repos/$REPO/actions/runs?head_sha=$sha&event=pull_request&per_page=100" 2> /dev/null) \
+              || { echo "::warning::#$pr: cannot list the runs of $sha; they are left alone"; continue; }
+            for id in $(jq -r --argjson pr "$pr" --arg b "$base" '.workflow_runs[] | select(.status != "completed") | select(any(.pull_requests[]?; .number == $pr and .base.ref == $b)) | .id' <<<"$runs" 2> /dev/null); do
+              if gh api -X POST "repos/$REPO/actions/runs/$id/cancel" > /dev/null 2>&1; then echo "#$pr: canceled run $id"; else echo "#$pr: run $id finished before it could be canceled"; fi
+            done
+          done < <(jq -r '.[] | "\(.pr) \(.sha)"' <<<"$MEMBERS")
+          exit $rc
+
+  report:
+    needs: [members, claim]
+    if: always() && needs.members.result == 'success' && needs.members.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    permissions:
+      actions: read
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      LANE: ${{ github.ref_name }}
+      HEAD_SHA: ${{ github.sha }}
+      MEMBERS: ${{ needs.members.outputs.members }}
+      TESTED: ${{ needs.members.outputs.tested }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Re-validate the member list (fail closed)
+        id: validate
+        shell: bash
+        run: |
+          set -eu
+          # the list came through a job output: check it again here, since this job holds a write scope
+          jq -e 'type == "array" and length >= 1 and length <= 10
+                 and all(.[]; type == "object" and (keys == ["pr", "sha"])
+                   and (.pr | type == "number" and . >= 1 and . == floor)
+                   and (.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")))
+                 and ((map(.pr) | unique | length) == length) and ((map(.sha) | unique | length) == length)' <<<"$MEMBERS" > /dev/null \
+            || { echo "::error::the member list is not 1 to 10 distinct entries, each a positive PR number and a 40-hex lowercase sha; no status is posted"; exit 1; }
+          [[ $TESTED =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::the tested tree '$TESTED' is not a 40-hex lowercase sha"; exit 1; }
+      - name: Wait for the Offload run of this lane head
+        if: steps.validate.outcome == 'success'
+        id: wait
+        timeout-minutes: 345
+        shell: bash
+        run: |
+          set -u
+          while :; do
+            run=$(gh api "repos/$REPO/actions/workflows/offload.yml/runs?head_sha=$HEAD_SHA&event=push&per_page=20" \
+              --jq '[.workflow_runs[] | select(.head_branch == env.LANE)] | sort_by(.id) | last // empty | [.status, (.conclusion // ""), .html_url] | join("|")' 2>/dev/null || true)
+            if [ -n "$run" ]; then
+              IFS="|" read -r status conclusion url <<<"$run"
+              if [ "$status" = completed ]; then
+                echo "Offload run $url: $conclusion"
+                echo "conclusion=$conclusion" >> "$GITHUB_OUTPUT"
+                echo "url=$url" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            sleep 120
+          done
+      - name: Post the verdict on every member head
+        if: always() && steps.validate.outcome == 'success'
+        shell: bash
+        env:
+          CONCLUSION: ${{ steps.wait.outputs.conclusion }}
+          OFFLOAD_URL: ${{ steps.wait.outputs.url }}
+        run: |
+          set -u
+          case "$CONCLUSION" in
+            success) state=success; desc="$LANE: batch passed on Linux, macOS and Windows at ${TESTED:0:12}" ;;
+            failure) state=failure; desc="$LANE: batch failed at ${TESTED:0:12}; a member must be dropped or fixed" ;;
+            '') state=error; desc="$LANE: no Offload verdict for this lane head (wait timed out or was canceled)" ;;
+            *) state=error; desc="$LANE: Offload run ended $CONCLUSION at ${TESTED:0:12}" ;;
+          esac
+          url=${OFFLOAD_URL:-$RUN_URL}
+          rc=0
+          while read -r pr sha; do
+            if gh api -X POST "repos/$REPO/statuses/$sha" -f state="$state" -f context=batch-lane -f target_url="$url" -f description="$desc" > /dev/null; then
+              echo "#$pr $sha: $state"
+            else
+              echo "::error::#$pr: cannot post the $state status on $sha"; rc=1
+            fi
+          done < <(jq -r '.[] | "\(.pr) \(.sha)"' <<<"$MEMBERS")
+          echo "### $LANE batch: $state" >> "$GITHUB_STEP_SUMMARY"
+          echo "$desc ([run]($url))" >> "$GITHUB_STEP_SUMMARY"
+          exit $rc

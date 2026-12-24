@@ -44,6 +44,41 @@ impl<'ast> CodeGenerator<'ast> {
                 where_clause = codegen_helpers::merge_where_clauses(where_clause, inferred);
             }
         }
+        // A parameter typed with a type parameter of the `impl` (`fn same(&self, y: T) { y == x }`) needs the bound the
+        // body uses, as a function's own type parameter does; the impl's own declared bounds are not repeated.
+        if !self.in_trait_impl && !self.current_impl_generic_type_params.is_empty() {
+            let impl_params: Vec<String> = self
+                .current_impl_generic_type_params
+                .iter()
+                .filter(|p| !func.type_params.iter().any(|own| &own.name == *p))
+                .cloned()
+                .collect();
+            let found = crate::inference::InferenceEngine::new().infer_function_bounds_with(func, &impl_params);
+            let mut extra: Vec<(String, Vec<String>)> = Vec::new();
+            for p in &impl_params {
+                let declared: Vec<&String> = self
+                    .current_impl_declared_bounds
+                    .iter()
+                    .filter(|(n, _)| n == p)
+                    .flat_map(|(_, b)| b.iter())
+                    .collect();
+                let wanted: Vec<String> = found
+                    .get_bounds(p)
+                    .into_iter()
+                    .filter(|b| !declared.iter().any(|d| d.split('<').next() == Some(b.as_str())))
+                    .collect();
+                if !wanted.is_empty() {
+                    for b in &wanted {
+                        self.needs_trait_imports
+                            .insert(b.split('<').next().unwrap_or(b).to_string());
+                    }
+                    extra.push((p.clone(), wanted));
+                }
+            }
+            if !extra.is_empty() {
+                where_clause = codegen_helpers::merge_where_clauses(where_clause, extra);
+            }
+        }
         output.push_str(&codegen_helpers::format_where_clause(&where_clause));
 
         output.push_str(" {\n");

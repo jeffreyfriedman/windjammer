@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 5809fb56e863
+last_verified: 43c7729091b8
 ---
 # ADR-0022: `wj run` interprets by default; compiled is the release path
 

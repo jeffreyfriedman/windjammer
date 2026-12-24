@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: c29708d19
+last_verified: f1ea6fa67159
 ---
 # Soundness: a writing loop as an index loop (stage 1 of [interp-for-in-mut.md](../interp-for-in-mut.md))
 

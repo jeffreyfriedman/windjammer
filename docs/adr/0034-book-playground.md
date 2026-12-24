@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 6dcc9cbfc
+last_verified: bacb6b35a0e7
 ---
 # ADR-0034: A live playground in the Windjammer Book, running in the reader's browser
 

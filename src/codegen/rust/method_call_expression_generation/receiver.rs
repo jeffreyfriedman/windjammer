@@ -233,7 +233,7 @@ impl<'ast> CodeGenerator<'ast> {
         // E0507: borrowed `Option` adapters that Rust implements by-value
         // (`map` / `and_then` / …) lower via `.as_ref()` so `&T` methods stay borrowed.
         // Driven by Option stdlib_meta + method registry — not a bare method-name list.
-        if self.expression_traces_to_borrowed_non_list_param(object)
+        if self.receiver_may_be_borrowed_option_param(object)
             && !obj_str.contains(".as_ref()")
             && crate::codegen::rust::stdlib_method_traits::option_adapter_needs_as_ref(
                 method,
@@ -355,6 +355,29 @@ impl<'ast> CodeGenerator<'ast> {
             Type::TraitObject(name) => Some(name.as_str()),
             Type::Custom(name) => name.strip_prefix("dyn "),
             _ => None,
+        }
+    }
+}
+
+impl<'ast> CodeGenerator<'ast> {
+    /// A borrowed non-list parameter whose type is not one the crate declares: a user type with its own `map` is not
+    /// the `Option` adapter, so it never gets `.as_ref()`.
+    fn receiver_may_be_borrowed_option_param(&self, object: &Expression<'ast>) -> bool {
+        !self.receiver_is_crate_declared_type(object) && self.expression_traces_to_borrowed_non_list_param(object)
+    }
+
+    /// The receiver's inferred type (through references) is a struct or enum this crate declares, not a std `Option`:
+    /// decided by the declaration, never by the spelling of the name.
+    fn receiver_is_crate_declared_type(&self, object: &Expression<'ast>) -> bool {
+        use crate::parser::Type;
+        let Some(ty) = self.infer_expression_type(object) else { return false };
+        let mut t = &ty;
+        while let Type::Reference(inner) | Type::MutableReference(inner) = t {
+            t = inner;
+        }
+        match t {
+            Type::Custom(n) | Type::Parameterized(n, _) => self.type_is_declared_in_crate(n.split('<').next().unwrap_or(n)),
+            _ => false,
         }
     }
 }

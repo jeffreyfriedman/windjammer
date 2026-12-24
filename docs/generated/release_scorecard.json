@@ -1,13 +1,13 @@
 {
  "schema_version": 1,
- "commit": "02bb23989331",
- "generated_epoch": 1797958921,
+ "commit": "5f9b68a5a9e3",
+ "generated_epoch": 1798124674,
  "max_age_days": 8.0,
- "green": 19,
+ "green": 22,
  "amber": 10,
  "red": 11,
  "stale": 9,
- "missing": 23,
+ "missing": 20,
  "criteria": [
   {
    "id": "known_test_failures",
@@ -105,7 +105,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "live 7 vs ratchet 19; results/explain-counts.json at 1fe01cadf432, 0.78 days old"
+   "note": "live 7 vs ratchet 19; results/explain-counts.json at 7a23ab16b764, 2.7 days old"
   },
   {
    "id": "heuristic_surface",
@@ -117,7 +117,7 @@
    "amber": 0.0,
    "source": "file docs/heuristic-allowlist.toml",
    "state": "ok",
-   "value": 654.0,
+   "value": 646.0,
    "status": "RED",
    "note": "docs/heuristic-allowlist.toml"
   },
@@ -133,7 +133,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "published 654 vs allow-list 654"
+   "note": "published 646 vs allow-list 646"
   },
   {
    "id": "ownership_conflicts",
@@ -161,7 +161,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 47.33 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 49.24 days ago (limit 14)"
   },
   {
    "id": "interp_r4",
@@ -175,7 +175,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 47.33 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 49.24 days ago (limit 14)"
   },
   {
    "id": "interp_r5",
@@ -189,7 +189,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 47.33 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 49.24 days ago (limit 14)"
   },
   {
    "id": "interp_r7",
@@ -203,7 +203,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "interp_readiness.json last committed 47.33 days ago (limit 14)"
+   "note": "interp_readiness.json last committed 49.24 days ago (limit 14)"
   },
   {
    "id": "interp_startup_ms",
@@ -343,7 +343,7 @@
    "state": "ok",
    "value": 1420.1640625,
    "status": "GREEN",
-   "note": "results/engine-transpile.json at 1fe01cadf432, 0.79 days old"
+   "note": "results/engine-transpile.json at 7a23ab16b764, 2.71 days old"
   },
   {
    "id": "engine_wall_s",
@@ -357,7 +357,7 @@
    "state": "ok",
    "value": 162.98,
    "status": "GREEN",
-   "note": "results/engine-transpile.json at 1fe01cadf432, 0.79 days old"
+   "note": "results/engine-transpile.json at 7a23ab16b764, 2.71 days old"
   },
   {
    "id": "agent_cost_ratio",
@@ -371,7 +371,7 @@
    "state": "ok",
    "value": 1.4272782750203417,
    "status": "AMBER",
-   "note": "wj_cost_per_task_usd/rust_cost_per_task_usd; results/pilot7.json at 1fe01cadf432, 0.83 days old"
+   "note": "wj_cost_per_task_usd/rust_cost_per_task_usd; results/pilot7.json at 7a23ab16b764, 2.75 days old"
   },
   {
    "id": "agent_pass_rate",
@@ -385,7 +385,7 @@
    "state": "ok",
    "value": 0.95,
    "status": "GREEN",
-   "note": "results/pilot7.json at 1fe01cadf432, 0.83 days old"
+   "note": "results/pilot7.json at 7a23ab16b764, 2.75 days old"
   },
   {
    "id": "agent_token_ratio",
@@ -427,7 +427,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "9 of 9 verify; results/pilot7.json at 1fe01cadf432, 0.83 days old"
+   "note": "9 of 9 verify; results/pilot7.json at 7a23ab16b764, 2.75 days old"
   },
   {
    "id": "engine_native_errors",
@@ -481,7 +481,7 @@
    "amber": 40.0,
    "source": "file ecosystem packages/ (or results ecosystem.json)",
    "state": "ok",
-   "value": 72.0,
+   "value": 73.0,
    "status": "GREEN",
    "note": "live: ecosystem packages/"
   },
@@ -511,7 +511,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "89 of 89 pass; results/ecosystem.json at 1fe01cadf432, 0.78 days old"
+   "note": "89 of 89 pass; results/ecosystem.json at 7a23ab16b764, 2.7 days old"
   },
   {
    "id": "orphan_tests",
@@ -525,7 +525,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "results/docs.json at a4eb17565de2, 0.98 days old"
+   "note": "results/docs.json at 020a8637d979, 2.9 days old"
   },
   {
    "id": "book_pages",
@@ -536,10 +536,10 @@
    "green": 60.0,
    "amber": 40.0,
    "source": "wj-docs gen --out (metrics.json)",
-   "state": "missing",
-   "value": 0.0,
-   "status": "MISSING",
-   "note": "wj-docs was not found: set WJ_DOCS to a built wj-docs (build it through your build gate: cargo build --release --bin wj-docs)"
+   "state": "ok",
+   "value": 62.0,
+   "status": "GREEN",
+   "note": "metrics.json book.pages"
   },
   {
    "id": "features_uncovered",
@@ -550,10 +550,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "wj-docs gen --out (metrics.json)",
-   "state": "missing",
+   "state": "ok",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "wj-docs was not found: set WJ_DOCS to a built wj-docs (build it through your build gate: cargo build --release --bin wj-docs)"
+   "status": "GREEN",
+   "note": "metrics.json book.features_uncovered"
   },
   {
    "id": "docs_stale_numbers",
@@ -567,7 +567,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "results/docs.json at a4eb17565de2, 0.98 days old"
+   "note": "results/docs.json at 020a8637d979, 2.9 days old"
   },
   {
    "id": "roadmap_open_gaps",
@@ -595,7 +595,7 @@
    "state": "ok",
    "value": 1018.0,
    "status": "RED",
-   "note": "results/fmt.json at 1fe01cadf432, 0.78 days old"
+   "note": "results/fmt.json at 7a23ab16b764, 2.7 days old"
   },
   {
    "id": "hygiene_allowlist",
@@ -621,7 +621,7 @@
    "amber": 10.0,
    "source": "git log",
    "state": "ok",
-   "value": 9.0,
+   "value": 1.0,
    "status": "AMBER",
    "note": "git log, session or attribution trailers"
   },
@@ -637,7 +637,7 @@
    "state": "ok",
    "value": 0.0,
    "status": "GREEN",
-   "note": "checked: compiler, windjammer-ecosystem"
+   "note": "checked: compiler, ecosystem"
   },
   {
    "id": "large_files",
@@ -707,7 +707,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "tests/conformance/backend_results.tsv last committed 28.63 days ago (limit 14)"
+   "note": "tests/conformance/backend_results.tsv last committed 30.55 days ago (limit 14)"
   },
   {
    "id": "ib_correctness_bugs",
@@ -718,10 +718,10 @@
    "green": 0.0,
    "amber": 3.0,
    "source": "tracker `list --label interp-correctness` in WJ_TASKS",
-   "state": "missing",
+   "state": "ok",
    "value": 0.0,
-   "status": "MISSING",
-   "note": "WJ_TASKS is not set (set it to the task-tracker checkout, the one with tools/tasks/tasks.wj)"
+   "status": "GREEN",
+   "note": "live: tracker `list --label interp-correctness` (open items: none)"
   },
   {
    "id": "ib_bug_issues_open",
@@ -805,7 +805,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "bench/interp/compare-node.json last committed 26.63 days ago (limit 14)"
+   "note": "bench/interp/compare-node.json last committed 28.55 days ago (limit 14)"
   },
   {
    "id": "ib_cost_vs_rust",
@@ -819,7 +819,7 @@
    "state": "ok",
    "value": 1.4272782750203417,
    "status": "AMBER",
-   "note": "wj_cost_per_task_usd/rust_cost_per_task_usd; results/pilot7.json at 1fe01cadf432, 0.83 days old"
+   "note": "wj_cost_per_task_usd/rust_cost_per_task_usd; results/pilot7.json at 7a23ab16b764, 2.75 days old"
   },
   {
    "id": "ib_pass_rate",
@@ -833,7 +833,7 @@
    "state": "ok",
    "value": 0.95,
    "status": "GREEN",
-   "note": "results/pilot7.json at 1fe01cadf432, 0.83 days old"
+   "note": "results/pilot7.json at 7a23ab16b764, 2.75 days old"
   },
   {
    "id": "ib_fix_coverage",
@@ -847,7 +847,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "docs/generated/measured.json last committed 39.15 days ago (limit 14)"
+   "note": "docs/generated/measured.json last committed 41.07 days ago (limit 14)"
   },
   {
    "id": "ib_friction_open",
@@ -861,7 +861,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "docs/generated/measured.json last committed 39.15 days ago (limit 14)"
+   "note": "docs/generated/measured.json last committed 41.07 days ago (limit 14)"
   },
   {
    "id": "ib_f32_vs_python3",
@@ -875,7 +875,7 @@
    "state": "stale",
    "value": 0.0,
    "status": "STALE",
-   "note": "bench/interp/scaling-node.json last committed 26.63 days ago (limit 14)"
+   "note": "bench/interp/scaling-node.json last committed 28.55 days ago (limit 14)"
   },
   {
    "id": "ib_compute_vs_rust",
@@ -959,7 +959,7 @@
    "state": "ok",
    "value": 559.0,
    "status": "RED",
-   "note": "results/interp-heuristics.json at a4eb17565de2, 0.98 days old"
+   "note": "results/interp-heuristics.json at 020a8637d979, 2.9 days old"
   },
   {
    "id": "ib_resume_stages_open",

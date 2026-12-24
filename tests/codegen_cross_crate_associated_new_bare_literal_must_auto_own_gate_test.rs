@@ -25,6 +25,9 @@
 //!
 //! Language-only; no product/repo names.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -115,7 +118,7 @@ pub fn make() -> Column {
     // cargo-check against the external Rust crate (no WJ analysis of formals).
     let crate_dir = tmp.path().join("crate");
     fs::create_dir_all(crate_dir.join("src")).unwrap();
-    let ext_path = ext.display().to_string().replace('\\', "/");
+    let ext_path = plain_paths::path_to_toml_string(&ext);
     fs::write(
         crate_dir.join("Cargo.toml"),
         format!(
@@ -270,7 +273,7 @@ pub fn make() -> Table {
 
     let crate_dir = tmp.path().join("crate");
     fs::create_dir_all(crate_dir.join("src")).unwrap();
-    let ext_path = ext.display().to_string().replace('\\', "/");
+    let ext_path = plain_paths::path_to_toml_string(&ext);
     fs::write(
         crate_dir.join("Cargo.toml"),
         format!(

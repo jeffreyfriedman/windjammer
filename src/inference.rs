@@ -212,6 +212,13 @@ impl InferenceEngine {
 
     /// Infer trait bounds for a function
     pub fn infer_function_bounds(&mut self, func: &FunctionDecl) -> InferredBounds {
+        self.infer_function_bounds_with(func, &[])
+    }
+
+    /// Infer trait bounds for a method, where `impl_params` are the type parameters of its `impl` block: a parameter
+    /// typed `T` there is a generic one just as a function's own `<T>` is, so `y == x` needs `T: PartialEq`. The
+    /// bounds come back keyed by name; the caller decides which ones to emit (the impl's own are not repeated).
+    pub fn infer_function_bounds_with(&mut self, func: &FunctionDecl, impl_params: &[String]) -> InferredBounds {
         // If function has explicit where clause, skip inference to avoid conflicts
         // This is important for associated type bounds like `where P::Output: Display`
         // where we don't want to accidentally infer `P: Display` for the base type
@@ -221,6 +228,7 @@ impl InferenceEngine {
 
         // Collect type parameter names
         self.type_params = func.type_params.iter().map(|p| p.name.clone()).collect();
+        self.type_params.extend(impl_params.iter().cloned());
 
         // Map function parameters to their type parameters
         self.var_to_type_param.clear();
