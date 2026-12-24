@@ -28,7 +28,9 @@ connected component at a time, successors first.
 - When that union is empty, each member's fallback is used, as for a single module: the last external crate glob
   (`use std::collections::*` gives `std::collections::name`), else the implicit child re-exports (ADR-0040, skipped
   with `explicit_only`), else the package's own library name. The component's answer is the union of its members'
-  fallbacks. A single module with no glob in the program is exactly the old rule.
+  fallbacks. A single module with no glob in the program is exactly the old rule. Two external fallbacks (a ring
+  where one member globs `std::collections` and another `std::fmt`) are both answers, from every member; they are
+  never an ambiguity, because downstream external answers collapse to one outside path (`found_to_res`).
 - Every module the solve visits is computed once, and its answer is kept: the work for a name is linear in the glob
   graph, and later lookups are a map hit. The memo is keyed by name first, so a hit borrows the name.
 
@@ -37,7 +39,12 @@ connected component at a time, successors first.
 Finding a module's named imports and glob targets looks other keys up, and those can come back to a key of the solve
 in progress. That is a *cut*: it answers empty and records its guard position (`cut_floor`), as before.
 
-- A solve whose cuts all hit its own keys (or keys inside it) is the same from any caller: its answers are kept.
+- A module's key is on the guard only while its component is unanswered (on the DFS path or the Tarjan stack). When
+  a component is answered, its members' keys (and every key pushed after them, all answered too) leave the guard,
+  and the answer is published as provisional at the solve's own frame. A later lookup of that module in the same
+  solve (a sibling's `use crate::b::g` back into an answered `b`) reads the answer instead of a cut.
+- A solve whose cuts all hit its own keys (or keys inside it) is the same from any caller: its answers are kept. A cut
+  only ever hits a key still on the DFS path or the Tarjan stack, where a cycle really is in progress.
 - A solve cut below its own keys depends on the caller. Its answers are kept as *provisional*, with the cut position;
   a lookup that uses one inherits that position, and provisional answers are dropped when the solve owning that
   position ends.
@@ -50,5 +57,7 @@ in progress. That is a *cut*: it answers empty and records its guard position (`
 globbing modules, bounds the work by `8 n^2`, and checks that doubling the ring multiplies it by at most 5 (quadratic is 4). A
 guard-only walk is factorial and fails both. The semantics are pinned by `two_globs_into_a_ring_stay_ambiguous_from_every_member`,
 `an_item_in_a_ring_member_shadows_its_globs_and_one_def_reached_twice_is_one_answer`,
-`a_ring_with_an_external_glob_answers_the_external_path_from_every_member` and
-`an_answer_cut_by_a_cycle_is_not_kept_for_other_callers`.
+`a_ring_with_an_external_glob_answers_the_external_path_from_every_member`,
+`an_answer_cut_by_a_cycle_is_not_kept_for_other_callers`,
+`a_named_import_back_into_an_answered_component_reads_its_answer` and
+`a_ring_with_two_external_globs_answers_both_paths_and_is_not_ambiguous`.

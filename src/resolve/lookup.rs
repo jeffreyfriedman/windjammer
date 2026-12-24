@@ -32,7 +32,8 @@ pub(crate) struct LookupMemo {
     /// Answers that do not depend on the cycle guard: the same from any caller.
     done: RefCell<ByName<Vec<Found>>>,
     /// Answers that depend on a cycle cut at guard position `floor` (or above): valid while that guard frame is live,
-    /// dropped when the component solve that owns the frame ends.
+    /// dropped when the component solve that owns the frame ends. A solve also publishes each component it answers
+    /// here, at its own frame, so a later lookup of a member during the same solve reads that answer.
     provisional: RefCell<ByName<(Vec<Found>, usize)>>,
     /// The lowest guard position a cycle cut (or a provisional answer) reached during the current solve.
     cut_floor: Cell<usize>,
@@ -61,6 +62,34 @@ impl LookupMemo {
         self.cut_floor.set(self.cut_floor.get().min(at));
     }
 
+    /// Drop the provisional answers that lean on guard position `from` or above: those frames are gone.
+    fn drop_provisional_from(&self, from: usize) {
+        let mut prov = self.provisional.borrow_mut();
+        if !prov.is_empty() {
+            for by_key in prov.values_mut() {
+                by_key.retain(|_, (_, f)| *f < from);
+            }
+            prov.retain(|_, by_key| !by_key.is_empty());
+        }
+    }
+
+    /// Publish the answers of a component answered by the solve whose frame starts at guard position `here`, for the
+    /// rest of that solve: provisional at `here`, so they last until the solve ends and files them for good.
+    fn publish(
+        &self,
+        name: &str,
+        ns: Ns,
+        explicit_only: bool,
+        here: usize,
+        answers: impl Iterator<Item = (DefId, Vec<Found>)>,
+    ) {
+        let mut prov = self.provisional.borrow_mut();
+        let by_key = prov.entry(name.to_string()).or_default();
+        for (module, answer) in answers {
+            by_key.insert((module, ns, explicit_only), (answer, here));
+        }
+    }
+
     /// A known answer for the key, or `None` when it must be computed. A key on the guard is a cycle cut: empty.
     fn known(&self, module: DefId, name: &str, ns: Ns, explicit_only: bool, guard: &Guard) -> Option<Vec<Found>> {
         let k = (module, ns, explicit_only);
@@ -80,6 +109,8 @@ impl LookupMemo {
 /// One module of a glob-component solve (`Collected::solve_globs`).
 struct GlobNode {
     module: DefId,
+    /// The guard position of this node's key while its component is unanswered.
+    slot: usize,
     /// Items and named imports: when any, they shadow every glob and the node has no glob edges.
     direct: Vec<Found>,
     /// What each glob target gives, in `use` order.
@@ -204,20 +235,25 @@ impl<'a> Collected<'a> {
             for &m in &members {
                 nodes[m].answer = answer.clone();
             }
+            // The component is answered, and so is every node visited after its root: their keys leave the guard, so
+            // a later named import back to one (a sibling's `use crate::b::g`) is no cycle and reads the published
+            // answer instead of a cut. Answers that leaned on those frames go with them.
+            let slot = nodes[v].slot;
+            guard.truncate(slot);
+            memo.drop_provisional_from(slot);
+            memo.publish(
+                name,
+                ns,
+                explicit_only,
+                here,
+                members.iter().map(|&m| (nodes[m].module, answer.clone())),
+            );
         }
         guard.truncate(here);
         let floor = memo.cut_floor.get();
         let kept = floor >= here;
-        {
-            // answers that leaned on this solve's guard frames are stale now
-            let mut prov = memo.provisional.borrow_mut();
-            if !prov.is_empty() {
-                for by_key in prov.values_mut() {
-                    by_key.retain(|_, (_, f)| *f < here);
-                }
-                prov.retain(|_, by_key| !by_key.is_empty());
-            }
-        }
+        // answers that leaned on this solve's guard frames (and the ones it published) are stale now
+        memo.drop_provisional_from(here);
         let answer = nodes[root].answer.clone();
         if kept {
             // every cut inside hit a key of this solve or one inside it: the answers are the same from any caller
@@ -253,6 +289,7 @@ impl<'a> Collected<'a> {
     ) -> usize {
         let memo = &self.lookup_memo;
         memo.computed.set(memo.computed.get() + 1);
+        let slot = guard.len();
         guard.push((module, name.to_string(), ns));
         let direct = self.lookup_direct(module, name, ns, guard);
         let (steps, external) = if direct.is_empty() {
@@ -263,6 +300,7 @@ impl<'a> Collected<'a> {
         let i = nodes.len();
         nodes.push(GlobNode {
             module,
+            slot,
             direct,
             steps,
             external,
@@ -615,7 +653,7 @@ mod memo_tests {
     use super::*;
     use crate::lexer::Lexer;
     use crate::parser::Parser;
-    use crate::resolve::{resolve_program, ParsedFile};
+    use crate::resolve::{resolve_program, ParsedFile, Reason, Res};
 
     fn parsed(path: &[&str], src: &str) -> ParsedFile<'static> {
         let mut lexer = Lexer::new(src);
@@ -780,5 +818,45 @@ mod memo_tests {
         assert_eq!(c.lookup(b, "g", Ns::Value).len(), 1);
         assert_eq!(c.lookup(b, "fa", Ns::Value).len(), 1);
         assert_eq!(c.lookup(a, "nope", Ns::Value).len(), 0);
+    }
+
+    #[test]
+    fn a_named_import_back_into_an_answered_component_reads_its_answer() {
+        // The root globs b, then a; b defines `g`, a imports `crate::b::g` by name. Solving `g` from the root answers
+        // b first; a's named import then looks b up during the same solve and must read b's answer, not a cycle cut
+        // (b's key stayed on the guard), which would keep an empty `g` for a for good.
+        let files = vec![
+            parsed(&[], "mod a\nmod b\nuse crate::b::*\nuse crate::a::*\nfn main() { g() }\n"),
+            parsed(&["a"], "use crate::b::g\nfn h() { g() }\n"),
+            parsed(&["b"], "pub fn g() { }\n"),
+        ];
+        let rp = resolve_program(&files);
+        let c = &rp.collected;
+        let a = c.defs.find_one("a").expect("a");
+        // the root first, from an empty memo, whatever order the whole-program resolve took
+        c.lookup_memo.clear();
+        assert_eq!(paths(c, &c.lookup(c.root, "g", Ns::Value)), ["b::g"], "`g` from the root");
+        assert_eq!(paths(c, &c.lookup(a, "g", Ns::Value)), ["b::g"], "`g` from a, after the root");
+    }
+
+    #[test]
+    fn a_ring_with_two_external_globs_answers_both_paths_and_is_not_ambiguous() {
+        // a globs `std::collections`, b globs `std::fmt`, and they glob each other. No glob finds `HashMap` in the
+        // program, so the ring answers every member's external fallback, from either member. External answers never
+        // make an ambiguity: downstream they collapse to one outside path (`found_to_res`).
+        let rp = resolve_program(&program(&[
+            ("a", "use crate::b::*\nuse std::collections::*\n"),
+            ("b", "use crate::a::*\nuse std::fmt::*\n"),
+        ]));
+        let c = &rp.collected;
+        for m in ["a", "b"] {
+            let d = c.defs.find_one(m).expect("module");
+            let found = c.lookup(d, "HashMap", Ns::Type);
+            assert_eq!(paths(c, &found), ["std::collections::HashMap", "std::fmt::HashMap"], "from {m}");
+            assert!(
+                matches!(super::super::paths::found_to_res(found, "HashMap"), Res::Unresolved(Reason::External(_))),
+                "from {m}: two external answers must stay one outside path"
+            );
+        }
     }
 }
