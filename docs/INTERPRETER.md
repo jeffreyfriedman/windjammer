@@ -193,7 +193,9 @@ re-derives the two facts it needs, locally and testably:
 2. *Inferred `&mut`.* Windjammer infers `&mut self`/`&mut param` from the body. `analysis.rs` scans the body (assignments,
    mutating method calls, `&mut`, calls into other mutating functions) and passes a `Value::Ref(place)` for exactly those
    parameters. Values are copy-on-write `Rc` trees, so `let b = a` is a cheap, independent copy, `.clone()` is free, and
-   mutation through a place copies only when shared.
+   mutation through a place copies only when shared. A method that writes `self`, whole (`self = value`) or a field, gets
+   the caller's place, unless it gives `self` away (`receiver.rs`: returns it, or stores it in a value or collection):
+   then the compiled receiver is an owned `self` and so is the interpreter's.
 
 **Errors map to source spans.** Statements and calls record the parser's source location; a panic prints
 `file:line:col`, the message in Rust's wording (`index out of bounds: the len is 3 but the index is 9`,

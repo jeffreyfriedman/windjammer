@@ -117,11 +117,11 @@ pub fn analyze(it: &mut Interpreter, f: &Rc<FuncDef>) -> (Vec<bool>, bool) {
         // a `mut` parameter is an owned local copy (Rust: by value); only inferred `&mut` writes through
         out.push(by_type || (!p.is_mutable && mutated));
     }
-    let self_mut = set.contains("self")
-        || f.params.first().map(|p| p.name == "self" && p.ownership == crate::parser::OwnershipHint::Mut).unwrap_or(false);
-    // a method that returns `self` (builder style) consumes it instead of borrowing
-    let returns_self = matches!(f.ret, Some(Type::Custom(n)) if n == "Self" || Some(n.as_str()) == f.self_ty.as_deref());
-    (out, self_mut && !returns_self)
+    // `self = value` changes the caller's value as `self.field = value` does: both compile to `&mut self`. A method that
+    // gives its receiver away (returns or stores `self`) compiles to an owned `self`, so its writes stay in its own copy.
+    // A receiver declared `&mut self` (a trait's contract) is always the caller's.
+    let writes = set.contains("self") || set.rebound.contains("self");
+    (out, super::receiver::declared_mut(it, f) || writes && !super::receiver::gives_self_away(it, f))
 }
 
 fn root(e: &'static Expression<'static>) -> Option<&'static str> {
