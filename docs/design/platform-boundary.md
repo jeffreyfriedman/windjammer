@@ -71,11 +71,9 @@ Tracker items: t-ed09fa (grant.rs sites), t-14bcfb (gpu-worker home, `Conn::Up`,
 ## Decision: grant file operations (`caps_core/grant/platform.rs`)
 
 `Grant::open_write`, `entry_op`, `rename_op`, `dir_all_op` and `path_of_open_file` had a `#[cfg(unix)]` body and a
-`#[cfg(not(unix))]` body inside one function (ten class (b) sites in `crates/windjammer-runtime/src/caps_core/grant.rs`;
-the task text named `src/interpreter/builtins/grant.rs`, which has since moved there). Each is now one portable method
-that calls `platform::<name>(self, ...)`; `grant/platform.rs` defines the function once per OS with one signature (and
-the unix-only `checked_parent` helper, a whole-item cfg). Unix decides on descriptors through `fdio`; other platforms
-check by name and return `Ok(None)` (the caller does the operation by name), as before. No behavior change.
-The two `cfg!(target_arch = "wasm32")` sites in `Grant::check` (class c) are not part of this step.
-`scripts/ci/platform-cfg-baseline.txt` still lists the ten class (b) lines: it is lowered only by
-`scripts/update-platform-cfg-baseline.sh` (a `cargo test` run, not run on the PC), so that step is left to the Mac.
+`#[cfg(not(unix))]` body inside one function (ten class (b) sites in `crates/windjammer-runtime/src/caps_core/grant.rs`).
+Each is now one portable method that calls `platform::<name>(self, ...)`; `grant/platform.rs` defines the function once
+per OS with one signature (and the unix-only `checked_parent` helper, a whole-item cfg). Unix decides on descriptors
+through `fdio`; other platforms check by name and return `Ok(None)` (the caller does the operation by name), as before.
+No behavior change. The two `cfg!(target_arch = "wasm32")` sites in `Grant::check` (class c) are not part of this step.
+`scripts/ci/platform-cfg-baseline.txt` no longer lists the ten class (b) lines.
