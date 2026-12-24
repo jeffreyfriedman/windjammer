@@ -241,10 +241,10 @@ impl Pass<'_, '_> {
                 // a call into a Rust crate performs what its surface declares, else `ffi(<crate>)`: a step unless `@pure`
                 match self.facts.crates.uses(&full) {
                     Some(u) => !u.is_empty(),
-                    None => !sink_uses(&full, c).is_empty(),
+                    None => !sink_uses(&full, &c.str_args).is_empty(),
                 }
             }
-            Res::Unresolved(Reason::NotFound(_)) if c.kind == CallKind::Free => !sink_uses(&c.callee, c).is_empty(),
+            Res::Unresolved(Reason::NotFound(_)) if c.kind == CallKind::Free => !sink_uses(&c.callee, &c.str_args).is_empty(),
             Res::Unresolved(Reason::Dynamic) | Res::Local(_) => true,
             _ => false,
         }
@@ -254,7 +254,7 @@ impl Pass<'_, '_> {
     fn read_only(&self, c: &CallResolution) -> bool {
         let read = |k: &EffectKind| matches!(k, EffectKind::FsRead | EffectKind::EnvRead | EffectKind::Time | EffectKind::Random);
         let sink_reads = |path: &str| {
-            let uses = sink_uses(path, c);
+            let uses = sink_uses(path, &c.str_args);
             !uses.is_empty() && uses.iter().all(|(k, _)| read(k))
         };
         match &c.res {

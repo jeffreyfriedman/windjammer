@@ -360,7 +360,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
         match &c.res {
             // `github::list_issues()` where nothing named `github` is declared, imported, a dependency or part of std
             Res::Unresolved(Reason::External(_)) if c.kind == resolve::CallKind::Path => {
-                let head = c.callee.split("::").next().unwrap_or("");
+                let head = c.path.first().map_or("", String::as_str);
                 let lowercase = head.chars().next().is_some_and(|ch| ch.is_lowercase());
                 let known = super::semantic::is_std_name(head)
                     || STD_LIKE_HEADS.contains(&head)

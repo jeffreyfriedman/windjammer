@@ -1,0 +1,11 @@
+// oracle: check
+// No call in the file is named like a sink: the import renames it.
+use std::fs
+use std::process::run as launch
+
+fn main() {
+    let raw = fs::read_to_string("cmd.txt").unwrap_or("")
+    let out = launch(raw) //~ WJ0173
+//~@15+6 ERROR WJ0173 data from file contents
+    println("${out}")
+}

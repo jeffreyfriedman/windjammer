@@ -29,6 +29,7 @@ pub struct FuncDef {
     pub self_ty: Option<Rc<str>>,
     pub decorators: &'static [Decorator<'static>],
     pub is_extern: bool,
+    pub is_pub: bool,
     /// `async fn`: calling it yields a lazy future that runs when awaited.
     pub is_async: bool,
     /// Generic parameters in scope for the body: impl-level first, then the function's own.
@@ -107,6 +108,9 @@ pub struct Module {
     pub fallback: Option<usize>,
     /// Standard-library modules glob-imported here (`use std::log::*`), as `std::log`.
     pub std_globs: Vec<String>,
+    /// Program modules glob-imported here (`use shapes::*`) by a single-file run; a project binds each name a glob
+    /// brings in as an `Import` instead.
+    pub prog_globs: Vec<usize>,
 }
 
 pub struct Scope {
@@ -115,7 +119,8 @@ pub struct Scope {
     pub module: usize,
     pub self_ty: Option<Rc<str>>,
     pub ret_ty: Option<&'static Type>,
-    pub defers: Vec<&'static Statement<'static>>,
+    /// `defer`red statements, each with the module (or `use` overlay) it was written in.
+    pub defers: Vec<(usize, &'static Statement<'static>)>,
     /// Generic parameters of the running function and what they were bound to (`None` = not inferable).
     pub tparams: Vec<(Rc<str>, Option<Type>)>,
     /// `FuncDef::bound_trait` of the running function.
@@ -690,6 +695,7 @@ impl Module {
             const_values: HashSet::new(),
             fallback: None,
             std_globs: Vec::new(),
+            prog_globs: Vec::new(),
         }
     }
 }

@@ -27,8 +27,8 @@ pub use catalog::{SOURCES, STD_SANITIZERS};
 ///   parameter whose type is a runtime type of request shape), and (3) the results of the program's own functions, which hold them
 ///   only because their bodies contain (1) or (2). So a program none of whose functions calls a function named like a source,
 ///   imports one (under any alias), takes a request-shaped parameter or imports `http` has no origin at all.
-/// * A sink is a call of a std function the effect table gives a process or file-write role, or `query`/`execute` of a database
-///   connection (`catalog::sink_roles`, `db_method_role`); a program with no call named like one has no sink.
+/// * A sink is a call (or, as a value that is called later, the name) of a std function the effect table gives a process or file-write role, or `query`/`execute` of a database
+///   connection (`catalog::sink_roles`, `db_method_role`); a program with no call named like one, and no import of one, has no sink.
 ///   Either absent means no finding is possible and the walk (a second resolution of the whole program and the function summaries)
 ///   is skipped. The names are the last segments of the tables, so any module path, alias or method spelling is covered; the test is a
 ///   superset (`read` of anything counts), never a subset.
@@ -45,15 +45,20 @@ fn may_flow(parsed: &[&Parsed]) -> bool {
 /// Does any function of `items` call (or, for sources, import or take a request parameter) one of `names`?
 fn items_match(items: &[Item<'_>], names: &[&str], sources: bool) -> bool {
     items.iter().any(|i| match i {
-        Item::Use { path, alias, .. } => {
-            sources && (path.iter().any(|seg| seg == "http") || path.last().is_some_and(|l| names.contains(&l.as_str())) || alias.as_deref().is_some_and(|a| names.contains(&a)))
-        }
+        Item::Use { path, .. } => import_matches(path, names) || (sources && path.iter().any(|seg| seg == "http")),
         Item::Function { decl, .. } => function_matches(decl, names, sources),
         Item::Impl { block, .. } => block.functions.iter().any(|f| function_matches(f, names, sources)),
         Item::Trait { decl, .. } => decl.methods.iter().any(|m| m.body.as_ref().is_some_and(|b| body_matches(b, names))),
         Item::Mod { items, .. } => items_match(items, names, sources),
+        Item::Const { value, .. } | Item::Static { value, .. } => expr_matches(value, names),
         _ => false,
     })
+}
+
+/// Does an import name one of `names`? Under an alias the calls in the file no longer say so (`use std::process::run as r`).
+fn import_matches(path: &[String], names: &[&str]) -> bool {
+    // the parser keeps a braced import as one segment: `std::process::{run as r, exit}`
+    path.iter().flat_map(|seg| seg.split(|c: char| !c.is_alphanumeric() && c != '_')).any(|word| names.contains(&word))
 }
 
 fn function_matches(decl: &crate::parser::ast::core::FunctionDecl<'_>, names: &[&str], sources: bool) -> bool {
@@ -71,25 +76,44 @@ fn param_is_request(t: &crate::parser::ast::types::Type) -> bool {
 }
 
 fn body_matches(body: &[&crate::parser::ast::core::Statement<'_>], names: &[&str]) -> bool {
-    use crate::parser::ast::core::Expression;
+    use crate::parser::ast::core::Statement;
     let found = std::cell::Cell::new(false);
-    flow::scan(body, &mut |_| {}, &mut |e| {
-        if found.get() {
-            return;
+    // an import written in the body gives a name of the list another one (`use std::env::var as v`)
+    let mut import = |s: &Statement<'_>| {
+        if matches!(s, Statement::Use { path, .. } if import_matches(path, names)) {
+            found.set(true);
         }
-        let hit = match e {
-            Expression::Call { function: Expression::Identifier { name, .. }, .. } => {
-                // a sink named by its type and function (`Command::new`) matches the call's last two segments
-                names.contains(&name.rsplit("::").next().unwrap_or(name)) || names.iter().any(|n| n.contains("::") && (name == n || name.ends_with(&format!("::{n}"))))
-            }
-            Expression::MethodCall { method, .. } => names.contains(&method.as_str()),
-            _ => false,
-        };
-        if hit {
+    };
+    flow::scan(body, &mut import, &mut |e| {
+        if !found.get() && names_one(e, names) {
             found.set(true);
         }
     });
     found.get()
+}
+
+/// Does the value of a `const` name one of `names`?
+fn expr_matches(value: &crate::parser::ast::core::Expression<'_>, names: &[&str]) -> bool {
+    let mut found = false;
+    flow::scan_expr(value, &mut |_| {}, &mut |e| found |= names_one(e, names));
+    found
+}
+
+fn names_one(e: &crate::parser::ast::core::Expression<'_>, names: &[&str]) -> bool {
+    use crate::parser::ast::core::Expression;
+    match e {
+        // a sink named by its type and function (`Command::new`) matches the path's last two segments
+        Expression::Call { function: Expression::Identifier { name, .. }, .. } => {
+            names.contains(&name.rsplit("::").next().unwrap_or(name)) || names.iter().any(|n| n.contains("::") && (name == n || name.ends_with(&format!("::{n}"))))
+        }
+        // a function kept as a value (`let r = std::process::run`); one written as one name is imported by it
+        Expression::Identifier { name, .. } if name.contains("::") => {
+            names.contains(&name.rsplit("::").next().unwrap_or(name)) || names.iter().any(|n| n.contains("::") && name.ends_with(&format!("::{n}")))
+        }
+        Expression::FieldAccess { object: Expression::Identifier { name, .. }, field, .. } => name != "self" && names.contains(&field.as_str()),
+        Expression::MethodCall { method, .. } => names.contains(&method.as_str()),
+        _ => false,
+    }
 }
 
 pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, out: &mut Vec<Diagnostic>) {

@@ -1,6 +1,6 @@
 //! Project-wide symbol index: structs, functions and the names each file brings into scope.
 
-use crate::parser::{FunctionDecl, ImplBlock, Item, Program, Type};
+use crate::parser::{FunctionDecl, ImplBlock, Item, Program, Statement, Type};
 use crate::resolve::{Collected, DefId, DefKind, Found};
 use std::collections::{HashMap, HashSet};
 
@@ -136,7 +136,7 @@ fn derived_traits(decl: &crate::parser::StructDecl<'_>) -> Vec<String> {
 }
 
 /// Names visible in one file without being declared in a function body.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct FileNames {
     pub values: HashSet<String>,
     pub imported: HashSet<String>,
@@ -524,33 +524,54 @@ impl FileNames {
                     self.values.insert(name.clone());
                     self.add(items);
                 }
-                Item::Use { path, alias, .. } => {
-                    if path.iter().any(|s| s.contains('*')) {
-                        self.glob = true;
-                    }
-                    let first = path.first().map(String::as_str).unwrap_or("");
-                    if !(first.starts_with("std") || first.starts_with('.') || matches!(first, "crate" | "self" | "super")) {
-                        self.external = true;
-                    }
-                    let leaf = alias.as_deref().or(path.last().map(String::as_str)).unwrap_or("");
-                    if !(first.starts_with("std") || first.starts_with('.') || matches!(first, "crate" | "self" | "super")) {
-                        self.foreign.insert(leaf.to_string());
-                    }
-                    if matches!(first, "crate" | "self" | "super") && leaf.starts_with(|c: char| c.is_uppercase()) {
-                        self.crate_types.insert(leaf.to_string());
-                    }
-                    for seg in path {
-                        words(seg, &mut self.imported);
-                    }
-                    if let Some(a) = alias {
-                        self.imported.insert(a.clone());
-                    }
-                }
+                Item::Use { path, alias, .. } => self.import(path, alias.as_deref()),
                 Item::Struct { decl, .. } => {
                     self.values.insert(decl.name.clone());
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The names in scope inside a block: these and the `use`s written directly in the block (a `use` counts in its
+    /// block and the blocks inside it, as the interpreter and the resolver scope it). `None` when the block imports
+    /// nothing.
+    pub fn with_block(&self, stmts: &[&Statement<'_>]) -> Option<Self> {
+        let mut uses = stmts
+            .iter()
+            .filter_map(|s| match s {
+                Statement::Use { path, alias, .. } => Some((path, alias)),
+                _ => None,
+            })
+            .peekable();
+        uses.peek()?;
+        let mut names = self.clone();
+        for (path, alias) in uses {
+            names.import(path, alias.as_deref());
+        }
+        Some(names)
+    }
+
+    fn import(&mut self, path: &[String], alias: Option<&str>) {
+        if path.iter().any(|s| s.contains('*')) {
+            self.glob = true;
+        }
+        let first = path.first().map(String::as_str).unwrap_or("");
+        if !(first.starts_with("std") || first.starts_with('.') || matches!(first, "crate" | "self" | "super")) {
+            self.external = true;
+        }
+        let leaf = alias.or(path.last().map(String::as_str)).unwrap_or("");
+        if !(first.starts_with("std") || first.starts_with('.') || matches!(first, "crate" | "self" | "super")) {
+            self.foreign.insert(leaf.to_string());
+        }
+        if matches!(first, "crate" | "self" | "super") && leaf.starts_with(|c: char| c.is_uppercase()) {
+            self.crate_types.insert(leaf.to_string());
+        }
+        for seg in path {
+            words(seg, &mut self.imported);
+        }
+        if let Some(a) = alias {
+            self.imported.insert(a.to_string());
         }
     }
 

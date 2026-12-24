@@ -6,8 +6,7 @@
 //! that each `Unsupported` probe is caught here (at load), while no `Supported` probe is.
 
 use super::error::{ErrorKind, RuntimeError, Span};
-use super::project::LoadedFile;
-use crate::resolve::{DefKind, Reason, Res, ResolvedProgram};
+use crate::resolve::{DefId, DefKind, Reason, Res, ResolvedProgram};
 
 /// Prefix of every preflight message; the runner keys the compiled fallback on [`is_preflight`].
 pub const TAG: &str = "not interpreted yet";
@@ -36,16 +35,17 @@ pub(crate) fn unserved_extern(name: &str, span: Option<Span>) -> RuntimeError {
 /// First registry-unsupported feature used by the program, if any.
 /// `crate_fn`: does the crate host serve this `crate::function` path (ADR-0031).
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
+/// `in_reach`: the functions a call written so reaches in that module without a named import (`Interpreter::functions_in_reach`).
 /// `deferred`: an unserved `extern fn` is recorded there (once per extern, at its first call site) instead of refusing the
 /// program. It feeds only the up-front warning (`runner::warn_unbridged_externs`): the trap is decided at the call itself
 /// (`call.rs`), by the same predicate (`Interpreter::extern_served`), so every route to the call reaches it.
 pub fn check(
-    _files: &[LoadedFile],
     resolved: &ResolvedProgram<'static>,
     rust_crates: &[String],
     crate_fn: &dyn Fn(&str) -> bool,
     bridged: &dyn Fn(&str) -> bool,
     std_fn: &dyn Fn(&str) -> bool,
+    in_reach: &dyn Fn(DefId, &str) -> Vec<String>,
     deferred: &mut Vec<(String, RuntimeError)>,
 ) -> Result<(), RuntimeError> {
     for call in &resolved.calls {
@@ -70,12 +70,20 @@ pub fn check(
                 if !call.callee.contains("::") && super::intrinsics::Intrinsic::from_call_name(&call.callee).is_some() {
                     continue;
                 }
+                // the resolver cannot know what the glob of a crate brings in, nor which of two globs has the name; the
+                // functions the call can run decide
+                let reached = in_reach(call.module, &call.callee);
+                if matches!(&reached[..], [one] if crate_fn(one) || std_fn(one)) {
+                    continue;
+                }
+                if reached.len() > 1 && reached.iter().any(|p| crate_fn(p)) {
+                    return Err(at("deps.rust_crate", super::call::ambiguous_globs(&call.callee, &reached)));
+                }
                 let head = path.split("::").next().unwrap_or("");
                 if rust_crates.iter().any(|c| c == head) {
                     // name the call (`strsim::levenshtein`), not only the import (`strsim`): ADR-0026
                     let called = match call.callee.split_once("::") {
                         Some((_, rest)) if !path.ends_with(&format!("::{rest}")) => format!("{}::{}", path, rest),
-                        _ if !call.callee.contains("::") && !path.ends_with(&format!("::{}", call.callee)) => format!("{}::{}", path, call.callee),
                         _ => path.clone(),
                     };
                     // ADR-0031: a function the crate host serves runs interpreted

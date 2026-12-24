@@ -17,7 +17,7 @@ use super::sinks::{self, Res as SinkRes};
 use crate::parser::ast::core::{Decorator, Expression, FunctionDecl};
 use crate::parser::ast::types::Type;
 use crate::parser::DecoratorKind;
-use crate::resolve::{CallKind, DefId, DefKind, Reason, Res, ResolvedProgram};
+use crate::resolve::{CallKind, CallResolution, DefId, DefKind, FnRef, Reason, Res, ResolvedProgram};
 use crate::source_map::Location;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -237,7 +237,8 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
         }
     }
 
-    for c in &r.calls {
+    // a function used as a value is a potential call where it is named (SPEC-EFF-004)
+    for c in r.calls.iter().map(Use::of_call).chain(r.fn_refs.iter().map(Use::of_value)) {
         let Some(owner) = c.enclosing else { continue };
         // the nodes of a `${..}` part carry no file name: name the file of the function that contains the string
         let site = c.location.clone().map(|mut l| {
@@ -249,19 +250,21 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
             l
         });
         let mut edge = |callee: DefId, name: &str, rule: &'static str| {
-            edges.entry(owner).or_default().push(Edge { callee, site: site.clone(), name: name.to_string(), rule, idents: c.ident_args.clone() });
+            edges.entry(owner).or_default().push(Edge { callee, site: site.clone(), name: name.to_string(), rule, idents: c.ident_args.to_vec() });
         };
+        let called = |rule: &'static str| if c.value { "SPEC-EFF-004" } else { rule };
         let mut direct: Vec<(EffectKind, Resource)> = Vec::new();
-        match &c.res {
+        match c.res {
             Res::Unresolved(Reason::External(path)) | Res::Prim(path) => {
-                let full = full_path(path, &c.callee);
+                let full = full_path(path, c.callee);
                 match crates.uses(&full) {
+                    Some(_) if c.value && !crates.can_be_function(&full) => {}
                     Some(u) => direct.extend(u),
-                    None => direct.extend(sink_uses(&full, c)),
+                    None => direct.extend(sink_uses(&full, c.str_args)),
                 }
             }
-            Res::Unresolved(Reason::NotFound(_)) if c.kind == CallKind::Free => {
-                direct.extend(sink_uses(&c.callee, c));
+            Res::Unresolved(Reason::NotFound(_)) if c.free => {
+                direct.extend(sink_uses(c.callee, c.str_args));
             }
             Res::Unresolved(Reason::Dynamic) => {
                 if let Some(f) = facts.fns.get_mut(&owner) {
@@ -273,7 +276,7 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
                 let all: Vec<DefId> = defs.iter().filter(|d| d.name == last && matches!(d.kind, DefKind::Method { .. } | DefKind::AssocFn { .. } | DefKind::TraitMethod { .. })).map(|d| d.id).collect();
                 direct.extend(bound_uses(&all).into_iter().map(unknown_resource));
                 for id in all.iter().filter(|i| !bound_of.contains_key(i)) {
-                    edge(*id, &c.callee, "SPEC-EFF-006");
+                    edge(*id, c.callee, called("SPEC-EFF-006"));
                 }
             }
             Res::Unresolved(_) => {}
@@ -291,12 +294,12 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
                         direct.extend(bound_uses(&[*id]).into_iter().map(unknown_resource));
                     }
                     DefKind::TraitMethod { .. } => {
-                        edge(*id, &c.callee, "SPEC-EFF-003");
+                        edge(*id, c.callee, called("SPEC-EFF-003"));
                         for m in defs.iter().filter(|m| m.name == d.name && matches!(m.kind, DefKind::Method { .. }) && !bound_of.contains_key(&m.id)) {
-                            edge(m.id, &c.callee, "SPEC-EFF-006");
+                            edge(m.id, c.callee, called("SPEC-EFF-006"));
                         }
                     }
-                    DefKind::Fn | DefKind::Method { .. } | DefKind::AssocFn { .. } => edge(*id, &c.callee, "SPEC-EFF-003"),
+                    DefKind::Fn | DefKind::Method { .. } | DefKind::AssocFn { .. } => edge(*id, c.callee, called("SPEC-EFF-003")),
                     _ => {}
                 }
                 if let Some(ks) = user_effect_of.get(id) {
@@ -307,7 +310,7 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
                 // candidates bounded by a trait contribute the bound; the rest contribute their own effects
                 direct.extend(bound_uses(ids).into_iter().map(unknown_resource));
                 for id in ids.iter().filter(|i| !bound_of.contains_key(i)) {
-                    edge(*id, &c.callee, "SPEC-EFF-006");
+                    edge(*id, c.callee, called("SPEC-EFF-006"));
                     if let Some(ks) = user_effect_of.get(id) {
                         direct.extend(ks.iter().map(|k| (k.clone(), Resource::None)));
                     }
@@ -320,27 +323,18 @@ pub fn analyze_with(r: &ResolvedProgram<'_>, crates: &super::crates::CrateEffect
                     if let Some(f) = facts.fns.get_mut(&owner) {
                         f.latent.insert(name.clone());
                     }
+                } else if c.open {
+                    if let Some(f) = facts.fns.get_mut(&owner) {
+                        f.open = true;
+                    }
                 }
             }
         }
         if let Some(f) = facts.fns.get_mut(&owner) {
             for (kind, resource) in direct {
-                let callee = c.callee.clone();
-                f.effects.entry(EffectRef { kind, resource }).or_insert(Origin { rule: "SPEC-EFF-002", site: site.clone(), callee, via: None });
+                let callee = c.callee.to_string();
+                f.effects.entry(EffectRef { kind, resource }).or_insert(Origin { rule: called("SPEC-EFF-002"), site: site.clone(), callee, via: None });
             }
-        }
-    }
-
-    // a named function used as a value is a potential call at the use site (SPEC-EFF-004)
-    for fr in &r.fn_refs {
-        if let Some(owner) = fr.enclosing {
-            edges.entry(owner).or_default().push(Edge {
-                callee: fr.def,
-                site: fr.location.clone(),
-                name: defs.get(fr.def).name.clone(),
-                rule: "SPEC-EFF-004",
-                idents: Vec::new(),
-            });
         }
     }
 
@@ -403,7 +397,8 @@ fn unknown_resource(k: EffectKind) -> (EffectKind, Resource) {
 /// The resolver reports the module an external callee came from (`std::fs`); the callee's last segment completes it.
 pub(super) fn full_path(external: &str, callee: &str) -> String {
     let last = callee.rsplit("::").next().unwrap_or(callee);
-    if external == last || external.ends_with(&format!("::{last}")) {
+    // a call written as one name is of the import itself, whatever that name is (`use std::process::run as r`)
+    if !callee.contains("::") || external == last || external.ends_with(&format!("::{last}")) {
         external.to_string()
     } else {
         format!("{external}::{last}")
@@ -411,9 +406,9 @@ pub(super) fn full_path(external: &str, callee: &str) -> String {
 }
 
 /// Effects a call to the sink at `path` performs, with resources read from the call's literal arguments.
-pub(super) fn sink_uses(path: &str, c: &crate::resolve::CallResolution) -> Vec<(EffectKind, Resource)> {
+pub(super) fn sink_uses(path: &str, str_args: &[Option<String>]) -> Vec<(EffectKind, Resource)> {
     if path.ends_with("mcp::call") {
-        let lit = |i: usize| c.str_args.get(i).and_then(|a| a.as_deref());
+        let lit = |i: usize| str_args.get(i).and_then(|a| a.as_deref());
         return vec![(EffectKind::User(sinks::mcp_effect_name(lit(0), lit(1))), Resource::None)];
     }
     let Some(uses) = sinks::lookup(path) else { return Vec::new() };
@@ -424,11 +419,11 @@ pub(super) fn sink_uses(path: &str, c: &crate::resolve::CallResolution) -> Vec<(
                 SinkRes::Fixed(s) => Resource::Lit(s.to_string()),
                 SinkRes::Scope => Resource::Computed,
                 SinkRes::ScopeOptional => Resource::MintedOptional,
-                SinkRes::Arg(n) => match c.str_args.get(n) {
+                SinkRes::Arg(n) => match str_args.get(n) {
                     Some(Some(s)) => Resource::Lit(s.clone()),
                     _ => Resource::Computed,
                 },
-                SinkRes::CmdArg(n) => match c.str_args.get(n) {
+                SinkRes::CmdArg(n) => match str_args.get(n) {
                     Some(Some(s)) => Resource::Lit(super::scope_match::program_name(&super::scope_match::parse_command(s).0)),
                     _ => Resource::Computed,
                 },
@@ -436,6 +431,41 @@ pub(super) fn sink_uses(path: &str, c: &crate::resolve::CallResolution) -> Vec<(
             (u.effect.clone(), res)
         })
         .collect()
+}
+
+/// A place that can perform what a function does: a call of it, or its name used as a value.
+struct Use<'r> {
+    enclosing: Option<DefId>,
+    callee: &'r str,
+    res: &'r Res,
+    location: &'r Option<Location>,
+    str_args: &'r [Option<String>],
+    ident_args: &'r [Option<String>],
+    /// The call names the function alone (`f(x)`), so an unknown name can be a built-in one.
+    free: bool,
+    value: bool,
+    /// A call through a local whose value the function's text does not say.
+    open: bool,
+}
+
+impl<'r> Use<'r> {
+    fn of_call(c: &'r CallResolution) -> Self {
+        Use {
+            enclosing: c.enclosing,
+            callee: &c.callee,
+            res: &c.res,
+            location: &c.location,
+            str_args: &c.str_args,
+            ident_args: &c.ident_args,
+            free: c.kind == CallKind::Free,
+            value: false,
+            open: c.held.open,
+        }
+    }
+
+    fn of_value(f: &'r FnRef) -> Self {
+        Use { enclosing: f.enclosing, callee: &f.callee, res: &f.res, location: &f.location, str_args: &[], ident_args: &[], free: false, value: true, open: false }
+    }
 }
 
 fn is_fn_type(t: &Type) -> bool {

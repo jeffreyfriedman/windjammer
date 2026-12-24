@@ -7,6 +7,8 @@ use super::def::{DefId, DefKind};
 use super::lookup::{Found, Ns};
 use super::prelude::{is_prelude_type, is_prelude_value};
 use super::res::{Reason, Res};
+use super::uses::{Binding, UseDecl};
+use crate::stdlib_surface::{std_functions, std_modules};
 
 /// Lexical context a body is resolved in.
 pub struct Ctx<'c> {
@@ -14,6 +16,21 @@ pub struct Ctx<'c> {
     pub impl_idx: Option<usize>,
     pub trait_def: Option<DefId>,
     pub generics: &'c [String],
+    /// The imports written in the body, outer block first: a block with a `use` is a scope of its own.
+    pub body_uses: Vec<UseDecl>,
+}
+
+/// Does the std module at `path` declare `name`? Std's tables say what `use std::fs::*` brings in. What another crate
+/// has is not known here.
+fn std_declares(path: &[String], name: &str) -> bool {
+    match path {
+        [root, module] if root == "std" => {
+            std_functions::exists(module, name) == Some(true)
+                || std_functions::items(module).is_some_and(|items| items.contains(&name))
+                || std_modules::declares_type(module, name)
+        }
+        _ => false,
+    }
 }
 
 enum Start {
@@ -22,9 +39,63 @@ enum Start {
 }
 
 impl<'a> Collected<'a> {
+    /// The path `segs` (as written in the body) stands for once the body's own imports are followed: `write` is
+    /// `std::fs::write` after `use std::fs::write` or `use std::fs::*`. `None` when no import of the body binds its first segment.
+    pub(super) fn through_body_use(&self, ctx: &Ctx<'_>, segs: &[String], ns: Ns) -> Option<Vec<String>> {
+        let (first, rest) = segs.split_first()?;
+        let first_ns = if rest.is_empty() { ns } else { Ns::Type };
+        ctx.body_uses.iter().rev().find_map(|u| match &u.binding {
+            Binding::Named(n) if n == first => Some([&u.segments[..], rest].concat()),
+            Binding::Named(_) => None,
+            Binding::Glob => {
+                let targets = self.resolve_type_path(ctx.module, &u.segments);
+                let has = |f: &Found| match f {
+                    Found::Def(d) => self.glob_gives(*d, first, first_ns, ctx.module),
+                    Found::External(path) => std_declares(path, first),
+                };
+                targets.iter().any(has).then(|| [&u.segments[..], segs].concat())
+            }
+        })
+    }
+
+    /// Does `use target::*`, written in `from`, bring in `name`: an item `from` may see or a `pub use`, not an import that
+    /// `target` made for itself.
+    fn glob_gives(&self, target: DefId, name: &str, ns: Ns, from: DefId) -> bool {
+        let private_import = self.modules.get(&target).is_some_and(|s| {
+            let named = |u: &&UseDecl| matches!(&u.binding, Binding::Named(n) if n == name);
+            !s.items.contains_key(name) && s.uses.iter().filter(named).any(|u| !u.is_pub)
+        });
+        let seen = |f: &Found| matches!(f, Found::Def(d) if self.is_visible_from(self.defs.get(*d), from));
+        !private_import && self.member(target, name, ns, &mut Vec::new(), 0).iter().any(seen)
+    }
+
+    /// Look `name` up from inside a body: its own imports, its module, then the globs of the body that lead outside the
+    /// program. Those may hold any name, except what the language provides and a module: `fs` stays std's `fs` after
+    /// `use strsim::*`, and only `use std::*` brings modules in.
+    pub(super) fn lookup_in_body(&self, ctx: &Ctx<'_>, name: &str, ns: Ns) -> Vec<Found> {
+        let written = [name.to_string()];
+        if let Some(path) = self.through_body_use(ctx, &written, ns) {
+            let found = self.resolve_use_path(ctx.module, &path, ns, &mut Vec::new());
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        let found = self.lookup(ctx.module, name, ns);
+        if !found.is_empty() || is_prelude_value(name) || is_prelude_type(name) || matches!(name, "std" | "core" | "alloc") {
+            return found;
+        }
+        let module_name = ns == Ns::Type && is_crate_like(name);
+        let globs = ctx.body_uses.iter().rev().filter(|u| u.binding == Binding::Glob && (!module_name || u.segments == ["std"]));
+        let outside = globs.flat_map(|u| self.resolve_type_path(ctx.module, &u.segments)).find_map(|f| match f {
+            Found::External(p) => Some(Found::External([&p[..], &written].concat())),
+            Found::Def(_) => None,
+        });
+        outside.into_iter().collect()
+    }
+
     /// Resolve an unqualified name in value position (locals are the caller's concern).
     pub fn resolve_free(&self, ctx: &Ctx<'_>, name: &str) -> Res {
-        let found = self.lookup(ctx.module, name, Ns::Value);
+        let found = self.lookup_in_body(ctx, name, Ns::Value);
         if !found.is_empty() {
             return found_to_res(found, name);
         }
@@ -59,7 +130,7 @@ impl<'a> Collected<'a> {
         if ctx.generics.iter().any(|g| g == first) {
             return Start::Done(Res::Unresolved(Reason::GenericDispatch(text.to_string())));
         }
-        let found = self.lookup(ctx.module, first, Ns::Type);
+        let found = self.lookup_in_body(ctx, first, Ns::Type);
         if !found.is_empty() {
             return match found_to_res(found, text) {
                 Res::Def(d) => Start::Def(d),

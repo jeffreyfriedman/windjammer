@@ -1,0 +1,14 @@
+// oracle: check
+// A function in a variable does what that function does, and no more.
+use std::fs
+use std::process
+
+fn size(s: string) -> int { s.len() }
+
+fn main() {
+    let raw = fs::read_to_string("cmd.txt") ?? ""
+    let launch = process::run
+    let count = size
+    let out = launch("ls", ["${count(raw)}"])
+    println("${out.is_ok()} ${raw}")
+}

@@ -179,8 +179,7 @@ pub fn implicit_reexports(r: &ResolvedProgram<'_>) -> Vec<ImplicitReexport> {
         if !matches!(call.kind, CallKind::Path | CallKind::Free) || !matches!(call.res, Res::Def(_)) {
             continue;
         }
-        let segs: Vec<String> = call.callee.split("::").map(str::to_string).collect();
-        push(c.implicit_steps(call.module, &segs, Ns::Value).0, call.module, call.callee.clone(), call.location.as_ref());
+        push(c.implicit_steps(call.module, &call.path, Ns::Value).0, call.module, call.callee.clone(), call.location.as_ref());
     }
     out
 }

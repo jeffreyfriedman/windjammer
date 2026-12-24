@@ -25,7 +25,7 @@ use crate::ir::effect_facts::sinks;
 use crate::module_system::project::{dependency_crate_names, own_lib_name};
 use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
 use crate::parser::EnumPatternBinding;
-use crate::resolve::{self, Binding, DefId, Found, Meanings, Ns, Outside, ParsedFile, UseDecl};
+use crate::resolve::{self, Binding, DefId, DefKind, Found, Meanings, Ns, Outside, ParsedFile, UseDecl};
 use crate::source_map::Location;
 use crate::stdlib_surface::{std_functions, std_modules};
 use std::cell::Cell;
@@ -289,7 +289,7 @@ impl Calls<'_, '_> {
         }
         let mut globs = self.meanings.outside_globs(self.module);
         for u in self.blocks.iter().flatten().filter(|u| u.binding == Binding::Glob) {
-            globs.extend(self.resolve(&u.segments, 0).into_iter().filter_map(|f| match f {
+            globs.extend(self.resolve_beside(&u.segments, 0, &mut vec![u]).into_iter().filter_map(|f| match f {
                 Found::External(p) => Some(p),
                 Found::Def(_) => None,
             }));
@@ -339,6 +339,13 @@ impl Calls<'_, '_> {
     }
 
     fn resolve(&self, segs: &[String], depth: u8) -> Vec<Found> {
+        self.resolve_beside(segs, depth, &mut Vec::new())
+    }
+
+    /// `resolve`, without the block globs in `inside_of`: the path of `use vs::*` is not looked up through that glob itself,
+    /// nor in a ring through another one. A glob's path can start at a name another glob brings in, and no further: with
+    /// every order of a block's globs to follow there would be no end to it.
+    fn resolve_beside<'u>(&'u self, segs: &[String], depth: u8, inside_of: &mut Vec<&'u UseDecl>) -> Vec<Found> {
         let Some(head) = segs.first() else { return Vec::new() };
         if is_std_root(head) {
             return vec![Found::External(segs.to_vec())];
@@ -347,34 +354,70 @@ impl Calls<'_, '_> {
             self.too_deep.set(true);
             return Vec::new();
         }
+        // what a crate's glob may bring in, its names not being known here: the path is judged by every other meaning too
+        let mut maybe = Vec::new();
+        let mut undeclared = Vec::new();
+        let mut not_followed = false;
         for block in self.blocks.iter().rev() {
             // a name the block imports: `use std::fs` (or `as`), then `fs::File::open`
             let named: Vec<&UseDecl> = block.iter().filter(|u| u.binding == Binding::Named(head.clone())).collect();
             if !named.is_empty() {
-                return named.iter().flat_map(|u| self.resolve(&[u.segments.as_slice(), &segs[1..]].concat(), depth + 1)).collect();
+                for u in named {
+                    maybe.extend(self.resolve_beside(&[u.segments.as_slice(), &segs[1..]].concat(), depth + 1, inside_of));
+                }
+                return maybe;
             }
             // a name a glob of the block brings in: a program module's member wins over std's
-            let (mut inside, mut external) = (Vec::new(), None);
+            let (mut inside, mut declared) = (Vec::new(), Vec::new());
             for u in block.iter().filter(|u| u.binding == Binding::Glob) {
-                for target in self.resolve(&u.segments, depth + 1) {
+                if inside_of.iter().any(|v| std::ptr::eq(*v, u)) {
+                    continue;
+                }
+                if inside_of.len() == 2 {
+                    not_followed = true;
+                    continue;
+                }
+                inside_of.push(u);
+                let targets = self.resolve_beside(&u.segments, depth + 1, inside_of);
+                inside_of.pop();
+                for target in targets {
                     match target {
                         Found::Def(d) => {
-                            if !self.scopes.lookup(d, head, Ns::Type).is_empty() || !self.scopes.lookup(d, head, Ns::Value).is_empty() {
+                            // the path can also name a function or an enum (`use Color::*`), and neither holds a std path
+                            let is_module = matches!(self.scopes.defs.get(d).kind, DefKind::Module);
+                            if is_module && [Ns::Type, Ns::Value].iter().any(|ns| !self.scopes.lookup(d, head, *ns).is_empty()) {
                                 inside.extend(self.every_meaning(d, segs));
                             }
                         }
-                        Found::External(p) => external = Some(p),
+                        Found::External(p) => {
+                            let path = Found::External([p.as_slice(), segs].concat());
+                            match outside_name(&[p.as_slice(), &segs[..1]].concat()) {
+                                Outside::Declared => declared.push(path),
+                                Outside::Undeclared => undeclared.push(path),
+                                Outside::Unknown => maybe.push(path),
+                            }
+                        }
                     }
                 }
             }
-            if !inside.is_empty() {
-                return inside;
+            if inside.is_empty() {
+                inside = declared;
             }
-            if let Some(p) = external {
-                return vec![Found::External([p.as_slice(), segs].concat())];
+            if !inside.is_empty() {
+                maybe.extend(inside);
+                return maybe;
             }
         }
-        self.every_meaning(self.module, segs)
+        // a glob of a std module brings in only what std declares: the module's own `geo` is in reach beside `use std::math::*`
+        let mut found = self.every_meaning(self.module, segs);
+        if found.is_empty() {
+            found = undeclared;
+        }
+        if found.is_empty() && maybe.is_empty() && not_followed {
+            self.too_deep.set(true);
+        }
+        maybe.extend(found);
+        maybe
     }
 
     fn every_meaning(&self, module: DefId, segs: &[String]) -> Vec<Found> {

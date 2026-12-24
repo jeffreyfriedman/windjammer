@@ -147,6 +147,16 @@ impl Interpreter {
         self.is_crate_fn(&path).then_some(path)
     }
 
+    /// Is `name` a Rust crate the attached host serves?
+    pub(crate) fn serves_crate(&self, name: &str) -> bool {
+        self.crate_host.as_ref().is_some_and(|h| h.serves_crate(name))
+    }
+
+    /// Is `name` the first segment of paths outside the program: the standard library or a Rust crate the host serves?
+    pub(crate) fn is_extern_root(&self, name: &str) -> bool {
+        matches!(name, "std" | "core" | "alloc") || self.serves_crate(name)
+    }
+
     /// Is `path` (`strsim::levenshtein`) a crate function the attached host serves?
     pub(crate) fn is_crate_fn(&self, path: &str) -> bool {
         self.crate_host.as_ref().is_some_and(|h| h.serves(path))

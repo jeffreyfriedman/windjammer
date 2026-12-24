@@ -230,7 +230,8 @@ impl Interpreter {
         let bridged = |name: &str| self.extern_served(name, c_sigs.iter().find(|s| s.name == name));
         let std_fn = |path: &str| self.builtins.has_function(path);
         let crate_fn = |path: &str| self.is_crate_fn(path);
-        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &mut deferred);
+        let in_reach = |module: DefId, written: &str| module_ids.get(&module).map(|&m| self.functions_in_reach(m, written)).unwrap_or_default();
+        let checked = super::preflight::check(&resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &in_reach, &mut deferred);
         self.unbridged_externs = deferred;
         checked?;
         self.finish_registration()
@@ -313,6 +314,8 @@ impl Interpreter {
                         let imp = match imp {
                             Some(i) => Some(i),
                             None if pick.is_some() => None,
+                            // by the path written: a glob of a crate would claim `std` or a second crate as a name of its own
+                            None if self.is_extern_root(&segs[0]) => Some(Import::Std(segs.join("::"))),
                             None => found.iter().find_map(|f| match f {
                                 // the resolver names the first module outside the program (`crate::trace_ffi`);
                                 // the binding is the whole written path (`crate::trace_ffi::frame_count`)
@@ -328,7 +331,12 @@ impl Interpreter {
                         }
                     }
                     crate::resolve::Binding::Glob => {
-                        for f in &found {
+                        // `std` or a Rust crate by the path written: the resolver finds `vs` through this glob too, as `vs::vs`
+                        let by_path = segs.first().is_some_and(|s| self.is_extern_root(s));
+                        if by_path {
+                            self.modules[m].std_globs.push(segs.join("::"));
+                        }
+                        for f in found.iter().filter(|_| !by_path) {
                             if let Found::External(p) = f {
                                 if p.first().is_some_and(|s| s == "std" || s == "core" || s == "alloc") {
                                     self.modules[m].std_globs.push(p.join("::"));

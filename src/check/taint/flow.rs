@@ -16,7 +16,7 @@ use super::catalog::{self, SinkRole};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, FunctionDecl, Pattern, Statement};
 use crate::parser::ast::operators::{BinaryOp, UnaryOp};
 use crate::parser::ast::types::Type;
-use crate::resolve::{CallKind, CallResolution, DefId, ExprKey, Reason, ResolvedProgram, Res};
+use crate::resolve::{CallKind, CallResolution, DefId, ExprKey, FnRef, Reason, ResolvedProgram, Res};
 use crate::stdlib_surface::{std_functions, std_modules};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -415,8 +415,9 @@ impl<'w, 'p, 'a> Walker<'w, 'p, 'a> {
         let mut top = Taint::new();
         let (prog, summaries) = (self.prog, self.summaries);
         for (key, loc, request) in sites {
-            if let Some(c) = prog.by_key.get(&key) {
-                match &c.res {
+            let reached = prog.by_key.get(&key).into_iter().flat_map(|c| std::iter::once((&c.res, c.callee.as_str())).chain(c.held.fns.iter().map(|f| (&f.res, f.callee.as_str()))));
+            for (res, callee) in reached {
+                match res {
                     Res::Def(id) => top.extend(summaries.get(id).into_iter().flat_map(|s| s.ret.iter().map(flatten_one)).filter(|o| matches!(o, Origin::Source { .. }))),
                     Res::MethodCandidates(ids) => {
                         for id in ids {
@@ -424,7 +425,7 @@ impl<'w, 'p, 'a> Walker<'w, 'p, 'a> {
                         }
                     }
                     Res::Unresolved(Reason::External(p)) | Res::Prim(p) => {
-                        let path = full(p, &c.callee);
+                        let path = full(p, callee);
                         if let Some(src) = catalog::source(&path) {
                             let word = path.rsplit("::").next().unwrap_or(&path).to_string();
                             top.extend(self.source(src.what, &canonical(&path), &loc, &word));
@@ -791,8 +792,12 @@ impl<'w, 'p, 'a> Walker<'w, 'p, 'a> {
         let args = self.args(arguments);
         let key = ExprKey(e as *const Expression<'_> as usize);
         let prog = self.prog;
-        let Some(res) = prog.by_key.get(&key).map(|c| (&c.res, c.kind)) else { return args.into_iter().fold(Taint::new(), union) };
+        let Some(called) = prog.by_key.get(&key) else { return args.into_iter().fold(Taint::new(), union) };
         let word = name.rsplit("::").next().unwrap_or(&name).to_string();
+        if !called.held.fns.is_empty() {
+            return self.call_value(&called.held.fns, &word, &args, loc, e);
+        }
+        let res = (&called.res, called.kind);
         match res.0 {
             Res::Def(id) => self.apply_user(&[*id], None, &args, loc, &word, res.1),
             Res::Unresolved(Reason::External(p)) | Res::Prim(p) => {
@@ -802,6 +807,18 @@ impl<'w, 'p, 'a> Walker<'w, 'p, 'a> {
             Res::Unresolved(Reason::NotFound(_)) if res.1 == CallKind::Free => self.std_call(&name, &word, &args, loc, e),
             _ => args.into_iter().fold(Taint::new(), union),
         }
+    }
+
+    /// `f(..)` where the value `f` can be any of `fns`: what each of them does with the arguments.
+    fn call_value(&mut self, fns: &[FnRef], word: &str, args: &[Taint], loc: &crate::parser::ast::types::SourceLocation, e: &Expression<'_>) -> Taint {
+        fns.iter().fold(Taint::new(), |all, f| {
+            let one = match &f.res {
+                Res::Def(id) => self.apply_user(&[*id], None, args, loc, word, CallKind::Path),
+                Res::Unresolved(Reason::External(p)) | Res::Prim(p) => self.std_call(&full(p, &f.callee), word, args, loc, e),
+                _ => args.iter().cloned().fold(Taint::new(), union),
+            };
+            union(all, one)
+        })
     }
 
     fn method_call(&mut self, e: &Expression<'_>, object: &Expression<'_>, method: &str, arguments: &[(Option<String>, &Expression<'_>)], loc: &crate::parser::ast::types::SourceLocation) -> Taint {
@@ -1014,7 +1031,8 @@ fn root_ident(e: &Expression<'_>) -> Option<String> {
 fn full(external: &str, callee: &str) -> String {
     let mut segs = callee.rsplit("::");
     let last = segs.next().unwrap_or(callee);
-    if external == last || external.ends_with(&format!("::{last}")) {
+    // a call written as one name is of the import itself, whatever that name is (`use std::process::run as r`)
+    if !callee.contains("::") || external == last || external.ends_with(&format!("::{last}")) {
         return external.to_string();
     }
     // `process::Command::new` after `use std::process`: the resolver reports the module (`std::process`), and the type
@@ -1107,7 +1125,7 @@ fn scan_stmt(st: &Statement<'_>, on_stmt: &mut dyn FnMut(&Statement<'_>), on_exp
     }
 }
 
-fn scan_expr(e: &Expression<'_>, on_stmt: &mut dyn FnMut(&Statement<'_>), on_expr: &mut dyn FnMut(&Expression<'_>)) {
+pub(super) fn scan_expr(e: &Expression<'_>, on_stmt: &mut dyn FnMut(&Statement<'_>), on_expr: &mut dyn FnMut(&Expression<'_>)) {
     on_expr(e);
     match e {
         Expression::Literal { .. } | Expression::Identifier { .. } => {}
@@ -1156,5 +1174,27 @@ fn scan_expr(e: &Expression<'_>, on_stmt: &mut dyn FnMut(&Statement<'_>), on_exp
             }
         }
         Expression::Block { statements, .. } => scan(statements, on_stmt, on_expr),
+    }
+}
+
+#[cfg(test)]
+mod full_path_tests {
+    use super::full;
+
+    #[test]
+    fn a_call_written_as_one_name_is_of_the_import_itself() {
+        // `use std::process::run as launch` then `launch(..)`
+        assert_eq!(full("std::process::run", "launch"), "std::process::run");
+        assert_eq!(full("std::process::run", "run"), "std::process::run");
+    }
+
+    #[test]
+    fn a_type_std_declares_completes_the_path_of_its_constructor() {
+        // `use std::process` then `process::Command::new(..)`: the resolver reports the module
+        assert_eq!(full("std::process", "process::Command::new"), "std::process::Command::new");
+        // a function of the module itself takes no type segment
+        assert_eq!(full("std::process", "process::run"), "std::process::run");
+        // a type std does not declare is not written into the path
+        assert_eq!(full("std::process", "process::Mine::new"), "std::process::new");
     }
 }

@@ -11,7 +11,27 @@ use std::rc::Rc;
 
 impl Interpreter {
     /// Execute statements in the *current* scope; the value of the last statement is the result.
+    /// A `use` among them counts for all of them, also those above it, and for nothing after the block (as in Rust).
     pub(crate) fn exec_stmts(&mut self, stmts: &[&'static Statement<'static>]) -> R {
+        if !stmts.iter().any(|s| matches!(s, Statement::Use { .. })) {
+            return self.exec_each(stmts);
+        }
+        let outer = self.scope.module;
+        for s in stmts {
+            if let Statement::Use { path, alias, .. } = s {
+                self.mark(stmt_loc(s));
+                self.bind_body_use(s, path, alias.as_deref())?;
+            }
+        }
+        let r = self.exec_each(stmts);
+        // the body of a function ends with its frame; its `defer`s and `@ensures` still see the imports
+        if !self.scope.marks.is_empty() {
+            self.scope.module = outer;
+        }
+        r
+    }
+
+    fn exec_each(&mut self, stmts: &[&'static Statement<'static>]) -> R {
         let mut last = Value::Unit;
         let n = stmts.len();
         for (i, s) in stmts.iter().enumerate() {
@@ -45,7 +65,8 @@ impl Interpreter {
     pub(crate) fn run_defers(&mut self, r: R) -> R {
         let defers = std::mem::take(&mut self.scope.defers);
         let mut r = r;
-        for d in defers.into_iter().rev() {
+        for (module, d) in defers.into_iter().rev() {
+            self.scope.module = module; // with the imports of the block that wrote it
             if let Err(e) = self.exec_stmt(d) {
                 if r.is_ok() {
                     r = Err(e);
@@ -189,13 +210,10 @@ impl Interpreter {
             }
             Statement::Continue { label, .. } => Err(Ctl::Continue(Box::new(label.clone()))),
             Statement::Defer { statement, .. } => {
-                self.scope.defers.push(statement);
+                self.scope.defers.push((self.scope.module, statement));
                 Ok(Value::Unit)
             }
-            Statement::Use { path, alias, .. } => {
-                self.bind_body_use(s, path, alias.as_deref())?;
-                Ok(Value::Unit)
-            }
+            Statement::Use { .. } => Ok(Value::Unit), // bound when its block began
         }
     }
 

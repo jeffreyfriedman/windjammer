@@ -194,3 +194,62 @@ fn module_path_from_file_layout() {
     assert_eq!(m(root, Path::new("/p/src/a/b.wj")), vec!["a", "b"]);
     assert_eq!(m(root, Path::new("/p/src/a/mod.wj")), vec!["a"]);
 }
+
+/// A `use` in a function body binds its name in that block: a call resolves to the imported item, not to an
+/// opaque local, and other functions do not see the name.
+#[test]
+fn an_import_in_a_body_resolves_to_its_target_in_its_block_only() {
+    let rp = resolve_files(&[
+        (
+            "",
+            "mod util\nfn double(x: int) -> int { x }\nfn a() { use util::double\n use util as u\n let p = double(1)\n let q = u::triple(1) }\nfn b() { if true { use util::*\n let p = triple(1) }\n let q = double(1) }\nfn c() { use util::triple\n if true { let triple = |x| x\n let p = triple(1) } }\nfn d(triple: fn(int) -> int) { use util::triple\n let p = triple(1) }",
+        ),
+        ("util", "pub fn double(x: int) -> int { x }\npub fn triple(x: int) -> int { x }"),
+    ]);
+    assert_def(&rp, "a", "double", "util::double");
+    assert_def(&rp, "a", "u::triple", "util::triple");
+    assert_def(&rp, "b", "triple", "util::triple");
+    assert_def(&rp, "b", "double", "double");
+    assert_eq!(call(&rp, "c", "triple").res, Res::Local("triple".into()));
+    assert_def(&rp, "d", "triple", "util::triple");
+}
+
+#[test]
+fn an_import_in_a_body_of_something_outside_the_program_keeps_its_path() {
+    let rp = resolve_one(
+        "fn a() { use std::fs::write\n write(\"a\", \"b\") }\nfn b() { use std::fs\n use fs::write as w\n w(\"a\", \"b\") }\nfn c() { use std::fs::*\n write(\"a\", \"b\")\n println(\"x\") }\nfn d() { use std::fs\n fs.write(\"a\", \"b\") }",
+    );
+    let outside = |f: &str, callee: &str| match &call(&rp, f, callee).res {
+        Res::Unresolved(windjammer::resolve::Reason::External(p)) => p.clone(),
+        other => panic!("{f}: {callee}: {other:?}"),
+    };
+    assert_eq!(outside("a", "write"), "std::fs::write");
+    assert_eq!(outside("b", "w"), "std::fs::write");
+    assert_eq!(outside("c", "write"), "std::fs::write");
+    assert_eq!(outside("d", "fs::write"), "std::fs");
+    assert_eq!(call(&rp, "c", "println").res, Res::Prim("println".into()));
+}
+
+/// The import counts for its whole block, above the line that writes it too, and for nothing after the block.
+#[test]
+fn an_import_in_a_body_counts_for_its_whole_block() {
+    let rp = resolve_files(&[
+        ("", "mod util\nfn pick() -> int { 1 }\nfn a() { let p = pick()\n use util::pick }\nfn b() { if true { use util::pick }\n let p = pick() }"),
+        ("util", "pub fn pick() -> int { 2 }"),
+    ]);
+    assert_def(&rp, "a", "pick", "util::pick");
+    assert_def(&rp, "b", "pick", "pick");
+}
+
+/// A glob in a body brings in what the module offers, not its private items or the imports it made for itself.
+#[test]
+fn a_glob_in_a_body_does_not_bring_in_private_names() {
+    let rp = resolve_files(&[
+        ("", "mod util\nmod other\nfn helper() -> int { 1 }\nfn pick() -> int { 1 }\nfn main() { use util::*\n let a = helper()\n let b = pick()\n let c = open() }"),
+        ("util", "use other::pick\nfn helper() -> int { 2 }\npub fn open() -> int { helper() + pick() }"),
+        ("other", "pub fn pick() -> int { 3 }"),
+    ]);
+    assert_def(&rp, "main", "helper", "helper");
+    assert_def(&rp, "main", "pick", "pick");
+    assert_def(&rp, "main", "open", "util::open");
+}
