@@ -71,8 +71,8 @@ the contract:
 
 | Fact | Rust | Go | JavaScript / TypeScript |
 |---|---|---|---|
-| shared | `&T`, `&str` | a value or a pointer, as the facts allow | a reference that is not written |
-| changed (`lent_mut`) | `&mut T` | a pointer | a cell for scalars, the object for aggregates |
+| shared (a use that is not moved, changed or copied) | `&T`, `&str` | a value or a pointer, as the facts allow | a reference that is not written |
+| changed (`mutated`, `lent_mut`) | `&mut T` | a pointer | a cell for scalars, the object for aggregates |
 | moved | the owned value | the value | the value |
 | copied (`needs_copy`) | `.clone()` | an explicit copy | an explicit copy |
 | `width` | the exact Rust integer or float type | the exact Go type | `number` when `width` proves the range, else `BigInt` |
@@ -80,15 +80,15 @@ the contract:
 ### What each backend may and must do
 * **Must** read every decision it emits from the facts: Rust prints `&`/`&mut`/owned and `.clone()` exactly where the
   facts say; Go/JS/TS print a copy exactly where `needs_copy` holds.
-* **May** use a fact to omit work that is unobservable under value semantics: no defensive copy when the value is
-  unaliased at that point (`last_use` or `!escapes`), `const`/`Object.freeze`/read-only views when `!mutated`,
+* **May** use a fact to omit work that is unobservable under value semantics: `const`/`Object.freeze`/read-only views when `!mutated`,
   native numbers instead of `BigInt` when `width` proves the range, skipping a bounds check when an index is proven
   in range.
-* **Must** realize each fact exactly, or refuse. A realization is allowed only when it is exact: it has the meaning
-  the fact states, for every value the program can produce. When a target cannot express a fact exactly (for
-  example, a 64-bit integer whose range `width` does not bound, on a target without exact 64-bit integers), the
-  compiler refuses the program for that target with a clear diagnostic that names the fact and the target. A backend
-  never guesses and never substitutes an approximate realization.
+* **Must** realize each fact with the same observable behavior, derived only from facts; otherwise the compiler
+  refuses the program for that target with a clear diagnostic that names the fact and the target. For example, a
+  64-bit integer whose range `width` does not bound, on a target without exact 64-bit integers, is a refusal. A
+  backend never guesses. A "conservative copy" when a fact is missing is a backend decision, so it is not allowed
+  either: copies are printed where `needs_copy` holds and nowhere else (the solver accounts for `last_use` and
+  `escapes` when it decides `needs_copy`).
 * **Must not** contradict a fact or add a decision path of its own (no `promote_*` / `demote_*` passes, no
   string-level `.clone()` surgery, no width heuristics). A missing fact is added to the semantic layer for every
   backend, with a spec rule and a test.
@@ -98,14 +98,14 @@ the contract:
 for every conformance program, every backend's output equals the interpreter's (the reference), and the facts
 each backend consumed are the same object. A backend is supported for the programs and std surface that pass on it;
 the rest is listed as unsupported for that target ([ADR-0007](0007-target-tiers-conformance.md)). A backend
-optimization that relies on a fact must have a conformance program where the fact is false (so the conservative path
-is exercised too).
+optimization that relies on a fact must have a conformance program where the fact is false (so the path where the fact does not
+hold is exercised too).
 
 ## Binding for every supported target
-Improvements made in the semantic layer reach every supported target: alias and escape freedom give fewer copies,
-immutability gives `const`/frozen values, last use gives a move instead of a copy, and width facts give correct
+Improvements made in the semantic layer reach every supported target: alias and escape facts let the solver place fewer copies
+(`needs_copy`), immutability gives `const`/frozen values, last use gives a move instead of a copy, and width facts give correct
 overflow behavior and `BigInt` choices. This binds every target for the programs it supports; a target that cannot
-realize a fact exactly refuses (see above) rather than falling back to its own decision.
+realize a fact with the same observable behavior from the facts alone refuses (see above) rather than falling back to its own decision.
 
 ## Sequencing
 After convergence-plan C5/C6 (the solver is the single owner for Rust). First portable consumers: `needs_copy` /
@@ -132,5 +132,5 @@ conformance corpus).
 ## Decision record
 The project owner accepted the contract on 2026-12-23 for every backend, not only Rust: the facts plus the
 may/must/must-not rules. With the acceptance the facts are stated in target-neutral terms (`lent_mut` is no longer
-defined by `&mut`), the earlier "same observable behavior" realization rule is narrowed to exact realization or
-refusal, and the former "Aim, not promise" section binds every supported target.
+defined by `&mut`), the "same observable behavior" realization rule is narrowed to the same observable
+behavior derived only from facts, or refusal (no conservative copy when a fact is missing), and the former "Aim, not promise" section binds every supported target.
