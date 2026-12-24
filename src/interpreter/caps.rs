@@ -212,12 +212,34 @@ fn expand_allow_temp(spec: &str) -> Vec<String> {
 /// A fresh private directory under the system temp directory, removed when the guard is dropped.
 pub struct Scratch(PathBuf);
 
+/// The system temporary directory as the interpreter reports it: the virtual `/tmp` on wasm32, where
+/// `std::env::temp_dir` panics (the runtime's `env::temp_dir` and `std/env/mod.wj` declare the same `/tmp`, so the
+/// playground and the compiled path agree). `native` is only called off wasm32.
+pub(crate) fn temp_dir_on(wasm32: bool, native: impl FnOnce() -> PathBuf) -> PathBuf {
+    if wasm32 {
+        PathBuf::from("/tmp")
+    } else {
+        native()
+    }
+}
+
+/// [`temp_dir_on`] for the target this interpreter was built for.
+pub(crate) fn system_temp_dir() -> PathBuf {
+    temp_dir_on(cfg!(target_arch = "wasm32"), std::env::temp_dir)
+}
+
 impl Scratch {
     pub fn new() -> Option<Scratch> {
         // `create_dir` fails when the name exists, so a clash retries with another name; no shared counter needed
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
         let dir = (0..32u32)
-            .map(|i| std::env::temp_dir().join(format!("wj-scratch-{}-{:x}", std::process::id(), nanos.wrapping_add(i.wrapping_mul(7919)))))
+            .map(|i| {
+                system_temp_dir().join(format!(
+                    "wj-scratch-{}-{:x}",
+                    std::process::id(),
+                    nanos.wrapping_add(i.wrapping_mul(7919))
+                ))
+            })
             .find(|d| std::fs::create_dir(d).is_ok())?;
         crate::platform::restrict_dir_to_owner(&dir);
         // the canonical form: grants compare canonical paths (macOS /var is /private/var)
@@ -527,6 +549,25 @@ fn arg_text(v: Option<&Value>) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// wasm32 reports the virtual `/tmp` and never asks the host (`std::env::temp_dir` panics there): the closure
+    /// panics, so a call through it fails the test. Off wasm32 the host's answer is used as is.
+    #[test]
+    fn temp_dir_on_wasm32_is_the_virtual_tmp_and_never_asks_the_host() {
+        assert_eq!(
+            temp_dir_on(true, || panic!("std::env::temp_dir panics on wasm32")),
+            PathBuf::from("/tmp")
+        );
+        assert_eq!(
+            temp_dir_on(false, || PathBuf::from("/host/tmp")),
+            PathBuf::from("/host/tmp")
+        );
+        assert_eq!(
+            system_temp_dir(),
+            std::env::temp_dir(),
+            "this test target is not wasm32"
+        );
+    }
+
     use super::*;
     use crate::interpreter::builtins::Registry;
 
