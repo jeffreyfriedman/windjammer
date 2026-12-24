@@ -13,7 +13,7 @@ for t in bash sh uname mktemp rm cp cut sort uniq awk tr sed cat dirname; do p=$
 run() { PATH="$nojq" "$BASH_BIN" scripts/ci/clippy-ratchet.sh --os linux --from "$1" 2>&1; }
 BASH_BIN=$(command -v bash)
 out=$(run $D/clippy_planted.json); rc=$?
-if [ $rc = 1 ] && echo "$out" | grep -q "clippy::planted_new_lint_t_b276b1 rose to 1 (baseline 0" && echo "$out" | grep -q "src/a.rs:3:5"; then
+if [ $rc = 1 ] && echo "$out" | grep -q "clippy::planted_new_lint rose to 1 (baseline 0" && echo "$out" | grep -q "src/a.rs:3:5"; then
     echo "PASS a planted new lint fails the ratchet (rc 1)"
 else echo "FAIL planted: rc=$rc, expected 1"; echo "$out"; fail=1; fi
 out=$(run $D/clippy_clean.json); rc=$?

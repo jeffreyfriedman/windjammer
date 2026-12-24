@@ -3,7 +3,7 @@
 // them; this replaces its `jq` filter, so the ratchet needs no tool that is not on every runner.
 // Usage: wj run --interpret --allow fs.read scripts/ci/clippy_diag.wj -- LOG
 // Exit: 0 listed (possibly none), 2 the log could not be read or the arguments are wrong. A line that is not JSON (cargo
-// prints some) is skipped, as `jq` would reject only that line's neighbours' worth of work: every other line still counts.
+// prints some) is skipped on its own: every other line still counts.
 use std::env
 use std::fs
 use std::json
