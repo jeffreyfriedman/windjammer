@@ -164,7 +164,13 @@ impl Interpreter {
         }
         if !is_key && !self.dup_types.is_empty() {
             if let TypeKey::Key(k) = self.type_key(module, &first) {
-                first = k.to_string();
+                // Decided by declaration: only a key that names a declared type replaces the written name. A renamed
+                // import of a function (`use m::f as g`) keys as the function's own name (`f`), which is no type and
+                // must not shadow the binding `g` the module scope holds.
+                let declared = [self.structs.contains_key(&*k), self.enums.contains_key(&*k), self.traits.contains_key(&*k)];
+                if declared.contains(&true) {
+                    first = k.to_string();
+                }
             }
         }
         if rest.is_empty() {
