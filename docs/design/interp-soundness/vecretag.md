@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 57637b4f6b6d
+last_verified: 9ee2ab420f0a
 ---
 # Soundness: retagging a local literal vector at a `Vec<f64>` / `Vec<iN>` call (`retag_arg`, resolved/expr.rs)
 

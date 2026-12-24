@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 9507be50c346
+last_verified: d59719586202
 ---
 # ADR-0020: Interpreter execution engine (tree walker vs resolved/bytecode tier)
 

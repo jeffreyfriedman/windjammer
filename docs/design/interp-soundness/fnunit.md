@@ -1,6 +1,6 @@
 ---
 status: superseded
-last_verified: 5457283f4156
+last_verified: d97641fdfafb
 ---
 # Function-level JIT unit: soundness note and decision
 

@@ -1,6 +1,6 @@
 ---
 status: rejected
-last_verified: 5457283f4156
+last_verified: d97641fdfafb
 ---
 # perf-jit-row-cache: invalidation argument (written before any change). DECISION: STOPPED, no implementation.
 

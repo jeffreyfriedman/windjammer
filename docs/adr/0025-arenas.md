@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 09234834330f
+last_verified: e563ea09cee4
 ---
 # ADR-0025: Arenas as a user capability
 

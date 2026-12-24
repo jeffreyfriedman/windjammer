@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 81b57bf0
+last_verified: eb8fd27c
 ---
 # ADR-0018: Expressiveness Phase 2
 

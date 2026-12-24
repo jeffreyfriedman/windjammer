@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: c5f404e22
+last_verified: 52afaab5d
 ---
 # ADR-0041: Printing: `print` ends the line, `write` is exact
 

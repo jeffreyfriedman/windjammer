@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 1ffe2962e
+last_verified: 8ac493415
 ---
 # ADR-0038: A world-class interpreter, as a ladder of measured rungs
 
