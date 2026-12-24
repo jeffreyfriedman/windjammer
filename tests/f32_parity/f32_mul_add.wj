@@ -1,0 +1,45 @@
+// f32 mul_add rounds ONCE. Computing it in f64 and rounding the result to f32 rounds twice: when the exact value is
+// just off a tie between two f32 values, the f64 step lands on the tie and ties-to-even picks the wrong neighbor.
+fn u(b: u32) -> u32 {
+    b
+}
+
+fn w(b: u64) -> u64 {
+    b
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x}")
+}
+
+fn main() {
+    // a * b is just above 2^-24, half an ulp of 1.0
+    let a = f32::from_bits(u(0x39800b50))
+    let b = f32::from_bits(u(0x397fe962))
+    let one: f32 = 1.0
+    show("above_tie", a.mul_add(b, one))
+    let na = f32::from_bits(u(0xb9800b50))
+    let minus_one: f32 = -1.0
+    show("negated", na.mul_add(b, minus_one))
+    // (1 + 2^-23)(1 - 2^-23) 2^-24 is just below the tie above an addend with an odd last bit
+    let c = f32::from_bits(u(0x39800001))
+    let d = f32::from_bits(u(0x397ffffe))
+    let odd = f32::from_bits(u(0x3f800001))
+    show("odd_below_tie", c.mul_add(d, odd))
+    // half the first product, taken from 1.0, where the f32 spacing is 2^-24
+    let h = f32::from_bits(u(0xb9000b50))
+    show("below_one", h.mul_add(b, one))
+    show("literal_addend", a.mul_add(b, 1.0))
+    let mut last: f32 = 0.0
+    let mut i = 0
+    while i < 300 {
+        last = a.mul_add(b, one)
+        i += 1
+    }
+    show("loop", last)
+    // f64 stays fused at f64: (1 + 2^-30)(1 - 2^-30) - 1 is -2^-60, and 0 if the product is rounded first
+    let x = f64::from_bits(w(0x3ff0000000400000))
+    let y = f64::from_bits(w(0x3fefffffff800000))
+    let z: f64 = -1.0
+    println("f64 ${x.mul_add(y, z).to_bits():016x}")
+}
