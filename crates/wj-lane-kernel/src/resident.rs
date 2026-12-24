@@ -135,6 +135,9 @@ pub struct Resident<K, T> {
     entries: HashMap<K, Entry<T>>,
     releases: Vec<u64>,
     budget: u64,
+    /// The largest one mirror may be, and the most mirrors: the device's own limits ([`Resident::set_limits`]).
+    max_buffer: u64,
+    max_entries: usize,
     used: u64,
     epoch: u64,
     last_name: u64,
@@ -148,6 +151,8 @@ impl<K: Clone + Eq + Hash, T> Resident<K, T> {
             entries: HashMap::new(),
             releases: Vec::new(),
             budget,
+            max_buffer: u64::MAX,
+            max_entries: usize::MAX,
             used: 0,
             epoch,
             last_name: 0,
@@ -157,6 +162,13 @@ impl<K: Clone + Eq + Hash, T> Resident<K, T> {
 
     pub fn budget(&self) -> u64 {
         self.budget
+    }
+
+    /// The device's limits beside the budget: no mirror over `max_buffer` bytes, no more than `max_entries` mirrors.
+    /// For a table that holds nothing yet; a mirror already held is not evicted by this.
+    pub fn set_limits(&mut self, max_buffer: u64, max_entries: usize) {
+        self.max_buffer = max_buffer;
+        self.max_entries = max_entries;
     }
 
     pub fn epoch(&self) -> u64 {
@@ -220,16 +232,22 @@ impl<K: Clone + Eq + Hash, T> Resident<K, T> {
     }
 
     /// Make room for `key` and record its mirror as current under `token`; the caller then uploads under the returned
-    /// name. A key already held keeps its name and its pin, and the upload replaces the contents. If the upload fails,
-    /// [`Resident::release`] the key. On `NoRoom` the table is unchanged.
-    pub fn admit(&mut self, key: K, shape: Shape, token: T) -> Result<u64, NoRoom> {
-        let pinned_others: u64 = self
+    /// name. `epoch` is the device's current one and is taken first ([`Resident::sync_epoch`]), so no mirror is
+    /// recorded under a dead epoch. A key already held keeps its name and its pin, and the upload replaces the
+    /// contents. If the upload fails, [`Resident::release`] the key. On `NoRoom` nothing of this epoch changes.
+    pub fn admit(&mut self, epoch: u64, key: K, shape: Shape, token: T) -> Result<u64, NoRoom> {
+        self.sync_epoch(epoch);
+        let (pinned_bytes, pinned_count) = self
             .entries
             .iter()
             .filter(|(k, e)| e.mirror.pinned && **k != key)
-            .map(|(_, e)| e.mirror.shape.bytes)
-            .sum();
-        if shape.bytes > self.budget.saturating_sub(pinned_others) {
+            .fold((0u64, 0usize), |(b, n), (_, e)| {
+                (b + e.mirror.shape.bytes, n + 1)
+            });
+        if shape.bytes > self.max_buffer
+            || shape.bytes > self.budget.saturating_sub(pinned_bytes)
+            || pinned_count >= self.max_entries
+        {
             return Err(NoRoom);
         }
         // out of the table first: what it holds now is replaced, and it must not be evicted to make room for itself
@@ -238,6 +256,7 @@ impl<K: Clone + Eq + Hash, T> Resident<K, T> {
             self.used -= m.shape.bytes;
         }
         self.evict_down_to(self.budget - shape.bytes);
+        while self.entries.len() >= self.max_entries && self.evict_oldest() {}
         let name = match old {
             Some(m) => m.name,
             None => {
@@ -300,6 +319,8 @@ impl<K: Clone + Eq + Hash, T> Resident<K, T> {
     }
 
     /// The host buffer was dropped (or its upload failed): forget the mirror, pinned or not, and queue its name (2.5).
+    /// The queued name is good only in this epoch. A release that is never sent, or that fails, is made up for by the
+    /// epoch moving (and the namespace reset the device side sends with it), not by queueing the name again.
     pub fn release(&mut self, key: &K) -> bool {
         let Some(e) = self.entries.remove(key) else {
             return false;
@@ -312,16 +333,18 @@ impl<K: Clone + Eq + Hash, T> Resident<K, T> {
     /// Release the least recently used unpinned mirrors until at most `limit` bytes are held, or only pinned mirrors
     /// are left. After an out-of-memory reply the caller passes half the budget (3.7).
     pub fn evict_down_to(&mut self, limit: u64) {
-        while self.used > limit {
-            let oldest = self
-                .entries
-                .iter()
-                .filter(|(_, e)| !e.mirror.pinned)
-                .min_by_key(|(_, e)| e.last_use)
-                .map(|(k, _)| k.clone());
-            let Some(key) = oldest else { break };
-            self.release(&key);
-        }
+        while self.used > limit && self.evict_oldest() {}
+    }
+
+    /// Release the least recently used unpinned mirror; `false` when every mirror is pinned or there is none.
+    fn evict_oldest(&mut self) -> bool {
+        let oldest = self
+            .entries
+            .iter()
+            .filter(|(_, e)| !e.mirror.pinned)
+            .min_by_key(|(_, e)| e.last_use)
+            .map(|(k, _)| k.clone());
+        oldest.is_some_and(|key| self.release(&key))
     }
 
     /// Change the budget, evicting down to it. Refused, with nothing changed, when the pinned mirrors alone are over it.

@@ -34,8 +34,8 @@ fn the_budget_is_a_quarter_unless_declared() {
 #[test]
 fn an_epoch_change_kills_every_mirror() {
     let mut r: Resident<u32, u64> = Resident::new(100, 0);
-    let first = r.admit(1, shape(40), 7).unwrap();
-    r.admit(2, shape(40), 7).unwrap();
+    let first = r.admit(0, 1, shape(40), 7).unwrap();
+    r.admit(0, 2, shape(40), 7).unwrap();
     r.release(&2);
     r.sync_epoch(1);
     assert_eq!(r.lookup(&1, |t| *t == 7), Lookup::Miss);
@@ -45,17 +45,53 @@ fn an_epoch_change_kills_every_mirror() {
         Vec::<u64>::new(),
         "old-epoch names are not released one by one"
     );
-    let second = r.admit(1, shape(40), 7).unwrap();
+    let second = r.admit(1, 1, shape(40), 7).unwrap();
     assert_ne!(first, second, "a name is never reused");
     assert_eq!(r.mirror(&1).map(|m| m.epoch), Some(1));
 }
 
 #[test]
+fn admit_takes_the_device_epoch() {
+    let mut r: Resident<u32, u64> = Resident::new(100, 0);
+    r.admit(0, 1, shape(40), 7).unwrap();
+    r.admit(0, 2, shape(40), 7).unwrap();
+    r.admit(1, 3, shape(40), 7).unwrap();
+    assert_eq!(r.epoch(), 1);
+    assert_eq!(r.mirror(&3).map(|m| m.epoch), Some(1));
+    assert_eq!((r.len(), r.resident_bytes()), (1, 40));
+    assert_eq!(r.take_releases(), Vec::<u64>::new());
+}
+
+#[test]
+fn a_mirror_over_the_largest_buffer_is_refused() {
+    let mut r: Resident<u32, u64> = Resident::new(100, 0);
+    r.set_limits(40, usize::MAX);
+    r.admit(0, 1, shape(40), 0).unwrap();
+    assert_eq!(r.admit(0, 2, shape(41), 0), Err(NoRoom));
+    assert_eq!((r.len(), r.resident_bytes()), (1, 40));
+}
+
+#[test]
+fn the_mirror_count_stays_within_the_devices() {
+    let mut r: Resident<u32, u64> = Resident::new(100, 0);
+    r.set_limits(u64::MAX, 2);
+    let a = r.admit(0, 1, shape(1), 0).unwrap();
+    let b = r.admit(0, 2, shape(1), 0).unwrap();
+    let c = r.admit(0, 3, shape(1), 0).unwrap();
+    assert_eq!(r.lru_names(), vec![b, c]);
+    assert_eq!(r.take_releases(), vec![a]);
+    r.pin(&2);
+    r.pin(&3);
+    assert_eq!(r.admit(0, 4, shape(1), 0), Err(NoRoom));
+    assert_eq!(r.admit(0, 3, shape(2), 0), Ok(c), "a held key is not one more");
+}
+
+#[test]
 fn eviction_takes_the_least_recently_used() {
     let mut r: Resident<u32, u64> = Resident::new(100, 0);
-    let a = r.admit(1, shape(40), 0).unwrap();
-    let b = r.admit(2, shape(40), 0).unwrap();
-    let c = r.admit(3, shape(40), 0).unwrap();
+    let a = r.admit(0, 1, shape(40), 0).unwrap();
+    let b = r.admit(0, 2, shape(40), 0).unwrap();
+    let c = r.admit(0, 3, shape(40), 0).unwrap();
     assert_eq!(r.lru_names(), vec![b, c]);
     assert_eq!(r.take_releases(), vec![a]);
 }
@@ -63,10 +99,10 @@ fn eviction_takes_the_least_recently_used() {
 #[test]
 fn a_hit_refreshes_recency() {
     let mut r: Resident<u32, u64> = Resident::new(100, 0);
-    let a = r.admit(1, shape(40), 0).unwrap();
-    let b = r.admit(2, shape(40), 0).unwrap();
+    let a = r.admit(0, 1, shape(40), 0).unwrap();
+    let b = r.admit(0, 2, shape(40), 0).unwrap();
     assert_eq!(r.lookup(&1, |t| *t == 0), Lookup::Hit(a));
-    let c = r.admit(3, shape(40), 0).unwrap();
+    let c = r.admit(0, 3, shape(40), 0).unwrap();
     assert_eq!(r.lru_names(), vec![a, c]);
     assert_eq!(r.take_releases(), vec![b]);
 }
@@ -74,27 +110,27 @@ fn a_hit_refreshes_recency() {
 #[test]
 fn the_budget_is_exact_to_the_byte() {
     let mut r: Resident<u32, u64> = Resident::new(100, 0);
-    r.admit(1, shape(60), 0).unwrap();
-    r.admit(2, shape(40), 0).unwrap();
+    r.admit(0, 1, shape(60), 0).unwrap();
+    r.admit(0, 2, shape(40), 0).unwrap();
     assert_eq!(
         (r.len(), r.resident_bytes()),
         (2, 100),
         "exactly the budget fits"
     );
-    r.admit(3, shape(1), 0).unwrap();
+    r.admit(0, 3, shape(1), 0).unwrap();
     assert_eq!(
         (r.len(), r.resident_bytes()),
         (2, 41),
         "one byte more evicts"
     );
-    assert_eq!(r.admit(4, shape(101), 0), Err(NoRoom));
+    assert_eq!(r.admit(0, 4, shape(101), 0), Err(NoRoom));
     assert_eq!(r.resident_bytes(), 41, "a refusal changes nothing");
 }
 
 #[test]
 fn a_dropped_key_queues_its_name() {
     let mut r: Resident<u32, u64> = Resident::new(100, 0);
-    let a = r.admit(1, shape(40), 0).unwrap();
+    let a = r.admit(0, 1, shape(40), 0).unwrap();
     assert!(r.release(&1));
     assert!(!r.release(&1));
     assert_eq!(r.lookup(&1, |t| *t == 0), Lookup::Miss);
@@ -105,10 +141,10 @@ fn a_dropped_key_queues_its_name() {
 #[test]
 fn a_stale_token_is_never_a_hit() {
     let mut r: Resident<u32, u64> = Resident::new(100, 0);
-    let a = r.admit(1, shape(40), 5).unwrap();
+    let a = r.admit(0, 1, shape(40), 5).unwrap();
     assert_eq!(r.lookup(&1, |t| *t == 6), Lookup::Stale);
     assert_eq!(
-        r.admit(1, shape(40), 6),
+        r.admit(0, 1, shape(40), 6),
         Ok(a),
         "a re-upload keeps the name"
     );
@@ -122,13 +158,13 @@ fn a_stale_token_is_never_a_hit() {
 #[test]
 fn a_pinned_mirror_is_never_evicted() {
     let mut r: Resident<u32, u64> = Resident::new(100, 0);
-    let a = r.admit(1, shape(60), 0).unwrap();
+    let a = r.admit(0, 1, shape(60), 0).unwrap();
     assert!(r.pin(&1));
-    let b = r.admit(2, shape(40), 0).unwrap();
-    let c = r.admit(3, shape(40), 0).unwrap();
+    let b = r.admit(0, 2, shape(40), 0).unwrap();
+    let c = r.admit(0, 3, shape(40), 0).unwrap();
     assert_eq!(r.lru_names(), vec![a, c]);
     assert_eq!(r.take_releases(), vec![b]);
-    assert_eq!(r.admit(4, shape(41), 0), Err(NoRoom));
+    assert_eq!(r.admit(0, 4, shape(41), 0), Err(NoRoom));
     assert_eq!(r.set_budget(59), Err(NoRoom));
     assert_eq!(r.budget(), 100);
     r.unpin_all();
@@ -191,8 +227,8 @@ impl ResidentDevice for Recorder {
 fn releases_leave_as_one_batch() {
     let mut dev = Recorder::default();
     let mut r: Resident<u32, u64> = Resident::new(100, 0);
-    let a = r.admit(1, shape(40), 0).unwrap();
-    let b = r.admit(2, shape(40), 0).unwrap();
+    let a = r.admit(0, 1, shape(40), 0).unwrap();
+    let b = r.admit(0, 2, shape(40), 0).unwrap();
     r.release(&1);
     r.release(&2);
     r.flush_releases(&mut dev).unwrap();
@@ -202,7 +238,7 @@ fn releases_leave_as_one_batch() {
         vec![vec![a, b]],
         "one job, and none for an empty queue"
     );
-    r.admit(3, shape(40), 0).unwrap();
+    r.admit(0, 3, shape(40), 0).unwrap();
     r.release(&3);
     dev.epoch = 1;
     r.flush_releases(&mut dev).unwrap();
@@ -363,7 +399,7 @@ fn ten_thousand_random_steps_match_the_reference() {
             30..=54 => {
                 let bytes = 1 + rng.below(40);
                 let before = model.releases.len();
-                let got = r.admit(key, shape(bytes), gen);
+                let got = r.admit(epoch, key, shape(bytes), gen);
                 assert_eq!(
                     got,
                     model.admit(key, bytes, gen),

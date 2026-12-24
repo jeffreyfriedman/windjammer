@@ -48,11 +48,16 @@ impl Residency {
         self.clients.get(client)?.get(&name).copied()
     }
 
-    /// Would `client` still be under every cap after keeping `uploads` (floats at `width`)?
-    pub fn fits(&self, client: &str, width: Width, uploads: &[Upload], caps: &Caps) -> Result<(), Code> {
+    /// Would `client` still be under every cap after keeping `uploads` (floats at `width`), none of them larger than
+    /// the device's `max_buffer`?
+    pub fn fits(&self, client: &str, width: Width, uploads: &[Upload], caps: &Caps, max_buffer: u64) -> Result<(), Code> {
         let mut new: HashMap<u64, u64> = HashMap::new();
         for u in uploads {
-            if new.insert(u.name, bytes(width, u.data.kind(), u.data.len() as u64)).is_some() {
+            let size = bytes(width, u.data.kind(), u.data.len() as u64);
+            if size > max_buffer {
+                return Err(Code::Cap);
+            }
+            if new.insert(u.name, size).is_some() {
                 return Err(Code::Malformed); // one name twice in a job
             }
         }
@@ -97,6 +102,13 @@ impl Residency {
             self.clients.remove(client);
         }
         true
+    }
+
+    /// Free everything `client` holds.
+    pub fn reset_client(&mut self, client: &str, dev: &mut dyn Device) {
+        if let Some(mine) = self.clients.remove(client) {
+            mine.values().for_each(|h| dev.free(h.slot));
+        }
     }
 
     /// Free everything held by the clients `live` rejects.

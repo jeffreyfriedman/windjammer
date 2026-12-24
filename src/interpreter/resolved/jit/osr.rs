@@ -269,6 +269,7 @@ fn gpu_launch_for(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, uni
             return Gpu::Cpu;
         }
     }
+    gl::current(it, b, &gpu);
     close_body(it, b, reg, site.stmt);
     Gpu::Done
 }

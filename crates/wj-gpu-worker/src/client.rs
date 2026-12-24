@@ -38,7 +38,7 @@ impl Absent {
 pub enum Failure {
     /// The worker stopped listening.
     NoWorker,
-    /// No result before the deadline (and its margin).
+    /// No result before the deadline (and its grace).
     Timeout,
     /// The result did not decode as an answer to this job.
     Malformed,
@@ -51,6 +51,12 @@ pub enum Failure {
 pub struct Status {
     pub device: String,
     pub admitted: Admitted,
+    /// The device's memory budget in bytes; `None` when it reports none.
+    pub budget: Option<u64>,
+    /// The largest buffer the device can keep, and the most bytes and buffers one client may keep.
+    pub max_buffer: u64,
+    pub resident_bytes: u64,
+    pub resident_bufs: u64,
 }
 
 fn parse_status(text: &str) -> Option<Status> {
@@ -58,7 +64,15 @@ fn parse_status(text: &str) -> Option<Status> {
     if get("version")? != proto::VERSION.to_string() {
         return None;
     }
-    Some(Status { device: get("device")?.to_string(), admitted: Admitted { f32: get("f32")? == "pass", f64: get("f64")? == "pass" } })
+    let number = |k: &str| get(k).and_then(|v| v.parse::<u64>().ok());
+    Some(Status {
+        device: get("device")?.to_string(),
+        admitted: Admitted { f32: get("f32")? == "pass", f64: get("f64")? == "pass" },
+        budget: number("budget"),
+        max_buffer: number("max_buffer")?,
+        resident_bytes: number("resident_bytes")?,
+        resident_bufs: number("resident_bufs")?,
+    })
 }
 
 /// A connection to the worker of one spool.
@@ -75,7 +89,12 @@ pub struct Client {
 }
 
 /// The time a result may arrive after the job's deadline (transport and queueing).
-const MARGIN: Duration = Duration::from_millis(1000);
+pub const CLIENT_GRACE_MS: u32 = 2000;
+
+/// How long a client waits for the result of a job whose deadline is `deadline_ms`, before it gives the job up.
+pub fn wait_for(deadline_ms: u32) -> Duration {
+    Duration::from_millis(deadline_ms as u64 + CLIENT_GRACE_MS as u64)
+}
 
 /// A process-unique client id: `[a-z0-9]{1,32}`.
 fn client_id() -> String {
@@ -119,7 +138,7 @@ impl Client {
                 return Err(Failure::NoWorker);
             }
         }
-        let until = Instant::now() + Duration::from_millis(job.deadline_ms as u64) + MARGIN;
+        let until = Instant::now() + wait_for(job.deadline_ms);
         let expect = job.expect();
         loop {
             match spool::take_file(&self.out, &rname, 1 << 32) {

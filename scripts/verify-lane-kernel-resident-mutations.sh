@@ -49,6 +49,12 @@ mutate 's/r\.lo <= end \{/r.lo <= end + 1 {/' reads_merge_only_when_they_touch
 mutate 's/if !current \{/if current && !current {/' a_stale_token_is_never_a_hit
 # a pinned mirror is evicted
 mutate 's/\.filter\(\|\(_, e\)\| !e\.mirror\.pinned\)/.filter(|(_, e)| e.last_use > 0)/' a_pinned_mirror_is_never_evicted
+# admit does not take the caller's epoch
+mutate 's/self\.sync_epoch\(epoch\);\n        let \(pinned_bytes/let (pinned_bytes/' admit_takes_the_device_epoch
+# the device's largest buffer is ignored
+mutate 's/shape\.bytes > self\.max_buffer/shape.bytes > u64::MAX/' a_mirror_over_the_largest_buffer_is_refused
+# the device's mirror count is ignored
+mutate 's/while self\.entries\.len\(\) >= self\.max_entries && self\.evict_oldest\(\) \{\}//' the_mirror_count_stays_within_the_devices
 echo "survivors: $survivors  not run: $notrun"
 [ "$survivors" -eq 0 ] || exit 1
 [ "$notrun" -eq 0 ] || exit 3

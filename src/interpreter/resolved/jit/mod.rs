@@ -35,6 +35,8 @@ mod bounds_elide;
 mod shadow;
 mod offload;
 pub(crate) mod gpu_launch;
+#[cfg(unix)]
+mod gpu_residency;
 pub(crate) mod osr;
 mod rt;
 mod rows;

@@ -72,19 +72,32 @@ pub trait Device {
     fn reset(&mut self);
     /// A count that changes whenever the device dropped its slots; the worker then forgets every resident name.
     fn epoch(&self) -> u64;
+    /// The device's memory budget in bytes. `None`: it reports none, and a client then keeps nothing resident.
+    fn budget(&self) -> Option<u64> {
+        None
+    }
+    /// The largest buffer the device can keep, in bytes.
+    fn max_buffer_size(&self) -> u64 {
+        u64::MAX
+    }
 }
 
-/// The status file's text (advisory: the client verifies every result regardless, T13).
-pub fn status_text(dev: &dyn Device) -> String {
+/// The status file's text (advisory: the client verifies every result regardless, T13). `resident_bytes` and
+/// `resident_bufs` are what one client may keep.
+pub fn status_text(dev: &dyn Device, caps: &Caps) -> String {
     let a = dev.admitted();
     let pass = |b: bool| if b { "pass" } else { "fail" };
+    let budget = dev.budget().map_or(String::new(), |b| format!("budget={b}\n"));
     format!(
-        "version={}\nkinds=compute\ndevice={}\nf32={}\nf64={}\npid={}\n",
+        "version={}\nkinds=compute\ndevice={}\nf32={}\nf64={}\npid={}\n{budget}max_buffer={}\nresident_bytes={}\nresident_bufs={}\n",
         proto::VERSION,
         dev.key().replace(['\n', '='], "_"),
         pass(a.f32),
         pass(a.f64),
-        std::process::id()
+        std::process::id(),
+        dev.max_buffer_size(),
+        caps.max_resident_bytes.min(caps.max_resident_total_bytes),
+        caps.max_resident_bufs
     )
 }
 
@@ -126,7 +139,7 @@ fn open(root: &Path) -> io::Result<Option<Spool>> {
 pub fn serve_with(root: &Path, dev: &mut dyn Device, caps: &Caps, stop: &AtomicBool) -> io::Result<Stopped> {
     std::fs::create_dir_all(root)?;
     let Some(sp) = open(root)? else { return Ok(Stopped::AlreadyServing) };
-    spool::write_file(&sp.root, STATUS, status_text(dev).as_bytes())?;
+    spool::write_file(&sp.root, STATUS, status_text(dev, caps).as_bytes())?;
     let mut errors = 0u32;
     let mut held = Residency::new(dev.epoch());
     loop {
@@ -191,6 +204,10 @@ impl Server<'_> {
             Request::Upload { width, upload } => self.upload(job.deadline_ms, width, upload),
             Request::Release { names } => self.release(&names),
             Request::Read { name, lo, n } => self.read(job.deadline_ms, name, lo, n),
+            Request::ResetNamespace => {
+                self.held.reset_client(self.client, self.dev);
+                Ok(Reply::Done)
+            }
         };
         (reply.unwrap_or_else(Reply::Err), width)
     }
@@ -203,7 +220,7 @@ impl Server<'_> {
             return Err(Code::WidthNotAdmitted);
         }
         // every check comes before anything is kept
-        self.held.fits(self.client, k.width, &uploads, self.caps)?;
+        self.held.fits(self.client, k.width, &uploads, self.caps, self.dev.max_buffer_size())?;
         for (i, b) in k.bufs.iter().enumerate() {
             let Data::Resident { name, kind, len } = b.data else { continue };
             let found = match uploads.iter().find(|u| u.name == name) {
@@ -254,7 +271,7 @@ impl Server<'_> {
         if upload.data.kind() == kir::BufKind::Float && !self.dev.admitted().admits(width) {
             return Err(Code::WidthNotAdmitted);
         }
-        self.held.fits(self.client, width, std::slice::from_ref(&upload), self.caps)?;
+        self.held.fits(self.client, width, std::slice::from_ref(&upload), self.caps, self.dev.max_buffer_size())?;
         match self.held.store(self.client, width, upload, self.dev) {
             Ok(()) => Ok(Reply::Done),
             Err(e) => Err(self.device_error(e, deadline_ms)),

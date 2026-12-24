@@ -3,6 +3,7 @@
 //!
 //! - `resident`: which buffers stay on the device (design `interp-offload-residency-readback.md`, section 5).
 //!
-//! Planned, not here yet: the kernel IR, its validator, its reference semantics and the cost model.
+//! This crate is runtime only. The device kernel IR, its validator and its reference semantics are KIR v2 in
+//! `crates/wj-kir`. Planned here, not here yet: the cost model.
 
 pub mod resident;

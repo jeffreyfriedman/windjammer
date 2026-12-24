@@ -638,3 +638,48 @@ fn a_failed_read_back_leaves_the_buffer_held() {
     assert_eq!(read(&mut c, 2, 8), Reply::Err(Code::OutOfMemory));
     assert!(matches!(c.submit(&j), Ok(Reply::Ok { .. })), "the buffers are still bound");
 }
+
+#[test]
+fn a_namespace_reset_frees_only_the_senders_buffers() {
+    let root = spool("reset");
+    let (_w, held) = start_counting(&root, Fault::None, Caps::default());
+    let mut a = client::connect(&root).expect("connect");
+    let mut b = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut a, 1, floats(10)), Reply::Done);
+    assert_eq!(upload(&mut a, 2, floats(10)), Reply::Done);
+    assert_eq!(upload(&mut b, 1, floats(3)), Reply::Done);
+    assert_eq!(send(&mut a, Request::ResetNamespace), Reply::Done);
+    assert_eq!(held.load(Ordering::SeqCst), 3);
+    assert_eq!(read(&mut a, 1, 10), Reply::Err(Code::UnknownBuffer));
+    assert_eq!(read(&mut b, 1, 3), got(floats(3)));
+    assert_eq!(send(&mut a, Request::ResetNamespace), Reply::Done, "holding nothing is not an error");
+}
+
+#[test]
+fn a_buffer_over_the_devices_largest_is_refused() {
+    let root = spool("maxbuf");
+    let mut dev = FakeDevice::new(BOTH, Fault::None);
+    dev.max_buffer = 40;
+    let _w = Handle::spawn(&root, Box::new(dev), Caps::default()).expect("worker starts");
+    let mut c = client::connect(&root).expect("connect");
+    assert_eq!(c.status.max_buffer, 40);
+    assert_eq!(upload(&mut c, 1, floats(10)), Reply::Done);
+    assert_eq!(upload(&mut c, 2, floats(11)), Reply::Err(Code::Cap));
+    assert_eq!(read(&mut c, 2, 11), Reply::Err(Code::UnknownBuffer));
+}
+
+#[test]
+fn the_status_states_the_budget_and_one_clients_caps() {
+    let root = spool("budget");
+    let mut dev = FakeDevice::new(BOTH, Fault::None);
+    dev.budget = Some(4096);
+    let caps = Caps { max_resident_bytes: 800, max_resident_total_bytes: 600, max_resident_bufs: 3, ..Caps::default() };
+    let w = Handle::spawn(&root, Box::new(dev), caps).expect("worker starts");
+    let s = client::connect(&root).expect("connect").status.clone();
+    assert_eq!((s.budget, s.resident_bytes, s.resident_bufs), (Some(4096), 600, 3));
+    drop(w);
+    let mut dev = FakeDevice::new(BOTH, Fault::None);
+    dev.budget = None;
+    let _w = Handle::spawn(&root, Box::new(dev), Caps::default()).expect("worker starts");
+    assert_eq!(client::connect(&root).expect("connect").status.budget, None);
+}

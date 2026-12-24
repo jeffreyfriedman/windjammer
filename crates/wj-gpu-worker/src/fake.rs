@@ -22,6 +22,9 @@ pub enum Fault {
     Delay(u64),
     /// Flag every `k`-th lane (a device that cannot do those lanes bit-exactly).
     FlagEvery(u32),
+    /// At the first launch only: flag every `k`-th lane and store a wrong value there, in the result and in a resident
+    /// buffer alike.
+    FlagWrong(u32),
     /// Flush subnormal results to zero (a device without the precise contract).
     Ftz,
     /// Answer correctly for this many launches, then flip every stored lane (a device that goes wrong after the
@@ -44,13 +47,25 @@ pub struct FakeDevice {
     pub launches: u64,
     /// Elements held in resident slots right now (shared, so a test sees it while the worker owns the device).
     pub held_elems: Arc<AtomicU64>,
+    /// The budget it reports, and the largest buffer it keeps.
+    pub budget: Option<u64>,
+    pub max_buffer: u64,
     slots: HashMap<u64, Data>,
     epoch: u64,
 }
 
 impl FakeDevice {
     pub fn new(admitted: Admitted, fault: Fault) -> FakeDevice {
-        FakeDevice { admitted, fault, launches: 0, held_elems: Arc::default(), slots: HashMap::new(), epoch: 0 }
+        FakeDevice {
+            admitted,
+            fault,
+            launches: 0,
+            held_elems: Arc::default(),
+            budget: Some(1 << 30),
+            max_buffer: u64::MAX,
+            slots: HashMap::new(),
+            epoch: 0,
+        }
     }
 
     fn count(&self) {
@@ -104,6 +119,14 @@ impl Device for FakeDevice {
         self.epoch
     }
 
+    fn budget(&self) -> Option<u64> {
+        self.budget
+    }
+
+    fn max_buffer_size(&self) -> u64 {
+        self.max_buffer
+    }
+
     fn run(&mut self, k: &Kernel, deadline: Instant) -> Result<Output, DeviceError> {
         self.launches += 1;
         match self.fault {
@@ -131,10 +154,13 @@ impl Device for FakeDevice {
                 return Err(DeviceError::Timeout);
             }
             kir::eval_lane(k, lane, &mut out, mode, &mut scratch);
-            if let Fault::FlagEvery(e) = self.fault {
-                if e > 0 && lane % e == 0 {
-                    flags.push(lane);
-                }
+            let every = match self.fault {
+                Fault::FlagEvery(e) => e,
+                Fault::FlagWrong(e) if self.launches == 1 => e,
+                _ => 0,
+            };
+            if every > 0 && lane % every == 0 {
+                flags.push(lane);
             }
         }
         if Instant::now() > deadline {
@@ -155,6 +181,11 @@ impl Device for FakeDevice {
                 if matches!(self.fault, Fault::CorruptAfter(c) if self.launches > c) {
                     for x in &mut v[lo..lo + k.n as usize] {
                         *x = flip(*x, k.width);
+                    }
+                }
+                if matches!(self.fault, Fault::FlagWrong(_)) {
+                    for &l in &flags {
+                        v[lo + l as usize] = flip(v[lo + l as usize], k.width);
                     }
                 }
                 v[lo..lo + k.n as usize].to_vec()

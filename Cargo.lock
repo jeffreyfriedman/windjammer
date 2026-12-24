@@ -5217,6 +5217,7 @@ dependencies = [
  "url",
  "windows-sys 0.61.2",
  "wj-gpu-worker",
+ "wj-lane-kernel",
 ]
 
 [[package]]

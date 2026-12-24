@@ -18,10 +18,11 @@
 //! **Identity.** `body_id` is 0 until something asks for it (`body_id()`), then a value from a process-wide counter
 //! that is never reused. A clone (what `Rc::make_mut` makes of a shared body) is a new value and starts at 0 again,
 //! so it can never be mistaken for its source. Addresses are never identities (a freed `Rc` address is reused).
+//! Dropping a body that has an identity queues it (`take_dropped_bodies`), so residency can free its device mirror.
 
 use super::int::IntTy;
 use super::value::{FloatTy, Value};
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Clone, Debug)]
@@ -56,6 +57,27 @@ pub struct VecBody {
 
 /// The source of `body_id`s: process-wide, starts at 1, never reused.
 static NEXT_BODY_ID: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    /// Identities of dropped bodies that had one, until residency takes them. An interpreter's values stay on its
+    /// thread, so its bodies are dropped there.
+    static DROPPED: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The identities of the bodies dropped on this thread since the last call.
+pub(crate) fn take_dropped_bodies() -> Vec<u64> {
+    DROPPED.with(|d| std::mem::take(&mut *d.borrow_mut()))
+}
+
+impl Drop for VecBody {
+    fn drop(&mut self) {
+        let id = self.id.get();
+        if id != 0 {
+            // `try_with`: a body dropped while the thread is torn down has no device mirror left to free
+            let _ = DROPPED.try_with(|d| d.borrow_mut().push(id));
+        }
+    }
+}
 
 impl Clone for VecBody {
     /// A copy is a new value: a fresh (unassigned) id, never the source's.

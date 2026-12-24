@@ -78,6 +78,10 @@ mutate kill $C/src/worker.rs 's/            self\.dev\.reset\(\);\n/\n/' --test 
 mutate kill $C/src/worker.rs 's/doomed\.extend\(/let _ = (/' --test worker a_failed_run
 # Transport: a poll that finds no result removes the name anyway
 mutate kill $C/src/spool.rs 's/if !matches!\(&opened, Err\(e\) if e\.kind\(\) == io::ErrorKind::NotFound\)/if true/' --lib polling_for_a_result
+# A namespace reset keeps the buffers
+mutate kill $C/src/worker.rs 's/self\.held\.reset_client\(self\.client, self\.dev\);/let _ = self.client;/' --test worker a_namespace_reset
+# The device's largest buffer is ignored
+mutate kill $C/src/residency.rs 's/if size > max_buffer \{/if size > max_buffer \&\& false {/' --test worker a_buffer_over_the_devices_largest
 echo "survivors: $survivors  not run: $notrun"
 [ "$survivors" -eq 0 ] || exit 1
 [ "$notrun" -eq 0 ] || exit 3

@@ -6,7 +6,7 @@ use crate::kir::{Buf, BufKind, CmpOp, Data, FOp, Kernel, Op, Uni, Width};
 
 pub const JOB_MAGIC: &[u8; 4] = b"WJGJ";
 pub const RES_MAGIC: &[u8; 4] = b"WJGR";
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 
 /// What a job asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +20,8 @@ pub enum Kind {
     Release = 4,
     /// Read a range of a resident buffer back.
     Read = 5,
+    /// Free every resident buffer of the client that sends it.
+    ResetNamespace = 6,
 }
 
 /// A buffer for the worker to keep on the device under `name`, a number the client chooses. Names are the client's own:
@@ -44,6 +46,9 @@ pub enum Request {
     Release { names: Vec<u64> },
     /// Elements `lo..lo + n` of a held buffer.
     Read { name: u64, lo: u64, n: u64 },
+    /// Free everything the client holds: what it sends after giving up on a job or on a device epoch, when it no longer
+    /// knows which of its names the worker kept. Holding nothing is not an error.
+    ResetNamespace,
 }
 
 /// A job.
@@ -74,7 +79,7 @@ impl Job {
     pub fn expect(&self) -> Expect {
         match &self.request {
             Request::Run { kernel, .. } => Expect::Run { width: kernel.width, n: kernel.n },
-            Request::Upload { .. } | Request::Release { .. } => Expect::Done,
+            Request::Upload { .. } | Request::Release { .. } | Request::ResetNamespace => Expect::Done,
             Request::Read { n, .. } => Expect::Read { n: *n },
         }
     }
@@ -363,6 +368,7 @@ pub fn encode_job(j: &Job) -> Vec<u8> {
         Request::Upload { width, .. } => (Kind::Upload, *width),
         Request::Release { .. } => (Kind::Release, Width::F32),
         Request::Read { .. } => (Kind::Read, Width::F32),
+        Request::ResetNamespace => (Kind::ResetNamespace, Width::F32),
     };
     let mut o = Vec::new();
     o.extend_from_slice(JOB_MAGIC);
@@ -382,6 +388,7 @@ pub fn encode_job(j: &Job) -> Vec<u8> {
             names.iter().for_each(|n| o.extend_from_slice(&n.to_le_bytes()));
         }
         Request::Read { name, lo, n } => [name, lo, n].iter().for_each(|x| o.extend_from_slice(&x.to_le_bytes())),
+        Request::ResetNamespace => {}
     }
     o
 }
@@ -401,6 +408,7 @@ pub fn job_kind(bytes: &[u8]) -> Result<Kind, Bad> {
         3 => Ok(Kind::Upload),
         4 => Ok(Kind::Release),
         5 => Ok(Kind::Read),
+        6 => Ok(Kind::ResetNamespace),
         _ => Err(Bad(Code::Unsupported)),
     }
 }
@@ -442,7 +450,7 @@ pub fn decode_job(bytes: &[u8], caps: &Caps) -> Result<Job, Bad> {
         _ => return Err(Bad(Code::Malformed)),
     };
     let deadline_ms = r.u32()?;
-    if matches!(job, Kind::Release | Kind::Read) && width != Width::F32 {
+    if matches!(job, Kind::Release | Kind::Read | Kind::ResetNamespace) && width != Width::F32 {
         return Err(Bad(Code::Malformed));
     }
     let request = match job {
@@ -465,6 +473,7 @@ pub fn decode_job(bytes: &[u8], caps: &Caps) -> Result<Job, Bad> {
             Request::Release { names: (0..n).map(|_| r.u64()).collect::<Result<_, _>>()? }
         }
         Kind::Read => Request::Read { name: r.u64()?, lo: r.u64()?, n: r.u64()? },
+        Kind::ResetNamespace => Request::ResetNamespace,
         Kind::Panel => return Err(Bad(Code::Unsupported)),
     };
     r.end()?;
@@ -680,6 +689,7 @@ mod tests {
             Request::Upload { width: Width::F64, upload: floats },
             Request::Release { names: vec![0, 7, u64::MAX] },
             Request::Read { name: 7, lo: 2, n: 5 },
+            Request::ResetNamespace,
         ]
         .into_iter()
         .map(|request| Job { deadline_ms: 500, request })

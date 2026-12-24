@@ -12,6 +12,9 @@
 //! - any difference, a flagged lane, or a worker error bars the kernel for the rest of the run; a missing worker
 //!   or a failed transport turns the route off for the rest of the run (one `[gpu]` line under `WJ_JIT_DEBUG`).
 //!
+//! Vectors the device already holds are bound by name (`gpu_residency.rs`). A written vector's mirror counts as current
+//! only after its launch is verified: a comparison that agreed, or a commit whose re-run lanes agreed.
+//!
 //! The route never changes a program's output: every path that is not a verified device result is the CPU's.
 
 use super::offload::{self, Decision, Guard, Kernel, Op, VElem, Width};
@@ -19,19 +22,22 @@ use crate::interpreter::engine::Interpreter;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::resolved::osr::{OsrSite, Reg, SlotKind};
 use crate::interpreter::value::{FloatTy, Value};
-use crate::interpreter::vecbody::Packed;
+use crate::interpreter::vecbody::{Packed, VecBody};
 use crate::parser::BinaryOp;
 use std::cell::Cell;
 use std::rc::Rc;
-use wj_gpu_worker::kir;
+use wj_gpu_worker::{kir, proto};
 
 /// Launches of a kernel compared in full against the CPU before its lanes are committed.
 const FULL: u32 = 8;
 /// Committed launches re-run one lane in `SAMPLE_EVERY` through the CPU unit, and never fewer than `SAMPLE_MIN`.
 const SAMPLE_EVERY: u32 = 1024;
 const SAMPLE_MIN: u32 = 64;
-/// The deadline a launch asks of the worker.
-const DEADLINE_MS: u32 = 5000;
+/// A job for the worker. Its deadline is the worker's own cap on a job, so a job the worker is still working on is not
+/// given up first: the client waits `client::wait_for` this long, which adds its grace.
+pub(super) fn job(request: proto::Request) -> proto::Job {
+    proto::Job { deadline_ms: wj_gpu_worker::caps::Caps::default().max_job_ms as u32, request }
+}
 
 /// A loop classification's offload decision and its launch record.
 pub(crate) struct Site {
@@ -64,7 +70,7 @@ pub(crate) enum Conn {
     /// No worker route for the rest of the run.
     Off,
     #[cfg(unix)]
-    Up(Box<wj_gpu_worker::client::Client>),
+    Up(Box<super::gpu_residency::Link>),
 }
 
 /// The written vectors' lanes before a launch (`lo..lo + n` of each written vector, by slot).
@@ -87,6 +93,8 @@ pub(crate) enum Launched {
 pub(crate) struct Pending {
     site: Rc<Site>,
     gpu: Pre,
+    /// The device flagged lanes: there is nothing to compare, and what it keeps is not the host's.
+    flagged: bool,
 }
 
 fn say(it: &Interpreter, site: &OsrSite, what: &str) {
@@ -105,7 +113,7 @@ fn bar(it: &Interpreter, site: &OsrSite, g: &Site, why: &str) {
 /// on, the kernel is not barred and its guards hold now.
 pub(crate) fn launch(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, refs: &[(&'static str, usize)], g: &Rc<Site>, lo: i128, hi: i128) -> Launched {
     let Some(k) = g.kernel() else { return Launched::No };
-    let wire = match wire_kernel(it, b, reg, refs, k, lo, hi) {
+    let (wire, bodies) = match wire_kernel(it, b, reg, refs, k, lo, hi) {
         Ok(w) => w,
         Err(why) => {
             say(it, site, &format!("not launched: {why}"));
@@ -127,7 +135,7 @@ pub(crate) fn launch(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, 
         }
         return Launched::No;
     }
-    let Some(outs) = submit(it, site, g, wire) else { return Launched::No };
+    let Some((outs, flagged)) = submit(it, site, g, wire, bodies) else { return Launched::No };
     let slots: Vec<usize> = k.vecs.iter().filter(|v| v.written).map(|v| slot_of(refs, v.name)).collect::<Option<_>>().unwrap_or_default();
     if slots.len() != outs.len() {
         bar(it, site, g, "the worker answered another shape");
@@ -139,12 +147,16 @@ pub(crate) fn launch(it: &mut Interpreter, b: usize, site: &OsrSite, reg: &Reg, 
         bar(it, site, g, "the worker answered another shape");
         return Launched::No;
     }
+    if flagged > 0 {
+        bar(it, site, g, &format!("the device flagged {flagged} lanes"));
+        return Launched::Compare(Pending { site: g.clone(), gpu, flagged: true });
+    }
     // test-only mutant `gpunoverify` (debug builds): trust the device: no comparison launches, no re-run lanes
     let trust = it.mutant("gpunoverify");
     // a launch counts towards `FULL` when `compare` has seen it agree, not when it is made
     if g.agreed.get() < FULL && !trust {
         say(it, site, &format!("ran on the worker ({n} lanes), compared in full with the CPU"));
-        return Launched::Compare(Pending { site: g.clone(), gpu });
+        return Launched::Compare(Pending { site: g.clone(), gpu, flagged: false });
     }
     let Some(pre) = commit(it, b, &gpu) else { return Launched::No };
     let samples = if trust { Vec::new() } else { sample(g, n) };
@@ -182,10 +194,32 @@ fn verdict(it: &Interpreter, b: usize, p: &Pending) -> Verdict {
 /// Compare a comparison launch's device lanes with what the CPU left (the loop ran to its end). Only an agreement
 /// counts towards `FULL`; a difference, or vectors that cannot be read, bar the kernel.
 pub(crate) fn compare(it: &mut Interpreter, b: usize, site: &OsrSite, p: Pending) {
+    if p.flagged {
+        return;
+    }
     match verdict(it, b, &p) {
-        Verdict::Agree => p.site.agreed.set(p.site.agreed.get() + 1),
+        Verdict::Agree => {
+            p.site.agreed.set(p.site.agreed.get() + 1);
+            current(it, b, &p.gpu);
+        }
         Verdict::Differs(lane) => bar(it, site, &p.site, &format!("differs from the CPU at lane {lane}")),
         Verdict::Unreadable => bar(it, site, &p.site, "the comparison could not read the written vectors"),
+    }
+}
+
+/// The vectors of `gpu` hold, on the host, what the device keeps for them: their mirrors are current again.
+pub(crate) fn current(it: &mut Interpreter, b: usize, gpu: &Pre) {
+    for (slot, _) in &gpu.lanes {
+        let state = read_vec(it, b + slot, |v| match v {
+            Value::Vec(body) => Some((body.body_id(), body.gen())),
+            _ => None,
+        });
+        #[cfg(unix)]
+        if let (Some(Some((id, gen))), Conn::Up(link)) = (state, &mut it.gpu) {
+            link.mirrors.current(id, gen);
+        }
+        #[cfg(not(unix))]
+        let _ = state;
     }
 }
 
@@ -309,21 +343,27 @@ fn slot_of(refs: &[(&'static str, usize)], name: &str) -> Option<usize> {
     refs.iter().find(|(n, _)| *n == name).map(|(_, s)| *s)
 }
 
-/// Send the kernel; the written vectors' new lanes, or `None` (the CPU runs the loop).
+/// Send the kernel over `bodies`; the written vectors' new lanes and how many lanes the device flagged, or `None` (the
+/// CPU runs the loop).
 #[cfg(unix)]
-fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Option<Vec<Vec<f64>>> {
-    use wj_gpu_worker::proto::{Job, Reply};
+fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel, bodies: Vec<Rc<VecBody>>) -> Option<(Vec<Vec<f64>>, u32)> {
+    use super::gpu_residency::Gave;
+    use proto::{Code, Reply};
     let width = k.width;
-    let client = connect(it)?;
-    if !client.admits(width) {
+    let link = connect(it)?;
+    if !link.client.admits(width) {
         bar(it, site, g, "the worker's device did not pass the contract probe at this width");
         return None;
     }
-    let r = client.submit(&Job::run(DEADLINE_MS, k));
+    let r = link.mirrors.run(&mut link.client, k, &bodies);
+    if let Some(note) = link.mirrors.note(bodies.len()) {
+        say(it, site, &note);
+    }
     match r {
-        Ok(Reply::Ok { flagged: 0, outs, .. }) => Some(outs),
-        Ok(Reply::Ok { flagged, .. }) => {
-            bar(it, site, g, &format!("the device flagged {flagged} lanes"));
+        Ok(Reply::Ok { flagged, outs, .. }) => Some((outs, flagged)),
+        // a restarted worker holds nothing: not the kernel's fault
+        Ok(Reply::Err(Code::UnknownBuffer)) | Err(Gave::Forgot) => {
+            say(it, site, "the worker forgot a buffer: this launch runs on the CPU");
             None
         }
         Ok(Reply::Err(c)) => {
@@ -335,7 +375,15 @@ fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Opt
             bar(it, site, g, "the worker answered another shape");
             None
         }
-        Err(f) => {
+        Err(Gave::Timeout) => {
+            bar(it, site, g, "the worker route failed (Timeout)");
+            None
+        }
+        Err(Gave::Inexact) => {
+            bar(it, site, g, "an f32 vector holds a value that is not an f32");
+            None
+        }
+        Err(Gave::Off(f)) => {
             it.gpu = Conn::Off;
             say(it, site, &format!("the worker route failed ({f:?}): the CPU runs every loop from now on"));
             None
@@ -345,14 +393,14 @@ fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Opt
 
 /// No worker route off Unix: the CPU runs the loop.
 #[cfg(not(unix))]
-fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel) -> Option<Vec<Vec<f64>>> {
-    let _ = (it, site, g, k);
+fn submit(it: &mut Interpreter, site: &OsrSite, g: &Site, k: kir::Kernel, bodies: Vec<Rc<VecBody>>) -> Option<(Vec<Vec<f64>>, u32)> {
+    let _ = (it, site, g, k, bodies);
     None
 }
 
 /// The run's client, connecting on first use (one `[gpu]` line when there is no worker).
 #[cfg(unix)]
-fn connect(it: &mut Interpreter) -> Option<&mut wj_gpu_worker::client::Client> {
+fn connect(it: &mut Interpreter) -> Option<&mut super::gpu_residency::Link> {
     if matches!(it.gpu, Conn::Untried) {
         let root = it.gpu_spool.clone().or_else(wj_gpu_worker::client::default_root);
         it.gpu = match root.map(|r| wj_gpu_worker::client::connect(&r)) {
@@ -360,7 +408,8 @@ fn connect(it: &mut Interpreter) -> Option<&mut wj_gpu_worker::client::Client> {
                 if it.jit_debug {
                     eprintln!("[gpu] worker: device {}", c.device());
                 }
-                Conn::Up(Box::new(c))
+                let mirrors = super::gpu_residency::Mirrors::new(&c.status);
+                Conn::Up(Box::new(super::gpu_residency::Link { client: c, mirrors }))
             }
             Some(Err(a)) => {
                 if it.jit_debug {
@@ -372,14 +421,16 @@ fn connect(it: &mut Interpreter) -> Option<&mut wj_gpu_worker::client::Client> {
         };
     }
     match &mut it.gpu {
-        Conn::Up(c) => Some(c),
+        Conn::Up(link) => Some(link),
         _ => None,
     }
 }
 
-/// The wire kernel for lanes `lo..hi`, when the loop's locals still have the shapes the kernel was made for: packed
-/// vectors of its element types, written ones uniquely owned, scalar uniforms, a trip count of `1..2^31`.
-fn wire_kernel(it: &Interpreter, b: usize, reg: &Reg, refs: &[(&'static str, usize)], k: &Kernel, lo: i128, hi: i128) -> Result<kir::Kernel, &'static str> {
+/// The wire kernel for lanes `lo..hi` and the vectors behind its buffers, when the loop's locals still have the shapes
+/// the kernel was made for: packed vectors of its element types, written ones uniquely owned, scalar uniforms, a trip
+/// count of `1..2^31`. Each buffer states its kind and length only; `submit` gives it a mirror's name or the elements.
+#[allow(clippy::type_complexity)]
+fn wire_kernel(it: &Interpreter, b: usize, reg: &Reg, refs: &[(&'static str, usize)], k: &Kernel, lo: i128, hi: i128) -> Result<(kir::Kernel, Vec<Rc<VecBody>>), &'static str> {
     let n = hi.checked_sub(lo).ok_or("the lane range overflows")?;
     if lo < 0 || n <= 0 || n >= 1 << 31 || hi > i64::MAX as i128 {
         return Err("the lane range is empty, negative or past 2^31 lanes");
@@ -389,6 +440,7 @@ fn wire_kernel(it: &Interpreter, b: usize, reg: &Reg, refs: &[(&'static str, usi
         Width::F64 => kir::Width::F64,
     };
     let mut bufs = Vec::with_capacity(k.vecs.len());
+    let mut bodies = Vec::with_capacity(k.vecs.len());
     for v in &k.vecs {
         let slot = slot_of(refs, v.name).ok_or("a vector has no slot")?;
         let boxed = matches!(reg.kind(slot), Some(SlotKind::Boxed));
@@ -398,19 +450,21 @@ fn wire_kernel(it: &Interpreter, b: usize, reg: &Reg, refs: &[(&'static str, usi
             Value::Vec(_) if !boxed => {}
             _ => return Err("a vector's slot is shared or holds no vector"),
         }
-        let data = read_vec(it, b + slot, |x| {
+        let (data, body) = read_vec(it, b + slot, |x| {
             let Value::Vec(body) = x else { return Err("a vector slot holds no vector") };
             if v.written && Rc::strong_count(body) + Rc::weak_count(body) != 1 {
                 return Err("a written vector is shared");
             }
-            Ok(match (body.packed().ok_or("a vector is not packed")?, v.elem) {
-                (Packed::Float(x, t), VElem::Float(w)) if same_width(*t, w) => kir::Data::Float(x.clone()),
-                (Packed::Int(x, t), VElem::Int(u)) if *t == u && matches!(u, IntTy::I32 | IntTy::U32) && !v.written => kir::Data::Int(x.clone()),
+            let kind = match (body.packed().ok_or("a vector is not packed")?, v.elem) {
+                (Packed::Float(_, t), VElem::Float(w)) if same_width(*t, w) => kir::BufKind::Float,
+                (Packed::Int(_, t), VElem::Int(u)) if *t == u && matches!(u, IntTy::I32 | IntTy::U32) && !v.written => kir::BufKind::Int,
                 _ => return Err("a vector's elements are not the kernel's width"),
-            })
+            };
+            Ok((kir::Data::Resident { name: 0, kind, len: body.len() as u64 }, body.clone()))
         })
         .ok_or("a boxed vector is borrowed")??;
         bufs.push(kir::Buf { data, written: v.written });
+        bodies.push(body);
     }
     let mut unis: Vec<(&'static str, kir::Uni)> = Vec::new();
     let mut ops = Vec::with_capacity(k.ops.len());
@@ -441,7 +495,7 @@ fn wire_kernel(it: &Interpreter, b: usize, reg: &Reg, refs: &[(&'static str, usi
             Op::Store(v, r) => kir::Op::Store(v as u32, r as u32),
         });
     }
-    Ok(kir::Kernel { width, lo: lo as i64, n: n as u32, bufs, unis: unis.into_iter().map(|(_, u)| u).collect(), ops })
+    Ok((kir::Kernel { width, lo: lo as i64, n: n as u32, bufs, unis: unis.into_iter().map(|(_, u)| u).collect(), ops }, bodies))
 }
 
 /// Does a packed vector of `t` hold the kernel's width? (`float` vectors pack as `Lit`, which runs as f64.)
@@ -509,13 +563,26 @@ mod tests {
 
     fn pending(lo: usize, lanes: Vec<f64>) -> Pending {
         let site = Rc::new(Site::new(Decision::Refused(offload::Rule::E4, String::new())));
-        Pending { site, gpu: Pre { lo, lanes: vec![(0, lanes)] } }
+        Pending { site, gpu: Pre { lo, lanes: vec![(0, lanes)] }, flagged: false }
     }
 
     fn interp(v: Value) -> Interpreter {
         let mut it = Interpreter::new();
         it.rstack = vec![v];
         it
+    }
+
+    /// Mutant `resdeadlineshort` (a job asks for less than the worker's cap) turns this red.
+    #[cfg(unix)]
+    #[test]
+    fn resident_deadline_order() {
+        use wj_gpu_worker::client::{wait_for, CLIENT_GRACE_MS};
+        let cap = wj_gpu_worker::caps::Caps::default().max_job_ms;
+        let sent = job(proto::Request::ResetNamespace).deadline_ms;
+        assert_eq!(u64::from(sent), cap, "a job's deadline is the worker's cap");
+        let wait = wait_for(sent).as_millis() as u64;
+        assert_eq!(wait, cap + u64::from(CLIENT_GRACE_MS));
+        assert!(wait >= cap, "the client gives up before the worker does");
     }
 
     #[test]
