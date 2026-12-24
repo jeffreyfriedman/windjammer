@@ -448,7 +448,28 @@ impl<'ast> CodeGenerator<'ast> {
                             p.name == *name && matches!(p.type_, Type::FunctionPointer { .. })
                         });
                         if is_fn_ptr_param {
-                            arg_str = format!("|__e| {}(__e)", arg_str);
+                            // The adapter hands the closure a borrowed element (`&Item`; `&&Item` for `filter`).
+                            // An owned non-Copy formal takes a copy of the item (ADR-0051 D1.3); text and
+                            // reference formals keep the element as it is.
+                            let depth = self
+                                .adapter_closure_param_types(object, method, i, &receiver_type_inferred)
+                                .and_then(|tys| tys.first().map(|t| super::reference_depth(t).0))
+                                .unwrap_or(1);
+                            let owned_non_copy = self.current_function_params.iter().any(|p| {
+                                p.name == *name
+                                    && matches!(&p.type_, Type::FunctionPointer { params, .. }
+                                        if params.first().is_some_and(|f| {
+                                            !matches!(f, Type::Reference(_) | Type::MutableReference(_))
+                                                && !crate::codegen::rust::types::is_windjammer_text_type(f)
+                                                && !self.is_type_copy(f)
+                                        }))
+                            });
+                            let elem = match (owned_non_copy, depth) {
+                                (true, 0 | 1) => "__e.clone()".to_string(),
+                                (true, d) => format!("({}__e).clone()", "*".repeat(d - 1)),
+                                (false, _) => "__e".to_string(),
+                            };
+                            arg_str = format!("|__e| {}({})", arg_str, elem);
                         }
                     }
                 }
