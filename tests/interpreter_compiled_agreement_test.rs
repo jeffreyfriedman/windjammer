@@ -329,3 +329,25 @@ fn json_target_types_come_from_a_std_glob_in_the_function_body() {
         );
     }
 }
+
+/// A package with no `wj.toml` is still one package. A test file in `src/m/` importing `crate::m::c::N`
+/// (a `pub const`) must see the const's value, as the compiled build does, not a function value that never
+/// compares equal (the loop below ran forever and `wj check` reported 0 errors).
+#[test]
+fn an_imported_pub_const_has_its_value_in_a_package_without_a_manifest() {
+    let d = project(
+        "manifestless-const",
+        &[
+            ("src/mod.wj", "pub mod m\n"),
+            ("src/m/mod.wj", "pub mod c\npub mod c_test\n"),
+            ("src/m/c.wj", "pub const N: i32 = 3\n\npub fn five() -> i32 {\n    5\n}\n"),
+            (
+                "src/m/c_test.wj",
+                "use crate::m::c::N\nuse crate::m::c::five\n\n@test\nfn test_loop() {\n    let mut i = 0\n    while i < N {\n        i = i + 1\n        assert(i < 100, \"i passed 100 while looping to N\")\n    }\n    assert_eq(i, 3)\n    assert_eq(five(), 5)\n}\n",
+            ),
+        ],
+    );
+    let (code, out, err) = wj_in(&d, &["test", "--interpret"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("1 passed; 0 failed"), "{out}{err}");
+}
