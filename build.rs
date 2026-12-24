@@ -108,10 +108,10 @@ fn generate_embedded_assets() {
     let mut code = String::new();
     // Watched in `main` through `watched::EMBEDDED_ASSETS`.
     for &(name, dir, roots) in watched::EMBEDDED_ASSETS {
-        let base = manifest.join(dir);
+        let base = manifest.join(content_key::on_disk(manifest, dir));
         let mut files = Vec::new();
         for r in roots {
-            let p = base.join(r);
+            let p = manifest.join(content_key::on_disk(manifest, &format!("{dir}/{r}")));
             if p.is_dir() {
                 walk(&p, &base, &mut files);
             } else if p.is_file() {
@@ -191,7 +191,7 @@ fn emit_toolchain_identity() {
 fn build_content_key() -> (String, String) {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
     for rel in content_key::INPUTS {
-        println!("cargo:rerun-if-changed={rel}");
+        println!("cargo:rerun-if-changed={}", content_key::on_disk(std::path::Path::new(&manifest), rel));
     }
     let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
     let version = std::process::Command::new(rustc)
@@ -263,8 +263,9 @@ fn embed_docs_sources() {
 fn main() {
     // Every watched path is in build_support/watched.rs (the content-key inputs are watched in
     // `build_content_key`), so the gates can check that nothing gitignored or generated lies under one.
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into());
     for path in watched::paths() {
-        println!("cargo:rerun-if-changed={path}");
+        println!("cargo:rerun-if-changed={}", content_key::on_disk(std::path::Path::new(&manifest), path));
     }
     emit_toolchain_identity();
     generate_embedded_assets();

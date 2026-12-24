@@ -25,7 +25,7 @@ pub const EMBEDDED_ASSETS: &[(&str, &str, &[&str])] = &[
     (
         "RUNTIME_CRATE",
         "crates/windjammer-runtime",
-        &["Cargo.toml", "src"],
+        &["Cargo.toml", "src", "shared/Cargo.toml", "shared/src"],
     ),
 ];
 

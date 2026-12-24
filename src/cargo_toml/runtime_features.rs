@@ -218,7 +218,7 @@ mod tests {
     /// The ungated list is exactly the runtime's ungated `time` items (everything before the calendar `mod`).
     #[test]
     fn ungated_time_items_match_the_runtime() {
-        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/crates/windjammer-runtime/src/time.rs")).unwrap();
+        let src = crate::embedded_assets::text(crate::embedded_assets::Asset::RuntimeCrate, "src/time.rs").unwrap();
         let ungated = src.split("#[cfg(feature = \"datetime\")]").next().unwrap();
         let mut names: Vec<String> = Vec::new();
         for line in ungated.lines() {

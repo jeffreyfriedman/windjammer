@@ -60,9 +60,9 @@ fn cache_root() -> PathBuf {
 /// stale-scratch janitor must never treat it as scratch.
 pub const SHARED_CACHE_DIR: &str = "wj-embedded";
 
-/// The runtime crate's manifest inherits `version`/`authors`/`license` from the compiler
-/// workspace; a standalone copy needs them spelled out.
-fn standalone_runtime_manifest(src: &str) -> String {
+/// The manifests of the runtime crate and of `windjammer-shared` inside it inherit `version`/`authors`/`license` from the
+/// compiler workspace; a standalone copy needs them spelled out.
+fn standalone_manifest(src: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
     src.lines()
         .map(|l| match l.trim() {
@@ -76,15 +76,26 @@ fn standalone_runtime_manifest(src: &str) -> String {
         + "\n"
 }
 
+/// The manifests of the embedded runtime crate, relative to it.
+const RUNTIME_MANIFESTS: [&str; 2] = ["Cargo.toml", "shared/Cargo.toml"];
+
+/// Make a copy of the runtime crate at `dir` (from the embedded tree or from a checkout) a package outside any workspace.
+pub(crate) fn make_runtime_copy_standalone(dir: &Path) -> std::io::Result<()> {
+    for manifest in RUNTIME_MANIFESTS.map(|rel| dir.join(rel)).iter().filter(|m| m.is_file()) {
+        std::fs::write(manifest, standalone_manifest(&std::fs::read_to_string(manifest)?))?;
+    }
+    Ok(())
+}
+
 fn write_tree(asset: Asset, dest: &Path) -> std::io::Result<()> {
     for (rel, bytes) in asset.table() {
         let out = dest.join(rel);
         if let Some(parent) = out.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        if matches!(asset, Asset::RuntimeCrate) && *rel == "Cargo.toml" {
+        if matches!(asset, Asset::RuntimeCrate) && RUNTIME_MANIFESTS.contains(rel) {
             let text = String::from_utf8_lossy(bytes);
-            std::fs::write(&out, standalone_runtime_manifest(&text))?;
+            std::fs::write(&out, standalone_manifest(&text))?;
         } else {
             std::fs::write(&out, bytes)?;
         }
@@ -252,6 +263,10 @@ mod tests {
         );
         assert!(m.contains("name = \"windjammer-runtime\""));
         assert!(dir.join("src/lib.rs").is_file());
+        // the crate it shares with the compiler comes with it
+        let shared = std::fs::read_to_string(dir.join("shared/Cargo.toml")).unwrap();
+        assert!(shared.contains("name = \"windjammer-shared\"") && !shared.contains(".workspace"), "{shared}");
+        assert!(dir.join("shared/src/lib.rs").is_file());
     }
 }
 

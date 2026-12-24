@@ -120,7 +120,7 @@ fn policy_from_env() -> Policy {
 /// A git error is always an error.
 fn merge_base_verdict(base: Base, policy: Policy, measured: &[Site], baseline: &[String]) -> Result<Vec<String>, String> {
     match base {
-        Base::Found(at_base) => Ok(problems(measured, baseline, Some(&at_base))),
+        Base::Found(at_base) => Ok(problems(measured, baseline, Some(&renamed(&at_base)))),
         Base::Introduced { added_by_change } if policy.require => {
             if !added_by_change {
                 Err("WJ_REQUIRE_MERGE_BASE is set and the merge base has no baseline, but no commit in merge-base..HEAD adds it: \
@@ -252,7 +252,7 @@ const PLANTS: [Plant; 17] = [
     Plant { name: "16 root build.rs (a build script tests the HOST)", path: "build.rs", expect: 'b', src: "fn main() {\n    #[cfg(windows)]\n    let _p = 1;\n}\n" },
     Plant {
         name: "17 caps_core/fdio.rs is not a platform module",
-        path: "crates/windjammer-runtime/src/caps_core/fdio.rs",
+        path: "crates/windjammer-runtime/shared/src/caps_core/fdio.rs",
         expect: 'b',
         src: "fn f() {\n    #[cfg(target_os = \"linux\")]\n    let _p = 1;\n}\n",
     },
@@ -299,6 +299,26 @@ fn must_fail_plant_plus_baseline_bump_in_the_same_change() {
     // ... and the merge-base comparison is what catches it
     let probs = problems(&measured, &bumped, Some(&baseline));
     assert!(probs.iter().any(|l| l.starts_with("baseline GREW")), "the baseline bump went unnoticed: {probs:?}");
+}
+
+/// A moved file keeps the sites the merge base listed under its old path, and gains room for no other.
+#[test]
+fn a_moved_file_keeps_its_sites_and_gains_none() {
+    let policy = Policy { require: true, allow_introduce: false };
+    for (old, new) in MOVED {
+        assert!(!root().join(old).exists(), "{old} is back: delete its row from MOVED");
+        assert!(root().join(new).exists(), "MOVED names {new}, which is not there");
+        let moved = |f: &str| f.replacen(new, old, 1);
+        let at_base: Vec<String> = real_baseline().iter().map(|k| moved(k)).collect();
+        assert_ne!(at_base, real_baseline(), "{new} has no baselined site: delete its row from MOVED");
+        assert_eq!(merge_base_verdict(Base::Found(at_base.clone()), policy, real_sites(), &real_baseline()), Ok(Vec::new()), "a move is not growth");
+        let plant = counted(&format!("{new}planted.rs"), PLANTS[0].src);
+        let (mut measured, mut bumped) = (real_sites().clone(), real_baseline());
+        bumped.extend(plant.iter().map(Site::key));
+        measured.extend(plant);
+        let probs = merge_base_verdict(Base::Found(at_base), policy, &measured, &bumped).unwrap();
+        assert!(probs.iter().any(|l| l.starts_with("baseline GREW")), "a new site in a moved directory went unnoticed: {probs:?}");
+    }
 }
 
 /// 12: one planted site and one existing site removed elsewhere (the count is unchanged): the per-site list sees it.

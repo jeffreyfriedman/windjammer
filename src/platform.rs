@@ -6,10 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
-// The OS-specific file operations the compiler and the runtime share: ONE source, compiled into both.
-#[path = "../crates/windjammer-runtime/src/platform_core/mod.rs"]
-mod platform_core;
-pub use platform_core::sync_path;
+// The OS-specific file operations the compiler and the runtime share.
+pub use windjammer_shared::platform_core::sync_path;
 
 // ---- peak resident memory ---------------------------------------------------------------------------------------
 

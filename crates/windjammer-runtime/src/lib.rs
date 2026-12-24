@@ -17,13 +17,13 @@ pub mod platform;
 #[cfg(feature = "base")]
 pub mod cap;
 pub mod caps;
-pub mod caps_core;
 #[cfg(feature = "base")]
 pub mod durable;
+// Shared with the compiler and its interpreter: one implementation, in the crate `windjammer-shared` (shared/)
+pub use windjammer_shared::{caps_core, net_core};
 #[cfg(feature = "base")]
-pub mod durable_core;
-pub mod net_core;
-pub(crate) mod platform_core;
+pub use windjammer_shared::durable_core;
+pub(crate) use windjammer_shared::platform_core;
 pub mod fs;
 #[cfg(feature = "net")]
 pub mod http;

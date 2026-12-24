@@ -1166,20 +1166,8 @@ pub(crate) fn generate_test_harness(
         copy_dir_recursive(&runtime_path, &test_runtime_path)
             .map_err(|e| anyhow::anyhow!("Failed to copy windjammer-runtime: {}", e))?;
 
-        let runtime_cargo_toml = test_runtime_path.join("Cargo.toml");
-        if runtime_cargo_toml.exists() {
-            let content = fs::read_to_string(&runtime_cargo_toml)?;
-            let patched = content
-                .replace("version.workspace = true", "version = \"0.1.0\"")
-                .replace("version = { workspace = true }", "version = \"0.1.0\"")
-                .replace("edition.workspace = true", "edition = \"2021\"")
-                .replace("edition = { workspace = true }", "edition = \"2021\"")
-                .replace("authors.workspace = true", "authors = []")
-                .replace("authors = { workspace = true }", "authors = []")
-                .replace("license.workspace = true", "license = \"MIT\"")
-                .replace("license = { workspace = true }", "license = \"MIT\"");
-            fs::write(&runtime_cargo_toml, patched)?;
-        }
+        crate::cargo_toml::make_runtime_copy_standalone(&test_runtime_path)
+            .map_err(|e| anyhow::anyhow!("Failed to write the manifests of the windjammer-runtime copy: {}", e))?;
 
         println!(
             "   {} windjammer-runtime copied successfully",

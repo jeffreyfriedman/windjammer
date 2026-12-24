@@ -5215,6 +5215,7 @@ dependencies = [
  "toml",
  "typed-arena",
  "url",
+ "windjammer-shared",
  "windows-sys 0.61.2",
  "wj-gpu-worker",
 ]
@@ -5311,7 +5312,6 @@ dependencies = [
  "hmac 0.12.1",
  "js-sys",
  "jsonwebtoken",
- "libc",
  "log",
  "mime_guess",
  "once_cell",
@@ -5340,6 +5340,15 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "windjammer-shared",
+]
+
+[[package]]
+name = "windjammer-shared"
+version = "0.50.0"
+dependencies = [
+ "libc",
+ "serde_json",
 ]
 
 [[package]]

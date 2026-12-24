@@ -13,6 +13,10 @@
 //       a counted pair that is not in the baseline, or whose size grew, fails; so does a baseline or primitives entry
 //       whose pair no longer exists (lower the ledger), and a primitives entry without a reason.
 //
+// What both sides share is one crate, `windjammer-shared` (crates/windjammer-runtime/shared), that the compiler and the
+// runtime depend on: no copy of one of its modules may exist on either side, and neither may read the other's files with
+// `#[path]` (`shared_crate_problems`).
+//
 //   wj run --interpret scripts/wj/std_onebody_gate.wj [--root DIR] [--baseline FILE] [--primitives FILE]
 //                                                      [--write] [--top N] [--list]
 //
@@ -513,6 +517,84 @@ fn right(entry: string) -> string {
     }
 }
 
+// The signature lines of a file's public functions and types: what a copy of the file has too, under any name.
+fn public_signatures(text: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    for line in text.lines() {
+        let t = line.trim()
+        if (t.starts_with("pub fn ") || t.starts_with("pub struct ") || t.starts_with("pub enum ")) && !out.contains(t) {
+            out.push(t)
+        }
+    }
+    out
+}
+
+fn text_of(path: string) -> string {
+    match fs.read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => "",
+    }
+}
+
+// Whether a manifest has the shared crate as a dependency by path (a version alone would be another copy, from the registry).
+fn depends_on_shared(manifest: string) -> bool {
+    for line in text_of(manifest).lines() {
+        if line.starts_with("windjammer-shared = {") && line.contains("path = ") {
+            return true
+        }
+    }
+    false
+}
+
+// The compiler and the runtime get their shared modules from the crate `windjammer-shared`, and only from there.
+fn shared_crate_problems(root: string) -> Vec<string> {
+    let mut out: Vec<string> = Vec::new()
+    let runtime = "${root}/crates/windjammer-runtime"
+    let shared = "${runtime}/shared/src"
+    let mut files: Vec<string> = Vec::new()
+    let mut signatures: Vec<Vec<string>> = Vec::new()
+    for f in walk(shared, ".rs", Vec::new()) {
+        let names = public_signatures(text_of(f))
+        if names.len() > 0 {
+            files.push(f)
+            signatures.push(names)
+        }
+    }
+    if files.len() == 0 {
+        out.push("NO SHARED CRATE: ${shared} has no module; the compiler and the runtime share theirs there")
+    }
+    for manifest in ["${root}/Cargo.toml", "${runtime}/Cargo.toml"] {
+        if !depends_on_shared(manifest) {
+            out.push("NOT SHARED: ${manifest} has no `windjammer-shared = { path = .. }` dependency")
+        }
+    }
+    let mut sources = walk("${root}/src", ".rs", Vec::new())
+    sources = walk("${runtime}/src", ".rs", sources)
+    for f in sources {
+        let text = text_of(f)
+        for line in text.lines() {
+            let t = line.trim()
+            if t.starts_with("#[path") && (t.contains("windjammer-runtime/") || t.contains("/shared/")) {
+                out.push("PATH INTO THE OTHER CRATE: ${f}: ${t}; depend on windjammer-shared")
+            }
+        }
+        let mut i = 0
+        while i < files.len() {
+            let mut same = 0
+            for s in signatures[i] {
+                if text.contains(s) {
+                    same = same + 1
+                }
+            }
+            if same * 2 >= signatures[i].len() {
+                out.push("SECOND COPY of a shared module: ${f} has ${same} of the ${signatures[i].len()} public signatures of ${files[i]}")
+            }
+            i = i + 1
+        }
+    }
+    out
+}
+
 // Lines of `path` that start with `lead` (exactly that indent) and, when `needle` is not empty, contain it.
 fn count_lines(path: string, lead: string, needle: string) -> usize {
     let text = match fs.read_to_string(path) {
@@ -741,6 +823,9 @@ fn main() {
         if !pair_keys.contains(k) {
             errors.push("STALE primitives entry (no such pair): ${k}; remove it from ${prims}")
         }
+    }
+    for e in shared_crate_problems(root) {
+        errors.push(e)
     }
     if errors.len() > 0 {
         for e in errors {

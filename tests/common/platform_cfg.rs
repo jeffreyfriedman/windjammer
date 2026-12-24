@@ -32,7 +32,7 @@ pub const PLATFORM_MODULES: [&str; 4] = [
     "src/platform.rs",
     "crates/windjammer-lsp/src/platform.rs",
     "crates/windjammer-runtime/src/platform/",
-    "crates/windjammer-runtime/src/platform_core/",
+    "crates/windjammer-runtime/shared/src/platform_core/",
 ];
 
 /// The attribute names that carry a cfg predicate.
@@ -823,6 +823,27 @@ pub fn render_baseline(keys: &[String]) -> String {
         out.push('\n');
     }
     out
+}
+
+/// Files that moved after a baseline named them: `(old prefix, new prefix)`. Only the MERGE BASE's list is read through
+/// this ([`renamed`]), so a move is not growth. One old line stands for one new line, so a moved file gains no room.
+/// A row can go once every branch cut before the move has landed.
+pub const MOVED: &[(&str, &str)] = &[("crates/windjammer-runtime/src/caps_core/", "crates/windjammer-runtime/shared/src/caps_core/")];
+
+/// The merge base's keys with each moved file under its new path.
+pub fn renamed(at_base: &[String]) -> Vec<String> {
+    let mut keys: Vec<String> = at_base
+        .iter()
+        .map(|k| {
+            let (kind, rest) = k.split_once('|').unwrap_or(("", k));
+            match MOVED.iter().find_map(|(old, new)| rest.strip_prefix(old).map(|tail| (new, tail))) {
+                Some((new, tail)) => format!("{kind}|{new}{tail}"),
+                None => k.clone(),
+            }
+        })
+        .collect();
+    keys.sort();
+    keys
 }
 
 /// `a` minus `b` as multisets: the elements of `a` that `b` does not account for.

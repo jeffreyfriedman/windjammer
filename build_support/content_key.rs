@@ -17,11 +17,33 @@ pub const INPUTS: &[&str] = &[
     "stdlib_meta",
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src",
+    "crates/windjammer-runtime/shared/Cargo.toml",
+    "crates/windjammer-runtime/shared/src",
     "Cargo.toml",
     "Cargo.lock",
     "build.rs",
     "build_support",
 ];
+
+/// The runtime crate, whose sources `wj` embeds.
+const RUNTIME: &str = "crates/windjammer-runtime";
+/// The copy of it in the published `windjammer` package. Cargo never packs a directory that is a package of its own, so
+/// the publish scripts stage the sources here, each `Cargo.toml` under another name (scripts/ci/stage_runtime_source.sh).
+const STAGED_RUNTIME: &str = "runtime_source";
+const STAGED_MANIFEST: &str = "Cargo.toml.staged";
+
+/// Where the input `rel` is under `root`: a path of the runtime crate is in its staged copy when the crate itself is not
+/// there, that is in a published package. A checkout never reads a staged copy, so an old one cannot go into a build.
+pub fn on_disk(root: &Path, rel: &str) -> String {
+    let inside = rel.strip_prefix(RUNTIME).filter(|rest| rest.is_empty() || rest.starts_with('/'));
+    match inside {
+        Some(rest) if !root.join(RUNTIME).is_dir() => {
+            let dir = rest.strip_suffix("/Cargo.toml");
+            dir.map_or(format!("{STAGED_RUNTIME}{rest}"), |dir| format!("{STAGED_RUNTIME}{dir}/{STAGED_MANIFEST}"))
+        }
+        _ => rel.to_string(),
+    }
+}
 
 /// FNV-1a over 128 bits (two independent 64-bit lanes): stable across Rust versions and machines, no dependencies.
 pub struct Digest(u64, u64);
@@ -61,11 +83,12 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
 pub fn input_files(root: &Path) -> Vec<String> {
     let mut files = Vec::new();
     for rel in INPUTS {
-        let p = root.join(rel);
+        let rel = on_disk(root, rel);
+        let p = root.join(&rel);
         if p.is_dir() {
             walk(root, &p, &mut files);
         } else if p.is_file() {
-            files.push(rel.to_string());
+            files.push(rel);
         }
     }
     files.sort();

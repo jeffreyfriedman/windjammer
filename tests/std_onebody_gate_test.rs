@@ -74,8 +74,16 @@ fn planted() -> tempfile::TempDir {
         "pub fn register(r: &mut Registry) {\n    r.func(\"m::dup\", |_, a| {\n        let x = int(&a, 0)?;\n        let b = (x + 1) * 2;\n        Ok(Value::int(b - 2))\n    });\n}\n",
     );
     w("docs/std_surface.toml", "");
+    // what the compiler and the runtime share is a crate that both depend on
+    w("Cargo.toml", "[dependencies]\nwindjammer-shared = { path = \"crates/windjammer-runtime/shared\", version = \"1\" }\n");
+    w("crates/windjammer-runtime/Cargo.toml", "[dependencies]\nwindjammer-shared = { path = \"shared\", version = \"1\" }\n");
+    w("crates/windjammer-runtime/shared/src/lib.rs", "pub mod glob;\n");
+    w("crates/windjammer-runtime/shared/src/glob.rs", SHARED_MODULE);
     t
 }
+
+/// A module of the shared crate in the planted tree.
+const SHARED_MODULE: &str = "pub struct Glob(String);\n\npub fn matches(g: &Glob, s: &str) -> bool {\n    g.0 == s\n}\n\npub fn escape(s: &str) -> String {\n    s.replace('*', \"\\\\*\")\n}\n";
 
 fn ledger(dir: &Path, name: &str, body: &str) -> PathBuf {
     let p = dir.join(name);
@@ -94,6 +102,41 @@ fn repo_baseline_holds() {
         &r.join("tests/ledgers/std_onebody_primitives.txt"),
     );
     assert!(ok, "{out}");
+}
+
+/// Must-fail: the compiler and the runtime share one crate. A second copy of one of its modules is caught on either side,
+/// under another name and with its bodies changed; so are the old way in (`#[path]` into the other crate), a manifest
+/// that takes the crate from the registry only, and a shared crate with nothing in it.
+#[test]
+fn a_second_copy_of_a_shared_module_fails() {
+    let Some(eco) = ecosystem() else { return };
+    let run = |plant: &dyn Fn(&Path)| {
+        let t = planted();
+        plant(t.path());
+        let (b, p) = (ledger(t.path(), "baseline.txt", "m::dup | 10\n"), ledger(t.path(), "prims.txt", ""));
+        gate(&eco, t.path(), &b, &p)
+    };
+    let write = |root: &Path, rel: &str, body: &str| {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    };
+    let (ok, out) = run(&|_| ());
+    assert!(ok, "the tree without a plant passes: {out}");
+
+    let drifted = SHARED_MODULE.replace("g.0 == s", "s.starts_with(&g.0)");
+    for rel in ["src/ir/patterns.rs", "crates/windjammer-runtime/src/net/patterns.rs"] {
+        let (ok, out) = run(&|root| write(root, rel, &drifted));
+        assert!(!ok && out.contains("SECOND COPY of a shared module") && out.contains(rel), "{rel}: {out}");
+    }
+    let (ok, out) = run(&|root| write(root, "src/glob.rs", "#[path = \"../crates/windjammer-runtime/shared/src/glob.rs\"]\nmod glob;\n"));
+    assert!(!ok && out.contains("PATH INTO THE OTHER CRATE"), "{out}");
+    for manifest in ["Cargo.toml", "crates/windjammer-runtime/Cargo.toml"] {
+        let (ok, out) = run(&|root| write(root, manifest, "[dependencies]\nwindjammer-shared = \"1\"\n"));
+        assert!(!ok && out.contains("NOT SHARED") && out.contains(manifest), "{manifest}: {out}");
+    }
+    let (ok, out) = run(&|root| fs::remove_file(root.join("crates/windjammer-runtime/shared/src/glob.rs")).unwrap());
+    assert!(!ok && out.contains("NO SHARED CRATE"), "{out}");
 }
 
 #[test]

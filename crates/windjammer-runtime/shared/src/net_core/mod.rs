@@ -1,7 +1,7 @@
 //! Raw sockets for `std::net` (ADR-0032): the one implementation behind `TcpStream`, `TcpListener` and `UdpSocket`.
 //!
-//! The compiled runtime (`platform::native::net`) wraps these types with its `caps::` checks; the interpreter includes
-//! this file (`#[path]`) behind its capability gate and effect port. Buffering, timeouts, address resolution and the
+//! The compiled runtime (`platform::native::net`) wraps these types with its `caps::` checks; the interpreter calls
+//! them behind its capability gate and effect port. Buffering, timeouts, address resolution and the
 //! error vocabulary live here only, so the two runtimes cannot drift apart. No capability checks happen here.
 
 use std::io::{self, Read, Write};

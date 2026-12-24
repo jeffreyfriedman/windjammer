@@ -1,8 +1,8 @@
 //! The `durable fn` journal (ADR-0021 sections 9 and E4b): file layout, run identity, step numbering, replay, the `done`
 //! record and the divergence message, in one place.
 //!
-//! This file is compiled twice, from this one source: as `windjammer_runtime::durable_core` (what a compiled program uses)
-//! and as `windjammer::interpreter::durable_core` (what the interpreter uses), so the two cannot disagree about the format.
+//! Compiled programs use it as `windjammer_runtime::durable_core` and the interpreter as `windjammer::interpreter::durable_core`,
+//! so the two cannot disagree about the format.
 //! Values are `serde_json::Value`; each side brings its own adapter between its values and JSON.
 //!
 //! A run is one JSON Lines file `<fn>-<digest>.wjlog` in the journal directory:
@@ -278,7 +278,7 @@ mod tests {
     /// interpreter (this test exists in both builds), so the two cannot differ on the file format or on replay.
     #[test]
     fn the_vectors_hold() {
-        let all: Json = serde_json::from_str(include_str!("../../../../tests/effects/durable_vectors.json")).unwrap();
+        let all: Json = serde_json::from_str(include_str!("../../../../../tests/effects/durable_vectors.json")).unwrap();
         for (n, case) in all.as_array().unwrap().iter().enumerate() {
             let name = case["name"].as_str().unwrap();
             let d = std::env::temp_dir().join(format!("wj_durable_vec_{}_{n}", std::process::id()));

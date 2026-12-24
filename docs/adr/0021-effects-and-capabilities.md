@@ -372,10 +372,11 @@ dependency sources for the pass in `src/check/dep_sources.rs`; `std::cap` values
 `std/runtime/js/wj_std.mjs` and `std/runtime/go/wj_std.go`.
 
 Decisions taken while implementing (each enforced by a test):
-* **One capability model, one source.** `crates/windjammer-runtime/src/caps_core/` (vocabulary, path/host/name matching, grants) is
-  compiled into BOTH the compiler (`#[path]`, as `ir::effect_facts::model`) and the runtime, so the interpreter, `wj check` and compiled
+* **One capability model, one source.** `crates/windjammer-runtime/shared/src/caps_core/` (vocabulary, path/host/name matching, grants) is
+  a module of `windjammer-shared`, the crate that BOTH the compiler (as `ir::effect_facts::model`) and the runtime
+  depend on, so the interpreter, `wj check` and compiled
   programs cannot disagree. Go and JavaScript cannot share Rust, so `tests/effects/vectors.json` (60 cases) is run against all three
-  (`tests/effects_vectors_test.rs`). The compiler's packaging already ships the runtime sources; no new crate.
+  (`tests/effects_vectors_test.rs`). The first version had no crate of its own and read the runtime's files with `#[path]`; a published `windjammer` package has no such files, so it did not build.
 * **Proven means no code.** A call with a literal resource inside the grant, or a resource-less effect the grant allows, adds nothing: the
   emitted Rust of a proven program is byte-identical with and without `[capabilities]` (test). Only a computed path/host/name, or a
   capability value minted from a scoped grant, makes `main` start with `caps::install(..)` (`$caps_install` / `wjstd_caps_install`).
@@ -565,7 +566,7 @@ Kill criteria: none triggered. Replay stayed at 100% after routing the sources t
 
 ### E4b design (2026-10-27): `durable fn` in the compiled Rust backend
 
-**One journal, two implementations of everything around it.** The journal itself (file layout, run identity, step numbering, replay, the `done` record, the divergence message) is one piece of code, `crates/windjammer-runtime/src/durable_core/`, compiled into both the interpreter (through `#[path]`, like `caps_core`) and `windjammer-runtime`. It deals only in `serde_json::Value`, so it cannot disagree with itself. What differs is the adapter: the interpreter turns its `Value`s into JSON with `effect_port::codec`; compiled code turns Rust values into JSON with a trait, `windjammer_runtime::durable::Journalable`, implemented for `()`, `bool`, all integer and float types, `char`, `String`, `Vec<T>`, `Option<T>`, `Result<T, E>`, tuples and maps of journalable types. Both encode an integer as `{"i": type, "v": "n"}` and decode any integer tag into any integer type that holds the value, so a journal written by one implementation is read by the other.
+**One journal, two implementations of everything around it.** The journal itself (file layout, run identity, step numbering, replay, the `done` record, the divergence message) is one piece of code, `crates/windjammer-runtime/shared/src/durable_core/`, used by both the interpreter and `windjammer-runtime` (a module of `windjammer-shared`, like `caps_core`). It deals only in `serde_json::Value`, so it cannot disagree with itself. What differs is the adapter: the interpreter turns its `Value`s into JSON with `effect_port::codec`; compiled code turns Rust values into JSON with a trait, `windjammer_runtime::durable::Journalable`, implemented for `()`, `bool`, all integer and float types, `char`, `String`, `Vec<T>`, `Option<T>`, `Result<T, E>`, tuples and maps of journalable types. Both encode an integer as `{"i": type, "v": "n"}` and decode any integer tag into any integer type that holds the value, so a journal written by one implementation is read by the other.
 
 **Lowering.** The facts are the ones the interpreter uses (`durable::analyze`: the step positions and the four checks). A lowering pass between the analyzer and the code generator rewrites each durable function: its body becomes the closure given to `windjammer_runtime::durable::run("qualified::name", [argument JSON], || body)`, and every call at a step position becomes `windjammer_runtime::durable::step("callee", || call)`. The pass works on the AST so the Rust generator, ownership inference and the portable backends see ordinary code (a call of two runtime functions and two closures). `return` inside the body returns from the closure, which is the right scope.
 
@@ -583,7 +584,7 @@ Kill criteria: none triggered. Replay stayed at 100% after routing the sources t
 
 ### E4b status (2026-11-02): compiled `durable fn` delivered, gates met except cost (provisional)
 
-Delivered: `durable_core` (one journal implementation compiled into the interpreter and into `windjammer-runtime`), `windjammer_runtime::durable` (`Journalable` encodings, `run`, `step`, `WJ_JOURNAL_DIR`, `WJ_CRASH_AFTER`), lowering in `codegen/rust/durable_lowering.rs`, and a build-time refusal naming what a compiled build cannot journal yet (methods, user-defined types in arguments, returns or step results).
+Delivered: `durable_core` (one journal implementation, used by the interpreter and by `windjammer-runtime`), `windjammer_runtime::durable` (`Journalable` encodings, `run`, `step`, `WJ_JOURNAL_DIR`, `WJ_CRASH_AFTER`), lowering in `codegen/rust/durable_lowering.rs`, and a build-time refusal naming what a compiled build cannot journal yet (methods, user-defined types in arguments, returns or step results).
 
 | Gate | Result |
 |---|---|
@@ -667,7 +668,7 @@ Tests (`tests/effects_fd_verify_test.rs`, independent oracle: the content of the
 
 ### Writes decide on the parent directory (2026-11-04)
 
-Same treatment as the reads, adapted to what a write is. A write cannot be decided on the open file (opening for write truncates or creates before any check could look at it), so the decision is made on the **parent directory**: `Grant::open_write` opens the parent directory, takes its canonical path from the descriptor, checks `parent/name` (the same rules, the protected-name rule included, the same denial text), and then opens `name` **relative to that descriptor** (`openat` with `O_NOFOLLOW`, `O_CREAT`, `O_TRUNC` or `O_APPEND`). A link swapped into any component of the parent path afterwards changes nothing: the directory that was checked is the directory that is used. A link swapped in as the last component makes `openat` fail with `ELOOP`; the call then reads the link, resolves it and checks again (at most 40 hops). `Grant::entry_op` does the same for `mkdir`, `unlink` and `rmdir` (`mkdirat`, `unlinkat`). A parent that cannot be opened is decided by name first (no existence oracle), then the I/O error is the caller's. The descriptor calls live in `caps_core/fdio.rs` (unix; shared by the interpreter and the compiled runtime; `libc` is now a unix dependency of `windjammer-runtime`).
+Same treatment as the reads, adapted to what a write is. A write cannot be decided on the open file (opening for write truncates or creates before any check could look at it), so the decision is made on the **parent directory**: `Grant::open_write` opens the parent directory, takes its canonical path from the descriptor, checks `parent/name` (the same rules, the protected-name rule included, the same denial text), and then opens `name` **relative to that descriptor** (`openat` with `O_NOFOLLOW`, `O_CREAT`, `O_TRUNC` or `O_APPEND`). A link swapped into any component of the parent path afterwards changes nothing: the directory that was checked is the directory that is used. A link swapped in as the last component makes `openat` fail with `ELOOP`; the call then reads the link, resolves it and checks again (at most 40 hops). `Grant::entry_op` does the same for `mkdir`, `unlink` and `rmdir` (`mkdirat`, `unlinkat`). A parent that cannot be opened is decided by name first (no existence oracle), then the I/O error is the caller's. The descriptor calls live in `caps_core/fdio.rs` (unix; shared by the interpreter and the compiled runtime; `libc` is a unix dependency of `windjammer-shared`).
 
 | Sinks | Mechanism | Residual window |
 |---|---|---|

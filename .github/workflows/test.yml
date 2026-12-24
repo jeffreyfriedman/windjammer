@@ -650,6 +650,10 @@ jobs:
       - name: Self-test the publish script
         run: scripts/ci/publish_crates.sh --selftest
 
+      # The runtime sources that `wj` embeds, staged for the core package: byte for byte the tracked ones.
+      - name: Self-test the staging of the runtime sources
+        run: scripts/ci/stage_runtime_source.sh --selftest
+
       # The crates are packaged and built against each other, so this passes before any of them is on crates.io.
       - name: Validate publish readiness (dry-run)
         run: scripts/ci/publish_crates.sh dry-run --all

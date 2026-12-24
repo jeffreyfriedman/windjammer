@@ -1,6 +1,5 @@
-//! OS-specific file operations shared by the compiler and the runtime: ONE source compiled into both
-//! (`src/platform.rs` includes this file with `#[path]`, as `src/interpreter/mod.rs` does for `net_core`), so the
-//! interpreter and a compiled program flush files the same way on every OS (docs/design/platform-boundary.md).
+//! OS-specific file operations shared by the compiler and the runtime, so the interpreter and a compiled program
+//! flush files the same way on every OS (docs/design/platform-boundary.md).
 //!
 //! Each OS provides a whole item with the same signature; callers never branch on the OS.
 

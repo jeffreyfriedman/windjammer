@@ -5,8 +5,10 @@
 # --allow-dirty, which turns that check off for every file. This script puts back an exact one, fail-closed:
 #   1. the tracked files match the commit: `git status --porcelain` is empty (modified, deleted, renamed and untracked
 #      non-ignored files);
-#   2. every path in `cargo package --list` is tracked (`git ls-files`), or is one of the 9 built index files, or is a file
-#      cargo writes itself (Cargo.toml.orig, .cargo_vcs_info.json). A gitignored file under an `include` glob is refused;
+#   2. every path in `cargo package --list` is tracked (`git ls-files`), or is one of the 9 built index files, or is a staged
+#      runtime source, or is a file cargo writes itself (Cargo.toml.orig, .cargo_vcs_info.json). Any other gitignored file
+#      under an `include` glob is refused. The runtime sources are staged here and compared with the tracked ones
+#      (scripts/ci/stage_runtime_source.sh);
 #   3. the package has all 9 index files, Cargo.toml.orig, agent_index/builtins.txt and the `wj docs` sources the build embeds.
 # Any command that fails fails the check. Run it from the checkout root after `wj agent-index -o agent_index`.
 #
@@ -26,18 +28,24 @@ CARGO_ALLOWED=(.cargo_vcs_info.json)
 REQUIRED_TRACKED=(Cargo.toml agent_index/builtins.txt)
 REQUIRED_PREFIXES=(docs/agent/ examples/verified/)
 
+STAGE_SCRIPT=$(cd "$(dirname "$0")" && pwd)/stage_runtime_source.sh
+
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 check() {
-    local cargo=${CARGO:-cargo} status packaged tracked allowed extra missing f p
+    local cargo=${CARGO:-cargo} status packaged tracked staged allowed extra missing f p
     work=$(mktemp -d "${TMPDIR:-/tmp}/core-package-check.XXXXXX") || die "mktemp failed"
-    trap 'rm -rf "$work"' EXIT
+    trap 'rm -rf "$work"; bash "$STAGE_SCRIPT" clean' EXIT
 
     status=$(git status --porcelain --untracked-files=all) || die "git status failed"
     if [ -n "$status" ]; then
         printf '%s\n' "$status" >&2
         die "the checkout differs from the commit (only the gitignored agent index may be added)"
     fi
+
+    bash "$STAGE_SCRIPT" stage || die "staging the runtime sources failed"
+    CARGO="$cargo" bash "$STAGE_SCRIPT" check || die "the staged runtime sources are wrong"
+    staged=$(find runtime_source -type f) || die "find failed"
 
     packaged=$("$cargo" package --list --allow-dirty) || die "cargo package --list failed"
     [ -n "$packaged" ] || die "cargo package --list printed nothing"
@@ -46,7 +54,7 @@ check() {
     tracked=$(git -c core.quotePath=false ls-files) || die "git ls-files failed"
     [ -n "$tracked" ] || die "git ls-files printed nothing"
     {
-        printf '%s\n' "$tracked"
+        printf '%s\n' "$tracked" "$staged"
         printf 'agent_index/%s\n' "${INDEX_FILES[@]}"
         printf '%s\n' "${CARGO_REQUIRED[@]}" "${CARGO_ALLOWED[@]}"
     } | LC_ALL=C sort -u > "$work/allowed" || die "sort failed"
@@ -88,7 +96,7 @@ selftest() {
 #!/usr/bin/env bash
 set -euo pipefail
 [ "$*" = "package --list --allow-dirty" ] || { echo "stand-in cargo: unexpected args: $*" >&2; exit 2; }
-find src std agent_index docs/agent examples/verified -type f 2>/dev/null | LC_ALL=C sort
+find src std agent_index docs/agent examples/verified runtime_source -type f 2>/dev/null | LC_ALL=C sort
 echo Cargo.toml
 [ -z "${FAKE_CARGO_FAIL:-}" ] || { echo "error: failed to prepare local package" >&2; exit 101; }
 printf '%s\n' Cargo.toml.orig .cargo_vcs_info.json
@@ -99,11 +107,12 @@ EOF
     fresh() { # a committed checkout with the 9 index files built
         rm -rf "$d/repo" && mkdir -p "$d/repo" && cd "$d/repo"
         git init -q . && git config user.name selftest && git config user.email selftest@example.invalid
-        mkdir -p src std agent_index docs/agent examples/verified
+        mkdir -p src std agent_index docs/agent examples/verified crates/windjammer-runtime/{src,shared/src}
+        for f in {,shared/}Cargo.toml {,shared/}src/lib.rs; do echo "# $f" > "crates/windjammer-runtime/$f"; done
         echo 'fn main() {}' > src/main.rs && echo 'x' > std/core.wj && echo 'print' > agent_index/builtins.txt
         echo '# doc' > docs/agent/a.md && echo 'fn main() {}' > examples/verified/v.wj && echo '[package]' > Cargo.toml
         printf '/agent_index/%s\n' "${INDEX_FILES[@]}" > .gitignore
-        printf '*.tmp-gen\n.DS_Store\n' >> .gitignore
+        printf '*.tmp-gen\n.DS_Store\n/runtime_source/\n' >> .gitignore
         git add -A && git commit -q -m base
         for f in "${INDEX_FILES[@]}"; do echo '{}' > "agent_index/$f"; done
     }
@@ -127,6 +136,10 @@ EOF
     run_case "missing index files (lint_policy.json, effects_taint.json)" fail "$lacks"
     fresh; run_case "failing cargo package --list (partial output, exit 101)" fail "cargo package --list failed" FAKE_CARGO_FAIL=1
     fresh; run_case "failing git (no repository)" fail "git status failed" GIT_DIR="$d/no-such-repo"
+    fresh; touch crates/windjammer-runtime/src/scratch.tmp-gen
+    run_case "ignored file in the runtime sources that wj embeds" fail "runtime_source/src/scratch.tmp-gen is no copy of a tracked file"
+    fresh; rm -r crates/windjammer-runtime/shared && git commit -qam drop
+    run_case "no crate shared by the compiler and the runtime" fail "staging the runtime sources failed"
     fresh; run_case "cargo not found" fail "cargo package --list failed" CARGO="$d/bin/no-such-cargo"
     fresh; run_case "unexpected extra package entry (build/out.rs)" fail "$extra" FAKE_CARGO_EXTRA=build/out.rs
     fresh; echo '{}' > agent_index/notes.json; run_case "untracked stray file in agent_index/" fail "differs from the commit"

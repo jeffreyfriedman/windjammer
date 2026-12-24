@@ -1,7 +1,7 @@
 //! Effects as facts of the semantic layer (ADR-0021, ADR-0017).
 //!
 //! * [`model`]      the capability model shared with the runtime: [`kind`] (the vocabulary), [`scope_match`] (paths,
-//!   hosts, names) and [`grant`] (what a package or run may do); one source, compiled into both crates
+//!   hosts, names) and [`grant`] (what a package or run may do); one crate, `windjammer-shared`, that both depend on
 //! * [`sinks`]       THE table of standard-library functions that perform effects (no other code classifies them)
 //! * [`manifest`]   `wj.toml [capabilities]` -> grant
 //! * [`analysis`]    the pass: per-function effect sets with provenance, over `crate::resolve` call resolutions
@@ -15,9 +15,8 @@
 //!
 //! Effects never decide ownership or codegen; backends and the interpreter read these facts.
 
-// The capability model (kind, scope matching, grant) is one source shared with `windjammer-runtime`: see crates/windjammer-runtime/src/caps_core/mod.rs.
-#[path = "../../../crates/windjammer-runtime/src/caps_core/mod.rs"]
-pub mod model;
+// The capability model (kind, scope matching, grant), shared with `windjammer-runtime`.
+pub use windjammer_shared::caps_core as model;
 pub use self::model::{grant, kind, scope_match};
 
 pub mod analysis;

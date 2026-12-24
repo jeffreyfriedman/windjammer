@@ -118,3 +118,5 @@ crates/windjammer-playground/target/
 /agent_index/docs_index.json
 /agent_index/index_meta.json
 /agent_index/verified_manifest.json
+# The runtime sources for the published package, there only while a publish script runs (scripts/ci/stage_runtime_source.sh).
+/runtime_source/

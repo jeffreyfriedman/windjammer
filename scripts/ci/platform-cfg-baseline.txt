@@ -3,18 +3,18 @@
 # Checked by tests/platform_cfg_gate_test.rs: a site may be REMOVED (run `scripts/update-platform-cfg-baseline.sh`) and never added,
 # and the list may not be longer than the merge base's. Never edit this file to add a line.
 b|crates/windjammer-playground/src/lib.rs|configured|expr|target_arch = "wasm32"
-b|crates/windjammer-runtime/src/caps_core/fdio.rs|path_of_open_file|expr|target_os = "linux"
-b|crates/windjammer-runtime/src/caps_core/fdio.rs|path_of_open_file|expr|target_os = "macos"
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::dir_all_op|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::dir_all_op|expr|unix
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::entry_op|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::entry_op|expr|unix
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::open_write|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::open_write|expr|unix
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::rename_op|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::rename_op|expr|unix
-b|crates/windjammer-runtime/src/caps_core/grant.rs|path_of_open_file|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|path_of_open_file|expr|unix
+b|crates/windjammer-runtime/shared/src/caps_core/fdio.rs|path_of_open_file|expr|target_os = "linux"
+b|crates/windjammer-runtime/shared/src/caps_core/fdio.rs|path_of_open_file|expr|target_os = "macos"
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::dir_all_op|expr|not (unix)
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::dir_all_op|expr|unix
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::entry_op|expr|not (unix)
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::entry_op|expr|unix
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::open_write|expr|not (unix)
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::open_write|expr|unix
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::rename_op|expr|not (unix)
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::rename_op|expr|unix
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|path_of_open_file|expr|not (unix)
+b|crates/windjammer-runtime/shared/src/caps_core/grant.rs|path_of_open_file|expr|unix
 b|crates/windjammer-runtime/src/process.rs|exit|expr|not (target_arch = "wasm32")
 b|crates/windjammer-runtime/src/process.rs|exit|stmt-macro|target_arch = "wasm32"
 b|crates/windjammer-runtime/src/process.rs|pid|expr|not (target_arch = "wasm32")
@@ -36,9 +36,9 @@ b|src/interpreter/host_bridge.rs|<module>|field|not (target_arch = "wasm32")
 b|src/interpreter/resolved/jit/gpu_launch.rs|<module>|variant|unix
 b|src/interpreter/runner.rs|host_env|expr|not (target_arch = "wasm32")
 b|src/interpreter/runner.rs|host_env|expr|target_arch = "wasm32"
-c|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::check|cfg!|target_arch = "wasm32"
-c|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::check|cfg!|target_arch = "wasm32"
-c|crates/windjammer-runtime/src/caps_core/scope_match.rs|fold_case|cfg!|any (target_os = "macos" , target_os = "windows")
+c|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::check|cfg!|target_arch = "wasm32"
+c|crates/windjammer-runtime/shared/src/caps_core/grant.rs|impl Grant::check|cfg!|target_arch = "wasm32"
+c|crates/windjammer-runtime/shared/src/caps_core/scope_match.rs|fold_case|cfg!|any (target_os = "macos" , target_os = "windows")
 c|crates/wj-gpu-worker/src/client.rs|default_root|cfg!|target_os = "macos"
 c|src/cli/crate_host_build.rs|ensure|cfg!|windows
 c|src/cli/crate_host_build.rs|exe_name|cfg!|windows
