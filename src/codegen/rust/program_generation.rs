@@ -282,13 +282,13 @@ impl<'ast> CodeGenerator<'ast> {
         // Must run before `collect_partial_eq_types` (which calls `infer_derivable_traits`).
         self.collect_trait_object_types(program);
 
-        // PRE-PASS: Collect which custom types support PartialEq
-        // This enables smart enum derive that only adds PartialEq if all variants support it
+        // PRE-PASS: which custom types support PartialEq (an enum derives it only if all its variants do)
         self.collect_partial_eq_types(program);
 
         // PRE-PASS: local struct/enum names so `use std::url` does not import a
         // homonym (`Url`) that shadows the WJ type (P3.530), and the crate types this file imports.
         self.collect_declared_type_scope(program);
+        self.collect_called_tests(program);
 
         // PRE-PASS: Module `const string` names — used for owned-String coercion at returns/match arms.
         for name in Self::stdlib_string_const_names() {

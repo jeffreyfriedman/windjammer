@@ -17,8 +17,8 @@ pub fn store_path(paths: &mut Vec<String>, path: String) {
     paths.push(path);
 }
 
-#[test]
-
+#[cfg_attr(test, test)]
+#[inline]
 pub fn test_string_storage() {
     let logger = Logger::new("App".to_string());
     let mut paths: Vec<String> = Vec::new();

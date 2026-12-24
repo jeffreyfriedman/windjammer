@@ -46,7 +46,7 @@ impl<'ast> CodeGenerator<'ast> {
         let has_property_test = func.decorators.iter().any(|d| d.is(DecoratorKind::PropertyTest));
 
         if is_test_file && is_test_function && !has_test_decorator && !has_property_test {
-            output.push_str("#[test]\n");
+            output.push_str(&format!("#[{}]\n", self.test_attribute(&func.name)));
         }
 
         // Generate doc comment if present
@@ -76,7 +76,7 @@ impl<'ast> CodeGenerator<'ast> {
                 continue;
             }
 
-            let rust_attr = self.map_decorator(&decorator.name);
+            let rust_attr = if decorator.is(DecoratorKind::Test) { self.test_attribute(&func.name).to_string() } else { self.map_decorator(&decorator.name) };
             if decorator.arguments.is_empty() {
                 output.push_str(&format!("#[{}]\n", rust_attr));
             }
@@ -85,7 +85,7 @@ impl<'ast> CodeGenerator<'ast> {
         // Add #[test] attribute for @property_test decorated functions
         let has_property_test = func.decorators.iter().any(|d| d.is(DecoratorKind::PropertyTest));
         if has_property_test {
-            output.push_str("#[test]\n");
+            output.push_str(&format!("#[{}]\n", self.test_attribute(&func.name)));
         }
 
         // PHASE 1: Suppress Clippy warnings for &String parameters
