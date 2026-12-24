@@ -2,7 +2,10 @@
 
 use crate::parser::*;
 
+use crate::codegen::rust::collection_detection::peel_type_reference;
+use crate::codegen::rust::types::is_windjammer_text_type;
 use crate::codegen::rust::CodeGenerator;
+use crate::type_classification::{iterator_item, ITERATOR_TYPE_NAME};
 
 impl<'ast> CodeGenerator<'ast> {
     /// Adjust receiver/argument text for `cmp(&x)`, `get(..).unwrap_or(0)`, `unwrap_or(&0)`,
@@ -101,6 +104,7 @@ impl<'ast> CodeGenerator<'ast> {
         // (`.iter()` is never written in Windjammer). Only names a Vec/slice/map/set does not define.
         if Self::is_direct_iterator_adapter(method)
             && !Self::receiver_text_is_iterator(obj_str)
+            && !self.is_text_piece_local(object)
             && (Self::is_collection_literal_expr(object)
                 || inferred_receiver_ty.as_ref().is_some_and(Self::type_is_iterable_collection))
         {
@@ -284,6 +288,47 @@ impl<'ast> CodeGenerator<'ast> {
                 | "chain" | "take_while" | "skip_while" | "for_each" | "step_by" | "rev"
                 | "cloned" | "copied" | "flatten" | "inspect" | "scan" | "reduce"
         )
+    }
+
+    /// What `receiver.method(..)` takes when it is declared to give an iterator (`text.lines()`, `it.map(f)`).
+    fn declared_iterator_params(&self, receiver: &Type, method: &str) -> Option<Vec<Type>> {
+        let sig = self.core_surface().method_signature(receiver, method, &[])?;
+        sig.ret.as_ref().and_then(iterator_item).is_some().then_some(sig.params)
+    }
+
+    /// The pieces of a text (`text.lines()`, `text.split(sep)`), or lazy adapters over them: `Some(true)` when a pattern
+    /// splits it, whose text the pieces borrow; `None` when `value` is anything else.
+    pub(in crate::codegen::rust) fn lazy_text_pieces(&self, value: &Expression<'ast>) -> Option<bool> {
+        let Expression::MethodCall { object, method, .. } = value else { return None };
+        self.text_split(object, method).or_else(|| {
+            let by_pattern = self.lazy_text_pieces(object)?;
+            self.declared_iterator_params(&Type::Parameterized(ITERATOR_TYPE_NAME.to_string(), vec![Type::Infer]), method).map(|_| by_pattern)
+        })
+    }
+
+    /// Is `e` a local bound to such pieces (`let words = text.split(" ")`)?
+    pub(super) fn is_text_piece_local(&self, e: &Expression<'ast>) -> bool {
+        matches!(e, Expression::Identifier { name, .. } if self.idiom.text_piece_locals.contains(name))
+    }
+
+    /// `Some(..)` when `object` is a text and `method` gives its pieces: `true` when it takes the pattern to split by.
+    fn text_split(&self, object: &Expression<'ast>, method: &str) -> Option<bool> {
+        let ty = self.infer_expression_type(object)?;
+        let text = peel_type_reference(&ty);
+        if !is_windjammer_text_type(text) {
+            return None;
+        }
+        Some(!self.declared_iterator_params(text, method)?.is_empty())
+    }
+
+    /// A pattern built on the spot (`text.split("<${tag}>")`) stays an argument, where it lives as long as the statement: the
+    /// pieces borrow it, and would outlive a local of a block around the call. Whether the call is such a split.
+    pub(super) fn keep_split_pattern_in_place(&self, object: &Expression<'ast>, method: &str, args: &mut [String]) -> bool {
+        let split = self.text_split(object, method) == Some(true);
+        if split {
+            args.iter_mut().filter(|a| a.starts_with("format!(")).for_each(|a| a.insert(0, '&'));
+        }
+        split
     }
 
     /// `it.next()` where `it` was bound to a `lines()` / `split(..)` / `split_whitespace()` iterator.

@@ -132,10 +132,11 @@ impl<'ast> CodeGenerator<'ast> {
         recv_ty: Option<&Type>,
         obj_str: &mut String,
     ) {
-        let recv_is_adapter_call = matches!(
-            object,
-            Expression::MethodCall { method: m, .. } if !matches!(m.as_str(), "clone" | "to_vec" | "collect")
-        );
+        let recv_is_adapter_call = self.is_text_piece_local(object)
+            || matches!(
+                object,
+                Expression::MethodCall { method: m, .. } if !matches!(m.as_str(), "clone" | "to_vec" | "collect")
+            );
         if needs_iter_prefix_for(recv_ty, method, obj_str, recv_is_adapter_call) {
             obj_str.push_str(".iter()");
         }
