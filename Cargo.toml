@@ -111,7 +111,7 @@ skip_fixtures = []
 clap = { version = "4.5", features = ["derive", "env"] }
 toml = "0.8"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 serde_path_to_error = "0.1"
 # The stdlib signature registry's stored runtime layer (analyzer/signature_registry/snapshot.rs): binary, so a
 # process loads it without parsing JSON (ADR-0038 P2)
@@ -179,7 +179,7 @@ tempfile = "3.0"
 assert_cmd = "2.0"
 criterion = "0.5"
 naga = { version = "22.1.0", default-features = false, features = ["wgsl-in"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 wj-gpu-worker = { path = "crates/wj-gpu-worker", version = "0.50.0" }
 
 [[example]]

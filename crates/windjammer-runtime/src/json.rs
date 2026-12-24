@@ -206,6 +206,80 @@ pub fn keys(value: &Value) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// splitmix64: a fixed-seed generator, so a failure names a reproducible input.
+    struct Bits(u64);
+    impl Bits {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+    }
+
+    /// Decodes `text` as a one-element JSON array of f64 and compares the bits with `str::parse::<f64>`,
+    /// which core guarantees to be correctly rounded.
+    fn assert_decodes_correctly_rounded(text: &str) {
+        let want: f64 = text.parse().unwrap();
+        let got: Vec<f64> = parse_string(format!("[{text}]")).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(got[0].to_bits(), want.to_bits(), "{text} decoded to {:?}, correctly rounded is {want:?}", got[0]);
+    }
+
+    /// Hand-picked cases: the reported one-ulp miss, the range ends, the smallest normal, halfway cases.
+    #[test]
+    fn test_parse_string_f64_is_correctly_rounded() {
+        for text in [
+            "1.3591198625000003", "0.1", "5e-324", "1.7976931348623157e308", "2.2250738585072014e-308",
+            "2.2250738585072011e-308", "9007199254740993", "1e23", "8.41e21", "0.12345678901234567", "-0.0",
+            "4.9406564584124654e-324", "2.4703282292062327e-324", "2.4703282292062328e-324",
+        ] {
+            assert_decodes_correctly_rounded(text);
+        }
+    }
+
+    /// Property: for random f64 bit patterns, every way of writing the value decodes back to the same bits,
+    /// and so does a random digit string with a random exponent (the general correctly rounded case).
+    #[test]
+    fn test_parse_string_f64_property_random_bit_patterns() {
+        let mut rng = Bits(0x5EED_A8B7_F100_0001);
+        let mut checked = 0;
+        while checked < 20_000 {
+            let x = f64::from_bits(rng.next());
+            if !x.is_finite() {
+                continue;
+            }
+            // Shortest round-trip text, scientific, and 17 significant digits (not shortest).
+            for text in [format!("{x:?}"), format!("{x:e}"), format!("{x:.16e}")] {
+                let got: Vec<f64> = parse_string(format!("[{text}]")).unwrap_or_else(|e| panic!("{text}: {e}"));
+                assert_eq!(got[0].to_bits(), x.to_bits(), "{text} decoded to {:?}, want {x:?} (bits {:#018x})", got[0], x.to_bits());
+            }
+            // Encode then decode: the writer's text must come back as the same bits.
+            let enc = to_string(vec![x]).expect("encode");
+            let back: Vec<f64> = parse_string(&enc).expect("decode");
+            assert_eq!(back[0].to_bits(), x.to_bits(), "{enc} decoded to {:?}, want {x:?}", back[0]);
+            checked += 1;
+        }
+        // Random decimal strings: 1 to 25 significant digits, exponent from -330 to 299 (no overflow).
+        for _ in 0..20_000 {
+            let r = rng.next();
+            let digits = 1 + (r % 25) as usize;
+            let mut mantissa = String::with_capacity(digits);
+            let mut d = rng.next();
+            for i in 0..digits {
+                if i > 0 && i % 19 == 0 {
+                    d = rng.next();
+                }
+                mantissa.push(char::from(b'0' + (d % 10) as u8));
+                d /= 10;
+            }
+            let exp = ((r >> 8) % 630) as i64 - 330;
+            let sign = if (r >> 20) & 1 == 1 { "-" } else { "" };
+            let text = format!("{sign}{}.{}e{exp}", &mantissa[..1], &mantissa[1..]).replace(".e", "e");
+            assert_decodes_correctly_rounded(&text);
+        }
+    }
+
     #[test]
     fn test_parse_string_typed() {
         #[derive(Debug, Deserialize, PartialEq)]

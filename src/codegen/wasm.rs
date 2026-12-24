@@ -331,7 +331,8 @@ lto = true
     }
 
     fn generate_cargo_toml(&self) -> String {
-        r#"[package]
+        format!(
+            r#"[package]
 name = "windjammer-wasm"
 version = "0.1.0"
 edition = "2021"
@@ -340,32 +341,15 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-serde-wasm-bindgen = "0.6"
-web-sys = { version = "0.3", features = [
-    "Document",
-    "Element",
-    "HtmlElement",
-    "Node",
-    "Text",
-    "Window",
-    "Event",
-    "MouseEvent",
-    "KeyboardEvent",
-] }
-js-sys = "0.3"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-console_error_panic_hook = "0.1"
-windjammer-ui = { path = "../../../crates/windjammer-ui" }
-windjammer-runtime = { path = "../../../crates/windjammer-runtime", features = ["wasm"] }
+{}windjammer-ui = {{ path = "../../../crates/windjammer-ui" }}
+windjammer-runtime = {{ path = "../../../crates/windjammer-runtime", features = ["wasm"] }}
 
 [profile.release]
 opt-level = "z"  # Optimize for size
 lto = true
-"#
-        .to_string()
+"#,
+            super::manifest_deps::wasm_bindgen_dependencies()
+        )
     }
 
     fn generate_html_test_harness(&self) -> String {
@@ -412,5 +396,14 @@ mod tests {
         let files = backend
             .generate_additional_files(&Program::new(vec![]), &CodegenConfig::default());
         assert!(files.iter().any(|(name, _)| name == "index.html"));
+    }
+
+    #[test]
+    fn generated_cargo_toml_decodes_json_floats_correctly_rounded() {
+        let backend = WasmBackend::new();
+        let files = backend
+            .generate_additional_files(&Program::new(vec![]), &CodegenConfig::default());
+        let (_, manifest) = files.iter().find(|(name, _)| name == "Cargo.toml").expect("Cargo.toml");
+        crate::codegen::manifest_deps::assert_serde_json_float_roundtrip(manifest);
     }
 }

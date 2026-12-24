@@ -1,21 +1,10 @@
-//! WASM / Cargo feature strings used in generated manifests.
+//! WASM runtime detection for generated manifests (the shared dependency lines are in `codegen::manifest_deps`).
 
 use anyhow::Result;
 use std::fs;
 
 use super::dependency_management::walk_rs_files;
 use std::path::Path;
-
-/// `web-sys` feature list for browser/WASM builds (embedded in Cargo.toml).
-pub(crate) const WEB_SYS_CARGO_FEATURES: &str = r#"    "Document",
-    "Element",
-    "HtmlElement",
-    "Node",
-    "Text",
-    "Window",
-    "Event",
-    "MouseEvent",
-    "KeyboardEvent","#;
 
 /// Whether generated Rust needs `windjammer-runtime` (WASM feature), mirroring `main.rs` `create_wasm_cargo_toml`.
 pub(crate) fn wasm_output_needs_runtime(output_dir: &Path) -> Result<bool> {

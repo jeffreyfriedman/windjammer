@@ -1,0 +1,80 @@
+// Typed JSON (ADR-0027): a JSON number decodes to the correctly rounded f64, the value `text.parse::<f64>()`
+// gives for the same digits, and the encoder writes the shortest text that decodes back to it.
+// 1.3591198625000003 once decoded one ulp off. The other cases are the range ends, the smallest normal,
+// subnormals, halfway cases and long digit strings.
+// expect: 1.3591198625000003
+// expect: enc {"v":[1.3591198625000003]}
+// expect: back 1.3591198625000003
+// expect: ok 1.3591198625000003
+// expect: ok 0.1
+// expect: ok 5e-324
+// expect: ok 1.7976931348623157e308
+// expect: ok 2.2250738585072014e-308
+// expect: ok 2.2250738585072011e-308
+// expect: ok 2.4703282292062328e-324
+// expect: ok 9007199254740993
+// expect: ok 1e23
+// expect: ok 8.41e21
+// expect: ok 0.12345678901234567
+// expect: ok 2.2695258498852768e-181
+// expect: ok 7.0064923216240854e-46
+// expect: ok 1.00000000000000011102230246251565404236316680908203125
+// expect: ok 1.00000000000000011102230246251565404236316680908203124
+// expect: ok -0.0
+use std::json
+
+struct R {
+    v: Vec<f64>,
+}
+
+fn check(text: string) {
+    let want: f64 = text.parse().unwrap_or(-1.0)
+    let r: Result<R, string> = json.parse_string("{\"v\":[" + text + "]}")
+    match r {
+        Ok(d) => {
+            if d.v[0] == want {
+                println("ok ${text}")
+            } else {
+                println("bad ${text} decoded ${d.v[0]} want ${want}")
+            }
+        }
+        Err(e) => println("err ${text} ${e}"),
+    }
+}
+
+fn main() {
+    let r: Result<R, string> = json.parse_string("{\"v\":[1.3591198625000003]}")
+    match r {
+        Ok(d) => {
+            println("${d.v[0]}")
+            match json.to_string(d) {
+                Ok(s) => {
+                    println("enc ${s}")
+                    let back: Result<R, string> = json.parse_string(s)
+                    match back {
+                        Ok(b) => println("back ${b.v[0]}"),
+                        Err(e) => println("err ${e}"),
+                    }
+                }
+                Err(e) => println("err ${e}"),
+            }
+        }
+        Err(e) => println("err ${e}"),
+    }
+    check("1.3591198625000003")
+    check("0.1")
+    check("5e-324")
+    check("1.7976931348623157e308")
+    check("2.2250738585072014e-308")
+    check("2.2250738585072011e-308")
+    check("2.4703282292062328e-324")
+    check("9007199254740993")
+    check("1e23")
+    check("8.41e21")
+    check("0.12345678901234567")
+    check("2.2695258498852768e-181")
+    check("7.0064923216240854e-46")
+    check("1.00000000000000011102230246251565404236316680908203125")
+    check("1.00000000000000011102230246251565404236316680908203124")
+    check("-0.0")
+}
