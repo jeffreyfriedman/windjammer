@@ -66,7 +66,7 @@ The test file also holds the must-fail fixtures (planted sources the classifier 
 
 ## Left for follow-up
 
-Tracker items: t-ed09fa (grant.rs sites), t-14bcfb (gpu-worker home, `Conn::Up`, the (c) constants), t-f8833e (Windows `symbol()`), t-05b9e5 (cache-dir logic shared by the LSP and gpu-worker), t-d1ceb7 (the gate is Rust because wj has no Rust parser yet). The remaining sites are exactly the lines of the baseline file.
+Open follow-ups: the `grant.rs` sites, the gpu-worker home (`Conn::Up`, the (c) constants), Windows `symbol()`, the cache-dir logic shared by the LSP and gpu-worker, and the gate itself, which is Rust because wj has no Rust parser yet. The remaining sites are exactly the lines of the baseline file.
 
 ## Decision: grant file operations (`caps_core/grant/platform.rs`)
 
