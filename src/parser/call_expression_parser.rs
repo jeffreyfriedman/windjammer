@@ -37,6 +37,37 @@ fn wrapping_target(type_args: Option<Vec<Type>>, arguments: usize) -> Result<Typ
 }
 
 impl Parser {
+    /// `.method(..)` after `object`, at its `(`: a cast for `wrapping_as`, a lowered stream method, or the call itself.
+    fn method_call(
+        &mut self,
+        object: &'static Expression<'static>,
+        method: String,
+        type_args: Option<Vec<Type>>,
+        location: Option<crate::source_map::Location>,
+    ) -> Result<&'static Expression<'static>, String> {
+        self.advance();
+        let arguments = self.parse_call_rest(Some(format!(".{method}")))?;
+        if method == WRAPPING_AS {
+            let type_ = wrapping_target(type_args, arguments.len())?;
+            return Ok(self.alloc_expr(Expression::Cast {
+                expr: object,
+                type_,
+                wrapping: true,
+                location,
+            }));
+        }
+        if let Some(lowered) = self.lower_stream_method_call(object, &method, &arguments) {
+            return Ok(lowered);
+        }
+        Ok(self.alloc_expr(Expression::MethodCall {
+            object,
+            method,
+            type_args,
+            arguments,
+            location,
+        }))
+    }
+
     /// Where the postfix chain must stop (docs/design/statement-boundaries.md): `(` or `[` that
     /// start a new line begin a new statement; `as` after a prefix operator's operand applies to
     /// the whole prefix expression (`-1 as u8` is `(-1) as u8`, as in Rust).
@@ -133,29 +164,7 @@ impl Parser {
                                     })
                                 } else {
                                     // Method call (possibly with turbofish)
-                                    self.advance();
-                                    let arguments = self.parse_call_rest(Some(format!(".{field}")))?;
-                                    if field == WRAPPING_AS {
-                                        let type_ = wrapping_target(type_args, arguments.len())?;
-                                        self.alloc_expr(Expression::Cast {
-                                            expr,
-                                            type_,
-                                            wrapping: true,
-                                            location: name_loc,
-                                        })
-                                    } else if let Some(lowered) =
-                                        self.lower_stream_method_call(expr, &field, &arguments)
-                                    {
-                                        lowered
-                                    } else {
-                                        self.alloc_expr(Expression::MethodCall {
-                                            object: expr,
-                                            method: field,
-                                            type_args,
-                                            arguments,
-                                            location: name_loc,
-                                        })
-                                    }
+                                    self.method_call(expr, field, type_args, name_loc)?
                                 }
                             } else if type_args.is_some() {
                                 return Err(
