@@ -148,3 +148,12 @@ fn two_sibling_modules_declaring_a_struct_of_the_same_name_keep_their_own_field_
     );
     assert!(rs.contains("Item { xs: vec![1_i64] }"), "list literal was not a Vec:\n{rs}");
 }
+
+#[test]
+fn a_sibling_declared_with_mod_and_reached_by_a_crate_path_keeps_its_field_types() {
+    let rs = main_rs_with(
+        &[("bag.wj", "pub struct Bag {\n    pub items: Vec<int>,\n}\n")],
+        "mod bag\nuse crate::bag::Bag\n\nfn main() {\n    let b = Bag { items: [1] }\n    println(\"{}\", b.items.len())\n}\n",
+    );
+    assert!(rs.contains("Bag { items: vec![1_i64] }"), "list literal was not a Vec:\n{rs}");
+}
