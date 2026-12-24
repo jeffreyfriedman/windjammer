@@ -24,6 +24,7 @@ mod project;
 mod rust_calls;
 mod rust_surface_health;
 mod for_iterable;
+mod internal_std;
 mod match_variants;
 pub mod run_cache;
 pub mod shared_cache;
@@ -114,11 +115,19 @@ fn inputs(path: &Path, no_ignore: bool) -> Result<(Vec<(String, String)>, Vec<(S
     for p in &paths {
         sources.push((p.display().to_string(), std::fs::read_to_string(p)?));
     }
-    // inputs that change what the effect pass reports: the manifest, the lock file and dependency sources, Rust crate surfaces (ADR-0026)
+    // inputs that change what the effect pass reports: the manifest, the lock file and dependency sources, Rust crate surfaces (ADR-0026); every file the internal-module check reads
     let mut keyed = sources.clone();
     if let Some(manifest) = effects::manifest_path(path) {
         let dir = manifest.parent().unwrap_or(path).to_path_buf();
-        for extra in [manifest.clone(), dir.join(crate::ir::effect_facts::lock::LOCK_FILE)].into_iter().chain(dep_sources::input_paths(&dir)).chain(crate::package::rust_surface::surface_files(&dir)) {
+        for extra in [
+            manifest.clone(),
+            dir.join(crate::ir::effect_facts::lock::LOCK_FILE),
+        ]
+        .into_iter()
+        .chain(dep_sources::input_paths(&dir))
+        .chain(crate::package::rust_surface::surface_files(&dir))
+        .chain(internal_std::other_inputs(&dir))
+        {
             if let Ok(t) = std::fs::read_to_string(&extra) {
                 keyed.push((extra.display().to_string(), t));
             }
@@ -209,9 +218,23 @@ fn mutability(program: &Program) -> Checked {
 }
 
 /// The `WJ0006` diagnostics for bare `use` of a module that does not exist (`use state_model` with no such module
-/// beside the file or in the project, in the standard library or in `wj.toml`), exactly as `wj check` reports them.
+/// beside the file or in the project, in the standard library or in `wj.toml`), of `use std::<name>` std does not have,
+/// and of an internal std module named by the program or a dependency (`internal_std`), exactly as `wj check` reports them.
 fn missing_modules(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::module_imports_only(&program.root, &parse_all(&program.sources)))))
+}
+
+/// The `WJ0006` diagnostics of `internal_std`: an internal std module (`std::caps`) named by the program or a dependency,
+/// and `use std::<name>` std does not have (`stdlib_surface::std_modules::exists`) in the program's own files, exactly as
+/// `wj check` reports them: the check `wj run --compiled` runs before it generates code.
+fn std_module_names(program: &Program) -> Checked {
+    program.checked(silent(|| {
+        let parsed = parse_all(&program.sources);
+        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+        let mut out = Vec::new();
+        internal_std::run(&program.root, &refs, true, &mut out);
+        finish(out)
+    }))
 }
 
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.
