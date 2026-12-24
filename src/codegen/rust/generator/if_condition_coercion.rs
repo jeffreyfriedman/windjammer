@@ -381,17 +381,8 @@ impl<'ast> CodeGenerator<'ast> {
         param_name: &str,
     ) -> bool {
         body.iter().any(|stmt| match stmt {
-            crate::parser::Statement::If {
-                condition,
-                then_block,
-                else_block,
-                ..
-            } => {
+            crate::parser::Statement::If { condition, .. } => {
                 self.expr_mentions_param_name_in_if_scan(param_name, condition)
-                    || self.param_used_in_any_if_condition(then_block.as_slice(), param_name)
-                    || else_block.as_ref().is_some_and(|block| {
-                        self.param_used_in_any_if_condition(block.as_slice(), param_name)
-                    })
             }
             crate::parser::Statement::While { body, .. }
             | crate::parser::Statement::Loop { body, .. } => {
