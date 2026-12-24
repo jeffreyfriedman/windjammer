@@ -301,6 +301,11 @@ path = "tests/interpreter_slot_gate_test.rs"
 name = "sleep"
 path = "tests/interpreter_sleep_test.rs"
 
+# `extern fn` under `wj run` and `wj test --interpret` invokes cargo only to build a project-Rust bridge, once
+[[test]]
+name = "interpreter_extern_no_cargo_test"
+path = "tests/interpreter_extern_no_cargo_test.rs"
+
 # Packed vectors vs unpacked ones through every writing builtin: cargo test --release --test packed_vec
 [[test]]
 name = "packed_vec"

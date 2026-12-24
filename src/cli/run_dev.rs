@@ -158,6 +158,20 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
     }
     let programs: Vec<&crate::parser::Program<'_>> = files.iter().map(|f| f.program).collect();
     let sigs = crate::interpreter::host_bridge::extern_signatures(&programs)?;
+    // an `extern fn` the C library serves, and no project Rust exports the symbol, needs no bridge (and no cargo)
+    let exported = super::host_build::exported_symbols(&root, &rust);
+    let needs_bridge = |s: &crate::interpreter::host_bridge::ExternSig| {
+        // `WJ_MUTANT=extern-libc-filter` switches the filter off so the suite can show its gate notices (every build:
+        // the switch only forces the bridge, the safe path)
+        if std::env::var("WJ_MUTANT").is_ok_and(|m| m.split('+').any(|p| p == "extern-libc-filter"))
+        {
+            return true;
+        }
+        let libc_only = crate::interpreter::c_library::callable(s)
+            && exported.as_ref().is_some_and(|e| !e.contains(&s.name));
+        !libc_only
+    };
+    let sigs: Vec<_> = sigs.into_iter().filter(needs_bridge).collect();
     if sigs.is_empty() {
         return Ok(None);
     }
