@@ -63,7 +63,7 @@ pub(crate) fn unserved_crate_call(path: &str, span: Option<Span>) -> RuntimeErro
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
 /// `deferred`: an `extern fn` or a Rust crate function nothing serves is recorded there (once per name, at its first call site)
 /// instead of refusing the program: one panel that draws with a crate must not stop every test of its package. It feeds only the
-/// up-front warning (`Interpreter::unserved_call_warnings`): the trap is decided at the call itself (`call.rs`), by the same
+/// up-front warning (`Interpreter::unserved_call_warnings`): the trap is decided at the call itself (`call.rs`), from the load's own record, by the same
 /// predicates (`Interpreter::extern_served`, `Interpreter::crate_call_unserved`), so every route to the call reaches it.
 pub(crate) fn check(
     _files: &[LoadedFile],

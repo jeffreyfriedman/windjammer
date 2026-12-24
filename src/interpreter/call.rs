@@ -630,9 +630,11 @@ impl Interpreter {
         self.call_builtin_with(path, args, found)
     }
 
-    /// Is `path` a call into a Rust crate dependency that no crate host serves? The predicate behind the load warning and the trap.
+    /// Is `path` a call the load recorded as a Rust crate call that no crate host serves? The trap reads the load's own
+    /// record (`unserved_calls`), so a Windjammer std function that shares a crate dependency's name (`regex::compile`)
+    /// still runs: only a path the resolver classified as a crate call can trap.
     pub(crate) fn crate_call_unserved(&self, path: &str) -> bool {
-        path.split_once("::").is_some_and(|(head, _)| self.rust_crates.iter().any(|c| c == head)) && !self.is_crate_fn(path)
+        self.unserved_calls.iter().any(|u| u.what == super::preflight::UnservedKind::CrateCall && u.name == path) && !self.is_crate_fn(path)
     }
 
     /// The builtin itself, after the capability gate and the effect port.

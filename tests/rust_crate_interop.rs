@@ -250,7 +250,7 @@ fn interpreter_runs_surfaced_crate_calls() {
 
 #[test]
 fn interpreter_names_a_crate_call_it_cannot_carry_and_exits_2() {
-    // a surface type the crate host cannot carry keeps the preflight report, naming the call
+    // a surface type the crate host cannot carry: the call fails (exit 2) and names itself
     let surface = "pub fn levenshtein(a: string, b: string) -> usize\npub fn tally(m: HashMap<string, int>) -> usize\n";
     let main = "use strsim\nuse std::collections::HashMap\n\nfn main() {\n    let m: HashMap<string, int> = HashMap::new()\n    println(\"${strsim::tally(m)}\")\n}\n";
     let p = Project::new("", main, Some(surface));
@@ -460,4 +460,16 @@ fn a_real_wj_build_output_passes_wj0050_but_still_needs_an_ffi_grant() {
     w("app/wj.toml", &manifest("\n[capabilities]\nffi = [\"gen\"]\n"));
     let (ok, out) = check_in(&app);
     assert!(ok && !out.contains("WJ0050"), "{out}");
+}
+
+#[test]
+fn a_std_call_sharing_a_crate_dependencys_name_still_runs() {
+    // the package depends on the Rust `regex` crate (surface: `escape`, never called) and calls Windjammer's own
+    // `std::regex`; the trap follows the load's classification, so the std call is not mistaken for a crate call
+    let main = "use std::regex\n\nfn main() {\n    match regex::compile(\"a+\") {\n        Ok(_) => println(\"std regex ran\"),\n        Err(e) => println(\"error ${e}\"),\n    }\n}\n";
+    let p = Project::new("regex = \"1\"\n", main, Some(SURFACE));
+    std::fs::write(p.root.join("rust/regex.wji"), "pub fn escape(s: string) -> string\n").unwrap();
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("std regex ran"), "{}", text(&o));
 }

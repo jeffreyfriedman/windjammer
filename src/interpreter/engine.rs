@@ -351,8 +351,6 @@ pub struct Interpreter {
     /// call traps when it executes, so a run (or a test) that never reaches it is unaffected. One entry per extern, in
     /// first-call-site order, valued by the `ffi.extern_fn` refusal with the first call site's span.
     pub(crate) unserved_calls: Vec<super::preflight::Unserved>,
-    /// Rust crate dependencies of the loaded program: a call into one that the crate host does not serve traps.
-    pub(crate) rust_crates: Vec<String>,
     /// Bridge library for `extern fn` (ADR-0020), when the project provides Rust code.
     pub(crate) host: Option<std::rc::Rc<super::host_bridge::HostLib>>,
     /// Rust crate dependencies called through the crate host (ADR-0031).
@@ -483,7 +481,6 @@ impl Interpreter {
             project_loading: false,
             deferred_impls: Vec::new(),
             unserved_calls: Vec::new(),
-            rust_crates: Vec::new(),
             host: None,
             crate_host: None,
             hot: None,

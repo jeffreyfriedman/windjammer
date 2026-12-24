@@ -121,7 +121,7 @@ pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShar
 
 impl Interpreter {
     /// Load a program whose files are already known (project mode) and bind it through the resolver.
-    /// `rust_crates`: names of Rust-crate dependencies (a call into one that the crate host does not serve traps).
+    /// `rust_crates`: names of Rust-crate dependencies (a call into one that the crate host does not serve is recorded at load and traps at the call).
     pub fn load_sources(
         &mut self,
         files: Vec<LoadedFile>,
@@ -232,7 +232,6 @@ impl Interpreter {
         let crate_fn = |path: &str| self.is_crate_fn(path);
         let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &mut deferred);
         self.unserved_calls = deferred;
-        self.rust_crates = rust_crates;
         checked?;
         self.finish_registration()
     }
