@@ -98,11 +98,28 @@ fn pop_line(lines: &LineQueue) -> Result<String, String> {
     }
 }
 
+/// The program name `wj` names the running toolchain, not whatever `wj` a PATH holds: `wj run --compiled` tells the
+/// program which one through `WJ_TOOLCHAIN_EXE`, captured once before program code can touch the environment
+/// (`caps::seal_environment`), and the interpreter answers with its own executable (the same contract, `std_proc.rs`).
+/// Without a running toolchain `wj` is an error, never a PATH lookup. Every other name is used as given.
+pub fn resolve_program(name: &str) -> Result<std::path::PathBuf, String> {
+    if name != "wj" {
+        return Ok(std::path::PathBuf::from(name));
+    }
+    match crate::caps::seal_environment() {
+        Some(p) => Ok(p.to_path_buf()),
+        None => {
+            Err("spawn wj: no running wj toolchain (run the program with `wj run`)".to_string())
+        }
+    }
+}
+
 /// Spawn a program with piped stdin/stdout (stderr inherits to host).
 /// A background thread drains stdout so game init logs cannot deadlock the pipe.
 pub fn spawn(program: &str, args: &[String]) -> Result<SubprocessHandle, String> {
     crate::caps::process(program);
-    let mut child = Command::new(program)
+    let exe = resolve_program(program)?;
+    let mut child = Command::new(exe)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -52,6 +52,33 @@ fn path_of_open_file(f: &std::fs::File) -> Option<PathBuf> {
     }
 }
 
+/// The environment variable through which `wj run` hands a compiled program the running toolchain's path, for
+/// `std::subprocess::spawn("wj", ..)`. It belongs to the launcher, not the program: the runtime captures it before any
+/// program code can touch the environment and removes it, and no grant lets a program write it, so `env.write` cannot
+/// re-point a `process=wj` grant at another binary.
+pub const TOOLCHAIN_ENV: &str = "WJ_TOOLCHAIN_EXE";
+
+/// True for an environment variable the toolchain reserves ([`TOOLCHAIN_ENV`]); names are case-insensitive on Windows.
+pub fn reserved_env(name: &str) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(TOOLCHAIN_ENV)
+    } else {
+        name == TOOLCHAIN_ENV
+    }
+}
+
+/// The denial for a write of a reserved variable: no grant allows it, so the fix names none.
+pub fn reserved_env_denial(name: &str) -> Denial {
+    Denial {
+        effect: EffectKind::EnvWrite,
+        resource: Some(name.to_string()),
+        outside_scope: false,
+        grant: format!("{name} is reserved for the wj toolchain"),
+        fix: "none: no grant allows a program to write a variable the toolchain reserves"
+            .to_string(),
+    }
+}
+
 /// Why a check failed (shown in the `capability denied` message and the WJ0040/WJ0041 diagnostics).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Denial {
@@ -601,6 +628,12 @@ impl Grant {
                 None => {}
             }
         }
+        // the toolchain's own variable: no grant, `env.write=*` included, reaches it
+        if let (EffectKind::EnvWrite, Some(res)) = (kind, resource) {
+            if reserved_env(res) {
+                return Err(reserved_env_denial(res));
+            }
+        }
         if self.deny.contains(kind) {
             return Err(self.denial(kind, resource, false, format!("{kind} is denied")));
         }
@@ -845,6 +878,20 @@ pub fn known_effect_names() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `env.write=*` reaches every name but the toolchain's own: a program cannot re-point `process=wj` through it.
+    #[test]
+    fn no_grant_reaches_the_toolchain_variable() {
+        let mut g = Grant::sandbox(Path::new("/proj"));
+        g.allow(EffectKind::EnvWrite, "*");
+        g.allow(EffectKind::EnvRead, "*");
+        assert!(g.check(&EffectKind::EnvWrite, Some("HOME")).is_ok());
+        assert_eq!(
+            g.check(&EffectKind::EnvWrite, Some(TOOLCHAIN_ENV)),
+            Err(reserved_env_denial(TOOLCHAIN_ENV))
+        );
+        assert!(g.check(&EffectKind::EnvRead, Some(TOOLCHAIN_ENV)).is_ok());
+    }
 
     /// A row the parser drops or misreads would let a spelling through: every row folds, and other characters stay.
     #[test]

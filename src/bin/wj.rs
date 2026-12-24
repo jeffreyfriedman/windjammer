@@ -26,6 +26,9 @@ static ALLOC: dhat::Alloc = dhat::Alloc;
 fn main() -> anyhow::Result<()> {
     #[cfg(feature = "dhat-heap")]
     let _profiler = dhat::Profiler::new_heap();
+    // `WJ_TOOLCHAIN_EXE` is what `wj run` hands a compiled program (`run_exe.rs`); a toolchain never takes one from its
+    // own environment, so drop it before anything runs: interpreted programs and their children never see it
+    std::env::remove_var(windjammer::ir::effect_facts::grant::TOOLCHAIN_ENV);
     // `wj --version` / `-V`: identity line (commit, date, dirty flag, profile, build date), before clap and
     // before any other work.
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) && std::env::args().len() == 2 {

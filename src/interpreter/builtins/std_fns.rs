@@ -19,9 +19,32 @@ fn strukt(name: &str, fields: Vec<(&str, Value)>) -> Value {
     }))
 }
 
-/// The one place the interpreter reads the host environment on a program's behalf.
+/// The one place the interpreter reads the host environment on a program's behalf. A variable the toolchain reserves
+/// (`WJ_TOOLCHAIN_EXE`) reads as unset, as in a compiled program, where the runtime removes it before program code runs.
 pub(crate) fn host_var(name: &str) -> Result<String, String> {
+    if crate::ir::effect_facts::grant::reserved_env(name) {
+        return Err(std::env::VarError::NotPresent.to_string());
+    }
     std::env::var(name).map_err(|e| e.to_string())
+}
+
+/// A write of a variable the toolchain reserves is refused whatever the grant, profile or warn mode (the compiled
+/// runtime's `caps::env_write` does the same); with a grant in force the gate has already refused it.
+fn refuse_reserved_env(name: &str) -> R<()> {
+    if !crate::ir::effect_facts::grant::reserved_env(name) {
+        return Ok(());
+    }
+    let d = crate::ir::effect_facts::grant::reserved_env_denial(name);
+    Err(RuntimeError::new(
+        ErrorKind::CapabilityDenied,
+        format!(
+            "capability denied: {}\n  = grant in force: {}\n  = to allow: {}",
+            d.subject(),
+            d.grant,
+            d.fix
+        ),
+    )
+    .into())
 }
 
 
@@ -151,11 +174,15 @@ pub fn register(r: &mut Registry) {
         Ok(Value::str(host_var(&arg_str(&a, 0, "get_or")?).unwrap_or_else(|_| arg_str(&a, 1, "get_or").map(|s| (*s).clone()).unwrap_or_default())))
     });
     r.func("env::set", |_, a| {
-        std::env::set_var(arg_str(&a, 0, "set")?.as_str(), arg_str(&a, 1, "set")?.as_str());
+        let name = arg_str(&a, 0, "set")?;
+        refuse_reserved_env(&name)?;
+        std::env::set_var(name.as_str(), arg_str(&a, 1, "set")?.as_str());
         Ok(Value::Unit)
     });
     r.func("env::remove", |_, a| {
-        std::env::remove_var(arg_str(&a, 0, "remove")?.as_str());
+        let name = arg_str(&a, 0, "remove")?;
+        refuse_reserved_env(&name)?;
+        std::env::remove_var(name.as_str());
         Ok(Value::Unit)
     });
     // a Result, as the runtime's `current_dir() -> Result<String, String>`

@@ -552,6 +552,7 @@ impl Interpreter {
 
     /// The environment `env::vars()` reports (the runner passes it in, like `args`).
     pub fn set_env_snapshot(&mut self, mut vars: Vec<(String, String)>) {
+        vars.retain(|(k, _)| !crate::ir::effect_facts::grant::reserved_env(k)); // the toolchain's, never the program's
         vars.sort();
         self.env_snapshot = vars;
     }
