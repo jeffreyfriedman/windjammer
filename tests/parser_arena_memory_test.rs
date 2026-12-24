@@ -13,7 +13,7 @@
 //! Memory gate for repeated parsing (the LSP re-parses on every keystroke): the AST arenas must be freed
 //! when the last `Program` that borrows them is dropped. The counting allocator is independent of the
 //! parser's own bookkeeping, and counts per thread: this file is part of the consolidated test binary, whose other tests
-//! allocate on parallel threads, and one process-wide counter blamed their memory on the parser (ticket t-4726dc). The
+//! allocate on parallel threads, and one process-wide counter blamed their memory on the parser. The
 //! measured code runs on the test's own thread, so its growth is exactly what that thread's counter sees. A mutation
 //! test re-introduces the old leak and requires the gate to fire.
 
