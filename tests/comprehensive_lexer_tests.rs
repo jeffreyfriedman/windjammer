@@ -259,6 +259,22 @@ fn test_raw_string_vs_raw_identifier() {
     );
 }
 
+/// Before a name that is no keyword of Rust the raw prefix means nothing, so there is one spelling of it (`thread` is a
+/// keyword of Windjammer only: `r#thread` is how its name is written). A word that is no name has no raw form.
+#[test]
+fn a_raw_identifier_that_needs_no_escape_is_the_plain_name() {
+    for name in ["std", "process", "File", "x1", "bound", "thread", "int"] {
+        assert_eq!(first_token(&format!("r#{name}")), Token::Ident(name.to_string()), "{name}");
+    }
+    for name in ["type", "box", "move", "async", "try"] {
+        assert_eq!(first_token(&format!("r#{name}")), Token::Ident(format!("r#{name}")), "{name}");
+    }
+    for name in ["crate", "self", "super", "Self", "_"] {
+        let token = first_token(&format!("r#{name}"));
+        assert!(matches!(&token, Token::Invalid(m) if m.contains(&format!("`r#{name}` is not a name"))), "{name}: {token:?}");
+    }
+}
+
 // ============================================================================
 // BOOLEAN LITERALS
 // ============================================================================
