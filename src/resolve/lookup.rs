@@ -19,7 +19,21 @@ pub enum Found {
     External(Vec<String>),
 }
 
-type Guard = Vec<(DefId, String, Ns)>;
+/// The lookups in progress (a cycle of imports ends there) and the lookup mode, which travels with them: with
+/// `explicit_only` the implicit child re-export rule (ADR-0040) is skipped all the way down. A mode in the argument,
+/// not in `Collected`, keeps the resolved program immutable and `Sync`, so the interpreter can share it.
+#[derive(Default)]
+pub(crate) struct Guard {
+    seen: Vec<(DefId, String, Ns)>,
+    explicit_only: bool,
+}
+
+impl Guard {
+    /// A guard for a lookup that skips the implicit child re-export rule (`reexports.rs`).
+    pub(super) fn explicit_only() -> Self {
+        Guard { seen: Vec::new(), explicit_only: true }
+    }
+}
 
 const MAX_ALIAS_DEPTH: u8 = 8;
 
@@ -46,12 +60,12 @@ fn dedupe(v: Vec<Found>) -> Vec<Found> {
 impl<'a> Collected<'a> {
     /// Look `name` up in `module`'s scope (items, imports, globs).
     pub fn lookup(&self, module: DefId, name: &str, ns: Ns) -> Vec<Found> {
-        self.lookup_in_module(module, name, ns, &mut Vec::new())
+        self.lookup_in_module(module, name, ns, &mut Guard::default())
     }
 
     /// Resolve a (possibly qualified) type path as written in `module`.
     pub fn resolve_type_path(&self, module: DefId, segs: &[String]) -> Vec<Found> {
-        self.resolve_use_path(module, segs, Ns::Type, &mut Vec::new())
+        self.resolve_use_path(module, segs, Ns::Type, &mut Guard::default())
     }
 
     pub fn parent_of(&self, module: DefId) -> Option<DefId> {
@@ -63,15 +77,15 @@ impl<'a> Collected<'a> {
             return if ns == Ns::Type { special } else { Vec::new() };
         }
         let key = (module, name.to_string(), ns);
-        if guard.contains(&key) {
+        if guard.seen.contains(&key) {
             return Vec::new();
         }
-        guard.push(key);
+        guard.seen.push(key);
         let mut found = self.lookup_direct(module, name, ns, guard);
         if found.is_empty() {
             found = self.lookup_globs(module, name, ns, guard);
         }
-        if found.is_empty() && !self.explicit_only.get() {
+        if found.is_empty() && !guard.explicit_only {
             found = self.lookup_child_reexports(module, name, ns, guard);
         }
         if found.is_empty() && ns == Ns::Type && self.own_name.as_deref() == Some(name) && self.crate_root_of(module) == self.root {
@@ -79,7 +93,7 @@ impl<'a> Collected<'a> {
             // crate sees it: the program root; a module or import of that name above wins, as in Rust
             found = vec![Found::Def(self.root)];
         }
-        guard.pop();
+        guard.seen.pop();
         dedupe(found)
     }
 
@@ -361,6 +375,6 @@ impl<'a> Collected<'a> {
 impl<'a> Collected<'a> {
     /// Resolve a qualified path whose last segment is in the value namespace.
     pub fn lookup_path_value(&self, module: DefId, segs: &[String]) -> Vec<Found> {
-        self.resolve_use_path(module, segs, Ns::Value, &mut Vec::new())
+        self.resolve_use_path(module, segs, Ns::Value, &mut Guard::default())
     }
 }

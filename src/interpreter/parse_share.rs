@@ -7,7 +7,8 @@ use super::compiled_facts::{content_key, note_parsed};
 use crate::parser::Program;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use crate::resolve::ResolvedProgram;
 
 #[derive(Default)]
 pub struct ParseShare {
@@ -15,6 +16,11 @@ pub struct ParseShare {
     hits: AtomicU64,
     misses: AtomicU64,
     mismatches: AtomicU64,
+    /// The resolver's result per program: the files (by the address of their shared parse), the dependency names and
+    /// the entry's kind. The bound names do not depend on the test that loads them, so one resolve serves the run.
+    resolved: Mutex<HashMap<ResolveKey, Arc<ResolvedProgram<'static>>>>,
+    resolve_hits: AtomicU64,
+    resolve_misses: AtomicU64,
     /// Parse afresh on every hit and count a stored parse whose dump differs (the staleness gate).
     verify: bool,
 }
@@ -38,7 +44,27 @@ impl ParseShare {
     /// The `[fast]` line of `WJ_JIT_DEBUG` for a test run.
     pub fn line(&self) -> String {
         let (h, m) = self.counts();
-        format!("[fast] parseshare hits {h} misses {m}")
+        let (rh, rm) = self.resolve_counts();
+        format!("[fast] parseshare hits {h} misses {m}\n[fast] resolveshare hits {rh} misses {rm}")
+    }
+
+    /// (hits, misses) of `resolved`: a miss is one whole-program resolve run, a hit one skipped.
+    pub fn resolve_counts(&self) -> (u64, u64) {
+        (self.resolve_hits.load(Relaxed), self.resolve_misses.load(Relaxed))
+    }
+
+    /// The resolver's result for `key`: the shared one, or `resolve()` kept. `key` must name every input of `resolve`
+    /// (the parses are shared, so their addresses name their content).
+    pub fn resolved(&self, key: ResolveKey, resolve: impl FnOnce() -> ResolvedProgram<'static>) -> Arc<ResolvedProgram<'static>> {
+        let found = self.resolved.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+        if let Some(r) = found {
+            self.resolve_hits.fetch_add(1, Relaxed);
+            return r;
+        }
+        self.resolve_misses.fetch_add(1, Relaxed);
+        let r = Arc::new(resolve());
+        self.resolved.lock().unwrap_or_else(|e| e.into_inner()).insert(key, r.clone());
+        r
     }
 
     /// The parse of `source` as `file` with `renames`: the shared one, or parsed and kept (a failure is not kept).
@@ -62,3 +88,21 @@ impl ParseShare {
         Ok(p)
     }
 }
+
+/// Everything the resolver's result depends on: each file's module path, file and shared parse (by address: the parses
+/// are shared, so the address names the content), the dependency names, the program's own name and its root kind.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ResolveKey {
+    pub files: Vec<(Vec<String>, std::path::PathBuf, usize)>,
+    pub dep_names: Vec<String>,
+    pub own: Option<String>,
+    pub script_root: bool,
+}
+
+// The resolved program is shared between the interpreter threads of a run: it must stay immutable and `Sync` (a lookup
+// mode lives in the `Guard` of the call, not in the program).
+const _: fn() = || {
+    fn shared<T: Send + Sync>() {}
+    shared::<ResolvedProgram<'static>>();
+    shared::<ParseShare>();
+};
