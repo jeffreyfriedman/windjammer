@@ -6,7 +6,7 @@ use super::collect::{base_type_name, Collected};
 use super::def::{Def, DefId, DefKind};
 use super::uses::Binding;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ns {
     Type,
     Value,
@@ -24,9 +24,9 @@ type Guard = Vec<(DefId, String, Ns)>;
 const MAX_ALIAS_DEPTH: u8 = 8;
 
 /// The crate roots of the extern prelude: in scope everywhere, and members of no external module.
-const EXTERN_ROOTS: &[&str] = &["std", "core", "alloc"];
+pub(super) const EXTERN_ROOTS: &[&str] = &["std", "core", "alloc"];
 
-fn accepts(def: &Def, ns: Ns) -> bool {
+pub(super) fn accepts(def: &Def, ns: Ns) -> bool {
     match ns {
         Ns::Type => def.in_type_ns(),
         Ns::Value => def.in_value_ns(),
@@ -120,7 +120,7 @@ impl<'a> Collected<'a> {
         }
     }
 
-    fn special_segment(&self, module: DefId, name: &str) -> Option<Vec<Found>> {
+    pub(super) fn special_segment(&self, module: DefId, name: &str) -> Option<Vec<Found>> {
         let target = match name {
             "self" => Some(module),
             "crate" => Some(self.crate_root_of(module)),
@@ -152,7 +152,7 @@ impl<'a> Collected<'a> {
     /// makes `crate::adapters::serve` the same function as `crate::adapters::http::serve`). The generated Rust module
     /// still declares `pub use self::child::*` for every child, so resolution stays lenient and `reexports.rs`
     /// reports (WJ0194) every use that depends on it; with `explicit_only` set this lookup is skipped.
-    fn lookup_child_reexports(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
+    pub(super) fn lookup_child_reexports(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
         let mut out = Vec::new();
         let mut children: Vec<DefId> = self.modules[&module]
             .items
@@ -179,23 +179,6 @@ impl<'a> Collected<'a> {
             }
         }
         let _ = guard;
-        out
-    }
-
-    /// The modules outside the program that `module` (and the crate root, whose scope is searched next) imports with a glob.
-    /// A path through such a glob resolves to the last of them (`lookup_globs`), whichever provides the name.
-    pub fn external_globs(&self, module: DefId) -> Vec<Vec<String>> {
-        let scopes = if module == self.root { vec![module] } else { vec![module, self.root] };
-        let mut out = Vec::new();
-        for m in scopes {
-            for u in self.modules[&m].uses.iter().filter(|u| u.binding == Binding::Glob) {
-                for f in self.resolve_use_path(m, &u.segments, Ns::Type, &mut Vec::new()) {
-                    if let Found::External(p) = f {
-                        out.push(p);
-                    }
-                }
-            }
-        }
         out
     }
 
