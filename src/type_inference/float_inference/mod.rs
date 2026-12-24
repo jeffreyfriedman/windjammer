@@ -91,8 +91,9 @@ pub struct FloatInference {
     imported_type_registry_keys: HashMap<String, String>,
     /// `pub use` per module path — populated by library build pre-pass for glob imports.
     module_re_exports: HashMap<String, HashMap<String, String>>,
-    /// Type alias registry: alias_name → resolved Type
-    type_aliases: HashMap<String, Type>,
+    /// Type alias registry: alias_name → (generic params, target). Expanded by the shared, depth-bounded
+    /// `expand_aliases` (the same resolver the constraint solver uses).
+    type_aliases: HashMap<String, (Vec<String>, Type)>,
 }
 
 impl Default for FloatInference {

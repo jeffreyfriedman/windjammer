@@ -30,8 +30,9 @@ impl FloatInference {
                     }
                 }
             }
-            Item::TypeAlias { name, target, .. } => {
-                self.type_aliases.insert(name.clone(), target.clone());
+            Item::TypeAlias { name, type_params, target, .. } => {
+                let params = type_params.iter().map(|p| p.name.clone()).collect();
+                self.type_aliases.insert(name.clone(), (params, target.clone()));
             }
             Item::Mod { name, items, .. } => {
                 let mut next = module_prefix.to_vec();

@@ -164,50 +164,32 @@ impl FloatInference {
         }
     }
 
-    /// Extract FloatType from a Type
+    /// Extract FloatType from a Type. Aliases are expanded first by the shared, depth-bounded `expand_aliases`
+    /// (generic substitution and cycle safety included), so no alias resolution lives here.
     fn extract_float_type(&self, ty: &Type) -> Option<FloatType> {
+        let expanded = crate::ir::constraint_gen::expand_aliases(ty, &self.type_aliases);
+        Self::float_type_of_expanded(&expanded)
+    }
+
+    fn float_type_of_expanded(ty: &Type) -> Option<FloatType> {
         match ty {
             Type::Float => Some(FloatType::F64),
             Type::Custom(name) if name == "f32" => Some(FloatType::F32),
             Type::Custom(name) if name == "f64" => Some(FloatType::F64),
-            Type::Custom(name) => {
-                // Resolve type aliases: e.g., Quat = (f32, f32, f32, f32)
-                // Nested aliases recurse; a module-qualified path (`m::Speed`) resolves by its last segment.
-                let key = name.rsplit("::").next().unwrap_or(name.as_str());
-                if let Some(resolved) = self
-                    .type_aliases
-                    .get(name.as_str())
-                    .or_else(|| self.type_aliases.get(key))
-                {
-                    self.extract_float_type(resolved)
-                } else {
-                    None
-                }
-            }
-            Type::Tuple(types) => {
-                for t in types {
-                    if let Some(float_ty) = self.extract_float_type(t) {
-                        return Some(float_ty);
-                    }
-                }
-                None
-            }
-            Type::Vec(inner) | Type::Array(inner, _) => self.extract_float_type(inner),
-            Type::Option(inner) => self.extract_float_type(inner),
-            Type::Result(ok_type, _) => self.extract_float_type(ok_type),
+            Type::Tuple(types) => types.iter().find_map(Self::float_type_of_expanded),
+            Type::Vec(inner) | Type::Array(inner, _) => Self::float_type_of_expanded(inner),
+            Type::Option(inner) => Self::float_type_of_expanded(inner),
+            Type::Result(ok_type, _) => Self::float_type_of_expanded(ok_type),
             Type::Reference(inner) | Type::MutableReference(inner) => {
-                self.extract_float_type(inner)
+                Self::float_type_of_expanded(inner)
             }
             Type::Parameterized(name, type_args) => {
                 let base = crate::type_inference::generic_type_base_name(name);
                 if (base == "Vec" || base == "Option" || base == "Result") && !type_args.is_empty()
                 {
-                    self.extract_float_type(&type_args[0])
+                    Self::float_type_of_expanded(&type_args[0])
                 } else {
-                    // A generic alias (`type P<T> = (f32, T)`) resolves through its target.
-                    self.type_aliases
-                        .get(base)
-                        .and_then(|resolved| self.extract_float_type(resolved))
+                    None
                 }
             }
             _ => None,

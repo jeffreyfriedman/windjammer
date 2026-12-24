@@ -20,6 +20,7 @@ mod stored;
 mod call_result;
 mod opaque_receiver;
 mod structure;
+pub(crate) use structure::expand_aliases;
 pub(crate) mod text_formals;
 use numeric::{emit_numeric_class_constraint, is_int_literal_tree, literal_rule, literal_to_base_type};
 

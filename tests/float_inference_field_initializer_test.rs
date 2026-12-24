@@ -354,3 +354,49 @@ pub fn pinned() -> Speed {
     }
     assert!(!rust.contains("_f64"), "D3: no literal in this program is f64. Got:\n{rust}");
 }
+
+/// ADR-0051 D3 (NUM-ALIAS): a cyclic alias (`A = B`, `B = A`) must not overflow the stack; the literal keeps the
+/// default width because no alias chain reaches a float.
+#[test]
+fn test_alias_cycle_terminates_with_default_width() {
+    let source = r#"
+pub type A = B
+pub type B = A
+
+pub const X: A = 0.5
+"#;
+
+    let rust = test_utils::compile_single(source);
+    assert!(
+        rust.contains("0.5_f64"),
+        "D3: a cyclic alias gets the default width and compiles without hanging. Got:\n{rust}"
+    );
+}
+
+/// ADR-0051 D3 (NUM-ALIAS): a generic alias substitutes its arguments (`Pair<f32>` is `(f32, f32)`), and an alias
+/// declared in a module resolves for declarations inside that module.
+#[test]
+fn test_generic_and_module_alias_take_target_width() {
+    let source = r#"
+pub type Pair<T> = (T, T)
+
+pub const ORIGIN: Pair<f32> = (0.5, 1.5)
+
+pub mod units {
+    pub type Meters = f32
+
+    pub const REACH: Meters = 2.5
+}
+"#;
+
+    let rust = test_utils::compile_single(source);
+    assert!(
+        rust.contains("(0.5_f32, 1.5_f32)"),
+        "D3: a generic alias substitutes its arguments. Got:\n{rust}"
+    );
+    assert!(
+        rust.contains("2.5_f32"),
+        "D3: a module-local alias resolves to its target width. Got:\n{rust}"
+    );
+    assert!(!rust.contains("_f64"), "D3: no literal in this program is f64. Got:\n{rust}");
+}
