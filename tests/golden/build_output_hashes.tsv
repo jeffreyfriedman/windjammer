@@ -4,9 +4,9 @@ algo_bfs_grid.wj	403af64e9181b979
 algo_binary_search.wj	93600d822f8f7533
 algo_binary_tree.wj	f07c0b5ee6adf4bd
 algo_bubble_sort.wj	47bfca7cf04cd414
-algo_caesar_cipher.wj	b929d155f4273062
+algo_caesar_cipher.wj	41be8471d467d8a3
 algo_collatz.wj	f13b93fcbd636b7b
-algo_digits.wj	3d11adc736a6ef4c
+algo_digits.wj	4bfd8fe063fc3395
 algo_fibonacci.wj	35f46b1f69150514
 algo_fizzbuzz.wj	9dc60fd9265f9cfa
 algo_gcd_lcm.wj	71fa972772b9d879
@@ -24,7 +24,7 @@ algo_stack_calculator.wj	3b2451487988b13d
 algo_state_machine.wj	c81fe621b051378c
 algo_statistics.wj	aae8958c60f9e4e8
 algo_temperature_table.wj	bf618d7dbcf5f4c5
-algo_tokenizer.wj	f5f97856ff0abd70
+algo_tokenizer.wj	8d716f136268cf78
 algo_word_frequency.wj	044bf6fd3935459a
 basics_arithmetic.wj	3cb84b5c6f9bcbc7
 basics_bool_logic.wj	5eb1f032cfd387fa
@@ -43,7 +43,7 @@ basics_tuples.wj	33176e7469b30036
 basics_variables.wj	31d209b7a1a2102c
 basics_while.wj	caaf49160747903f
 btreemap_ordered.wj	0c9a6cac1faca7b2
-chars_ascii_arith.wj	982cac57abcb1ee2
+chars_ascii_arith.wj	78d83d1369b0ee7d
 chars_classify.wj	2ae7319cc53842c2
 closures_basics.wj	e770fdee5d34a86c
 closures_counter.wj	000cc54f57bf32b8
@@ -58,7 +58,7 @@ enum_option_like_generic.wj	a52ad83bf8543f3f
 error_assert_eq_fails.wj	7401acd0b2c49ca3
 error_assert_ok.wj	d100dd371501b221
 error_custom_enum.wj	00bfe35859e1c2fe
-error_map_err_ok.wj	5dacca08394995f4
+error_map_err_ok.wj	ea49bf6e3540ab58
 error_panic_exit_code.wj	14b0d7b91b757098
 error_unwrap_or_expect.wj	348fbc4b15210e60
 from_conversion.wj	672967a86af56c6c
@@ -117,15 +117,15 @@ prog_lru_cache.wj	3b66657acc3da2c8
 prog_matrix_transpose.wj	6f9ce57ea40e347b
 prog_priority_scheduler.wj	3949ab6e90654d6d
 prog_queue_simulation.wj	8c70463263bb0976
-prog_run_length_encoding.wj	81301d9b65b06bec
+prog_run_length_encoding.wj	f20dbe2070875754
 prog_shapes_report.wj	7347225bc88b5d89
-prog_text_wrap.wj	bc15f25b9e60d490
+prog_text_wrap.wj	eafc21a759fde50c
 prog_tictactoe_winner.wj	2e0505680aba4ec4
 recursion_hanoi_ackermann.wj	db3a37911e974558
 result_basics.wj	9af7dd34f2d03bb8
 result_collect_all_or_nothing.wj	08c5abc5591bafb8
 result_question_mark.wj	b48d15976b2fd666
-sort_stability_keys.wj	f4b8510f83d16ed0
+sort_stability_keys.wj	394724e0e51fad71
 std_cmp_ordering.wj	e704f7d106fefd6d
 std_env_args.wj	6c723b22f99590de
 std_fs_roundtrip.wj	605d430def8eeb49
