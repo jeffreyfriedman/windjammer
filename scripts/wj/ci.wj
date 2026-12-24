@@ -985,6 +985,43 @@ fn with_per_pr_steps(matrix: string, repo: string, sha: string) -> string {
     }
 }
 
+// the cheap deterministic per-PR jobs (.github/workflows/test.yml) a `full` lane runs as #steps on suite shards that carry none: (OS, shard, steps name).
+// The preset is already at the lane's 10 shards, so these ride existing shards (a shard takes one #steps name; Linux shard 0 has platform-cfg).
+// gatesdocs = orphan-tests + docs-truth, gatesexamples = examples-gate + changelog-check, gatespackage = crate-size-check + publish-dryrun,
+// clippyratchet = clippy-ratchet on all three OSes like its per-PR job.
+fn full_steps() -> Vec<string> {
+    ["linux:1:gatesdocs", "linux:2:gatesexamples", "linux:3:gatespackage", "linux:4:clippyratchet", "windows:0:clippyratchet", "macos:0:clippyratchet"]
+}
+
+fn with_full_steps_for(job: string, matrix: string, repo: string, sha: string) -> string {
+    if job == "full" { with_full_steps(matrix, repo, sha) } else { matrix }
+}
+
+// the `full` matrix with each full_steps() name on its shard, when the tested tree carries that steps file
+fn with_full_steps(matrix: string, repo: string, sha: string) -> string {
+    let mut m = matrix
+    for spec in full_steps() {
+        let p = strings.split(spec, ":")
+        let name = p[2]
+        if git_in(repo, "cat-file -e " + sha + ":scripts/ci/jobs/" + name + ".steps").status != 0 {
+            continue
+        }
+        let first = "{\"os\":\"" + os_label(p[0]) + "\",\"kind\":\"suite\",\"shard\":" + p[1] + ","
+        let at = m.find(first)
+        match at {
+            Some(i) => {
+                let rest = m[i..m.len()].to_string()
+                let end = rest.find("}").unwrap_or(0)
+                let entry = rest[0..end].to_string()
+                let named = strings.replace(entry, "\"names\":\"\"", "\"names\":\"#" + name + "\"")
+                m = m[0..i].to_string() + named + rest[end..rest.len()].to_string()
+            },
+            None => {},
+        }
+    }
+    m
+}
+
 // ---- the PR's merge base, recorded in the job-spec commit -----------------------------------------------------------------------
 
 struct JobBase {
@@ -1163,7 +1200,7 @@ fn job_slug(job: string) -> string {
 
 // files the job-spec commit adds from the checkout that holds the tooling (WJ_CI_ROOT): older bases lack them
 fn tool_files() -> Vec<string> {
-    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps", "scripts/ci/jobs/clippyratchet.steps", "scripts/ci/jobs/platform-cfg.steps", "scripts/ci/platform-cfg-merge-base.sh"]
+    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps", "scripts/ci/jobs/clippyratchet.steps", "scripts/ci/jobs/gatesdocs.steps", "scripts/ci/jobs/gatesexamples.steps", "scripts/ci/jobs/gatespackage.steps", "scripts/ci/check_changelog.sh", "scripts/ci/check_crate_sizes.sh", "scripts/ci/jobs/platform-cfg.steps", "scripts/ci/platform-cfg-merge-base.sh"]
 }
 
 // Creates local branch `lane` = SHA + one job-spec commit in `repo` with plumbing only (no checkout, no index of the repo touched).
@@ -1567,7 +1604,7 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         return 4
     }
     let matrix = match matrix_for(job) {
-        Ok(m) => with_per_pr_steps(strings.replace(m, "\"os\":\"macos-latest\"", "\"os\":\"" + mac + "\""), repo, sha),
+        Ok(m) => with_per_pr_steps(with_full_steps_for(job, strings.replace(m, "\"os\":\"macos-latest\"", "\"os\":\"" + mac + "\""), repo, sha), repo, sha),
         Err(e) => {
             say("submit: " + e)
             return 4
@@ -3661,6 +3698,19 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("pb1", "a tree with platform-cfg.steps: #platform-cfg on Linux suite shard 0, only there", 0, q.status, att) && ok
         let fm = with_per_pr_steps(matrix_for("full") ?? "{}", w.src, s2)
         ok = show("pb1", "full: the steps ride Linux shard 0 (one entry)", 0, run("printf '%s' " + quote(fm) + " | jq -e '[.include[] | select(.names != \"\")] | length == 1' >/dev/null").status, "") && ok
+        // the cheap per-PR jobs ride existing full shards: each full_steps() entry names its steps file on its shard, only when the tree has the file
+        let full0 = matrix_for("full") ?? "{}"
+        ok = show("pb1", "full: a tree without the cheap steps files is unchanged", 0, if with_full_steps(full0, w.src, s2) == full0 { 0 } else { 1 }, "") && ok
+        run(env + "for n in gatesdocs gatesexamples gatespackage clippyratchet; do echo \"linux:x|true\" > scripts/ci/jobs/$n.steps; done && git add -A && git commit -q -m cheap")
+        let s3 = out_of("git -C " + quote(w.src) + " rev-parse HEAD")
+        let cm = with_per_pr_steps(with_full_steps(full0, w.src, s3), w.src, s3)
+        let want = [["ubuntu-latest", "1", "gatesdocs"], ["ubuntu-latest", "2", "gatesexamples"], ["ubuntu-latest", "3", "gatespackage"], ["ubuntu-latest", "4", "clippyratchet"], ["windows-latest", "0", "clippyratchet"], ["macos-latest", "0", "clippyratchet"]]
+        for x in want {
+            let c = run("printf '%s' " + quote(cm) + " | jq -e '[.include[] | select(.os == \"" + x[0] + "\" and .kind == \"suite\" and .shard == " + x[1] + " and .names == \"#" + x[2] + "\")] | length == 1' >/dev/null")
+            ok = show("pb1", "full: " + x[0] + " suite shard " + x[1] + " runs #" + x[2], 0, c.status, cm) && ok
+        }
+        ok = show("pb1", "full: still 10 shards, #platform-cfg still on Linux shard 0, and 7 shards carry steps", 0, run("printf '%s' " + quote(cm) + " | jq -e '(.include | length) == 10 and ([.include[] | select(.names == \"#" + PER_PR_STEPS + "\" and .shard == 0)] | length) == 1 and ([.include[] | select(.names != \"\")] | length) == 7' >/dev/null").status, cm) && ok
+        ok = show("pb1", "a linux job is not given the cheap steps", 0, if with_full_steps_for("linux", lm, w.src, s3) == lm { 0 } else { 1 }, "") && ok
         let tm = matrix_for("tests:a_test") ?? "{}"
         ok = show("pb1", "a tests: job is not given suite steps", 0, if with_per_pr_steps(tm, w.src, s2) == tm { 0 } else { 1 }, "") && ok
         drop_world(w)

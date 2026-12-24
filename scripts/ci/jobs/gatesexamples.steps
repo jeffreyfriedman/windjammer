@@ -1,0 +1,4 @@
+# one step per line: [windows:|linux:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+# The per-PR examples-gate and changelog-check jobs of .github/workflows/test.yml.
+linux:examples-gate|cargo test --release --features cli --test examples_gate
+linux:changelog-check|bash scripts/ci/check_changelog.sh
