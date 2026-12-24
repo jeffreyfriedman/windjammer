@@ -1,6 +1,9 @@
 //! Executes acceptance cases against the installed-binary sandbox (binary alone in a temp prefix,
 //! cleared environment). Returns a list of failures; empty = every promise held.
 
+#[path = "../capped.rs"]
+mod capped;
+
 use super::model::Case;
 use super::super::installed_sandbox::Sandbox;
 use std::io::Write;
@@ -71,11 +74,11 @@ fn host_toolchain() -> &'static Result<Vec<(&'static str, String)>, String> {
                 env.push((k, v));
             }
         }
-        for k in ["CARGO_TARGET_DIR", "CARGO_BUILD_JOBS"] {
-            if let Ok(v) = std::env::var(k) {
-                env.push((k, v));
-            }
+        if let Ok(v) = std::env::var("CARGO_TARGET_DIR") {
+            env.push(("CARGO_TARGET_DIR", v));
         }
+        // the share of the machine for each case's cargo and wj (an explicit CARGO_BUILD_JOBS is forwarded as before)
+        env.extend(capped::current_cap_env());
         let tc = std::env::var("RUSTUP_TOOLCHAIN").ok().or_else(|| {
             let mut c = std::process::Command::new("rustup");
             c.args(["show", "active-toolchain"]).current_dir(env!("CARGO_MANIFEST_DIR"));

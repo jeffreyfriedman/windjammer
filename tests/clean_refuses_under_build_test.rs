@@ -3,6 +3,9 @@
 //! running cargo fails the build with "could not write output to ...: No such file or directory". The build here is a
 //! child process (this test binary re-run on `holder_child`), so the lock is held by another process, as in real use.
 
+#[path = "common/capped.rs"]
+mod capped;
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -46,6 +49,7 @@ fn wj(dir: &Path, args: &[&str]) -> Command {
     let bin = std::env::var("CARGO_BIN_EXE_wj").unwrap_or_else(|_| env!("CARGO_BIN_EXE_wj").to_string());
     let mut c = Command::new(bin);
     c.args(args).current_dir(dir).env_clear().env("HOME", dir.join("home")).env("WJ_CARGO_TARGET_ROOT", dir.join("cache")).env("NO_COLOR", "1");
+    capped::capped(&mut c);
     c
 }
 
