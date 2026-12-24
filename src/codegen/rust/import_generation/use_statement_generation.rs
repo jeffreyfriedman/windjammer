@@ -322,7 +322,7 @@ impl CodeGenerator<'_> {
             } else if is_actual_module_file {
                 format!("{}use {}::{} as {};\n", pub_prefix, self.sibling_module_scope(), rust_path, alias_name)
             } else {
-                format!("{}use {} as {};\n", pub_prefix, rust_path, alias_name)
+                format!("{}use {} as {};\n", pub_prefix, self.from_the_crate_root(rust_path), alias_name)
             }
         } else if rust_path.ends_with("::*") {
             format!("{}use {};\n", pub_prefix, rust_path)
@@ -387,6 +387,13 @@ impl CodeGenerator<'_> {
 }
 
 impl CodeGenerator<'_> {
+    /// A bare path whose first name is a module at the crate root, written from there: Rust looks for the name only in the
+    /// importing module. Any other path (another crate's) stands as it is.
+    fn from_the_crate_root(&self, path: String) -> String {
+        let is_module = path.split_once("::").is_some_and(|(first, _)| self.source_module_declares_child(&[], first));
+        if is_module { format!("crate::{path}") } else { path }
+    }
+
     /// Path root under which a sibling `.wj` module file is reachable from the file being generated:
     /// the crate root for `main.wj` (a sibling is a crate-level module, never `super::`), `self` from a
     /// `mod.rs`, `super` from any other module file.

@@ -125,7 +125,7 @@ pub fn private_uses<'r>(r: &'r ResolvedProgram<'_>) -> Vec<PrivateUse<'r>> {
             });
             if let Some(def) = bad {
                 let kind = if u.is_pub { PrivateUseKind::ReExport } else { PrivateUseKind::Import };
-                out.push(PrivateUse { def, kind, written: u.segments.join("::"), location: &u.location });
+                out.push(PrivateUse { def, kind, written: u.written.join("::"), location: &u.location });
             }
         }
     }

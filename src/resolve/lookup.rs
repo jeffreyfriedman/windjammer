@@ -221,8 +221,12 @@ impl<'a> Collected<'a> {
         };
         let first_ns = if rest.is_empty() { ns } else { Ns::Type };
         let mut cur = self.lookup_in_module(module, first, first_ns, guard);
-        if cur.is_empty() && module != self.root {
-            cur = self.lookup_in_module(self.root, first, first_ns, guard);
+        // then the root of the module's own crate, and for the names of packages the program's
+        for root in self.outer_roots(module) {
+            if cur.is_empty() {
+                cur = self.lookup_in_module(root, first, first_ns, guard);
+                cur.retain(|f| self.seen_from(module, root, f));
+            }
         }
         if cur.is_empty() {
             return vec![Found::External(segs.to_vec())];
@@ -238,6 +242,21 @@ impl<'a> Collected<'a> {
             }
         }
         cur
+    }
+
+    /// The roots whose scope is searched for the first word of a path that `module` itself does not have.
+    pub(super) fn outer_roots(&self, module: DefId) -> Vec<DefId> {
+        let own = self.crate_root_of(module);
+        let mut roots = vec![own, self.root];
+        roots.dedup();
+        roots.retain(|r| *r != module);
+        roots
+    }
+
+    /// Does a path in `module` reach what the scope of `root` has? A package sees the other packages mounted at the root
+    /// of the program, and nothing of the program itself.
+    pub(super) fn seen_from(&self, module: DefId, root: DefId, found: &Found) -> bool {
+        root == self.crate_root_of(module) || matches!(found, Found::Def(d) if self.crate_roots.contains(d))
     }
 
     fn step(&self, cur: Vec<Found>, seg: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {

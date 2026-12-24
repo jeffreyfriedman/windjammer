@@ -57,6 +57,17 @@ impl Interpreter {
         }
     }
 
+    /// Does an import of `module` bind `name` to a function or a constant? Such a name is never a type's.
+    fn imports_a_value(&self, module: usize, name: &str) -> bool {
+        match self.modules[module].imports.get(name) {
+            Some(Import::Item(m, item) | Import::Both(_, m, item)) => {
+                let declared = &self.modules[*m];
+                declared.funcs.contains_key(item) || declared.consts.contains_key(item)
+            }
+            _ => false,
+        }
+    }
+
     /// The module `crate::` names from inside `module`: its dependency crate's root, else the program root.
     pub(crate) fn crate_root_module(&self, module: usize) -> usize {
         let mut top = module;
@@ -162,7 +173,7 @@ impl Interpreter {
         if let Some(Type::Custom(n)) = self.type_aliases.get(&first) {
             first = n.clone();
         }
-        if !is_key && !self.dup_types.is_empty() {
+        if !is_key && !self.dup_types.is_empty() && !self.imports_a_value(module, &first) {
             if let TypeKey::Key(k) = self.type_key(module, &first) {
                 first = k.to_string();
             }

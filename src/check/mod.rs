@@ -258,7 +258,8 @@ fn iterator_as_list(program: &Program) -> Checked {
 }
 
 /// The resolver-backed diagnostics a build stops on before generating code, exactly as `wj check` reports them:
-/// `WJ0013` (a call with the wrong number of arguments), `WJ0019` (a private item called, imported or
+/// `WJ0013` (a call with the wrong number of arguments), `WJ0002` (a call into a module the file has not imported),
+/// `WJ0225` (an import that could start at two modules), `WJ0019` (a private item called, imported or
 /// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export).
 fn resolver_errors(program: &Program) -> Checked {
     let parsed = parse_all(&program.sources);
@@ -270,8 +271,8 @@ fn resolver_errors(program: &Program) -> Checked {
     found.retain(|d| {
         matches!(
             d.code.as_str(),
-            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015"
-        )
+            "WJ0013" | "WJ0019" | "WJ0194" | "WJ0223" | "WJ0015" | crate::resolve::UNCLEAR_IMPORT
+        ) || d.message.starts_with(project::UNKNOWN_MODULE)
     });
     program.checked(finish(found))
 }

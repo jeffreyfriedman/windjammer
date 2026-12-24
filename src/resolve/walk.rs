@@ -5,6 +5,7 @@ use super::def::{DefId, DefKind};
 use super::lookup::{Found, Ns};
 use super::paths::Ctx;
 use super::res::{CallKind, CallResolution, ExprKey, FnRef, Reason, Res};
+use super::uses::{expand_use, UseDecl};
 use crate::parser::ast::core::{EnumPatternBinding, Expression, MatchArm, Pattern, Statement};
 use crate::parser::ast::operators::UnaryOp;
 use super::res::{AmbiguousMethod, ExtensionCall, ExtensionCallKind, OpenTraitCall};
@@ -18,6 +19,7 @@ pub struct Walked {
     pub ambiguous_methods: Vec<AmbiguousMethod>,
     pub open_trait_calls: Vec<OpenTraitCall>,
     pub extension_calls: Vec<ExtensionCall>,
+    pub body_uses: Vec<(DefId, UseDecl)>,
 }
 
 /// Resolve every call in every collected body.
@@ -27,6 +29,7 @@ pub fn resolve_bodies(c: &Collected<'_>) -> Walked {
     let mut ambiguous = Vec::new();
     let mut open = Vec::new();
     let mut extensions = Vec::new();
+    let mut body_uses = Vec::new();
     for body in &c.bodies {
         let generics: Vec<String> = body.generics.clone();
         let ctx = Ctx {
@@ -46,6 +49,7 @@ pub fn resolve_bodies(c: &Collected<'_>) -> Walked {
             ambiguous: &mut ambiguous,
             open: &mut open,
             extensions: &mut extensions,
+            body_uses: &mut body_uses,
         };
         w.run();
     }
@@ -55,6 +59,7 @@ pub fn resolve_bodies(c: &Collected<'_>) -> Walked {
         ambiguous_methods: ambiguous,
         open_trait_calls: open,
         extension_calls: extensions,
+        body_uses,
     }
 }
 
@@ -81,6 +86,7 @@ struct Walker<'w, 'c, 'a> {
     ambiguous: &'w mut Vec<AmbiguousMethod>,
     open: &'w mut Vec<OpenTraitCall>,
     extensions: &'w mut Vec<ExtensionCall>,
+    body_uses: &'w mut Vec<(DefId, UseDecl)>,
 }
 
 impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
@@ -457,7 +463,11 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             }
             Statement::Loop { body, .. } => self.block(body),
             Statement::Defer { statement, .. } => self.stmt(statement),
-            Statement::Use { path, alias, .. } => self.bind_body_use(path, alias.as_deref()),
+            Statement::Use { path, alias, location, .. } => {
+                let uses = expand_use(path, alias, false, location);
+                self.body_uses.extend(uses.into_iter().map(|u| (self.ctx.module, u)));
+                self.bind_body_use(path, alias.as_deref());
+            }
             Statement::Break { .. } | Statement::Continue { .. } => {}
         }
     }
