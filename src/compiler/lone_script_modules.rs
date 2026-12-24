@@ -36,7 +36,9 @@ pub(super) fn peer_struct_field_types(
     config: &crate::compiler_config::CompilerConfig,
 ) -> anyhow::Result<std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>> {
     let mut fields = std::collections::HashMap::new();
-    if library || !path.is_file() {
+    // Only a single-file `wj build` names its sibling modules through `use crate::..` (`parse_lone_script`); any other
+    // run (`wj check`) neither generates them nor re-reads the entry to find them.
+    if library || !path.is_file() || !config.entry_use_paths_name_sibling_modules {
         return Ok(fields);
     }
     let roots = module_roots(path);
