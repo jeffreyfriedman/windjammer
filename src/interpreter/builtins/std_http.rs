@@ -391,14 +391,11 @@ pub fn register(r: &mut Registry) {
                 )))
             }
         };
-        let mut m = std::collections::BTreeMap::new();
-        for (k, v) in url::form_urlencoded::parse(q.as_deref().map_or(&[][..], |t| t.as_bytes())) {
-            m.insert(
-                crate::interpreter::value::Key(Value::str(k.to_string())),
-                Value::str(v.to_string()),
-            );
-        }
-        Ok(Value::hash_map(m))
+        Ok(Value::hash_map(
+            url::form_urlencoded::parse(q.as_deref().map_or(&[][..], |t| t.as_bytes()))
+                .map(|(k, v)| (crate::interpreter::value::Key(Value::str(k.to_string())), Value::str(v.to_string())))
+                .collect(),
+        ))
     });
     verb!("http::get", "GET", false);
     verb!("http::post", "POST", true);

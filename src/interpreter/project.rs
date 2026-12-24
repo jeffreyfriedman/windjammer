@@ -222,7 +222,7 @@ impl Interpreter {
             ));
         }
         let project_crates: Vec<&str> = [self.own_crate.as_deref(), self.root_crate.as_deref()].into_iter().flatten().collect();
-        packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root))?;
+        packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root)).map_err(|e| *e)?;
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
         let mut deferred = std::mem::take(&mut self.unbridged_externs);
