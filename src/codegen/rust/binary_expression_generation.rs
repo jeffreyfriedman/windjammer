@@ -1315,41 +1315,8 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        // P3.369: i64/i32 index base + literal offset → usize slice index.
-        if self.in_index_context && is_arithmetic && matches!(op, BinaryOp::Add | BinaryOp::Sub) {
-            use crate::type_inference::IntType;
-            let lt = self.int_type_for_mixed_int_codegen(left);
-            let rt = self.int_type_for_mixed_int_codegen(right);
-            let lit = |e: &Expression<'ast>| {
-                matches!(
-                    e,
-                    Expression::Literal {
-                        value: Literal::Int(_),
-                        ..
-                    }
-                )
-            };
-            // Drop an `i32` the literal side was printed with (a cast, or the printer's suffix fact).
-            let strip_i32_suffix = |e: &Expression<'ast>, s: &mut String| {
-                if s.ends_with(" as i32") {
-                    *s = s.trim_end_matches(" as i32").to_string();
-                } else if self.ends_with_printed(e, crate::ir::safety_type::BaseType::I32) {
-                    s.truncate(s.len() - IntType::I32.rust_suffix().len() - 1);
-                }
-            };
-            if matches!(lt, IntType::I64 | IntType::I32) && lit(right) {
-                strip_i32_suffix(right, &mut right_str);
-                if !left_str.contains(" as usize") {
-                    return format!("({} as usize) {} {}", left_str, op_str, right_str);
-                }
-            } else if matches!(rt, IntType::I64 | IntType::I32) && lit(left) {
-                strip_i32_suffix(left, &mut left_str);
-                if !right_str.contains(" as usize") {
-                    return format!("{} {} ({} as usize)", left_str, op_str, right_str);
-                }
-            }
-        }
-
+        // An index expression is cast once, as a whole, by `maybe_cast_index_to_usize`
+        // (`v[(k - 1 + off) as usize]`); casting one operand here left `(k as usize) - 1 + off`.
         format!("{} {} {}", left_str, op_str, right_str)
     }
 }
