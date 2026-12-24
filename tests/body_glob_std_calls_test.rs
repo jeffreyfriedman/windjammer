@@ -33,8 +33,8 @@ const LOW: &str = "pub fn low(n: int) -> int { n - 1 }\n";
 fn body(uses: &str, call: &str) -> Vec<String> {
     let main = format!("mod geo\nmod low\nuse std::fs\n\nfn main() {{\n{uses}\n    {call}\n}}\n");
     let found = errors(&[("main.wj", &main), ("geo.wj", GEO), ("low.wj", LOW)]);
-    // what the names mean is for other checks: here only what the std check says
-    found.into_iter().filter(|e| e.starts_with("WJ0006") || e.starts_with("WJ0002")).collect()
+    // whether the glob's own names are known is for other checks: here only what the std check says
+    found.into_iter().filter(|e| e.starts_with("WJ0006") || e.contains("no_such_name")).collect()
 }
 
 #[test]
