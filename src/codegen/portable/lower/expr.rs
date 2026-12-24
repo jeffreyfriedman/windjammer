@@ -91,6 +91,10 @@ impl<'e> Lowerer<'e> {
                 if let (Some(v), Some(k)) = (const_int(&inner), ty.int_kind()) {
                     return Ok(PExpr::new(ty, PK::Int(wrap_int(v, k.bits(), k.signed()))));
                 }
+                let from = self.resolve(&inner.ty);
+                if !wrapping && !fits_always(expr, &from, &ty) {
+                    return Ok(PExpr::new(ty.clone(), PK::Fit(inner, ty)));
+                }
                 Ok(PExpr::new(ty.clone(), PK::Cast(inner, ty)))
             }
             Expression::Index { object, index, .. } => self.index(object, index),
@@ -575,6 +579,23 @@ fn split_top(s: &str) -> Vec<&str> {
         out.push(last);
     }
     out
+}
+
+/// Whether `to` holds every value `e` can have: by the types, or by the range the expression stays in. Only an integer
+/// or a `char` converted to an integer can fail to fit.
+fn fits_always(e: &Expression, from: &Ty, to: &Ty) -> bool {
+    use crate::type_inference::{int_conversion_table::IntWidth, int_values::{bounds, fits}};
+    let width = |k: IntKind| IntWidth::from_name(k.name());
+    let Some(to) = to.int_kind().and_then(width) else { return true };
+    match from {
+        Ty::Int(k) => width(*k).is_some_and(|w| {
+            let (low, high) = bounds(e, w);
+            fits(low, to) && fits(high, to)
+        }),
+        Ty::Char => to.bits() >= 32,
+        Ty::Var(_) => false,
+        _ => true,
+    }
 }
 
 /// Value of an integer literal, possibly negated (`7`, `-1`).

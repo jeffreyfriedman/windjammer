@@ -73,7 +73,7 @@ pub fn parse_civil(text: string) -> Result<CivilTime, string> {
 }
 
 fn parse_int_field(parts: Vec<string>, idx: int) -> Result<int, string> {
-    match parts.get(idx) {
+    match parts.get(idx as usize) {
         Some(text) => {
             if strings.len(text) == 0 {
                 return Err("empty number")

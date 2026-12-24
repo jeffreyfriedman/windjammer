@@ -274,6 +274,15 @@ func wjShr[T integer, S integer](a T, n S) T {
 	return a >> uint64(n)
 }
 
+// wjFit converts n to the integer type T, named to; a value T cannot hold stops the program.
+func wjFit[T integer, S integer](n S, to string) T {
+	r := T(n)
+	if S(r) != n || (r < 0) != (n < 0) {
+		wjPanic(fmt.Sprint(n) + " does not fit in `" + to + "`")
+	}
+	return r
+}
+
 func wjF2I[T integer](f float64) T {
 	if f != f {
 		return 0

@@ -69,7 +69,7 @@ impl IntWidth {
         }
     }
 
-    /// A declared Windjammer or Rust integer type name (`int` is `i64`, `uint` is `u32`).
+    /// A declared Windjammer or Rust integer type name (`int` is `i64`, `uint` is `u64`).
     pub fn from_name(name: &str) -> Option<IntWidth> {
         Some(match name {
             "i8" => IntWidth::I8,
@@ -80,8 +80,8 @@ impl IntWidth {
             "isize" => IntWidth::Isize,
             "u8" => IntWidth::U8,
             "u16" => IntWidth::U16,
-            "u32" | "uint" => IntWidth::U32,
-            "u64" => IntWidth::U64,
+            "u32" => IntWidth::U32,
+            "u64" | "uint" => IntWidth::U64,
             "u128" => IntWidth::U128,
             "usize" => IntWidth::Usize,
             _ => return None,
@@ -148,6 +148,21 @@ pub fn conversion(from: IntWidth, to: IntWidth) -> Conversion {
 /// The value converts at a declared-width site without a diagnostic.
 pub fn is_implicit(from: IntWidth, to: IntWidth) -> bool {
     conversion(from, to) != Conversion::Error
+}
+
+/// What a program says when it stops because a converted value does not fit (SPEC-NUM-010): the interpreter and the
+/// generated code print the same text. `to` is the Rust spelling of the target.
+pub fn does_not_fit(value: &str, to: &str) -> String {
+    format!("{value} does not fit in `{}`", written_name(to))
+}
+
+/// An integer type as programs write it.
+pub fn written_name(rust: &str) -> &str {
+    if rust == "i64" {
+        "int"
+    } else {
+        rust
+    }
 }
 
 #[cfg(test)]

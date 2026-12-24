@@ -260,8 +260,8 @@ fn split_pair(text: string) -> Result<(string, string), string> {
     let eq = find_char(text, "=")
     match eq {
         Some(idx) => {
-            let name = strings.trim(strings.substring(text, 0, idx))
-            let value = strings.trim(strings.substring(text, idx + 1, strings.len(text)))
+            let name = strings.trim(strings.substring(text, 0, idx as usize))
+            let value = strings.trim(strings.substring(text, (idx + 1) as usize, strings.len(text)))
             if strings.len(name) == 0 {
                 return Err("empty cookie name")
             }

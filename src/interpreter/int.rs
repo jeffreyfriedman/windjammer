@@ -148,6 +148,18 @@ impl IntTy {
         r
     }
 
+    /// `v`, a `from`, converted to this type; a value it cannot hold stops the program (SPEC-NUM-010). A `u128` above
+    /// `i128::MAX` is kept as the `i128` with its bits.
+    pub fn convert(self, v: i128, from: IntTy) -> Result<i128, super::error::Ctl> {
+        let above = from == IntTy::U128 && v < 0;
+        let ok = if above { self == IntTy::U128 } else { self.fits(v) };
+        if ok {
+            return Ok(v);
+        }
+        let shown = if above { v.cast_unsigned().to_string() } else { v.to_string() };
+        Err(super::error::panic_ctl(crate::type_inference::int_conversion_table::does_not_fit(&shown, self.name())))
+    }
+
     /// Result width of a binary operation: a literal adopts the other side.
     pub fn unify(a: IntTy, b: IntTy) -> IntTy {
         if a == IntTy::Lit {

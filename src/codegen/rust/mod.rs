@@ -23,6 +23,7 @@ pub mod solver_widths;
 pub mod assignment_target_type;
 pub mod auto_super_type_imports;
 pub mod backend;
+mod checked_casts;
 pub mod binary_expression_generation;
 pub mod block_generation;
 mod param_shadow_scope;

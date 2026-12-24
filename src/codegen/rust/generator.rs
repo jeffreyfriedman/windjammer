@@ -52,6 +52,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) needs_cow_import: bool, // For Phase 9 Cow optimization
     pub(crate) needs_hashmap_import: bool, // Auto-detect HashMap usage
     pub(crate) needs_hashset_import: bool, // Auto-detect HashSet usage
+    /// A `const` or `static` initializer is being printed: rustc evaluates it.
+    pub(crate) in_const_initializer: bool,
     pub(crate) uses_enumerable: bool, // ADR-0018: a surface call needs the inlined `mod wj_enumerable`
     pub(crate) target: CompilationTarget,
     pub(crate) is_module: bool, // true if generating code for a reusable module (not main file)
@@ -482,6 +484,7 @@ impl<'ast> CodeGenerator<'ast> {
             needs_cow_import: false,
             needs_hashmap_import: false,
             needs_hashset_import: false,
+            in_const_initializer: false,
             uses_enumerable: false,
             target,
             is_module: false,

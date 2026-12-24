@@ -1546,7 +1546,7 @@ fn main() {
     }
     // the threshold check, on the same rows the file was written from
     if !ladder_verdict(rows) && has(args, "--check-ladder") {
-        process.exit(LADDER_EXIT)
+        process.exit(LADDER_EXIT as i32)
     }
 }
 
@@ -1699,7 +1699,7 @@ fn replay(path: string) {
     }
     let status = replay_status(doc, path)
     if status != 0 {
-        process.exit(status)
+        process.exit(status as i32)
     }
 }
 

@@ -21,9 +21,9 @@ fn index_of(s: string) -> int {
 fn apply(buf: Vec<string>, e: Edit) -> Vec<string> {
     let mut b = buf
     if e.kind == 0 {
-        b.insert(e.at, e.text)
+        b.insert(e.at as usize, e.text)
     } else if e.kind == 1 {
-        b.remove(e.at)
+        b.remove(e.at as usize)
     } else if e.kind == 2 {
         b[e.at] = e.text
     } else {
@@ -37,9 +37,9 @@ fn apply(buf: Vec<string>, e: Edit) -> Vec<string> {
 fn revert(buf: Vec<string>, e: Edit) -> Vec<string> {
     let mut b = buf
     if e.kind == 0 {
-        b.remove(e.at)
+        b.remove(e.at as usize)
     } else if e.kind == 1 {
-        b.insert(e.at, e.old)
+        b.insert(e.at as usize, e.old)
     } else if e.kind == 2 {
         b[e.at] = e.old
     } else {

@@ -188,7 +188,7 @@ fn coding_name(token: string) -> string {
     if semi < 0 {
         return strings.trim(token)
     }
-    strings.trim(strings.substring(token, 0, semi))
+    strings.trim(strings.substring(token, 0, semi as usize))
 }
 
 fn coding_q(token: string) -> string {

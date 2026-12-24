@@ -32,6 +32,15 @@ fn manifest_deps(root: &Path) -> std::collections::HashSet<String> {
     manifest_dependency_names(root)
 }
 
+/// The Windjammer packages the program at `root` depends on, as source.
+fn dependencies(root: &Path) -> Vec<super::dep_sources::DepSource> {
+    if manifest_deps(root).is_empty() {
+        return Vec::new();
+    }
+    let manifest = super::effects::manifest_path(root);
+    manifest.and_then(|m| m.parent().map(super::dep_sources::load)).unwrap_or_default()
+}
+
 /// Can the file bind a name at all (a parameter, a `let`, a `for` or `match` pattern, a closure parameter)? A local
 /// changed without `mut` (WJ0051) needs a binding, so a program without one skips that analysis (an IR pipeline
 /// over the whole program: 17M of a 121M `hello` run). The text test can only say yes too often (a `let` in a
@@ -92,6 +101,8 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     super::match_variants::run(parsed, &idx, out);
     // a `for` loop over a value whose declared type has no iteration protocol (WJ0210)
     super::for_iterable::run(parsed, &idx, out);
+    // an integer given to a type that cannot hold it (WJ0003)
+    super::int_fit::run(parsed, &idx, &dependencies(root), out);
     if let Some(dir) = &manifest_dir {
         super::rust_surface_health::run(dir, &crates, out);
     }
@@ -313,12 +324,32 @@ pub(super) fn module_imports_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic
 /// semantic check `wj check` runs, filtered, so `wj build` reports exactly what `wj check` reports.
 pub(super) fn iterator_as_list_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> {
     let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
-    let idx = semantic_index(root, &parsed);
+    semantic_only(&semantic_index(root, &parsed), &parsed, "WJ0035")
+}
+
+fn semantic_only(idx: &semantic::Index, parsed: &[&Parsed], code: &str) -> Vec<Diagnostic> {
     let mut out = Vec::new();
-    for p in &parsed {
-        semantic::check_file(&idx, &FileInput { file: &p.file, text: &p.text, items: &p.program.items }, &mut out);
+    for p in parsed {
+        semantic::check_file(idx, &FileInput { file: &p.file, text: &p.text, items: &p.program.items }, &mut out);
     }
-    out.retain(|d| d.code == "WJ0035");
+    out.retain(|d| d.code == code);
+    out
+}
+
+/// The WJ0003 diagnostics of `int_fit`.
+pub(super) fn int_fit_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> {
+    let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
+    let mut out = Vec::new();
+    super::int_fit::run(&parsed, &semantic_index(root, &parsed), &dependencies(root), &mut out);
+    out
+}
+
+/// The WJ0003 diagnostics of the semantic check and of `int_fit` (what `wj build` runs before generating code).
+pub(super) fn mismatched_types_only(root: &Path, all: &[Parsed]) -> Vec<Diagnostic> {
+    let parsed: Vec<&Parsed> = all.iter().filter(|p| !is_shader(p)).collect();
+    let idx = semantic_index(root, &parsed);
+    let mut out = semantic_only(&idx, &parsed, "WJ0003");
+    super::int_fit::run(&parsed, &idx, &dependencies(root), &mut out);
     out
 }
 

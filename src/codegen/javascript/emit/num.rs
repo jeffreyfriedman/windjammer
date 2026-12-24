@@ -5,6 +5,7 @@
 
 use crate::codegen::portable::ir::BinKind;
 use crate::codegen::portable::ty::{IntKind, Ty};
+use crate::type_inference::int_conversion_table::written_name;
 
 pub fn is_wide(k: IntKind) -> bool {
     k.is_wide()
@@ -129,6 +130,22 @@ pub fn cast(from: &Ty, to: &Ty, e: &str) -> String {
         (Ty::Int(IntKind::U8), Ty::Char) => format!("String.fromCodePoint({e})"),
         (Ty::Int(a), Ty::Char) => format!("String.fromCodePoint(Number({}))", if is_wide(*a) { e.to_string() } else { e.to_string() }),
         _ => e.to_string(),
+    }
+}
+
+/// `cast` between integers, stopping the program when `to` cannot hold the value.
+pub fn fit(from: &Ty, to: &Ty, e: &str) -> String {
+    let (a, e) = match from {
+        Ty::Int(a) => (*a, e.to_string()),
+        Ty::Char => (IntKind::U32, format!("{e}.codePointAt(0)")),
+        _ => return cast(from, to, e),
+    };
+    let Ty::Int(b) = to else { return cast(from, to, &e) };
+    let checked = format!("$fit({e}, {}, {}, \"{}\")", lo(*b), hi(*b), written_name(b.name()));
+    match (is_wide(a), is_wide(*b)) {
+        (true, false) => format!("Number({checked})"),
+        (false, true) => format!("BigInt({checked})"),
+        _ => checked,
     }
 }
 

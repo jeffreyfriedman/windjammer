@@ -236,7 +236,7 @@ fn register_vec(r: &mut Registry) {
         Value::Int(i, _) => Ok(Value::option(usize::try_from(i).ok().and_then(|i| vec_of(v).get(i).cloned()))),
         Value::Range(r, _) => {
             let vv = vec_of(v);
-            let (x, y) = (r.0 as usize, r.1 as usize);
+            let (x, y) = (usize::try_from(r.0).unwrap_or(usize::MAX), usize::try_from(r.1).unwrap_or(0));
             Ok(if x <= y && y <= vv.len() { Value::some(Value::vec(vv[x..y].to_vec())) } else { Value::none() })
         }
         _ => Err(semantic("`get` expects an index")),

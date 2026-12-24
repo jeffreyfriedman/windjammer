@@ -101,7 +101,7 @@ pub fn pool_shared_inbox_sum(workers: int, n: int) -> (int, int) {
     let mut i: int = 0
     while i < n {
         let idx = (i % n_workers) as int
-        match job_txs.get(idx) {
+        match job_txs.get(idx as usize) {
             Some(tx) => {
                 match tx.send(i) {
                     Ok(_) => {}
@@ -114,7 +114,7 @@ pub fn pool_shared_inbox_sum(workers: int, n: int) -> (int, int) {
     }
     let mut w2: int = 0
     while w2 < n_workers {
-        match job_txs.get(w2) {
+        match job_txs.get(w2 as usize) {
             Some(tx) => {
                 match tx.send(-1) {
                     Ok(_) => {}

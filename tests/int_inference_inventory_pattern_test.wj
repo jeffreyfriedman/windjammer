@@ -33,5 +33,5 @@ fn test_i32_to_u32_parameter() {
     
     // This calls add(u32) with i32 argument - NO explicit cast
     // Should the compiler auto-cast or error?
-    stack.add(q)
+    stack.add(q as u32)
 }

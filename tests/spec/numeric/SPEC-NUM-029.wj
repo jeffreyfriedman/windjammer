@@ -1,0 +1,12 @@
+// spec: SPEC-NUM-029
+// mode: panic
+// expect: before
+// expect-error: 300 does not fit in `u8`
+fn low_byte(n: int) -> u8 {
+    n as u8
+}
+
+fn main() {
+    println("before")
+    println("${low_byte(300)}")
+}

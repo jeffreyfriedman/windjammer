@@ -5,6 +5,13 @@ use crate::parser::*;
 use super::{expression_helpers, CodeGenerator};
 
 impl<'ast> CodeGenerator<'ast> {
+    fn const_initializer(&mut self, value: &'ast Expression<'ast>) -> String {
+        self.in_const_initializer = true;
+        let code = self.generate_expression(value);
+        self.in_const_initializer = false;
+        code
+    }
+
     pub(in crate::codegen::rust) fn generate_const_statement(
         &mut self,
         name: &str,
@@ -30,7 +37,7 @@ impl<'ast> CodeGenerator<'ast> {
             "const {}: {} = {};\n",
             name,
             rust_type,
-            self.generate_expression(value)
+            self.const_initializer(value)
         ));
         output
     }
@@ -48,14 +55,14 @@ impl<'ast> CodeGenerator<'ast> {
                 "static mut {}: {} = {};\n",
                 name,
                 self.type_to_rust(type_),
-                self.generate_expression(value)
+                self.const_initializer(value)
             ));
         } else {
             output.push_str(&format!(
                 "static {}: {} = {};\n",
                 name,
                 self.type_to_rust(type_),
-                self.generate_expression(value)
+                self.const_initializer(value)
             ));
         }
         output
@@ -71,18 +78,24 @@ impl<'ast> CodeGenerator<'ast> {
                     return format!("{pub_prefix}const {name}: &'static str = {};\n", self.generate_expression(value));
                 }
                 let rust_type = self.type_to_rust(type_);
+                let built_once = self.const_type_is_built_once(type_) || self.computed_consts.contains(name);
+                self.in_const_initializer = !built_once;
                 let init = self.typed_initializer(type_, value);
-                if self.const_type_is_built_once(type_) || self.computed_consts.contains(name) {
+                self.in_const_initializer = false;
+                if built_once {
                     return format!("{pub_prefix}static {name}: std::sync::LazyLock<{rust_type}> = std::sync::LazyLock::new(|| {init});\n");
                 }
                 format!("{pub_prefix}const {name}: {rust_type} = {init};\n")
             }
             Item::Static { name, mutable, type_, value, .. } => {
                 let ty = self.type_to_rust(type_);
+                let built_once = !mutable && (self.const_type_is_built_once(type_) || self.computed_consts.contains(name));
+                self.in_const_initializer = !built_once;
                 let v = self.typed_initializer(type_, value);
+                self.in_const_initializer = false;
                 if *mutable {
                     format!("static mut {name}: {ty} = {v};\n")
-                } else if self.const_type_is_built_once(type_) || self.computed_consts.contains(name) {
+                } else if built_once {
                     format!("static {name}: std::sync::LazyLock<{ty}> = std::sync::LazyLock::new(|| {v});\n")
                 } else {
                     // a compile-time evaluable static is promoted to `const`

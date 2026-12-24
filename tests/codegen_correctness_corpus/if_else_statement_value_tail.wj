@@ -7,7 +7,7 @@ fn drop_at(items: Vec<string>, at: int, front: bool) -> Vec<string> {
     if front {
         v.remove(0)
     } else {
-        v.remove(at)
+        v.remove(at as usize)
     }
     v
 }

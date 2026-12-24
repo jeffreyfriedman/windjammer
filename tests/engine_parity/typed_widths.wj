@@ -27,9 +27,9 @@ fn main() {
     a = 9
     a += 1000
     a *= -3
-    let w = 300 as u8
-    let back = -1 as u32
-    let big = 5000000000 as i32
+    let w = 300.wrapping_as::<u8>()
+    let back = (-1).wrapping_as::<u32>()
+    let big = 5000000000.wrapping_as::<i32>()
     println("${a} ${w} ${back} ${big}")
     let mut total = 0
     for i in 0..10 { total += i * i }

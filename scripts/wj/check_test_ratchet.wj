@@ -91,7 +91,7 @@ fn main() {
             println("FAIL: 0 tests ran (the filter matched nothing)")
             process.exit(1)
         }
-        process.exit(code)
+        process.exit(code as i32)
     }
     // strip comments and blank lines so a header-only file stays empty for the ratchet
     let mut known: Vec<string> = Vec::new()

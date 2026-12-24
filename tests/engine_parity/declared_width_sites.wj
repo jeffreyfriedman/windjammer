@@ -1,5 +1,5 @@
 // The declared width wins at every declared-width site (docs/design/int-conversion-table.md):
-// a `usize` length into int/i32/u64/u128, an integer literal into an f32 slot, 128-bit literals.
+// a `usize` length into int/u64/u128 (and i32 with a cast), an integer literal into an f32 slot, 128-bit literals.
 struct Rec {
     count: u64,
 }
@@ -15,7 +15,7 @@ fn len_u64(v: Vec<int>) -> u64 {
 fn main() {
     let v: Vec<int> = [1, 2, 3]
     let size: int = v.len()
-    let small: i32 = v.len()
+    let small: i32 = v.len() as i32
     let wide: u64 = v.len()
     let huge: u128 = v.len()
     println("${size} ${small} ${wide} ${huge}")

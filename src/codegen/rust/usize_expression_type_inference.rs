@@ -355,7 +355,7 @@ impl<'ast> CodeGenerator<'ast> {
         ty: &Type,
     ) -> Option<&'static str> {
         match ty {
-            Type::Uint => Some("u32"),
+            Type::Uint => Some("u64"),
             Type::Custom(name) => match name.as_str() {
                 "u8" => Some("u8"),
                 "u16" => Some("u16"),
@@ -437,7 +437,7 @@ impl<'ast> CodeGenerator<'ast> {
         let name = match t {
             Type::Int => "int",
             Type::Int32 => "i32",
-            Type::Uint => "u32",
+            Type::Uint => "u64",
             Type::Custom(n) => n.as_str(),
             _ => return None,
         };

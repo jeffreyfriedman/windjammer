@@ -17,8 +17,11 @@ All four ask the same question, answered by one table: `src/type_inference/int_c
 |---|---|---|
 | Same | nothing to do | `T -> T` |
 | Widen | every value fits; implicit, emitted as `as` | signed to wider signed; unsigned to wider unsigned; unsigned to strictly wider signed; includes `usize <-> u64`, `isize <-> i64`, `usize -> u128/i128`, `u64 -> usize` |
-| LossyAs | the existing ergonomics rule, kept exactly; implicit, emitted as `as` | `i32->u64, i32->u8, i16->u8, i32<->usize, u32<->i32, usize->u32, i32->u32, i64->i32, i64<->u64, i64<->usize` |
+| LossyAs | a value may not fit: WJ0003 at a declared slot, in `wj check` and in the build (SPEC-NUM-030); the one conversion a program does not write is `usize -> i64`, a length given to an `int` | `i32->u64, i32->u8, i16->u8, i32<->usize, u32<->i32, usize->u32, i32->u32, i64->i32, i64<->u64, i64<->usize` |
 | Error | not implicit | everything else: signed to unsigned of any other pair, any narrowing not listed above |
+
+A cast (`x as T`) between integers is checked when the program runs: a value `T` cannot hold stops it (SPEC-NUM-029), and
+a constant that does not fit is refused by the checker (SPEC-NUM-031). `x.wrapping_as::<T>()` keeps the low bits.
 
 Integers never convert to floats. At a declared float slot an integer literal is emitted as a float literal
 (`w = 3` stores `3.0_f32`); a non-literal integer expression stays a type diagnostic (WJ0003 family).
@@ -31,6 +34,9 @@ rustc, which rejects it. A literal at a declared 128-bit slot goes through the s
 
 ## Where it lives
 
+* `check/int_fit`: refuses the LossyAs and Error rows at the declared slots of a program, before any code is generated.
+* `type_inference/int_values.rs`: the range an integer expression stays in, and the value of a constant one.
+* `codegen/rust/checked_casts.rs`, `interpreter/int.rs` (`IntTy::convert`), `codegen/portable` (`PK::Fit`): the check on a cast.
 * `int_conversion_table.rs`: the table (`IntWidth`, `Conversion`, `conversion`, `is_implicit`).
 * `int_implicit_casts.rs::is_safe_implicit_cast`: the solver's view, now a thin wrapper over the table.
 * `codegen/rust/usize_expression_type_inference.rs`: `declared_int_target_name` (the declared widths) and

@@ -52,7 +52,7 @@ fn unsigned(n: int) -> int {
         let b: u64 = 18446744073709551615 - i as u64
         let c: usize = i as usize * 977
         t += (a / 7) as int + (a % 7) as int + (a / 1) as int + (a % 1) as int
-        t += (b / 7) as int % 1000 + (b % 7) as int + (b / 1) as int % 1000 + (b % 1) as int
+        t += (b / 7) as int % 1000 + (b % 7) as int + (b / 1).wrapping_as::<int>() % 1000 + (b % 1) as int
         t += (c / 7) as int + (c % 7) as int + (c / 1) as int + (c % 1) as int
         i += 1
     }

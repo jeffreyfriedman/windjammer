@@ -14,6 +14,7 @@ pub mod float_inference;
 pub mod int_conversion_table;
 pub mod int_implicit_casts;
 pub mod int_inference;
+pub(crate) mod int_values;
 pub mod sig_table;
 pub(crate) mod struct_field_registry;
 

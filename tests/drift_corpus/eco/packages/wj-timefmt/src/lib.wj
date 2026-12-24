@@ -248,8 +248,8 @@ fn split_time_tz(text: string) -> Result<(string, int), string> {
     }
     let plus_pos = find_tz_sign(text, "+")
     if plus_pos >= 0 {
-        let clock = strings.substring(text, 0, plus_pos)
-        let tz = strings.substring(text, plus_pos + 1, strings.len(text))
+        let clock = strings.substring(text, 0, plus_pos as usize)
+        let tz = strings.substring(text, (plus_pos + 1) as usize, strings.len(text))
         match parse_tz_offset(tz) {
             Ok(mins) => return Ok((clock, mins)),
             Err(e) => return Err(e),
@@ -257,8 +257,8 @@ fn split_time_tz(text: string) -> Result<(string, int), string> {
     }
     let minus_pos = find_last_minus(text)
     if minus_pos >= 0 {
-        let clock = strings.substring(text, 0, minus_pos)
-        let tz = strings.substring(text, minus_pos + 1, strings.len(text))
+        let clock = strings.substring(text, 0, minus_pos as usize)
+        let tz = strings.substring(text, (minus_pos + 1) as usize, strings.len(text))
         match parse_tz_offset(tz) {
             Ok(mins) => return Ok((clock, 0 - mins)),
             Err(e) => return Err(e),

@@ -78,6 +78,10 @@ impl<'m> Go<'m> {
                 let v = self.expr(a)?;
                 Ok(num::cast(&a.ty, to, &v))
             }
+            PK::Fit(a, to) => {
+                let v = self.expr(a)?;
+                Ok(num::fit(&a.ty, to, &v))
+            }
             PK::Field(a, f) => Ok(format!("{}.{}", self.base(a)?, field(f))),
             PK::TupleIdx(a, i) => Ok(format!("{}.F{i}", self.base(a)?)),
             PK::Index(a, i) => self.index(a, i),
