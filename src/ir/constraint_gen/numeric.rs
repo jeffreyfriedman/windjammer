@@ -597,7 +597,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let mut segs = stripped.rsplitn(3, "::");
         let variant = segs.next()?;
         let Some(enum_name) = segs.next() else {
-            return fields.get(stripped).cloned().or_else(|| self.glob_variant_payload(fields, variant));
+            // `use shapes::Token::Num` (or `{Num}`, or `Num as N`): the import names the variant
+            let imported = self.analyzed.imported_paths.get(variant).filter(|path| path.contains("::"));
+            let named = || imported.and_then(|path| self.variant_payload_fields(path));
+            return fields.get(stripped).cloned().or_else(named).or_else(|| self.glob_variant_payload(fields, variant));
         };
         let enum_variant = format!("{enum_name}::{variant}");
         if segs.next().is_some() {
