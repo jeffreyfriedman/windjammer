@@ -11,7 +11,7 @@ use super::error::{ErrorKind, RuntimeError, Span};
 use crate::module_system::sources::SourceFile;
 use crate::parser::{Item, Program};
 use crate::resolve::{Collected, Def, DefId, DefKind, Found, ResolvedProgram};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// A parsed program file placed in the module tree.
@@ -345,43 +345,57 @@ impl Interpreter {
         Ok(())
     }
 
-    /// `use target::*`: every name visible in `target` (items and its own imports); enum: its variants.
+    /// `use target::*`: every name visible in `target` (items and its `pub use`s, globs followed); enum: its variants.
     fn bind_glob(&mut self, c: &Collected<'static>, ids: &HashMap<DefId, usize>, target: &Def, into: usize, from: DefId) {
-        let mut names: Vec<String> = Vec::new();
-        if target.kind == DefKind::Enum {
-            for v in c.members.get(&target.id).into_iter().flatten() {
-                names.push(c.defs.get(*v).name.clone());
-            }
-        } else if let Some(scope) = c.modules.get(&target.id) {
-            names.extend(scope.items.keys().cloned());
-            for u in &scope.uses {
-                if let crate::resolve::Binding::Named(n) = &u.binding {
-                    if u.is_pub {
-                        names.push(n.clone());
-                    }
-                }
-            }
-        }
-        names.sort();
-        names.dedup();
+        let mut names = BTreeSet::new();
+        glob_names(c, target, &mut HashSet::new(), &mut names);
         for n in names {
-            let segs = [n.clone()];
-            let mut found: Vec<DefId> = Vec::new();
-            for f in c.lookup(target.id, &segs[0], crate::resolve::Ns::Type).into_iter().chain(c.lookup(target.id, &segs[0], crate::resolve::Ns::Value)) {
-                if let Found::Def(d) = f {
-                    found.push(d);
-                }
-            }
-            if target.kind == DefKind::Enum {
-                found = c.members.get(&target.id).into_iter().flatten().copied().filter(|v| c.defs.get(*v).name == n).collect();
-            }
+            let found: Vec<DefId> = if target.kind == DefKind::Enum {
+                c.members.get(&target.id).into_iter().flatten().copied().filter(|v| c.defs.get(*v).name == n).collect()
+            } else {
+                let types = c.lookup(target.id, &n, crate::resolve::Ns::Type);
+                let values = c.lookup(target.id, &n, crate::resolve::Ns::Value);
+                types.into_iter().chain(values).filter_map(|f| if let Found::Def(d) = f { Some(d) } else { None }).collect()
+            };
             let pick = found.iter().map(|d| c.defs.get(*d)).find(|d| c.is_visible_from(d, from) && !matches!(d.kind, DefKind::Impl));
             if let Some(d) = pick {
-                if let Some(imp) = self.import_for(c, ids, d) {
-                    self.modules[into].imports.entry(n).or_insert(imp);
+                match self.import_for(c, ids, d) {
+                    // modules that re-export each other hand a module its own item back: that name is already here
+                    Some(Import::Item(m, item)) if m == into && item == n => {}
+                    Some(imp) => {
+                        self.modules[into].imports.entry(n).or_insert(imp);
+                    }
+                    None => {}
                 }
             }
         }
     }
 }
 
+/// The names `use target::*` can bring in: an enum's variants; a module's items, its named `pub use`s and, through each
+/// `pub use other::*`, the names of `other`. `seen` ends a ring of modules that re-export each other.
+fn glob_names(c: &Collected<'static>, target: &Def, seen: &mut HashSet<DefId>, names: &mut BTreeSet<String>) {
+    if !seen.insert(target.id) {
+        return;
+    }
+    if target.kind == DefKind::Enum {
+        names.extend(c.members.get(&target.id).into_iter().flatten().map(|v| c.defs.get(*v).name.clone()));
+        return;
+    }
+    let Some(scope) = c.modules.get(&target.id) else { return };
+    names.extend(scope.items.keys().cloned());
+    for u in scope.uses.iter().filter(|u| u.is_pub) {
+        match &u.binding {
+            crate::resolve::Binding::Named(n) => {
+                names.insert(n.clone());
+            }
+            crate::resolve::Binding::Glob => {
+                for f in c.resolve_type_path(target.id, &u.segments) {
+                    if let Found::Def(d) = f {
+                        glob_names(c, c.defs.get(d), seen, names);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -142,6 +142,55 @@ fn private_items_of_child_modules_are_not_reexported() {
     assert!(err.contains("hidden"), "{err}");
 }
 
+/// `use crate::shapes::*` brings in what `shapes` re-exports with `pub use child::*`, through any number of globs (ADR 0040: a
+/// deliberate glob is an explicit re-export), also when two modules re-export each other.
+#[test]
+fn a_glob_import_follows_the_globs_a_module_reexports() {
+    let dir = write_project(&[
+        ("wj.toml", &format!("{TOML}\n[dependencies]\n")),
+        (
+            "src/main.wj",
+            "use crate::shapes::*\n\nfn main() {\n    let s = Square { side: 3 }\n    println(\"${area(s)} ${UNIT} ${own()} ${same()}\")\n    match Kind::Flat {\n        Flat => println(\"flat\"),\n        Round => println(\"round\"),\n    }\n}\n",
+        ),
+        ("src/mod.wj", "pub mod shapes\npub mod units\n"),
+        ("src/shapes/mod.wj", "pub mod square\npub mod kinds\n\npub use square::*\npub use kinds::*\npub use kinds::Kind::*\n\npub fn own() -> int {\n    1\n}\n\npub fn same() -> string {\n    \"the module's own\"\n}\n"),
+        ("src/shapes/square.wj", "use crate::shapes::own\n\npub struct Square {\n    pub side: int,\n}\n\npub fn area(s: Square) -> int {\n    s.side * s.side * own()\n}\n"),
+        ("src/shapes/kinds.wj", "pub use crate::units::*\n\npub enum Kind {\n    Flat,\n    Round,\n}\n\npub fn same() -> string {\n    \"the child's\"\n}\n"),
+        ("src/units.wj", "pub use crate::shapes::*\n\npub const UNIT: int = 5\n"),
+    ]);
+    let (out, err, code) = run_interpreted(dir.path(), "src/main.wj");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "9 5 1 the module's own\nflat\n", "{err}");
+}
+
+/// `use Kind::*` at the top of a file names the variants.
+#[test]
+fn a_glob_import_of_an_enum_names_its_variants() {
+    let dir = write_project(&[
+        ("wj.toml", &format!("{TOML}\n[dependencies]\n")),
+        ("src/main.wj", "use crate::kinds::Kind\nuse crate::kinds::Kind::*\n\nfn sides(k: Kind) -> int {\n    match k {\n        Flat => 0,\n        Sided(n) => n,\n    }\n}\n\nfn main() {\n    println(\"${sides(Flat)} ${sides(Sided(4))}\")\n}\n"),
+        ("src/mod.wj", "pub mod kinds\n"),
+        ("src/kinds.wj", "pub enum Kind {\n    Flat,\n    Sided(int),\n}\n"),
+    ]);
+    let (out, err, code) = run_interpreted(dir.path(), "src/main.wj");
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "0 4\n", "{err}");
+}
+
+#[test]
+fn a_glob_import_leaves_out_what_a_module_imports_for_itself() {
+    let dir = write_project(&[
+        ("wj.toml", &format!("{TOML}\n[dependencies]\n")),
+        ("src/main.wj", "use crate::shapes::*\n\nfn main() {\n    println(\"${hidden()}\")\n}\n"),
+        ("src/mod.wj", "pub mod shapes\n"),
+        ("src/shapes/mod.wj", "pub mod inner\n\nuse inner::*\n\npub fn shown() -> int {\n    hidden()\n}\n"),
+        ("src/shapes/inner.wj", "pub fn hidden() -> int {\n    0\n}\n"),
+    ]);
+    let (_, err, code) = run_interpreted(dir.path(), "src/main.wj");
+    assert_ne!(code, 0, "a plain `use` re-exports nothing");
+    assert!(err.contains("hidden"), "{err}");
+}
+
 /// A module and a function of the same name, re-exported together (`pub use version::version`).
 #[test]
 fn name_that_is_both_a_module_and_a_function_resolves_by_use() {
