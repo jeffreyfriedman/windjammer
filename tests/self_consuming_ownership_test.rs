@@ -98,15 +98,17 @@ impl Builder {
 
     let code = test_utils::compile_single(source);
 
-    // build() moves self.bindings into a struct literal, so it needs owned self
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A, "Tests that change expectations"): an undeclared
+    // `self` that moves cloneable fields stays `&self` and copies them. A declared `mut self`
+    // (step 2) will regain the owned assertion.
     assert!(
-        code.contains("fn build(self") || code.contains("fn build(mut self"),
-        "build should take owned self (moves non-Copy fields into struct), got:\n{}",
+        code.contains("fn build(&self"),
+        "build should take &self and copy the moved fields (SELF-GETTER), got:\n{}",
         code
     );
     assert!(
-        !code.contains("fn build(&self"),
-        "build must NOT be &self, got:\n{}",
+        !code.contains("fn build(self") && !code.contains("fn build(mut self"),
+        "build must NOT take owned self without a declared mode, got:\n{}",
         code
     );
 }

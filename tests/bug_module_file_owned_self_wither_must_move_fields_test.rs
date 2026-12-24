@@ -80,12 +80,16 @@ fn module_file_owned_self_wither_must_move_fields() {
     let map = test.compile().expect("compile");
     let rs = map.get("lib.rs").expect("lib.rs");
     eprintln!("MultiFile lib.rs:\n{rs}");
-    let cloned_fields = rs.contains("self.items.clone()")
-        || rs.contains("self.graph.clone()")
-        || rs.contains("self.label.clone()");
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): an undeclared `self` wither is
+    // `&self` and copies the moved fields; a declared `mut self` (step 2) will regain the
+    // move-without-copy assertion.
     assert!(
-        !cloned_fields,
-        "owned-self wither cloned fields instead of moving:\n{rs}"
+        rs.contains("pub fn push(&self"),
+        "undeclared-self wither must stay &self (SELF-GETTER):\n{rs}"
+    );
+    assert!(
+        rs.contains("self.graph.clone()") && rs.contains("self.items.clone()"),
+        "undeclared-self wither must copy the moved fields:\n{rs}"
     );
     test.cargo_check().expect("cargo-check");
 }
@@ -97,9 +101,15 @@ fn module_file_struct_lit_only_wither_must_move_fields() {
     let map = test.compile().expect("struct-lit wither compile");
     let rs = map.get("lib.rs").expect("lib.rs");
     eprintln!("struct-lit wither lib.rs:\n{rs}");
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): same split as above; step 2 (`mut self`)
+    // will regain the owned assertion.
     assert!(
-        !rs.contains("self.graph.clone()") && !rs.contains("self.items.clone()"),
-        "struct-lit-only owned-self wither cloned fields:\n{rs}"
+        rs.contains("pub fn with_label(&self"),
+        "undeclared-self struct-lit wither must stay &self (SELF-GETTER):\n{rs}"
+    );
+    assert!(
+        rs.contains("self.graph.clone()") && rs.contains("self.items.clone()"),
+        "undeclared-self struct-lit wither must copy the moved fields:\n{rs}"
     );
     test.cargo_check()
         .expect("struct-lit wither cargo-check");

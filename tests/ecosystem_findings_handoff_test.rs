@@ -172,9 +172,9 @@ fn same_name_free_functions_keep_own_parameter_modes() {
     assert!(rustc.status.success(), "generated library does not compile:\n{}", String::from_utf8_lossy(&rustc.stderr));
 }
 
-/// C6 (found porting `wj-todo-cli`): a by-value `Store` threaded through `run_args` -> `apply` in another module
-/// stays owned at both functions. Today `apply`/`run_args` are emitted with `&mut Store`, and the callers then
-/// pass `&Store` (E0308 types differ in mutability).
+/// C6 (found porting `wj-todo-cli`): a `Store` threaded through `run_args` -> `apply` in another module is
+/// borrowed at both functions, because `Store`'s receivers declare no mode. The callers must agree with the
+/// formals (the original failure was E0308, types differ in mutability).
 #[test]
 fn store_threaded_through_adapter_functions_stays_owned() {
     let dir = TempDir::new().unwrap();
@@ -194,8 +194,11 @@ fn store_threaded_through_adapter_functions_stays_owned() {
     let o = Command::new(WJ).args(["build", "--no-cargo", "src"]).current_dir(dir.path()).output().unwrap();
     assert!(o.status.success(), "wj build failed: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     let rs = fs::read_to_string(dir.path().join("build/adapters/run.rs")).unwrap();
-    assert!(rs.contains("fn apply(store: Store,"), "apply must take the store by value:\n{rs}");
-    assert!(rs.contains("fn run_args(store: Store,"), "run_args must take the store by value:\n{rs}");
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): `Store::add` and friends take an
+    // undeclared `self`, so they are `&self` and `apply` only reads its store. Step 2
+    // (`mut self` on those methods) will regain the by-value assertions.
+    assert!(rs.contains("fn apply(store: &Store,"), "apply must borrow the store:\n{rs}");
+    assert!(rs.contains("fn run_args(store: &Store,"), "run_args must borrow the store:\n{rs}");
 }
 
 const STORE: &str = r####"pub struct Store {
