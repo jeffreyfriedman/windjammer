@@ -3,8 +3,8 @@
 #   scripts/ci/platform-cfg-merge-base.sh            (run from the job-spec commit that `ci.sh submit` made: HEAD)
 # The base is never a branch of the lane's repo: the public next/v0.50.0 can be a stale snapshot, and comparing against it
 # would pass vacuously. `ci.sh submit` records the PR's real merge base in the job-spec commit as two trailers:
-#   Platform-cfg-base: <sha>                  the scrubbed image of merge-base(SHA, next/v0.50.0); submit checks after the scrub
-#                                             that the trailer IS that image (the scrub translates commit ids in messages)
+#   Platform-cfg-base: <sha>                  merge-base(SHA, next/v0.50.0); submit checks again before the push that it is
+#                                             an ancestor of SHA and no older than the base branch's own merge base
 #   Platform-cfg-allow-introduce: yes|no      yes only while no base branch carries the baseline file (the change that
 #                                             introduces the gate); once the gate has landed it is always no
 # This step unshallows, requires the recorded base to be an ancestor of HEAD, and runs the check with WJ_REQUIRE_MERGE_BASE=1.
