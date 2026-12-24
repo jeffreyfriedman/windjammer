@@ -648,3 +648,33 @@ fn a_module_name_after_a_glob_of_that_module_is_resolved_once() {
         assert!(!d.join("made.txt").exists(), "{name}: reached the file system");
     });
 }
+
+/// `crate`, `self` and `super` are places, not names: `r#crate::..` is no path. Every command refuses it by itself, the
+/// build before it writes any Rust.
+#[test]
+fn a_raw_path_keyword_is_refused() {
+    let own = "mod m {\n    pub use std::fs\n}\n\nfn main() {\n    let f = r#WORD::m::fs::File::create(\"made.txt\")\n}\n";
+    let cases = [
+        ("crate", own.replace("WORD", "crate")),
+        ("self", own.replace("WORD", "self")),
+        ("super", "mod m {\n    pub fn go() {\n        let f = r#super::std::fs::File::create(\"made.txt\")\n    }\n}\n\nfn main() {\n    m::go()\n}\n".to_string()),
+    ];
+    every_case(&cases, |(word, main)| {
+        let says = format!("`r#{word}` is not a name");
+        refused_in_every_engine(word, main, &[], &says, &says);
+        let d = project(main);
+        let o = wj(&d, &["run", "--compiled", "--no-lint", "main.wj"]);
+        assert_refused_as(word, "compiled run", &o, &d, &says);
+    });
+}
+
+/// `thread` is a keyword of Windjammer and no keyword of Rust: `std::r#thread` is `std::thread`.
+#[test]
+fn a_raw_std_module_named_like_a_windjammer_keyword_is_the_module() {
+    let d = project(&main_with("    std::r#thread::sleep(std::time::Duration::from_millis(1))\n"));
+    for args in [&["check", "main.wj"][..], &["run", "--interpret", "--no-lint", "main.wj"], &["run", "--compiled", "--no-lint", "main.wj"]] {
+        let o = wj(&d, args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", text(&o));
+        assert!(args[0] == "check" || text(&o).contains("ran"), "{args:?}: {}", text(&o));
+    }
+}

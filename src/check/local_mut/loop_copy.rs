@@ -24,7 +24,7 @@ pub fn diagnostic(f: &Found, copy: &LoopCopy, ix: &SourceIndex<'_>, loc: &crate:
         .with_help(format!("to work on a scratch copy, say so: `for {} in {place}.clone()`", copy.pattern_mut));
     if let Some(end) = f.binding.stmt_end.as_ref().map(|l| ix.offset(l.line, l.column)) {
         if let Some(at) = super::decl::binding_offset(ix.text(), masked, end, "for", name) {
-            d = d.with_secondary(ix.span(at, at + name.len()).with_label(format!("a copy of each element of `{place}`")));
+            d = d.with_secondary(ix.span(at.start, at.end).with_label(format!("a copy of each element of `{place}`")));
         }
     }
     Some(d)
