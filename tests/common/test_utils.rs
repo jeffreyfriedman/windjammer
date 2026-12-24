@@ -242,11 +242,13 @@ fn assert_stdlib_runtime_links_impl(
         panic!("stdlib transpile failed:\n{e}");
     });
 
-    let generated = fs::read_to_string(out_dir.join("test.rs"))
-        .unwrap_or_else(|_| fs::read_to_string(out_dir.join("main.rs")).unwrap_or_default());
+    let generated = fs::read_to_string(out_dir.join("test.rs")).unwrap_or_else(|_| {
+        fs::read_to_string(out_dir.join("main.rs")).unwrap_or_default()
+    });
 
     assert!(
-        !generated.contains("compile_error!") && !generated.contains("missing boundary signature"),
+        !generated.contains("compile_error!")
+            && !generated.contains("missing boundary signature"),
         "stdlib must not emit fail-closed compile_error!, got:\n{generated}"
     );
 
@@ -646,7 +648,5 @@ pub fn path_to_toml_string(path: &Path) -> String {
 
 /// Get the path to the `wj` compiler binary (tip / dev build under test).
 pub fn wj_binary() -> PathBuf {
-    PathBuf::from(
-        std::env::var("CARGO_BIN_EXE_wj").unwrap_or_else(|_| env!("CARGO_BIN_EXE_wj").to_string()),
-    )
+    PathBuf::from(std::env::var("CARGO_BIN_EXE_wj").unwrap_or_else(|_| env!("CARGO_BIN_EXE_wj").to_string()))
 }
