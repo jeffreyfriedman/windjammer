@@ -198,7 +198,7 @@ pub const COMPILER_INPUTS: &[&str] = &["src", "std", "crates", "build.rs", "buil
 /// Did any of `COMPILER_INPUTS` change between commits `from` and `to` of `checkout`? `None`: git cannot say (no git,
 /// a commit it does not have), and the caller keeps the commit comparison.
 pub fn inputs_changed(checkout: &Path, from: &str, to: &str) -> Option<bool> {
-    let status = std::process::Command::new("git")
+    let status = crate::git::new()
         .arg("-C")
         .arg(checkout)
         .args(["diff", "--quiet", from, to, "--"])
@@ -337,7 +337,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::create_dir_all(dir.join("docs")).unwrap();
         let git = |args: &[&str]| -> String {
-            let o = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().expect("git");
+            let o = crate::git::new().arg("-C").arg(&dir).args(args).output().expect("git");
             assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
             String::from_utf8_lossy(&o.stdout).trim().to_string()
         };

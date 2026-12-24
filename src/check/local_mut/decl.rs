@@ -2,6 +2,9 @@
 //! the fix inserts `mut `. The parser records a statement's end, so the keyword is found by walking back from there
 //! over balanced brackets (a `let` inside the initializer's blocks is deeper), skipping comments and strings.
 
+use crate::check::locate::written_start;
+use std::ops::Range;
+
 fn is_word(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
@@ -23,8 +26,9 @@ fn previous_word(b: &[u8], mut at: usize) -> &[u8] {
     &b[at..end]
 }
 
-/// Offset of `name` as a binding in the pattern of the `keyword` (`let` / `for`) statement that ends at `end`.
-pub fn binding_offset(text: &str, masked: &[(usize, usize)], end: usize, keyword: &str, name: &str) -> Option<usize> {
+/// Where `name` stands, as it is written (`r#x` for `x`), as a binding in the pattern of the `keyword` (`let` / `for`)
+/// statement that ends at `end`.
+pub fn binding_offset(text: &str, masked: &[(usize, usize)], end: usize, keyword: &str, name: &str) -> Option<Range<usize>> {
     let b = text.as_bytes();
     let is_masked = |i: usize| masked.iter().any(|&(s, e)| i >= s && i < e);
     let mut depth: i32 = 0;
@@ -57,7 +61,7 @@ pub fn binding_offset(text: &str, masked: &[(usize, usize)], end: usize, keyword
 
 /// The first occurrence of `name` as a binding in the pattern starting at `start`: not a struct pattern's field name
 /// (`field: binding`), not after `ref`, and before the pattern ends (`=`, a type annotation's `:`, or `in`).
-fn in_pattern(b: &[u8], is_masked: &dyn Fn(usize) -> bool, start: usize, keyword: &str, name: &str) -> Option<usize> {
+fn in_pattern(b: &[u8], is_masked: &dyn Fn(usize) -> bool, start: usize, keyword: &str, name: &str) -> Option<Range<usize>> {
     let mut depth = 0i32;
     let mut i = start;
     while i < b.len() {
@@ -78,9 +82,10 @@ fn in_pattern(b: &[u8], is_masked: &dyn Fn(usize) -> bool, start: usize, keyword
                     j += 1;
                 }
                 let field_name = depth > 0 && b.get(j) == Some(&b':') && b.get(j + 1) != Some(&b':');
-                let after_ref = matches!(previous_word(b, i), b"ref" | b"mut");
+                let start = written_start(b, i);
+                let after_ref = matches!(previous_word(b, start), b"ref" | b"mut");
                 if !field_name && !after_ref {
-                    return Some(i);
+                    return Some(start..i + name.len());
                 }
                 i += name.len();
                 continue;
@@ -98,7 +103,7 @@ mod tests {
 
     fn at(src: &str, kw: &str, name: &str) -> Option<String> {
         let masked = crate::check::locate::masked_ranges(src);
-        binding_offset(src, &masked, src.len(), kw, name).map(|o| format!("{}|{}", &src[..o], &src[o..]))
+        binding_offset(src, &masked, src.len(), kw, name).map(|o| o.start).map(|o| format!("{}|{}", &src[..o], &src[o..]))
     }
 
     #[test]
@@ -109,6 +114,14 @@ mod tests {
         assert_eq!(at("let Point { x, y } = p", "let", "x").unwrap(), "let Point { |x, y } = p");
         assert_eq!(at("let c: Counter = Counter { n: 0 }", "let", "c").unwrap(), "let |c: Counter = Counter { n: 0 }");
         assert_eq!(at("for (i, x) in xs { x = 1 }", "for", "x").unwrap(), "for (i, |x) in xs { x = 1 }");
+    }
+
+    #[test]
+    fn a_raw_name_is_found_at_its_prefix() {
+        assert_eq!(at("let r#x = 1", "let", "x").unwrap(), "let |r#x = 1");
+        assert_eq!(at("let r#type = 1", "let", "r#type").unwrap(), "let |r#type = 1");
+        assert_eq!(at("for (i, r#x) in xs { x = 1 }", "for", "x").unwrap(), "for (i, |r#x) in xs { x = 1 }");
+        assert_eq!(at("let mut r#x = 1", "let", "x"), None);
     }
 
     #[test]

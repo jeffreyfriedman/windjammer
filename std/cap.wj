@@ -4,6 +4,9 @@
 // A capability value is an unforgeable handle: the only way to get one is to mint it from the
 // program's own grant (`cap::net()`, `cap::fs()`, ...), and narrowing (`only`, `under`, `read_only`)
 // can only shrink what it allows. A function that is handed a value needs no grant of its own.
+//
+// This is the only way to hand out access. The run-time gate behind it (`std::caps`) is internal to
+// the runtime: no program or package may import or call it (WJ0006, ADR-0009).
 
 // PUBLIC API - Users interact with these types and functions only
 

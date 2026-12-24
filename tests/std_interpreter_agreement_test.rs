@@ -506,9 +506,10 @@ fn run_call(module: &str, call: &str) -> (String, String, i32) {
 /// Names that collide with a type keyword, so `module::name()` does not parse (the dot form is still checked).
 const NOT_WRITABLE_AS_PATH: &[&str] = &["json::string"];
 
-/// Calling an allowlisted (unimplemented) std function in any spelling stops with exit status 2 and says
-/// "not implemented by the interpreter"; the statement after the call never runs, so the call cannot have
-/// evaluated to a silent `None`/unit (the stale-binary bug this gate exists for).
+/// Calling an allowlisted (unimplemented) std function in any spelling stops before the next statement runs, so the call
+/// cannot have evaluated to a silent `None`/unit (the stale-binary bug this gate exists for). A function std declares but
+/// the interpreter lacks stops at run time with exit status 2 ("not implemented by the interpreter"); a name std's surface
+/// does not declare (`io::read_all`) is refused earlier, by `wj check`, as WJ0006 (exit 1) naming the function.
 #[test]
 fn calling_an_unimplemented_std_function_stops_with_exit_2() {
     // The allowlists must equal what is really missing (declared by std or the runtime, absent from the registry), so
@@ -519,9 +520,10 @@ fn calling_an_unimplemented_std_function_stops_with_exit_2() {
     assert_eq!(allowlisted(), missing, "the allowlists differ from the names std/the runtime declare and the interpreter lacks");
     let names: Vec<String> = allowlisted().into_iter().collect();
     let failures = std::sync::Mutex::new(Vec::new());
+    let run_time_stops = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|s| {
         for chunk in names.chunks(names.len().div_ceil(4).max(1)) {
-            let failures = &failures;
+            let (failures, run_time_stops) = (&failures, &run_time_stops);
             s.spawn(move || {
                 for n in chunk {
                     let (m, f) = n.split_once("::").unwrap();
@@ -534,7 +536,14 @@ fn calling_an_unimplemented_std_function_stops_with_exit_2() {
                         // ... and WJ0002 ("cannot find function in std::module", exit 1) is the same stop for a name std/*.wj does not declare
                         // (`async::sleep` is a runtime-only async fn; std/async.wj offers `sleep_ms`): the call never reaches the interpreter.
                         let stopped_by_check = code == 1 && err.contains("[WJ0002]") && err.contains("cannot find function");
-                        let ok = ((code == 2 && (err.contains("not implemented by the interpreter") || err.contains("[WJ0036]"))) || stopped_by_check) && !out.contains("after");
+                        // ... and a name the std surface does not declare at all (`io::read_all`) is WJ0006 at check time (exit 1),
+                        // naming the function: the certain error is caught before anything runs
+                        let stopped_by_surface = code == 1 && err.contains("[WJ0006]") && err.contains(&format!("declares no `{f}`"));
+                        let stopped_at_run = code == 2 && (err.contains("not implemented by the interpreter") || err.contains("[WJ0036]"));
+                        if stopped_at_run {
+                            run_time_stops.lock().unwrap().push(n.clone());
+                        }
+                        let ok = (stopped_at_run || stopped_by_check || stopped_by_surface) && !out.contains("after");
                         if !ok {
                             failures.lock().unwrap().push(format!("{n} ({form}): exit {code}, stdout {out:?}, stderr {:?}", err.lines().next().unwrap_or("")));
                         }
@@ -544,7 +553,10 @@ fn calling_an_unimplemented_std_function_stops_with_exit_2() {
         }
     });
     let failures = failures.into_inner().unwrap();
-    assert!(failures.is_empty(), "{} unimplemented std calls did not stop with exit 2:\n{}", failures.len(), failures.join("\n"));
+    assert!(failures.is_empty(), "{} unimplemented std calls did not stop before the next statement:\n{}", failures.len(), failures.join("\n"));
+    // a function std declares but the interpreter does not implement can only be found when it is called: those still stop at run time
+    let run_time = run_time_stops.into_inner().unwrap();
+    assert!(!run_time.is_empty(), "no allowlisted std call stops at run time (exit 2) any more: the run-time stop is unproven");
 }
 
 /// The oracle for the gate above: an implemented function in the same spelling does run to completion.

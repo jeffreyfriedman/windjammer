@@ -38,3 +38,13 @@ merge-raise-wrong-kind-refused	1	RAISED nbody 0 1x time_ns: 20000 -> 30000	merge
 merge-raise-time-allowed	0	# spread raised (time_ns, the spread is the second-largest	merge	record/rec1.tsv record/rec2.tsv record/rec3.tsv --time record/time1.tsv record/time2.tsv record/time3.tsv --aa record/aa1.tsv record/aa2.tsv record/aa3.tsv record/aa4.tsv record/aa5.tsv --old fixtures/old-lower-time-spread.tsv --allow-raise-time @fixtures/reason-aa5.txt	The same time raise with --allow-raise-time and a reason: accepted, and the header lists it as a raised spread
 merge-raise-ir-allowed	0	# spread raised (ir, the spread is the second-largest	merge	record/rec1.tsv record/rec2.tsv record/rec3.tsv --time record/time1.tsv record/time2.tsv record/time3.tsv --aa record/aa1.tsv record/aa2.tsv record/aa3.tsv record/aa4.tsv record/aa5.tsv --old fixtures/old-lower-ir-spread.tsv --allow-raise-ir @fixtures/reason-aa5.txt	The same Ir raise with --allow-raise-ir and a reason: accepted, and the header lists it as a raised spread
 gate-base-drive-path-is-absolute	1	the base file is missing: C:/no-such-dir/gate-base.tsv (	gate	--kernels nbody --sizes 1x --time-only --base C:/no-such-dir/gate-base.tsv	A real gate run whose --base is a drive-letter path (C:/...): it is absolute on every OS, so the gate looks for it as written and not under the repository root
+header-subshell-refused	2	holds (	header	hdr-subshell.tsv	a ( outside single quotes (a subshell) in the header's reproduce command is refused
+header-close-paren-refused	2	holds )	header	hdr-close-paren.tsv	a ) outside single quotes in the header's reproduce command is refused
+header-star-refused	2	holds *	header	hdr-star.tsv	a * outside single quotes (a glob) in the header's reproduce command is refused
+header-question-refused	2	holds ?	header	hdr-question.tsv	a ? outside single quotes (a glob) in the header's reproduce command is refused
+header-tilde-refused	2	holds ~	header	hdr-tilde.tsv	a ~ outside single quotes (the home directory) in the header's reproduce command is refused
+header-quoted-chars-allowed	0	'a (b) * ? ~ c'	header	hdr-quoted-ok.tsv	( ) * ? ~ inside single quotes are part of a reason and stay allowed
+header-inner-hash-kept	0	'# one # two'	header	hdr-hash-kept.tsv	only the leading '# ' of the header line is removed; a '# ' inside the command stays
+header-bracket-refused	2	holds [	header	hdr-bracket.tsv	a [ outside single quotes (a glob) in the header's reproduce command is refused
+header-brace-refused	2	holds {	header	hdr-brace.tsv	a { outside single quotes (brace expansion) in the header's reproduce command is refused
+header-comment-refused	2	holds #	header	hdr-comment.tsv	an unquoted # (a comment that drops the rest of the command) in the header's reproduce command is refused
