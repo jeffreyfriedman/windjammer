@@ -42,7 +42,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.in_explicit_clone_call = true;
             self.coerce_string_literals_to_owned = false;
         }
-        let mut obj_str = self.mut_scalar_receiver(object);
+        let mut obj_str = self.receiver_or_map_entry(object, method);
         self.coerce_string_literals_to_owned = prev_coerce;
         self.in_field_access_object = prev_field_access;
         self.in_explicit_clone_call = prev_explicit_clone;

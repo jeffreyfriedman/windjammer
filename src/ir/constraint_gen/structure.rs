@@ -62,15 +62,49 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         }
     }
 
-    /// `v[i]` is an element of `v`; `v[a..b]` has `v`'s elements.
-    pub(super) fn index_parts(&mut self, object: ConstraintVar, index: &Expression<'ast>, result: ConstraintVar) {
-        if matches!(index, Expression::Range { .. }) {
-            let e = self.cs.fresh_var();
-            self.part(object, Part::Elem, e, "NUM-ELEMENT");
-            self.part(result, Part::Elem, e, "NUM-ELEMENT");
-        } else {
-            self.part(object, Part::Elem, result, "NUM-ELEMENT");
+    /// `v[i]` is an element of `v`; `v[a..b]` has `v`'s elements; `map[key]` is the value at a key of the map's key type.
+    pub(super) fn walk_index(&mut self, object: &Expression<'ast>, index: &Expression<'ast>) -> ConstraintVar {
+        let obj_var = self.walk_expression(object);
+        let result = self.cs.fresh_var();
+        // NUM-USIZE (ADR-0028): an index (or a slice bound) is an index use.
+        let idx_var = match index {
+            Expression::Range { start, end, .. } => {
+                let s = self.walk_expression(start);
+                let e = self.walk_expression(end);
+                self.cs.add_because(Constraint::TypeEquals(s, e), tagged("TY-UNIFY"));
+                let elem = self.cs.fresh_var();
+                self.part(obj_var, Part::Elem, elem, "NUM-ELEMENT");
+                self.part(result, Part::Elem, elem, "NUM-ELEMENT");
+                s
+            }
+            key if self.is_map(object) => {
+                let key_var = self.walk_expression(key);
+                self.part(obj_var, Part::Key, key_var, "NUM-ELEMENT");
+                self.part(obj_var, Part::Value, result, "NUM-ELEMENT");
+                return result;
+            }
+            other => {
+                let i = self.walk_expression(other);
+                self.part(obj_var, Part::Elem, result, "NUM-ELEMENT");
+                i
+            }
+        };
+        self.cs.add_because(Constraint::IsNumeric(idx_var), tagged("NUM-INDEX"));
+        self.index_uses.push(idx_var);
+        self.index_conversion_site(object, index, idx_var);
+        self.cs.add_because(
+            Constraint::PrefersUsize(idx_var),
+            origin("NUM-USIZE", "an index: an index class unless a width is declared", &index.location()),
+        );
+        result
+    }
+
+    fn is_map(&self, object: &Expression<'ast>) -> bool {
+        let mut shape = self.surface_shape(object);
+        while let Some(Type::Reference(inner) | Type::MutableReference(inner)) = shape {
+            shape = Some(*inner);
         }
+        matches!(shape, Some(Type::Parameterized(n, args)) if args.len() == 2 && crate::typing::core_surface::is_map_container(&n))
     }
 
     /// `|a, (b, c)| body`: each parameter is bound in the closure's scope and is the closure's parameter part; the

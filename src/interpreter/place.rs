@@ -100,6 +100,18 @@ impl Place {
     }
 
     pub fn write(&self, v: Value) -> R<()> {
+        // `map[key] = v`: a new key is added
+        if let Some((Proj::Key(k), init)) = self.path.split_last() {
+            let mut guard = self.slot.borrow_mut();
+            let mut cur: &mut Value = &mut guard;
+            for p in init {
+                cur = descend(cur, p)?;
+            }
+            if let Value::Map(m) = cur {
+                Rc::make_mut(m).insert(Key(k.clone()), v);
+                return Ok(());
+            }
+        }
         // a store into a packed `Vec`'s element keeps it packed (no `&mut Value` to hand out)
         if let Some((Proj::Index(i), init)) = self.path.split_last() {
             let mut guard = self.slot.borrow_mut();
