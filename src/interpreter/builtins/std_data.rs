@@ -117,42 +117,6 @@ fn json_copy(
     Ok(part.cloned())
 }
 
-/// `Some(f(doc))` as a script `Option` for a json accessor of arg 0 (arg 0 is checked first).
-fn json_opt(a: &[Value], name: &str, f: impl FnOnce(&serde_json::Value) -> Option<Value>) -> R<Value> {
-    Ok(Value::option(json_ref(&arg(a, 0, name)?, f)?))
-}
-
-/// `json.get(doc, key)`: the document is checked before the key, like the runtime's argument order.
-fn json_member(a: &[Value], name: &str) -> R<Value> {
-    let doc = arg(a, 0, name)?;
-    json_ref(&doc, |_| ())?;
-    let key = arg_str(a, 1, name)?;
-    Ok(Value::option(json_copy(&doc, |j| j.get(key.as_str()))?.map(jv)))
-}
-
-/// `json.get_index(doc, i)`: the document is checked before the index.
-fn json_element(a: &[Value], name: &str) -> R<Value> {
-    let doc = arg(a, 0, name)?;
-    json_ref(&doc, |_| ())?;
-    let i = arg_usize(a, 1, name)?;
-    Ok(Value::option(json_copy(&doc, |j| j.get(i))?.map(jv)))
-}
-
-/// Length of an array, object or string document; 0 for anything else.
-fn json_len(j: &serde_json::Value) -> usize {
-    match j {
-        serde_json::Value::Array(x) => x.len(),
-        serde_json::Value::Object(o) => o.len(),
-        serde_json::Value::String(t) => t.len(),
-        _ => 0,
-    }
-}
-
-/// Field names of an object document (empty for anything else).
-fn json_keys(j: &serde_json::Value) -> Vec<Value> {
-    j.as_object().map(|o| o.keys().map(|k| s(k)).collect()).unwrap_or_default()
-}
-
 fn json_of(v: &Value) -> R<serde_json::Value> {
     Ok(json_copy(v, |j| Some(j))?.expect("the whole document is always picked"))
 }
@@ -212,17 +176,67 @@ fn register_json(r: &mut Registry) {
     pred!("json::is_number", is_number);
     pred!("json::is_bool", is_boolean);
     pred!("json::is_null", is_null);
-    r.func("json::get", |_, a| json_member(&a, "get"));
-    r.func("json::get_index", |_, a| json_element(&a, "get_index"));
-    r.func("json::as_str", |_, a| json_opt(&a, "as_str", |j| j.as_str().map(s)));
-    r.func("json::as_i64", |_, a| {
-        json_opt(&a, "as_i64", |j| j.as_i64().map(|n| Value::Int(n as i128, IntTy::I64)))
+    r.func("json::get", |_, a| {
+        let doc = arg(&a, 0, "get")?;
+        json_ref(&doc, |_| ())?;
+        let key = arg_str(&a, 1, "get")?;
+        let hit = json_copy(&doc, |j| j.get(key.as_str()))?;
+        Ok(Value::option(hit.map(jv)))
     });
-    r.func("json::as_f64", |_, a| json_opt(&a, "as_f64", |j| j.as_f64().map(Value::float)));
-    r.func("json::as_bool", |_, a| json_opt(&a, "as_bool", |j| j.as_bool().map(Value::Bool)));
-    r.func("json::len", |_, a| Ok(Value::usize(json_ref(&arg(&a, 0, "len")?, json_len)?)));
-    r.func("json::is_empty", |_, a| Ok(Value::Bool(json_ref(&arg(&a, 0, "is_empty")?, |j| json_len(j) == 0)?)));
-    r.func("json::keys", |_, a| Ok(Value::vec(json_ref(&arg(&a, 0, "keys")?, json_keys)?)));
+    r.func("json::get_index", |_, a| {
+        let doc = arg(&a, 0, "get_index")?;
+        json_ref(&doc, |_| ())?;
+        let i = arg_usize(&a, 1, "get_index")?;
+        let hit = json_copy(&doc, |j| j.get(i))?;
+        Ok(Value::option(hit.map(jv)))
+    });
+    r.func("json::as_str", |_, a| {
+        Ok(Value::option(json_ref(&arg(&a, 0, "as_str")?, |j| {
+            j.as_str().map(s)
+        })?))
+    });
+    r.func("json::as_i64", |_, a| {
+        Ok(Value::option(json_ref(&arg(&a, 0, "as_i64")?, |j| {
+            j.as_i64().map(|n| Value::Int(n as i128, IntTy::I64))
+        })?))
+    });
+    r.func("json::as_f64", |_, a| {
+        Ok(Value::option(json_ref(&arg(&a, 0, "as_f64")?, |j| {
+            j.as_f64().map(Value::float)
+        })?))
+    });
+    r.func("json::as_bool", |_, a| {
+        Ok(Value::option(json_ref(&arg(&a, 0, "as_bool")?, |j| {
+            j.as_bool().map(Value::Bool)
+        })?))
+    });
+    r.func("json::len", |_, a| {
+        Ok(Value::usize(json_ref(&arg(&a, 0, "len")?, |j| match j {
+            serde_json::Value::Array(x) => x.len(),
+            serde_json::Value::Object(o) => o.len(),
+            serde_json::Value::String(t) => t.len(),
+            _ => 0,
+        })?))
+    });
+    r.func("json::is_empty", |_, a| {
+        Ok(Value::Bool(json_ref(
+            &arg(&a, 0, "is_empty")?,
+            |j| match j {
+                serde_json::Value::Array(x) => x.is_empty(),
+                serde_json::Value::Object(o) => o.is_empty(),
+                serde_json::Value::String(t) => t.is_empty(),
+                _ => true,
+            },
+        )?))
+    });
+    r.func("json::keys", |_, a| {
+        let keys = json_ref(&arg(&a, 0, "keys")?, |j| {
+            j.as_object()
+                .map(|o| o.keys().map(|k| s(k)).collect())
+                .unwrap_or_default()
+        })?;
+        Ok(Value::vec(keys))
+    });
     r.func("json::set", |_, a| {
         let target = arg(&a, 0, "set")?;
         let obj = downcast::<JsonObj>(&target).ok_or_else(|| semantic("json::set needs a json::Value"))?;
