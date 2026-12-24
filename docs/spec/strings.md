@@ -318,6 +318,45 @@ Output:
 1 [a]
 ```
 
+## Joining text with a user type
+
+**SPEC-STR-019** `+` with a string on one side and a user type (a struct or an enum) on the other joins the string and the type's text form: its `Display`, or the `to_string(self)` of SPEC-STR-009. A type with no text form is an error, and a type that defines `add` keeps its own operator.
+
+<!-- example: tests/spec/strings/SPEC-STR-019.wj -->
+```windjammer
+enum Method { Get, Post }
+
+impl Method {
+    fn to_string(self) -> string {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+        }
+    }
+}
+
+struct Tag { n: int }
+
+impl Tag {
+    fn to_string(self) -> string {
+        "tag${self.n}"
+    }
+}
+
+fn main() {
+    let m = Method::Post
+    println(m + " /items")
+    println("id=" + Tag { n: 7 })
+    println("[" + Method::Get + "]")
+}
+```
+Output:
+```text
+POST /items
+id=tag7
+[GET]
+```
+
 ## Byte offsets
 
 **SPEC-STR-012** `len` counts UTF-8 bytes and `chars().count()` counts scalar values; slicing, `find`, `rfind` and `char_indices` use byte offsets.
