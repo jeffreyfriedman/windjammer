@@ -11,7 +11,7 @@ last_verified: 6b7b8818
 in the module it reaches, which can glob further modules, and so on. A guard-only walk (a stack of the keys being
 looked up, so a ring of globs ends) visits a ring of `k` modules that glob each other once per path through it: the
 work is factorial in `k`. `wj test --interpret` of a test file with five `use m::*` lines over such modules took
-minutes (one trivial test: 195 s on the PC), because `visibility::private_uses` looks up every `use` once per module.
+minutes (one trivial test: 195 s), because `visibility::private_uses` looks up every `use` once per module.
 Keeping only answers no cycle cut touched does not help: in a full ring every inner answer is cut by an ancestor.
 
 ## The rule
