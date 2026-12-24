@@ -1,0 +1,11 @@
+# one step per line: [windows:|linux:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+# The per-PR orphan-tests and docs-truth jobs of .github/workflows/test.yml, command for command (the lane's shard has built ./target/release/wj and checked out windjammer-ecosystem and full history).
+linux:orphan-tests|./target/release/wj run scripts/wj/check_orphan_tests.wj
+linux:py-ports|./target/release/wj run scripts/wj/port_gates.wj --wj $PWD/target/release/wj
+linux:economics-static|./target/release/wj run scripts/wj/economics.wj --static --check bench/economics/results/static.json
+linux:economics-selftest|./target/release/wj run scripts/wj/economics.wj --selftest
+linux:economics-report|./target/release/wj run scripts/wj/economics_report.wj bench/economics/results/mac-20261116.json --gate
+linux:build-wj-docs|cargo build --release --bin wj --bin wj-docs
+linux:docs-verify|WJ_DOCS_REQUIRE_EXEC=1 WJ_BIN=$PWD/target/release/wj scripts/docs_gen.sh --verify
+linux:docs-truth-mutations|cargo test --release --features cli --test docs_truth
+linux:interpreter-features|cargo test --release --test interpreter_features --test parser_arena_soundness && cargo test --release --lib error_catalog

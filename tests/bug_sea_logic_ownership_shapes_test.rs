@@ -7,7 +7,7 @@
     feature = "integration_tests",
 )))]
 
-//! Ownership shapes from Sea-Game's `logic/` compiled tests (repros in [consumer]/repros/sea-logic/).
+//! Ownership shapes from a downstream game's `logic/` compiled tests (repros in internal-docs/repros/sea-logic/).
 
 #[path = "common/test_utils.rs"]
 mod test_utils;

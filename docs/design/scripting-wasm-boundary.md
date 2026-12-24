@@ -1,10 +1,10 @@
 ---
 status: proposal
-last_verified: dae10c39a885
+last_verified: 8e88e9823112
 ---
 # A language-neutral scripting boundary for the game engine (WebAssembly components and WIT)
 
-> **Proposal: not implemented.** Nothing on this page exists in code yet. It designs how the game-host engine can host gameplay logic, mods and tools written in many languages through WebAssembly components described in WIT, with the Windjammer interpreter as a first-class script host. External tooling claims carry their source and the date checked (2026-11-25); claims we could not check say "not verified".
+> **Proposal: not implemented.** Nothing on this page exists in code yet. It designs how the downstream game engine can host gameplay logic, mods and tools written in many languages through WebAssembly components described in WIT, with the Windjammer interpreter as a first-class script host. External tooling claims carry their source and the date checked (2026-11-25); claims we could not check say "not verified".
 
 Related: [ADR-0021](../adr/0021-effects-and-capabilities.md) (effects, capabilities, sandbox),
 [ADR-0034](../adr/0034-book-playground.md) (the interpreter compiled to wasm, running in a browser Worker),

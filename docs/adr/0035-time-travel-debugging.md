@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: a9bcd09a3
+last_verified: 039a2269e419
 ---
 # ADR-0035: Time-travel debugging from the effect journal
 

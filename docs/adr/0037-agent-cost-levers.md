@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 7a7a70823
+last_verified: 19f403ecf943
 ---
 # ADR-0037: Agent-cost levers, measured offline
 
@@ -146,7 +146,7 @@ prompt wording is the wrong lever: the one command should be cheap (L5), not avo
 
 ## Pilot 7 follow-up: compiler-side fixes (agent-dx stream)
 
-From `[consumer]/pilot7-analysis.md`; each is gated.
+From `internal-docs/pilot7-analysis.md`; each is gated.
 
 - **`wj run --verify` verdict (analysis fix 5).** When the interpreted and compiled runs agree (same stdout, same exit
   status) it prints `wj verify: OK, the compiled run matches the interpreted run (stdout N bytes, program exit status C)` and

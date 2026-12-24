@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 6d8565486439
+last_verified: b4909b4468da
 ---
 # Declared-type guards: `let` value patterns and native iteration
 

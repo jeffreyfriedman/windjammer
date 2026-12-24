@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 6dfc1aa49
+last_verified: ee2a2f6b760c
 ---
 # ADR-0032: Raw TCP and UDP sockets in `std::net`
 

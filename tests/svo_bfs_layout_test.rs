@@ -23,6 +23,9 @@
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+use plain_paths::path_to_toml_string;
 
 use std::fs;
 use std::io;
@@ -67,12 +70,6 @@ fn write_flat_lib_rs(build_dir: &Path) -> io::Result<()> {
         .map(|s| format!("pub mod {};\n", s))
         .collect();
     fs::write(build_dir.join("lib.rs"), body)
-}
-
-fn path_to_toml_string(path: &Path) -> String {
-    let s = path.display().to_string();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    s.replace('\\', "/")
 }
 
 fn write_verify_cargo_toml_with_test(build_dir: &Path) -> io::Result<()> {
