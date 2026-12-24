@@ -419,3 +419,42 @@ fn a_methods_own_parameter_does_not_fix_the_receivers() {
         "the element of `xs` is not the type of the initial value"
     );
 }
+
+/// The surface `Any` is about the receiver as a whole, so its `T` is not the element: `cmp(other: &T)` binds the whole list.
+#[test]
+fn a_methods_whole_receiver_parameter_does_not_fix_the_element() {
+    let m = typed(
+        "fn main() {\n\
+             let mut xs = [];\n\
+             let ys = [1];\n\
+             xs.cmp(&ys);\n\
+         }\n",
+    );
+    let nested =
+        |t: &ValueType| matches!(t, ValueType::List(e) if matches!(**e, ValueType::List(_)));
+    assert!(
+        !nested(&at(&m, 2, "list")[0].ty),
+        "`xs` is a list of numbers, not a list of lists: {:?}",
+        at(&m, 2, "list")[0].ty
+    );
+}
+
+/// An iterator method called on a map walks its `(key, value)` entries: the entry is not the map's key.
+#[test]
+fn a_maps_entry_does_not_fix_its_key() {
+    let m = typed(
+        "fn main() {\n\
+             let mut counts = HashMap::new();\n\
+             let hits = counts.filter(|e: (int, string)| true);\n\
+         }\n",
+    );
+    let entry_as_key = |t: &ValueType| matches!(t, ValueType::Core(Core::Map, p) if matches!(p.first(), Some(ValueType::Tuple(_))));
+    let bad: Vec<_> = m
+        .bodies
+        .iter()
+        .flat_map(|(_, b)| b.values())
+        .filter(|e| entry_as_key(&e.ty))
+        .map(|e| e.ty.clone())
+        .collect();
+    assert!(bad.is_empty(), "a map keyed by its own entries: {bad:?}");
+}
