@@ -4,7 +4,7 @@ last_verified: 64f766f27
 ---
 # Ownership assessment: field-moving receivers and unused list formals
 
-> **Proposal: not implemented.** This page evaluates two ownership-inference rules on their merits and recommends one rule for each. The declared `mut self` receiver it proposes is rejected today (a WJ0011 syntax error); the unused-formal change removes code that ships today. Nothing here is current behavior until the owner accepts it and the compiler changes land.
+> **Proposal: not implemented.** This page evaluates two ownership-inference rules on their merits and recommends one rule for each. The declared `mut self` receiver it proposes is rejected today (a WJ0011 syntax error); the unused-formal change removes code that ships today and depends on the `@runtime` marker the contracts design plans. Nothing here is current behavior until the owner accepts it and the compiler changes land.
 
 Related: [inference spec](../spec/inference.md) (SELF-READ, SELF-MUT, SELF-CONSUME, SELF-GETTER, OWN-MUT-PARAM-COPY,
 OWN-CALL-FORMAL, CLONE-USE-AFTER-MOVE), [convergence burndown](../spec/convergence-burndown.md) (the receiver
@@ -110,6 +110,15 @@ receiver, and retire its rejection.
   Rust spelling: `mut self` when the body writes `self`, `self` otherwise. Call sites follow D1.3 of ADR-0051 for an
   owned formal: move at the last use, copy otherwise; a call through a borrowed place (`self.m()` inside a `&self`
   or `&mut self` method, `self.a.b.m()`, an element) copies that place first. The interpreter passes a copy.
+- **SELF-OWNED-DEAD-WRITE (new, error).** A write to a `mut self` receiver whose value never leaves the method (it
+  is not returned, stored or passed to an owned formal) is an error: `fn add(mut self, x) { self.items.push(x) }`
+  would otherwise drop the push for every caller. The message offers both fixes: return the value, or declare the
+  receiver as the caller's object (`edit self` once ADR-0051's marker lands; until then, plain `self`, which SELF-MUT
+  makes `&mut self`).
+- **What `mut` on a formal means.** On a parameter or receiver, `mut` means "the callee owns a copy", written or not:
+  `fn with_tags(mut self, t) -> Palette { Palette { n: self.n, tags: t } }` never writes `self` and is still
+  correct. ADR-0002's sense, "this binding is visibly changed", applies to locals and loop variables only, so no
+  redundant-`mut` lint may flag a `mut` formal.
 - When ADR-0051's `edit` marker lands, the receiver vocabulary matches the parameter one: `self` (inferred shared,
   or owned by SELF-CONSUME and SELF-MOVE-UNCLONABLE), `mut self` (owned copy), `edit self` (the caller's object).
   A method that writes an undeclared `self` then needs one of the two markers, which also removes the silent `mut`
@@ -134,7 +143,9 @@ fully inferred; that assumption is what produces the hidden copies in withers an
 All nine leave the known-failure list in step 1. In step 2 the five owned-intent tests gain a `mut self` source and
 keep their owned assertion; each also gets an undeclared sibling asserting the SELF-GETTER output, so both halves of
 the rule are pinned. Add one negative test: `mut self` on a method called through a borrowed `self` emits
-`self.clone().m()` and compiles.
+`self.clone().m()` and compiles. Add a must-fail fixture for SELF-OWNED-DEAD-WRITE, and one paired fixture that
+prints the same output in the interpreter and the compiled program: a `mut self` method that writes `self` and
+returns it, called by a caller that then reads its original object (unchanged in both engines).
 
 ### Compiler changes
 
@@ -149,6 +160,8 @@ the rule are pinned. Add one negative test: `mut self` on a method called throug
     this is the CLONE-BORROWED-TO-OWNED rule applied to the receiver and is the gap that produced E0507 in the
     benchmark.
   - The interpreter copies the receiver for a `mut self` call, as SPEC-OWN-008 requires for a `mut` parameter.
+  - The checker reports SELF-OWNED-DEAD-WRITE from the IR's write set and the receiver's uses (returned, stored,
+    passed to an owned formal); it needs no new fact beyond those the solver already has.
 
 ### Effect on the benchmarked app
 
@@ -164,18 +177,23 @@ author intends consumption.
 
 ### The facts that decide it
 
-1. **The rule is a special case of one type.** `src/analyzer/parameter_analysis.rs` lines 506-517 keep a `Vec`
-   formal owned when the body never uses it, or only discards it (`let _ = data`). Every other non-Copy type with the
-   same body is shared. The same decision is re-made in three places in the Rust backend
-   (`function_formal_parameter_generation.rs`, including a "last-line defense" that rewrites an already chosen
-   `&Vec<..>` back to owned; `function_formal_parameter_generation/early_formals.rs`;
-   `function_generation_prepare/borrow_promotion_passes.rs`). Four sites deciding one fact is the registry
-   disagreement that section 4 of the ratchet residue names as the root cause of the remaining call-site failures.
-2. **The bug it fixed was an extern contract, not an inference question.** The motivating case is `std/db.wj`, whose
-   `query` and `execute` mirror Rust runtime methods that take `Vec<String>` and carry a placeholder body
-   (`Err("not implemented")`). Inferring from a placeholder body is wrong for any type: the contract is the runtime's
-   declaration. ADR-0051 D2.1 already states the declared rule: a bodyless or `extern` formal is owned unless it
-   pins `&T`, and text is shared.
+1. **The rule is a special case of one type, decided in five places.** `src/analyzer/parameter_analysis.rs` lines
+   506-521 keep a `Vec` formal owned when the body never uses it, or only discards it (`let _ = data`). Every other
+   non-Copy type with the same body is shared. The Rust backend re-decides a narrower fact, discard-only formals, as
+   `vec_discard_only_keeps_owned`, in four more places: `function_formal_parameter_generation.rs` (the predicate
+   `param_is_vec_discard_only_stub`, and a "last-line defense" that rewrites an already chosen `&Vec<..>` back to
+   owned), `function_formal_parameter_generation/early_formals.rs`, `function_formal_parameter_generation/demotion.rs`
+   (lines 216 and 232) and `function_generation_prepare/borrow_promotion_passes.rs`. The analyzer and the backend do
+   not even decide the same fact (never used versus only discarded). That is the registry disagreement that section 4
+   of the ratchet residue names as the root cause of the remaining call-site failures.
+2. **The bug it fixed was a runtime contract, not an inference question.** The motivating case is `std/db.wj`, whose
+   `query` and `execute` stand for Rust runtime methods that take `Vec<String>` and carry a placeholder body
+   (`Err("not implemented")`). Inferring from a placeholder body is wrong for any type: the contract is the runtime's.
+   ADR-0051 D2.1 states the declared rule for `extern fn` (text shared, every other formal owned unless pinned). It
+   does not cover std declarations with stand-in bodies, and the AST cannot tell "no body" from "empty body": the
+   parser turns `fn f(..);`, a missing body and `fn f(..) {}` into the same empty statement list
+   (`src/parser/function_parser.rs` lines 45-56). So the boundary must be keyed on a declaration marker, not on the
+   presence of a body.
 3. **Owned-when-unused does not give signature stability.** A stub that later gains a read flips owned to shared; a
    stub that later stores flips shared to owned. Either default flips on one of the two edits. Stability of a public
    signature is what a pin (OWN-PIN-REF) and a dependency's published facts (ADR-0051 D2.2) are for; within a crate
@@ -190,13 +208,13 @@ author intends consumption.
 
 - **B1, keep the rule.** Unused or discard-only `Vec` formals are owned.
 - **B2, D1.1 uniform.** An unused formal of a function with a body is shared, for every type.
-- **B3, B2 plus declared boundaries.** B2 for bodied functions; bodyless and `extern` declarations follow D2.1;
-  library stubs that stand for a Rust runtime are written as bodyless declarations (or carry pins), never as bodied
-  placeholders.
+- **B3, B2 plus a declared runtime boundary.** B2 for every function, except that `extern fn` declarations and
+  std declarations marked `@runtime` (the marker the contracts design already plans for runtime-supplied items) take
+  their formals from the declaration, as ADR-0051 D2.1 does for `extern fn`. Stand-in bodies stay.
 
 | Option | Idiomatic | Cost | Consistent | Unsurprising | Stable | Declared | Notes |
 |---|---|---|---|---|---|---|---|
-| B1 | `-` (owned unused `Vec` is a clippy `needless_pass_by_value`) | `-` (callers copy) | `--` (one type, four sites) | `-` | `0` (flips on a read) | `-` | Fixes the stub bug by accident |
+| B1 | `-` (owned unused `Vec` is a clippy `needless_pass_by_value`) | `-` (callers copy) | `--` (one type, five sites) | `-` | `0` (flips on a read) | `-` | Fixes the stub bug by accident |
 | B2 | `++` | `++` | `++` | `+` | `0` (flips on a store) | `+` | Brings the stub bug back unless the stubs change |
 | B3 | `++` | `++` | `++` (D1.1 plus D2.1) | `++` | `+` (boundaries fixed by declaration) | `++` | Recommended |
 
@@ -206,10 +224,18 @@ author intends consumption.
 
 - **OWN-UNUSED.** A formal of a function with a body that the body never reads (including a formal only discarded
   by `let _ = x`) is shared, whatever its type. It is the degenerate case of OWN-READONLY.
-- **OWN-DECLARED-BOUNDARY (ADR-0051 D2.1).** A formal of a bodyless or `extern` declaration takes its mode from the
-  declaration alone: text shared, every other type owned, unless it pins `&T` or `&mut T`.
-- A library declaration that stands for a Rust runtime item is bodyless (`fn query(&self, sql: string, params:
-  Vec<string>) -> Result<Vec<Row>, string>;`), so the body never speaks for the runtime.
+- **OWN-DECLARED-BOUNDARY (amends ADR-0051 D2.1).** A formal of an `extern fn`, or of a function or method marked
+  `@runtime` (directly or through its type), takes its mode from the declaration alone: text shared, every other
+  type owned, unless it pins `&T` or `&mut T`. Its body, if any, is a stand-in that never speaks for the runtime. The
+  rule is keyed on the marker, never on whether a body is present.
+- **Scope.** Trait declarations are not boundaries: an undeclared trait formal keeps the join of the impls the
+  compilation sees (the trait-receiver rule in the convergence burndown), so non-text trait formals do not all become
+  owned. A bodyless free function or method with neither `extern` nor `@runtime` is decided by OWN-UNUSED like any
+  other; whether such a declaration should be an error is outside this page.
+- **One marker.** This is the `@runtime(native = .., rust = ..)` decorator of
+  [contracts and verification](contracts-and-verification.md) section on runtime-supplied declarations (owned by
+  ADR-0050): the same marker that makes a declaration opaque to the spec checker also fixes its formals. No second
+  marker, and no stripping of bodies.
 - A list literal passed to a shared formal is lent (`&vec![..]`, or `&[..]` for a slice formal); that is correct
   Rust and not a reason to change the formal.
 - Follow-up in the same spirit: OWN-PUB-TEXT-UNUSED and OWN-TEXT-API-UNUSED make unused `string` formals owned
@@ -225,29 +251,62 @@ author intends consumption.
 | `bug_module_file_feed_unified_owned_startup_must_not_borrow_test::module_file_owned_startup_must_not_receive_ref_args` | `startup` (read by `.len()` only) and `state` (a Copy field read) are shared; the call lends both (`on_startup(&state, &encode_startup(..))`). Rewrite the conditional assertion to assert that exactly, and drop the `state.clone()` the fixture passes |
 | `bug_module_file_readonly_vec_formal_must_not_clone_field_test::module_file_readonly_vec_formal_must_not_clone_field` | `contains_name(metas: &Vec<Meta>, ..)` is lent `&pb.metas`; the assertion stands. `let mut pb = self` is a whole-`self` alias, so `has_wh` reads `self` through it and should take `&self`; that is the same alias rule as `list_logs` in Question A |
 
-Add one test for OWN-DECLARED-BOUNDARY: a bodyless declaration with a `Vec<string>` formal, called with a list
-literal, emits an owned formal and a moved `vec![..]` with no `&`.
+Add one test for OWN-DECLARED-BOUNDARY: an `@runtime` declaration with a stand-in body and a `Vec<string>` formal,
+called with a list literal, emits an owned formal and a moved `vec![..]` with no `&`.
 
 ### Compiler changes
 
-- Delete the `Vec` branch at `src/analyzer/parameter_analysis.rs` lines 506-517 and
+- Delete the `Vec` branch at `src/analyzer/parameter_analysis.rs` lines 506-521 and
   `param_only_used_in_discarding_lets`.
-- Delete `param_is_vec_discard_only_stub`, the `vec_discard_only_keeps_owned` fact and the last-line defense in
-  `src/codegen/rust/function_formal_parameter_generation.rs`, its use in
-  `function_formal_parameter_generation/early_formals.rs`, and the exception in
-  `function_generation_prepare/borrow_promotion_passes.rs`. This shrinks the heuristic surface by one rule decided in
-  four places.
-- Convert the placeholder-bodied runtime mirrors in `std/` (`std/db.wj` `query`, `execute`, and any other
-  placeholder whose body only returns an error or a default) to bodyless declarations, so D2.1 decides their formals.
-  The engine's discard-only component storage stubs either gain a real body or become bodyless declarations.
+- Delete `param_is_vec_discard_only_stub` and the `vec_discard_only_keeps_owned` fact with all four backend
+  consumers: the last-line defense in `src/codegen/rust/function_formal_parameter_generation.rs`,
+  `function_formal_parameter_generation/early_formals.rs`, `function_formal_parameter_generation/demotion.rs`
+  (lines 216 and 232) and `function_generation_prepare/borrow_promotion_passes.rs`. Five sites in total, so no pass
+  can re-decide the fact; the heuristic surface shrinks by one rule.
+- Read `@runtime` (registered in `src/decorator_registry.rs`, as the contracts design plans) in the solver's seed:
+  an `@runtime` or `extern` formal is a fixed mode, like a pin.
+- In the same PR as the deletion, mark every std declaration below `@runtime`. These are the placeholder bodies
+  with an unused list formal at 64f766f27 (each is owned today by the deleted rule and would flip to `&Vec` against
+  the runtime without the marker):
 
-## What this requires of ADR-0051 (#391)
+| File | Declarations (line) |
+|---|---|
+| `std/cap.wj` | `only` (64, 124, 134), `run` (138) |
+| `std/compute/mod.wj` | `parallel` (9), `map_reduce` (40) |
+| `std/crypto.wj` | `base64_encode_bytes` (18), `sha256_bytes` (64), `sha1_bytes` (74), `sha512_bytes` (86), `hmac_sha256_bytes` (100) |
+| `std/db.wj` | `query` (19), `execute` (24) |
+| `std/encoding/mod.wj` | `base64_encode` (13), `hex_encode` (45), `utf8_decode` (78), `form_stringify` (120) |
+| `std/fs.wj` | `write_bytes` (29), `append_bytes` (41) |
+| `std/net/mod.wj` | `write_all` (279), `send_to` (350) |
+| `std/process/mod.wj` | `execute` (9), `spawn` (14) |
+| `std/random.wj` | `choice` (52), `sample` (57) |
+| `std/storage/mod.wj` | `set_bytes` (94) |
+| `std/strings.wj` | `join` (46), `from_chars` (56) |
+| `std/subprocess.wj` | `spawn` (20) |
 
-- Question B needs no amendment: B3 is D1.1 plus D2.1 as written.
-- Question A step 1 needs no amendment: D1.4 already says a receiver is never made owned to move a field.
-- Question A step 2 needs one sentence in D1.4, or a short ADR of its own: "A receiver declared `mut self` is owned
-  (OWN-MUT-PARAM-COPY applied to `self`); the parser no longer rejects it." It also aligns with D1.1, which already plans an
-  explicit `edit` marker for receivers that mutate the caller's object.
+  Classified and left alone: `std/process.wj` `run_with_args` (29) passes `args` to the runtime call in a real
+  body, and `std/http.wj` `binary` (524) stores `data`, so OWN-STORED makes both owned without any marker.
+  The list comes from a scan of `std/**/*.wj` for functions whose list formal is unread outside `let _ =`; the
+  scan is a one-time aid for the migration, not a rule.
+- **Gate.** A test compiles every `@runtime` std declaration and fails if any non-text formal without a `&` pin is
+  emitted as a reference (`&Vec<..>`). The contracts design's set-equality gate (every runtime-implemented item
+  carries `@runtime`, per engine) keeps the marked set complete, so a new stub cannot slip back to inference.
+  Mutation check: remove the marker from one declaration and the first gate goes red.
+- The engine's discard-only component storage stubs either gain a real body or are marked like the std ones.
+
+## What this requires of ADR-0051 (#391), and the order
+
+#391 lands first. Each part below says whether it needs an amendment; amendments land in or after #391, together
+with ADR-0050, which owns `@runtime`.
+
+| Part | Amendment | Text |
+|---|---|---|
+| Question A, step 1 (SELF-GETTER, test flips) | None | D1.4 already says a receiver is never made owned to move a field |
+| Question A, step 2 (`mut self`) | D1.4 | "A receiver declared `mut self` is owned (OWN-MUT-PARAM-COPY applied to `self`). On any formal, `mut` means an owned copy, written or not; a write to a `mut self` receiver whose value never leaves the method is an error." |
+| Question B (OWN-UNUSED, OWN-DECLARED-BOUNDARY) | D2.1 | Extend D2.1 from `extern fn` to declarations marked `@runtime`, keyed on the marker and not on a body; trait declarations keep the join-of-impls rule |
+
+Question B's OWN-UNUSED half is D1.1 as written (an unused formal is the bottom of read-only) and needs no text of
+its own.
 
 ## Not covered here
 
