@@ -83,6 +83,10 @@ pub struct Collected<'a> {
     pub script_root: bool,
     /// While set, lookups skip the implicit child re-export rule (ADR-0040); `reexports.rs` flips it to find reliance.
     pub(crate) explicit_only: std::cell::Cell<bool>,
+    /// `lookup_in_module` answers, solved per strongly connected component of the keys that read each other (see
+    /// `lookup.rs` and docs/design/resolve-lookup-memo.md): each (module, name, namespace, `explicit_only`) is filed
+    /// once, with the one answer of its component.
+    pub(crate) lookup_memo: super::lookup::LookupMemo,
 }
 
 pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
@@ -106,6 +110,7 @@ pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
         own_name: None,
         script_root: false,
         explicit_only: std::cell::Cell::new(false),
+        lookup_memo: Default::default(),
     };
     for f in files {
         let m = c.module_for_path(&f.module_path);
