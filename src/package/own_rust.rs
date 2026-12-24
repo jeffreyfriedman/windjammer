@@ -272,6 +272,94 @@ pub(crate) fn names_module(texts: &[String], module: &str) -> bool {
     })
 }
 
+/// What a walk over the items of a Rust file collects: the `use` trees, the paths and the tokens of macros it meets.
+trait Collect {
+    fn use_tree(&mut self, t: &syn::UseTree);
+    fn path(&mut self, p: &syn::Path);
+    fn tokens(&mut self, ts: proc_macro2::TokenStream);
+    /// An inline `mod { .. }` is entered (`true`) or left (`false`).
+    fn inline_mod(&mut self, _enter: bool) {}
+}
+
+fn item_attrs(i: &syn::Item) -> &[syn::Attribute] {
+    use syn::Item::*;
+    match i {
+        Const(x) => &x.attrs,
+        Enum(x) => &x.attrs,
+        ExternCrate(x) => &x.attrs,
+        Fn(x) => &x.attrs,
+        ForeignMod(x) => &x.attrs,
+        Impl(x) => &x.attrs,
+        Macro(x) => &x.attrs,
+        Mod(x) => &x.attrs,
+        Static(x) => &x.attrs,
+        Struct(x) => &x.attrs,
+        Trait(x) => &x.attrs,
+        TraitAlias(x) => &x.attrs,
+        Type(x) => &x.attrs,
+        Union(x) => &x.attrs,
+        Use(x) => &x.attrs,
+        _ => &[],
+    }
+}
+
+/// The one walk over a parsed Rust file that `crate_modules_used` and `rust_path_roots` share: it skips every item
+/// compiled only for tests (`#[cfg(test)]`) and follows the tokens of macros, and hands what it meets to a `Collect`.
+struct Walk<C>(C);
+
+impl<'ast, C: Collect> syn::visit::Visit<'ast> for Walk<C> {
+    fn visit_item(&mut self, i: &'ast syn::Item) {
+        if !test_only(item_attrs(i)) {
+            syn::visit::visit_item(self, i);
+        }
+    }
+    fn visit_impl_item(&mut self, i: &'ast syn::ImplItem) {
+        let attrs: &[syn::Attribute] = match i {
+            syn::ImplItem::Const(x) => &x.attrs,
+            syn::ImplItem::Fn(x) => &x.attrs,
+            syn::ImplItem::Type(x) => &x.attrs,
+            syn::ImplItem::Macro(x) => &x.attrs,
+            _ => &[][..],
+        };
+        if !test_only(attrs) {
+            syn::visit::visit_impl_item(self, i);
+        }
+    }
+    fn visit_trait_item(&mut self, i: &'ast syn::TraitItem) {
+        let attrs: &[syn::Attribute] = match i {
+            syn::TraitItem::Const(x) => &x.attrs,
+            syn::TraitItem::Fn(x) => &x.attrs,
+            syn::TraitItem::Type(x) => &x.attrs,
+            syn::TraitItem::Macro(x) => &x.attrs,
+            _ => &[][..],
+        };
+        if !test_only(attrs) {
+            syn::visit::visit_trait_item(self, i);
+        }
+    }
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        let inline = m.content.is_some();
+        if inline {
+            self.0.inline_mod(true);
+        }
+        syn::visit::visit_item_mod(self, m);
+        if inline {
+            self.0.inline_mod(false);
+        }
+    }
+    fn visit_item_use(&mut self, i: &'ast syn::ItemUse) {
+        self.0.use_tree(&i.tree);
+    }
+    fn visit_path(&mut self, p: &'ast syn::Path) {
+        self.0.path(p);
+        syn::visit::visit_path(self, p);
+    }
+    fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        self.0.tokens(m.tokens.clone());
+        syn::visit::visit_macro(self, m);
+    }
+}
+
 /// The names at the crate root that a Rust file reaches through `crate::<name>` paths (`use crate::a::{B, C}`,
 /// `use crate::{a, b::c}`, renames, `crate::a::f()` in expressions and types, and the tokens of macros), and through
 /// `super::<name>` where `super` is the crate root: `depth` is the module depth of the file (1 for a module declared at
@@ -377,91 +465,91 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
             }
         }
     }
-    fn item_attrs(i: &syn::Item) -> &[syn::Attribute] {
-        use syn::Item::*;
-        match i {
-            Const(x) => &x.attrs,
-            Enum(x) => &x.attrs,
-            ExternCrate(x) => &x.attrs,
-            Fn(x) => &x.attrs,
-            ForeignMod(x) => &x.attrs,
-            Impl(x) => &x.attrs,
-            Macro(x) => &x.attrs,
-            Mod(x) => &x.attrs,
-            Static(x) => &x.attrs,
-            Struct(x) => &x.attrs,
-            Trait(x) => &x.attrs,
-            TraitAlias(x) => &x.attrs,
-            Type(x) => &x.attrs,
-            Union(x) => &x.attrs,
-            Use(x) => &x.attrs,
-            _ => &[],
+    impl Collect for Uses {
+        fn use_tree(&mut self, t: &syn::UseTree) {
+            self.tree(t, Base::Start);
         }
-    }
-    impl<'ast> Visit<'ast> for Uses {
-        fn visit_item(&mut self, i: &'ast syn::Item) {
-            if !test_only(item_attrs(i)) {
-                syn::visit::visit_item(self, i);
-            }
+        fn path(&mut self, p: &syn::Path) {
+            let ids: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
+            Uses::path(self, ids.iter().map(String::as_str));
         }
-        fn visit_impl_item(&mut self, i: &'ast syn::ImplItem) {
-            let attrs: &[syn::Attribute] = match i {
-                syn::ImplItem::Const(x) => &x.attrs,
-                syn::ImplItem::Fn(x) => &x.attrs,
-                syn::ImplItem::Type(x) => &x.attrs,
-                syn::ImplItem::Macro(x) => &x.attrs,
-                _ => &[][..],
-            };
-            if !test_only(attrs) {
-                syn::visit::visit_impl_item(self, i);
-            }
+        fn tokens(&mut self, ts: proc_macro2::TokenStream) {
+            Uses::tokens(self, ts);
         }
-        fn visit_trait_item(&mut self, i: &'ast syn::TraitItem) {
-            let attrs: &[syn::Attribute] = match i {
-                syn::TraitItem::Const(x) => &x.attrs,
-                syn::TraitItem::Fn(x) => &x.attrs,
-                syn::TraitItem::Type(x) => &x.attrs,
-                syn::TraitItem::Macro(x) => &x.attrs,
-                _ => &[][..],
-            };
-            if !test_only(attrs) {
-                syn::visit::visit_trait_item(self, i);
-            }
-        }
-        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        fn inline_mod(&mut self, enter: bool) {
             // inside an inline module `super` is that module
-            let inline = m.content.is_some();
-            self.depth += inline as usize;
-            syn::visit::visit_item_mod(self, m);
-            self.depth -= inline as usize;
-        }
-        fn visit_item_use(&mut self, i: &'ast syn::ItemUse) {
-            self.tree(&i.tree, Base::Start);
-        }
-        fn visit_path(&mut self, p: &'ast syn::Path) {
-            self.path(
-                p.segments
-                    .iter()
-                    .map(|s| s.ident.to_string())
-                    .collect::<Vec<_>>()
-                    .iter()
-                    .map(String::as_str),
-            );
-            syn::visit::visit_path(self, p);
-        }
-        fn visit_macro(&mut self, m: &'ast syn::Macro) {
-            self.tokens(m.tokens.clone());
-            syn::visit::visit_macro(self, m);
+            if enter {
+                self.depth += 1;
+            } else {
+                self.depth -= 1;
+            }
         }
     }
-    let mut v = Uses {
+    let mut v = Walk(Uses {
         names: BTreeSet::new(),
         depth,
-    };
+    });
     if let Some(parsed) = parse_rs(file) {
         v.visit_file(&parsed);
     }
-    v.names
+    v.0.names
+}
+
+/// The first path segment of every multi-segment path and `use` in a Rust file (`types` for `types::Key` and for
+/// `use types::{Key, Id}`): the crates and modules the file names. Decided from the parsed items, so comments and
+/// string literals do not count. A file that does not parse names nothing.
+pub(crate) fn rust_path_roots(file: &Path) -> BTreeSet<String> {
+    use syn::visit::Visit;
+    struct Roots(BTreeSet<String>);
+    impl Collect for Roots {
+        fn use_tree(&mut self, t: &syn::UseTree) {
+            match t {
+                syn::UseTree::Path(p) => {
+                    self.0.insert(p.ident.to_string());
+                }
+                syn::UseTree::Name(n) => {
+                    self.0.insert(n.ident.to_string());
+                }
+                syn::UseTree::Rename(r) => {
+                    self.0.insert(r.ident.to_string());
+                }
+                syn::UseTree::Group(g) => g.items.iter().for_each(|t| self.use_tree(t)),
+                syn::UseTree::Glob(_) => {}
+            }
+        }
+        fn path(&mut self, p: &syn::Path) {
+            if p.segments.len() >= 2 {
+                self.0.insert(p.segments[0].ident.to_string());
+            }
+        }
+        /// `a::b` in the tokens of a macro: `a` when it does not itself follow a `::`.
+        fn tokens(&mut self, ts: proc_macro2::TokenStream) {
+            use proc_macro2::TokenTree;
+            let toks: Vec<TokenTree> = ts.into_iter().collect();
+            let colon = |t: &TokenTree| matches!(t, TokenTree::Punct(p) if p.as_char() == ':');
+            for (i, t) in toks.iter().enumerate() {
+                match t {
+                    TokenTree::Group(g) => self.tokens(g.stream()),
+                    TokenTree::Ident(id) => {
+                        let after = i + 3 < toks.len()
+                            && colon(&toks[i + 1])
+                            && colon(&toks[i + 2])
+                            && matches!(toks[i + 3], TokenTree::Ident(_));
+                        let before = i >= 2 && colon(&toks[i - 1]) && colon(&toks[i - 2]);
+                        if after && !before {
+                            self.0.insert(id.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut v = Walk(Roots(BTreeSet::new()));
+    if let Some(parsed) = parse_rs(file) {
+        v.visit_file(&parsed);
+    }
+    v.0 .0
 }
 
 /// The modules a `.wj` use path names as `crate::<module>`: `["crate", "m", "f"]` or `["crate::m::{A, B}"]`.
