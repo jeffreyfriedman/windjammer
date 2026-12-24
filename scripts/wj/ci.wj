@@ -2065,6 +2065,25 @@ fn refused(r: Result<string, string>) -> int {
     }
 }
 
+// true when a real rg (not a shell function) is on PATH of a plain sh, as diff_scan's own `command -v rg` sees it
+fn rg_on_path() -> bool {
+    run("command -v rg >/dev/null 2>&1").status == 0
+}
+
+// CI is set (non-empty) on a lane: a missing rg must then FAIL, not SKIP, or a lane image without rg never tests the rg path
+fn ci_set() -> bool {
+    getenv_or("CI", "") != ""
+}
+
+// the row for a check that needs rg when rg is missing: FAIL on CI, SKIP (saying why) on a local run. true when it did not fail.
+fn rg_missing_row(name: string, what: string) -> bool {
+    if ci_set() {
+        return show(name, what + ": rg is missing and CI is set, so the rg path is untested", 1, 0, "rg missing")
+    }
+    say("SKIP " + name + "  " + what + ": rg is not on PATH (rg missing), diff_scan ran the perl fallback, so rg was not exercised")
+    true
+}
+
 fn show(name: string, what: string, expect: int, got: int, detail: string) -> bool {
     let ok = expect == got
     say((if ok { "PASS " } else { "FAIL " }) + name + "  " + what + "  expect " + expect.to_string() + " got " + got.to_string() + (if detail != "" { "  [" + strings.trim(detail) + "]" } else { "" }))
@@ -3096,7 +3115,12 @@ fn run_case(real: Cfg, name: string) -> bool {
         mirror_amend_raw(w2, ".ci/latin1.txt", "a\\0377b zz-forbidden-zz", "job")
         let inv = diff_scan(w2.cfg, w2.lane, Vec::new(), "zz-forbidden-zz", true)
         let invp = diff_scan_with(Cfg { root: w2.cfg.root, home: w2.dir + "/home-perl", scratch: w2.cfg.scratch, mirror: w2.cfg.mirror, verify: w2.cfg.verify, map: w2.cfg.map, patterns: w2.cfg.patterns, rewrite: w2.cfg.rewrite, slug: w2.cfg.slug, push_url: w2.cfg.push_url, remote: w2.cfg.remote, gh: w2.cfg.gh, base_ref: w2.cfg.base_ref, selftest: true, canon: w2.cfg.canon, canon_err: w2.cfg.canon_err }, w2.lane, Vec::new(), "zz-forbidden-zz", true, true)
-        ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the rg matcher (G1c must not fail open)", 1, if strings.trim(inv.out).len() > 0 && strings.trim(inv.out) == strings.trim(invp.out) { 1 } else { 0 }, "rg " + strings.trim(inv.out) + " perl " + strings.trim(invp.out)) && ok
+        if rg_on_path() {
+            ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the rg matcher (G1c must not fail open)", 1, if strings.trim(inv.out).len() > 0 && strings.trim(inv.out) == strings.trim(invp.out) { 1 } else { 0 }, "rg " + strings.trim(inv.out) + " perl " + strings.trim(invp.out)) && ok
+        } else {
+            ok = rg_missing_row("d1", "the invalid UTF-8 rg matcher row") && ok
+            ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the perl matcher", 1, if strings.trim(invp.out).len() > 0 { 1 } else { 0 }, "perl " + strings.trim(invp.out)) && ok
+        }
         // the key covers the public shas: the same lane with every commit excluded is clean, not the cached hit
         let head2 = out_of("git -C " + quote(w2.cfg.mirror) + " rev-parse " + quote(w2.lane))
         let excl = diff_scan(w2.cfg, w2.lane, [head2], "zz-forbidden-zz", true)
@@ -3122,8 +3146,46 @@ fn run_case(real: Cfg, name: string) -> bool {
         run("chmod -R u+rw " + quote(cdir4))
         ok = show("d1", "an unreadable cache entry is a miss and rescans", 1, if strings.trim(u4.out) == strings.trim(s4.out) { 1 } else { 0 }, "unreadable " + strings.trim(u4.out)) && ok
         drop_world(w4)
+        // case folding: the forbidden word sits in the lane in OTHER case, the pattern is lower case. Dropping `-i` from the rg matcher,
+        // or `/i` from the perl matcher, leaves a mixed-case leak unseen (G1c fails open), so each matcher must find it on its own.
+        let w5 = make_world(real, "d1e", "", "suite:linux:2", 0, Vec::new())
+        mirror_amend(w5, ".ci/leak.txt", "ZZ-Forbidden-ZZ", "job")
+        let mc = diff_scan(w5.cfg, w5.lane, Vec::new(), "zz-forbidden-zz", true)
+        let mut c5 = w5.cfg
+        c5.home = w5.dir + "/home-perl"
+        let mp = diff_scan_with(c5, w5.lane, Vec::new(), "zz-forbidden-zz", true, true)
+        let mh = strings.trim(mc.out)
+        // diff_scan falls back to perl when rg is missing, so without rg this row would pass on perl and say nothing: it SKIPs, saying why
+        if rg_on_path() {
+            ok = show("d1", "a forbidden word in other case in a diff line is found by the rg matcher (case-insensitive; engine rg)", 1, if mc.status == 0 && mh.len() > 0 { 1 } else { 0 }, "rg " + mh) && ok
+        } else {
+            ok = rg_missing_row("d1", "the rg matcher row") && ok
+        }
+        ok = show("d1", "a forbidden word in other case in a diff line is found by the perl matcher (case-insensitive)", 1, if mp.status == 0 && strings.trim(mp.out) == mh && mh.len() > 0 { 1 } else { 0 }, "perl " + strings.trim(mp.out) + " rg " + mh) && ok
+        drop_world(w5)
         drop_world(w)
         return ok
+    }
+    if name == "d1n" {
+        // must-fail: with no rg on PATH the d1 rg row must SKIP (rg missing), never PASS on the perl fallback, and the perl row must still PASS
+        let d = run("mktemp -d").out.trim()
+        let sh = "cd " + quote(real.root) + " && W=$WJ; [ -n \"$W\" ] || W=$(command -v wj); S=" + quote(d) + " && for t in git perl bash sh env grep sed awk cat ls rm mkdir mktemp printf sort tr head tail cut date chmod cp mv find xargs tee wc uname dirname basename ln touch sleep id hostname flock diff cmp realpath readlink python3 jq; do p=$(command -v $t) && ln -s $p $S/$t; done; "
+            + "if PATH=$S command -v rg >/dev/null 2>&1; then echo SHIM-HAS-RG; exit 0; fi; PATH=$S WJ=$W bash scripts/wj/ci.sh selftest d1 2>&1"
+        let sub = run("unset CI; " + sh)
+        let subci = run("CI=1; export CI; " + sh)
+        run("rm -rf " + quote(d))
+        let o = sub.out
+        let no_rg = if strings.contains(o, "SHIM-HAS-RG") { 0 } else { 1 }
+        let a = show("d1n", "the shim PATH really holds no rg", 1, no_rg, "")
+        let b = show("d1n", "with no rg the d1 rg row does not print PASS", 1, if strings.contains(o, "PASS d1  a forbidden word in other case in a diff line is found by the rg matcher") { 0 } else { 1 }, "")
+        let c = show("d1n", "with no rg the d1 rg row says SKIP (rg missing)", 1, if strings.contains(o, "SKIP d1  the rg matcher row: rg is not on PATH (rg missing)") { 1 } else { 0 }, "")
+        let e = show("d1n", "with no rg the perl row still PASSes", 1, if strings.contains(o, "PASS d1  a forbidden word in other case in a diff line is found by the perl matcher") { 1 } else { 0 }, "")
+        // on a lane (CI set) the same missing rg is a FAIL, never a SKIP and never a PASS on perl
+        let oc = subci.out
+        let f = show("d1n", "with no rg and CI=1 the d1 rg row FAILs", 1, if strings.contains(oc, "FAIL d1  the rg matcher row: rg is missing and CI is set") { 1 } else { 0 }, "")
+        let g = show("d1n", "with no rg and CI=1 the d1 rg row neither PASSes nor SKIPs", 1, if strings.contains(oc, "PASS d1  a forbidden word in other case in a diff line is found by the rg matcher") || strings.contains(oc, "SKIP d1  the rg matcher row") { 0 } else { 1 }, "")
+        let h = show("d1n", "with no rg and CI=1 the d1 run exits nonzero", 1, if subci.status != 0 { 1 } else { 0 }, "exit " + subci.status.to_string())
+        return a && b && c && e && f && g && h
     }
     if name == "b0" {
         // baseline: a clean lane passes every gate, and an end-to-end submit prints the exact allow-rule line and writes the ticket
@@ -3765,7 +3827,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "d1n", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
