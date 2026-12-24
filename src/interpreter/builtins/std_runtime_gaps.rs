@@ -90,6 +90,20 @@ pub fn register(r: &mut Registry) {
     register_encoding(r);
     register_misc(r);
     register_path_and_aliases(r);
+    register_float_sum(r);
+}
+
+/// `windjammer_runtime::float_sum::{sum_f64, sum_f32}`: the correctly rounded sum of a float list, the same
+/// engine as `xs.iter().sum()` (`seq::sum_floats`), so an empty `sum_f32` is `-0.0` at f32.
+fn register_float_sum(r: &mut Registry) {
+    r.func("float_sum::sum_f64", |it, a| {
+        let xs = it.to_items(arg(&a, 0, "sum_f64")?)?;
+        super::seq::sum_floats(xs, FloatTy::F64)
+    });
+    r.func("float_sum::sum_f32", |it, a| {
+        let xs = it.to_items(arg(&a, 0, "sum_f32")?)?;
+        super::seq::sum_floats(xs, FloatTy::F32)
+    });
 }
 
 /// A runtime function that is another registered function under its runtime name.
