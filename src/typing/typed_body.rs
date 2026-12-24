@@ -1,5 +1,5 @@
 //! What the typed IR records: for every expression of a body its static type and, for a read of a place, what the read
-//! does to the value; and what it is told before it starts ([`Solved`]). Data only, no rule.
+//! does to the value; and what it is told before it starts ([`Solved`], [`ParamUses`]). Data only, no rule.
 
 use super::value_type::ValueType;
 use crate::parser::ast::core::Expression;
@@ -30,6 +30,10 @@ pub struct Solved {
     pub last_reads: BTreeSet<usize>,
 }
 
+/// What each function does to its parameters (`Shared`, `Changed`, or `Moved` when it keeps the value), by position,
+/// a method's receiver first. Keyed `name` or `Type::name`.
+pub type ParamUses = BTreeMap<String, Vec<Use>>;
+
 #[derive(Debug, Clone)]
 pub struct TypedExpr {
     /// The expression form, for the ratchet's report.
@@ -38,7 +42,7 @@ pub struct TypedExpr {
     pub ty: ValueType,
     /// The width the value is converted to where it is used, when that is not its own.
     pub converted_to: Option<ValueType>,
-    /// `None` for a value that is not a read of a place, and where it is not known.
+    /// `None` for a value that is not a read of a place, and where the callee is not known.
     pub usage: Option<Use>,
 }
 

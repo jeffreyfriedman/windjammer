@@ -273,3 +273,74 @@ fn uses(m: &TypedModule, line: usize, form: &str) -> Vec<Use> {
         .filter_map(|e| e.usage)
         .collect()
 }
+
+// Calls, patterns and closures.
+
+/// A call gives its arguments the declared types and has the declared result; a pattern names the parts of a value.
+#[test]
+fn a_call_and_a_pattern_have_the_types_of_the_declaration() {
+    let m = typed(
+        "enum Shape { Dot, Circle(f32) }\n\
+         fn sum(xs: Vec<i32>, by: i32) -> i32 { by }\n\
+         fn main() {\n\
+             let s = Shape::Circle(1.5);\n\
+             let n = sum([1, 2], 3);\n\
+             match s { Shape::Circle(r) => { let kept = r; } Shape::Dot => {} }\n\
+             let add = |n: i32| n + 1;\n\
+             let more = add(2);\n\
+             let long = \"abc\".len();\n\
+         }\n",
+    );
+    assert_eq!(
+        at(&m, 4, "call")[0].ty,
+        ValueType::User("Shape".into(), vec![])
+    );
+    assert_eq!(at(&m, 4, "literal")[0].ty, ValueType::Float { bits: 32 });
+    assert!(at(&m, 5, "literal").iter().all(|e| e.ty == I32));
+    assert_eq!(at(&m, 5, "call")[0].ty, I32);
+    assert!(at(&m, 6, "name")
+        .iter()
+        .any(|e| e.ty == ValueType::Float { bits: 32 }));
+    for line in [7, 8] {
+        assert!(at(&m, line, "literal").iter().all(|e| e.ty == I32));
+    }
+    assert_eq!(at(&m, 9, "method call")[0].ty, ValueType::INDEX);
+}
+
+/// What the callee does with an argument is what the call's read of it does.
+#[test]
+fn a_call_says_what_it_does_to_its_receiver_and_arguments() {
+    let m = typed(
+        "struct Tag { name: string, n: int }\n\
+         impl Tag { fn bump(self) { self.n = self.n + 1 } }\n\
+         fn read(t: Tag) -> int { t.n }\n\
+         fn main() {\n\
+             let name = \"a\".to_string();\n\
+             let mut all: Vec<string> = [];\n\
+             all.push(name);\n\
+             let mut t = Tag { name: \"b\", n: 1 };\n\
+             t.bump();\n\
+             read(t);\n\
+         }\n",
+    );
+    assert_eq!(
+        uses(&m, 7, "name"),
+        [Use::Changed, Use::Moved],
+        "`push` changes the list and keeps the text"
+    );
+    assert_eq!(uses(&m, 9, "name"), [Use::Changed]);
+    assert_eq!(uses(&m, 10, "name"), [Use::Shared]);
+}
+
+/// `find(..) ?? -1` is an `int`: the index inside the option is converted to it.
+#[test]
+fn an_index_with_a_signed_default_is_an_int() {
+    let m = typed("fn main() {\n    let at = \"abc\".find(\"b\") ?? -1;\n}\n");
+    let index = at(&m, 2, "method call");
+    let option = |of| Some(ValueType::Optional(Box::new(of)));
+    assert!(index
+        .iter()
+        .any(|e| Some(e.ty.clone()) == option(ValueType::INDEX)
+            && e.converted_to == option(ValueType::INT)));
+    assert!(index.iter().any(|e| e.ty == ValueType::INT));
+}

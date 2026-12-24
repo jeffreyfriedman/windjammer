@@ -1,6 +1,6 @@
 //! The typer: gives every expression of a function body its static type (one front end, typed IR part 1: core types and
 //! user declarations). Shadow only: nothing refuses or compiles from it yet, and what it cannot type it says so
-//! ([`ValueType::Opaque`]), calls, closures and the parts of a pattern first of all, so the ratchet in `tests/ir_opaque_exprs_test.rs` can count what is left.
+//! ([`ValueType::Opaque`]), so the ratchet in `tests/ir_opaque_exprs_test.rs` can count what is left.
 //!
 //! This is the one recursive part: a statement holds expressions, and an expression can hold a block or a call with
 //! arguments. It walks the body and asks the modules it uses what each form means; none of them asks back.
@@ -8,20 +8,36 @@
 //! Types flow both ways: a literal takes the type its context wants, and the numeric solver's widths ([`Solved`]) fix
 //! what only a later use decides. For a read of a binding, a field or an element, [`Use`] says what the read does to it.
 
+use super::core_surface::CoreSurface;
 use super::declarations::Declarations;
 use super::names::Names;
 use super::operand_types::{arithmetic, join, literal, operator_method, Found};
+use super::pattern_types::{closure_parameter, names_of};
 use super::scope::Scopes;
-use super::type_parameters::open;
-use super::typed_body::{form, node_id, Solved, TypedBody, TypedExpr, Use};
-use super::value_type::{opaque, Core, ValueType, Why};
-use crate::parser::ast::core::{Expression, FunctionDecl, MatchArm, Pattern, Statement};
+use super::signature::{Call, Signature};
+use super::typed_body::{form, node_id, ParamUses, Solved, TypedBody, TypedExpr, Use};
+use super::value_type::{opaque, Core, ValueType, Why, Wrapper};
+use crate::intrinsics::Intrinsic;
+use crate::parser::ast::core::{
+    Expression, FunctionDecl, MatchArm, Pattern, SelectArm, SelectKind, Statement,
+};
 use crate::parser::ast::operators::{BinaryOp, CompoundOp, UnaryOp};
 use crate::parser::ast::types::TypeParam;
+use crate::parser::optional_chain::OPT_CHAIN;
 use crate::parser::Type;
+
+type Arguments<'e, 'ast> = [(Option<String>, &'e Expression<'ast>)];
+
+/// A method call as written: `object.method(arguments)`.
+struct MethodCall<'e, 'ast> {
+    object: &'e Expression<'ast>,
+    method: &'e str,
+    arguments: &'e Arguments<'e, 'ast>,
+}
 
 struct Typer<'a> {
     names: Names<'a>,
+    uses: &'a ParamUses,
     solved: &'a Solved,
     scopes: Scopes<'a>,
     result: ValueType,
@@ -33,12 +49,14 @@ struct Typer<'a> {
 /// Type every expression of `f` (declared in an `impl` with type parameters `outer`).
 pub fn type_function(
     declarations: &Declarations,
+    core: &CoreSurface,
+    uses: &ParamUses,
     solved: &Solved,
     f: &FunctionDecl<'_>,
     outer: &[TypeParam],
 ) -> TypedBody {
     let (generics, owner) = declarations.context(f, outer);
-    let mut t = Typer::new(declarations, solved);
+    let mut t = Typer::new(declarations, core, uses, solved);
     (t.names.generics, t.names.owner) = (generics, owner);
     t.result = f
         .return_type
@@ -49,22 +67,35 @@ pub fn type_function(
 }
 
 /// Type the value of a constant declared as `ty`.
-pub fn type_constant(declarations: &Declarations, ty: &Type, value: &Expression<'_>) -> TypedBody {
+pub fn type_constant(
+    declarations: &Declarations,
+    core: &CoreSurface,
+    uses: &ParamUses,
+    ty: &Type,
+    value: &Expression<'_>,
+) -> TypedBody {
     let solved = Solved::default();
-    let mut t = Typer::new(declarations, &solved);
+    let mut t = Typer::new(declarations, core, uses, &solved);
     let want = t.names.read_type(ty);
     t.keep(value, Some(&want));
     t.out
 }
 
 impl<'a> Typer<'a> {
-    fn new(declarations: &'a Declarations, solved: &'a Solved) -> Typer<'a> {
+    fn new(
+        declarations: &'a Declarations,
+        core: &'a CoreSurface,
+        uses: &'a ParamUses,
+        solved: &'a Solved,
+    ) -> Typer<'a> {
         Typer {
             names: Names {
                 declarations,
+                core,
                 generics: Vec::new(),
                 owner: None,
             },
+            uses,
             solved,
             scopes: Scopes::new(solved),
             result: ValueType::Unit,
@@ -90,14 +121,10 @@ impl<'a> Typer<'a> {
         self.block(&f.body, Some(&result));
     }
 
-    /// Bind the name `pattern` gives to the whole value, or (when not `own`) to parts of a value that stays where it is.
+    /// Bind the names of `pattern` to a value, or (when not `own`) to parts of a value that stays where it is.
     fn bind(&mut self, pattern: &Pattern<'_>, ty: &ValueType, own: bool) {
-        if let Pattern::Identifier(n) | Pattern::MutBinding(n) = pattern {
-            let bare_variant = self.names.declarations.variant(n);
-            // A bare variant (`Red =>`) binds nothing.
-            if !bare_variant.is_some_and(|(e, _)| matches!(ty, ValueType::User(t, _) if t == e)) {
-                self.scopes.define(n, ty.clone(), own);
-            }
+        for (n, t) in names_of(pattern, ty, self.names.declarations) {
+            self.scopes.define(&n, t, own);
         }
     }
 
@@ -384,6 +411,20 @@ impl<'a> Typer<'a> {
         }
     }
 
+    /// `e` is a path in front of a call.
+    fn name(&mut self, e: &Expression<'_>) {
+        if let Some(t) = self.out.get_mut(&node_id(e)) {
+            (t.ty, t.usage) = (ValueType::Name, None);
+        }
+    }
+
+    /// The value of `e` is used at type `ty`, which is not its own.
+    fn converted(&mut self, e: &Expression<'_>, ty: ValueType) {
+        if let Some(t) = self.out.get_mut(&node_id(e)) {
+            t.converted_to = Some(ty);
+        }
+    }
+
     fn infer(&mut self, e: &Expression<'_>, want: Option<&ValueType>, usage: Option<Use>) -> Found {
         let at = e.location().map(|l| (l.line, l.column));
         match e {
@@ -412,11 +453,24 @@ impl<'a> Typer<'a> {
                     }
                 }
             },
-            Expression::Call { .. }
-            | Expression::MethodCall { .. }
-            | Expression::Closure { .. }
-            | Expression::MacroInvocation { .. }
-            | Expression::Select { .. } => self.untyped(e).into(),
+            Expression::Call {
+                function,
+                arguments,
+                ..
+            } => self.call(function, arguments, want),
+            Expression::MethodCall {
+                object,
+                method,
+                arguments,
+                ..
+            } => {
+                let written = MethodCall {
+                    object,
+                    method,
+                    arguments,
+                };
+                self.method_call(&written, want)
+            }
             Expression::FieldAccess { object, field, .. } => {
                 self.field(object, field, want, usage).into()
             }
@@ -435,6 +489,9 @@ impl<'a> Typer<'a> {
                     default: a.default,
                 }
             }
+            Expression::Closure {
+                parameters, body, ..
+            } => self.closure(parameters, body, want).into(),
             Expression::Cast { expr, type_, .. } => {
                 self.look(expr, None);
                 self.names.read_type(type_).into()
@@ -459,6 +516,12 @@ impl<'a> Typer<'a> {
                 Found { ty, default }
             }
             Expression::Array { elements, .. } => self.list(elements, want),
+            Expression::MacroInvocation {
+                name,
+                args,
+                is_repeat,
+                ..
+            } => self.built_in_macro(name, args, *is_repeat, want),
             Expression::TryOp { expr, .. } => match self.look(expr, None).ty {
                 ValueType::Outcome(t, _) | ValueType::Optional(t) => *t,
                 other => opaque(other.opaque().unwrap_or(Why::NoRule)),
@@ -473,6 +536,7 @@ impl<'a> Typer<'a> {
                 ValueType::Core(Core::Task, vec![self.keep(expr, None).ty]).into()
             }
             Expression::Scope { body, .. } => self.keep(body, want),
+            Expression::Select { arms, .. } => self.select(arms, want),
             Expression::Block { statements, .. } => self.block(statements, want),
         }
     }
@@ -671,40 +735,394 @@ impl<'a> Typer<'a> {
             None => name.rsplit([':', '.']).next().unwrap_or(&name),
         };
         let given = fields.iter().map(|(n, _)| n.as_str());
-        let made = declared.literal(made, given);
-        let bound = open(&made.generics);
-        for (slot, (_, v)) in made.params.iter().zip(fields) {
-            self.keep(v, Some(&slot.substitute(&bound)));
+        let call = Call::new(declared.literal(made, given));
+        for (i, (_, v)) in fields.iter().enumerate() {
+            self.keep(v, Some(&call.wants(i)));
         }
-        made.result.substitute(&bound)
+        call.result()
     }
 
-    /// A form that has no rule yet: its parts are typed on their own.
-    fn untyped(&mut self, e: &Expression<'_>) -> ValueType {
-        let parts: Vec<&Expression<'_>> = match e {
-            Expression::Call {
-                function,
-                arguments,
-                ..
-            } => std::iter::once(*function)
-                .chain(arguments.iter().map(|(_, a)| *a))
-                .collect(),
-            Expression::MethodCall {
-                object, arguments, ..
-            } => std::iter::once(*object)
-                .chain(arguments.iter().map(|(_, a)| *a))
-                .collect(),
-            Expression::Closure { body, .. } => vec![*body],
-            Expression::MacroInvocation { args, .. } => args.to_vec(),
-            Expression::Select { arms, .. } => arms
-                .iter()
-                .flat_map(|a| a.source.into_iter().chain([a.body]))
-                .collect(),
-            _ => Vec::new(),
+    fn closure(
+        &mut self,
+        parameters: &[String],
+        body: &Expression<'_>,
+        want: Option<&ValueType>,
+    ) -> ValueType {
+        let (wants, result) = match want {
+            Some(ValueType::Function { params, result }) => {
+                (params.as_slice(), Some((**result).clone()))
+            }
+            _ => (&[][..], None),
         };
-        for part in parts {
-            self.expression(part, None, None);
+        self.scopes.enter();
+        let mut params = Vec::new();
+        for (i, p) in parameters.iter().enumerate() {
+            let want = wants.get(i).cloned().unwrap_or(opaque(Why::Closure));
+            let (ty, names) = closure_parameter(p, &want, &|t| self.names.read_type(t));
+            for (n, t) in names {
+                self.scopes.define(&n, t, false);
+            }
+            params.push(ty);
         }
-        opaque(Why::NoRule)
+        let outer = std::mem::replace(
+            &mut self.result,
+            result.clone().unwrap_or(opaque(Why::Closure)),
+        );
+        let value = self
+            .keep(body, result.as_ref().filter(|r| r.opaque().is_none()))
+            .ty;
+        self.result = outer;
+        self.scopes.leave();
+        ValueType::Function {
+            params,
+            result: Box::new(value),
+        }
+    }
+
+    fn select(&mut self, arms: &[SelectArm<'_>], want: Option<&ValueType>) -> Found {
+        self.branches(arms.len(), want, &mut |t, i, want| {
+            let arm = &arms[i];
+            let source = arm.source.map(|s| t.look(s, None).ty);
+            t.scopes.enter();
+            let value = match (arm.kind, source) {
+                (SelectKind::Recv | SelectKind::Wait, Some(ValueType::Core(_, ts)))
+                    if ts.len() == 1 =>
+                {
+                    ts[0].clone()
+                }
+                _ => ValueType::Unit,
+            };
+            t.bind(&arm.pattern, &value, false);
+            let v = t.keep(arm.body, want);
+            t.scopes.leave();
+            v
+        })
+    }
+
+    // ---- calls
+
+    /// Type the arguments of `call` and give its result. `uses` is what the callee does with each argument.
+    fn apply(&mut self, call: &Call, arguments: &Arguments<'_, '_>, uses: &[Use]) -> ValueType {
+        for (i, (_, e)) in arguments.iter().enumerate() {
+            self.expression(e, Some(&call.wants(i)), uses.get(i).copied());
+        }
+        call.result()
+    }
+
+    fn call_of(
+        &mut self,
+        signature: Signature,
+        arguments: &Arguments<'_, '_>,
+        uses: &[Use],
+    ) -> Found {
+        self.apply(&Call::new(signature), arguments, uses).into()
+    }
+
+    fn untyped_arguments(&mut self, arguments: &Arguments<'_, '_>) {
+        for (_, e) in arguments {
+            self.expression(e, None, None);
+        }
+    }
+
+    fn call(
+        &mut self,
+        function: &Expression<'_>,
+        arguments: &Arguments<'_, '_>,
+        want: Option<&ValueType>,
+    ) -> Found {
+        let path = match function {
+            Expression::Identifier { name, .. } if !self.scopes.has(name) => Some(name.clone()),
+            Expression::FieldAccess { object, field, .. } => {
+                self.path(object).map(|p| format!("{p}::{field}"))
+            }
+            _ => None,
+        };
+        let Some(path) = path else {
+            // A closure called where it is written (`5 |> |v| v + 1`) takes the types of its arguments.
+            let want_function = matches!(function, Expression::Closure { .. }).then(|| {
+                let params = arguments
+                    .iter()
+                    .map(|(_, a)| self.keep(a, None).ty)
+                    .collect();
+                ValueType::Function {
+                    params,
+                    result: Box::new(want.cloned().unwrap_or(opaque(Why::Closure))),
+                }
+            });
+            // A local or a field that holds a function.
+            return match self.look(function, want_function.as_ref()).ty {
+                ValueType::Function { params, result } => {
+                    let sig = Signature::of_value(params, *result);
+                    self.call_of(sig, arguments, &[])
+                }
+                other => {
+                    self.untyped_arguments(arguments);
+                    opaque(other.opaque().unwrap_or(Why::NoRule)).into()
+                }
+            };
+        };
+        if self.look(function, None).ty.opaque().is_some() {
+            // The call says what is not known; its callee is a path.
+            self.name(function);
+        }
+        self.named_call(&path, arguments, want)
+    }
+
+    /// A call of what `path` names: a function, a variant, a built-in, or an associated function of a type.
+    fn named_call(
+        &mut self,
+        path: &str,
+        arguments: &Arguments<'_, '_>,
+        want: Option<&ValueType>,
+    ) -> Found {
+        if let Some(wrapped) = self.wrapper(path, arguments, want) {
+            return wrapped.into();
+        }
+        let path = self.names.called(path);
+        let (d, core) = (self.names.declarations, self.names.core);
+        if let Some(sig) = d.function(&path).cloned() {
+            let leaf = path.rsplit("::").next().unwrap_or(&path);
+            let uses = self.uses.get(&path).or_else(|| self.uses.get(leaf));
+            let uses = uses.map_or(&[][..], Vec::as_slice);
+            return self.call_of(sig.receiver_first(), arguments, uses);
+        }
+        let moves = vec![Use::Moved; arguments.len()];
+        if let Some(sig) = d.constructor(&path) {
+            return self.call_of(sig, arguments, &moves);
+        }
+        if let Some(i) = Intrinsic::from_call_name(&path) {
+            let args: Vec<&Expression<'_>> = arguments.iter().map(|(_, e)| *e).collect();
+            return self.built_in(i, &args, want);
+        }
+        // `String::from(x)`, `Duration::from_secs(n)`.
+        let of_core = path.rsplit_once("::").and_then(|(ty, name)| {
+            core.associated(&self.names.read_type(&Type::Custom(ty.to_string())), name)
+        });
+        if let Some(sig) = of_core {
+            return self.call_of(sig, arguments, &moves);
+        }
+        self.untyped_arguments(arguments);
+        opaque(self.names.unknown_call(&path)).into()
+    }
+
+    /// `Some(x)`, `Ok(x)`, `Err(e)`.
+    fn wrapper(
+        &mut self,
+        path: &str,
+        arguments: &Arguments<'_, '_>,
+        want: Option<&ValueType>,
+    ) -> Option<ValueType> {
+        let (Some(w), [(_, value)]) = (Wrapper::named(path), arguments) else {
+            return None;
+        };
+        let slot = want.and_then(|t| w.payload(t)).cloned();
+        let found = self.keep(value, slot.as_ref()).ty;
+        let held = Box::new(slot.and_then(|s| s.merge(&found)).unwrap_or(found));
+        // The side this value does not hold.
+        let other = |w: Wrapper| {
+            Box::new(
+                want.and_then(|t| w.payload(t))
+                    .cloned()
+                    .unwrap_or(opaque(Why::Unfixed)),
+            )
+        };
+        Some(match w {
+            Wrapper::Some => ValueType::Optional(held),
+            Wrapper::Ok => ValueType::Outcome(held, other(Wrapper::Err)),
+            Wrapper::Err => ValueType::Outcome(other(Wrapper::Ok), held),
+        })
+    }
+
+    fn method_call(&mut self, written: &MethodCall<'_, '_>, want: Option<&ValueType>) -> Found {
+        let MethodCall {
+            object,
+            method,
+            arguments,
+        } = *written;
+        if let Some(path) = self.path(object) {
+            self.look(object, None);
+            return self.named_call(&format!("{path}::{method}"), arguments, want);
+        }
+        let core = self.names.core;
+        let mut on = self.look(object, None);
+        if core.changes(&on.ty, method) {
+            self.place(object, Use::Changed);
+        }
+        // A number literal the other argument types: `2.max(n)`.
+        if on.default {
+            if let Some(w) = want.filter(|w| w.is_number()) {
+                on = self.expression(object, Some(w), Some(Use::Shared));
+            }
+        }
+        if let Some(ty) = self.signed_index_default(written, &on.ty) {
+            return ty.into();
+        }
+        if let ValueType::User(name, _) = &on.ty {
+            if let Some(t) = self.user_method(written, name) {
+                return t;
+            }
+        }
+        if let Some(sig) = core.method(&on.ty, method) {
+            let uses = core.uses(&on.ty, method, arguments.len());
+            let result = self.apply(&Call::new(sig), arguments, &uses);
+            return Found {
+                default: on.default && result == on.ty,
+                ty: result,
+            };
+        }
+        let of_program = matches!(on.ty, ValueType::User(..) | ValueType::Param(_));
+        if method == OPT_CHAIN && !of_program {
+            return self.optional_chain(&on.ty, arguments).into();
+        }
+        self.untyped_arguments(arguments);
+        let found = core.any_method(&on.ty, method, want);
+        match on.ty.opaque() {
+            _ if of_program => found,
+            Some(why) if found.opaque().is_some() => opaque(why),
+            _ if found == opaque(Why::Trait) => opaque(Why::Undeclared),
+            _ => found,
+        }
+        .into()
+    }
+
+    /// A method, or a field that holds a function, of the user type `name`.
+    fn user_method(&mut self, written: &MethodCall<'_, '_>, name: &str) -> Option<Found> {
+        let MethodCall {
+            object,
+            method,
+            arguments,
+        } = *written;
+        let key = format!("{name}::{method}");
+        let d = self.names.declarations;
+        if let Some(sig) = d.function(&key).filter(|s| s.receiver.is_some()) {
+            let uses = self.uses.get(&key).map_or(&[][..], Vec::as_slice);
+            if let Some(u @ (Use::Changed | Use::Moved)) = uses.first() {
+                self.expression(object, None, Some(*u));
+            }
+            let result = self.apply(
+                &Call::new(sig.clone()),
+                arguments,
+                uses.get(1..).unwrap_or(&[]),
+            );
+            return Some(result.into());
+        }
+        let held = d.fields(name)?.fields.iter().find(|(n, _)| n == method);
+        match held {
+            Some((_, ValueType::Function { params, result })) => {
+                let sig = Signature::of_value(params.clone(), (**result).clone());
+                Some(self.call_of(sig, arguments, &[]))
+            }
+            _ => None,
+        }
+    }
+
+    /// `text.find("x") ?? -1`: an index with a signed default is an `int`, and the index is converted (OPT-DEFAULT).
+    fn signed_index_default(
+        &mut self,
+        written: &MethodCall<'_, '_>,
+        on: &ValueType,
+    ) -> Option<ValueType> {
+        let [(_, given)] = written.arguments else {
+            return None;
+        };
+        if *on != ValueType::Optional(Box::new(ValueType::INDEX)) {
+            return None;
+        }
+        let slot = self.names.core.default_slot(on, written.method)?;
+        let default = match given {
+            Expression::Closure { body, .. } if slot.made => *body,
+            e if !slot.made => *e,
+            _ => return None,
+        };
+        let signed = match default {
+            Expression::Unary {
+                op: UnaryOp::Neg, ..
+            } => true,
+            Expression::Literal { .. } => false,
+            e => matches!(self.look(e, None).ty, ValueType::Int { signed: true, .. }),
+        };
+        if !signed {
+            return None;
+        }
+        self.keep(given, Some(&slot.of(&ValueType::INT)));
+        self.converted(
+            written.object,
+            ValueType::Optional(Box::new(ValueType::INT)),
+        );
+        Some(ValueType::INT)
+    }
+
+    /// `a?.b` (`a.__opt_chain(|v| v.b)`): the result inside an option, once.
+    fn optional_chain(&mut self, on: &ValueType, arguments: &Arguments<'_, '_>) -> ValueType {
+        let want = ValueType::Function {
+            params: vec![on.element()],
+            result: Box::new(opaque(Why::Closure)),
+        };
+        match arguments {
+            [(_, f)] => match self.keep(f, Some(&want)).ty {
+                ValueType::Function { result, .. } if matches!(*result, ValueType::Optional(_)) => {
+                    *result
+                }
+                ValueType::Function { result, .. } => ValueType::Optional(result),
+                _ => opaque(Why::NoRule),
+            },
+            _ => opaque(Why::NoRule),
+        }
+    }
+
+    // ---- built-in functions
+
+    fn built_in_macro(
+        &mut self,
+        name: &str,
+        args: &[&Expression<'_>],
+        is_repeat: bool,
+        want: Option<&ValueType>,
+    ) -> Found {
+        match Intrinsic::from_macro_name(name) {
+            Some(Intrinsic::Vec) if is_repeat => {
+                let slot = want.map(ValueType::element);
+                let Some((value, count)) = args.first().zip(args.get(1)) else {
+                    return opaque(Why::NoRule).into();
+                };
+                let v = self.keep(value, slot.as_ref());
+                self.look(count, Some(&ValueType::INDEX));
+                Found {
+                    ty: ValueType::List(Box::new(v.ty)),
+                    default: v.default,
+                }
+            }
+            Some(Intrinsic::Vec) => self.list(args, want),
+            Some(i) => self.built_in(i, args, want),
+            None => {
+                args.iter()
+                    .for_each(|a| drop(self.expression(a, None, None)));
+                opaque(Why::NoRule).into()
+            }
+        }
+    }
+
+    fn built_in(
+        &mut self,
+        i: Intrinsic,
+        args: &[&Expression<'_>],
+        want: Option<&ValueType>,
+    ) -> Found {
+        if let (Intrinsic::AssertEq | Intrinsic::AssertNe, [a, b, rest @ ..]) = (i, args) {
+            self.same(a, b, None);
+            rest.iter().for_each(|a| drop(self.look(a, None)));
+            return ValueType::Unit.into();
+        }
+        let mut first = None;
+        for a in args {
+            let found = self.look(a, want.filter(|_| i == Intrinsic::Debug));
+            first.get_or_insert(found);
+        }
+        match i {
+            Intrinsic::Format => ValueType::Text.into(),
+            Intrinsic::Debug => first.unwrap_or(ValueType::Unit.into()),
+            _ if i.diverges() => ValueType::Never.into(),
+            _ => ValueType::Unit.into(),
+        }
     }
 }
