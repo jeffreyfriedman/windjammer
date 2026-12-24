@@ -26,6 +26,33 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
     Ok(modules)
 }
 
+/// The struct field types of the modules a single-file build generates besides the entry (the modules it declares
+/// and those its `use crate::..` paths reach), keyed by module-qualified name (`bag::Bag`, inline `mod` included) as
+/// a project build keys them; the generator reads a struct's bare name only where every declaration agrees.
+pub(super) fn peer_struct_field_types(
+    path: &Path,
+    wj_files: &[PathBuf],
+    files: &[PathBuf],
+    library: bool,
+) -> anyhow::Result<std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>> {
+    let mut fields = std::collections::HashMap::new();
+    if library || !path.is_file() {
+        return Ok(fields);
+    }
+    let roots = module_roots(path);
+    let mut defining_paths = std::collections::HashMap::new();
+    for module in files {
+        if wj_files.contains(module) {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(module) else { continue };
+        let Ok((_parser, program)) = super::parse_wj_source(module, &source) else { continue };
+        let module_path = crate::analyzer::type_collector::wj_file_to_module_path(root_of_module(&roots, module), module).unwrap_or_default();
+        crate::type_inference::struct_field_registry::merge_struct_fields_from_items(&program.items, &module_path, &mut fields, &mut defining_paths);
+    }
+    Ok(fields)
+}
+
 /// `modules` reordered so a module comes after the modules it imports with `use crate::..` (a stable depth-first
 /// order: the declared order otherwise). Each file is generated from the metadata of the files already generated, so
 /// a caller generated before its callee's module sees the callee's default signatures (`push2(g.clone(), ..)`,
@@ -233,20 +260,24 @@ pub(super) fn declared_module_output(
     Ok(out)
 }
 
-/// The generator of `file` learns its source, and the extension traits (methods added to a dependency's type) the files
+/// The generator of `file` learns its source, the field types of the structs its sibling modules declare, and the extension traits (methods added to a dependency's type) the files
 /// of this build declare with the module each is in, so they answer in every module as in a project build.
 pub(super) fn set_file(
     codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
     file: &Path,
     path: &Path,
     wj_files: &[PathBuf],
+    files: &[PathBuf],
+    peer_field_types: &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
     library: bool,
-    config: &crate::compiler_config::CompilerConfig,
 ) -> anyhow::Result<()> {
     use crate::codegen::rust::extension_trait_lowering::{
         file_extension_traits, has_inherent_impl,
     };
     codegen.set_source_file(file);
+    if !peer_field_types.is_empty() {
+        codegen.set_global_struct_field_types(peer_field_types.clone());
+    }
     let deps = crate::module_system::project::find_manifest_dir(path)
         .map(|dir| crate::module_system::project::dependency_crate_names(&dir))
         .unwrap_or_default();
@@ -265,8 +296,8 @@ pub(super) fn set_file(
         .unwrap_or_default()
     };
     let mut traits = Vec::new();
-    for f in lone_script_files(path, wj_files, library, config)? {
-        let (_parser, program) = super::parse_wj_source(&f, &std::fs::read_to_string(&f)?)?;
+    for f in files {
+        let (_parser, program) = super::parse_wj_source(f, &std::fs::read_to_string(f)?)?;
         if has_inherent_impl(&program) {
             // a file of this build is generated without a source root: its traits are named by the file's stem
             let stem = f
@@ -277,7 +308,7 @@ pub(super) fn set_file(
             traits.extend(
                 file_extension_traits(&program, &deps, stem)
                     .into_iter()
-                    .map(|t| (module_of(&f), t)),
+                    .map(|t| (module_of(f), t)),
             );
         }
     }
