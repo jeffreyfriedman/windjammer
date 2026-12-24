@@ -273,7 +273,7 @@ fn solve_literal_widths(program: &'static crate::parser::Program<'static>) -> Op
 /// the integers it meets in the solver's `usize` class.
 const USIZE_METHODS: &[&str] = &[
     "len", "get", "get_mut", "remove", "insert", "swap", "swap_remove", "nth", "truncate", "split_at", "split_off", "resize",
-    "with_capacity", "reserve", "repeat", "rotate_left", "rotate_right", "capacity", "position", "rposition", "find", "rfind",
+    "with_capacity", "reserve", "repeat", "rotate_left", "rotate_right", "capacity", "position", "rposition", "index_of", "find", "rfind",
     "count", "skip", "take", "step_by", "chunks", "windows",
 ];
 

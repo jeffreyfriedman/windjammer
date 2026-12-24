@@ -46,7 +46,6 @@ pub mod parse;
 pub use ledger::*;
 pub use parse::*;
 // ==== parse.rs ====
-#[inline]
 #[track_caller]
 fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
     match T::try_from(n) {

@@ -87,7 +87,6 @@ pub fn make_line(n: i64) -> Mesh {
 }
 
 // ==== mixer.rs ====
-#[inline]
 #[track_caller]
 fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
     match T::try_from(n) {

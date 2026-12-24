@@ -1,4 +1,3 @@
-#[inline]
 #[track_caller]
 fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
     match T::try_from(n) {
@@ -6,7 +5,6 @@ fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
         Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
     }
 }
-#[inline]
 #[track_caller]
 fn wj_any<T: std::convert::TryFrom<i128>, S>(n: S, number: fn(S) -> i128, low: T, high: T) -> T {
     let n = number(n);

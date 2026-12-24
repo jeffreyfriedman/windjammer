@@ -154,7 +154,7 @@ struct AstConstraintWalker<'a, 'ast> {
     /// The declared type a `match` value has when its arms agree on one (by the scrutinee's node).
     match_static_types: HashMap<usize, Type>,
     core_surface: Option<&'a crate::typing::core_surface::CoreSurface>,
-    /// Negated integer literals and loop bindings whose element type is not modeled.
+    /// Integer literals below zero (`-1`, `0 - 1`) and loop bindings whose element type is not modeled.
     numeric_unmodelled: numeric::Unmodelled,
     /// Call results whose structure the typed core surface fixed (their element relation is modeled).
     surface_typed: std::collections::HashSet<ConstraintVar>,
@@ -984,6 +984,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 if is_arithmetic_op(op) && is_int_literal_tree(left) && is_int_literal_tree(right) {
                     if let Some(loc) = expr.location() {
                         self.literal_vars.push(((loc.line, loc.column), l));
+                    }
+                    if crate::type_inference::int_values::constant(expr, &|_| None).is_some_and(|n| n < 0) {
+                        self.numeric_unmodelled.negated_literals.push(l);
                     }
                 }
 

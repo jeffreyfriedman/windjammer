@@ -137,6 +137,16 @@ fn in_process_generation_makes_every_prediction_the_transpile_made() {
     }
 }
 
+/// The first corpus program with a prediction of `wanted` that `wj build` generates code for: it refuses a program that is
+/// wrong before any width is predicted.
+fn first_built_with(wanted: char) -> Option<PathBuf> {
+    let exe = Path::new(env!("CARGO_BIN_EXE_wj"));
+    corpus().into_iter().find(|f| {
+        predicted_widths_via(f, false).0.iter().any(|d| family(d) == wanted)
+            && built_via_child(f, tempfile::tempdir().unwrap().path(), Some(exe)).is_some_and(|built| !built.is_empty())
+    })
+}
+
 /// The gate must be able to fail: an in-process predictor that loses a family is caught.
 #[test]
 fn the_differential_fails_when_the_in_process_predictor_drops_a_family() {
@@ -144,10 +154,10 @@ fn the_differential_fails_when_the_in_process_predictor_drops_a_family() {
     // one repro per family: A (widths), C (`String` against `&str`), and B (a reference expected) from the first
     // corpus program that still has a family-B prediction; B is retired from the check when none has one (its last
     // repro, explicit_ref_literal_arg.wj, compiles since the map-key borrow fix).
-    let family_b = corpus().into_iter().find(|f| predicted_widths_via(f, false).0.iter().any(|d| family(d) == 'B'));
+    let family_b = first_built_with('B');
     // family C is retired from the check the same way when no corpus program has one: its last repro,
     // closure_string_param_literal.wj, compiles since a let-bound closure's call converts its arguments.
-    let family_c = corpus().into_iter().find(|f| predicted_widths_via(f, false).0.iter().any(|d| family(d) == 'C'));
+    let family_c = first_built_with('C');
     let mut cases: Vec<(PathBuf, char)> = vec![
         (r.join("tests/drift_corpus/repros/let_literal_captured_by_closure.wj"), 'A'),
     ];

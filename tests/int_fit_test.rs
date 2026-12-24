@@ -50,7 +50,7 @@ fn refused_everywhere(program: &str, message: &str) {
 }
 
 /// A type with a `len` and a `count` of its own, which are no sizes.
-const ODD: &str = "struct Odd { n: int }\nimpl Odd {\n    fn len(self) -> int { self.n }\n    fn count(self) -> usize { 18446744073709551615 }\n}\n";
+const ODD: &str = "struct Odd { n: int }\nimpl Odd {\n    fn len(self) -> int { self.n }\n    fn count(self) -> usize { usize::MAX }\n}\n";
 
 /// Both engines print `before`, then stop with `message`; the checker, which cannot know the value, accepts the program.
 fn stops_in_both(body: &str, message: &str) {
@@ -482,7 +482,7 @@ fn a_checked_cast_leaves_the_rest_of_the_file_optimized() {
     .unwrap();
     let built = wj_in(
         dir.path(),
-        &["build", "--no-cargo", "--no-lint", "main.wj", "-o", "out"],
+        &["build", "--no-cargo", "--no-lint", "-o", "out"],
     );
     let rust = std::fs::read_to_string(dir.path().join("out/main.rs"))
         .unwrap_or_else(|e| panic!("{e}: {}", text(&built.stderr)));
@@ -529,6 +529,19 @@ fn the_portable_backends_check_casts_too() {
                 "{target}: {out}{err}"
             );
         }
+    }
+}
+
+/// The position `index_of` gives is a `usize` for the checker as in both engines, and a default below zero makes it an `int`.
+#[test]
+fn a_position_in_a_list_is_a_usize_and_its_default_keeps_its_value() {
+    let program = "fn main() {\n    let v = [3, 1, 2]\n    let a: usize = v.index_of(2).unwrap_or(9)\n    let b = v.index_of(7).unwrap_or(9)\n    \
+let c: int = v.index_of(7).unwrap_or(9)\n    let d: int = v.index_of(7) ?? 9\n    let e = v.index_of(7).unwrap_or(0 - 1)\n    \
+let f = v.index_of(7) ?? -1\n    let g = match v.index_of(1) { Some(i) => i, None => 9 }\n    println(\"${a} ${b} ${c} ${d} ${e} ${f} ${g} ${v[g]}\")\n}\n";
+    for args in [&["check"][..], &["run", "--interpret", "--no-lint"], &["run", "--compiled", "--no-lint"]] {
+        let (code, out, err) = wj(args, program);
+        assert_eq!(code, Some(0), "{args:?}\n{out}{err}");
+        assert!(args == ["check"] || out == "2 9 9 9 -1 -1 1 1\n", "{args:?}\n{out}{err}");
     }
 }
 

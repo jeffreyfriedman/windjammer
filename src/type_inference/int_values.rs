@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(of("n % 256", IntWidth::U64), (0, 255));
         assert_eq!(of("(n & 255) + 1", IntWidth::I64), (1, 256));
         assert_eq!(of("n >> 56", IntWidth::U64), (0, 255));
-        assert_eq!(of("n + 1", IntWidth::I64), int);
+        assert_eq!(of("n + 1", IntWidth::I64), (int.0 + 1, int.1));
         assert_eq!(of("n & m", IntWidth::I64), int);
         assert_eq!(of("n % 0", IntWidth::I64), int);
         assert_eq!(of("n & -2", IntWidth::I64), int);

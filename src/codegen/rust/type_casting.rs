@@ -511,7 +511,7 @@ pub fn coerce_arg_str_for_usize_formal(
     if arg_already_usize {
         return;
     }
-    if arg_str.contains(" as usize") {
+    if arg_str.contains(" as usize") || arg_str.contains("wj_as::<usize") || arg_str.ends_with("usize::MAX)") {
         return;
     }
     // Never usize-cast text / constructed values. A wrong suffix signature

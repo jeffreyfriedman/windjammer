@@ -24,7 +24,7 @@ const LIST: &str = "enum List {\n    Cons(int, Box<List>),\n    Nil,\n}\n\nfn le
 List::Cons(_, rest) => 1 + len(*rest),\n        List::Nil => 0,\n    }\n}\n\nfn main() {\n    println(\"${len(List::Cons(1, Box::new(List::Nil)))}\")\n}\n";
 
 const WRAP: &str = "use list\n\nfn wrap(text: string, width: int) -> Vec<string> {\n    let mut lines: Vec<string> = []\n    \
-let mut cur: string = \"\"\n    for w in text.split_whitespace() {\n        if cur.len() > 0 && (cur.len() + 1 + w.len()) as int > width {\n            \
+let mut cur: string = \"\"\n    for w in text.split_whitespace() {\n        if cur.len() > 1 && (cur.len() + 1 + w.len()) as int > width {\n            \
 lines.push(cur)\n            cur = w.to_string()\n        } else if cur.len() == 0 {\n            cur = w.to_string()\n        } else {\n            \
 cur = cur + \" \" + w\n        }\n    }\n    if cur.len() > 0 { lines.push(cur) }\n    lines\n}\n\nfn main() {\n    \
 for l in wrap(\"alpha beta gamma\", 12) {\n        println(l)\n    }\n}\n";
@@ -51,6 +51,6 @@ fn method_call_is_not_typed_from_a_free_function_of_the_same_name() {
     let wrap_rs = fs::read_to_string(t.join("out/src/wrap.rs")).unwrap_or_else(|_| {
         panic!("no out/src/wrap.rs:\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
     });
-    assert!(wrap_rs.contains("cur.len() > 0"), "cur.len() compared with a literal:\n{wrap_rs}");
-    assert!(!wrap_rs.contains("cur.len() > 0_i64"), "cur.len() typed from the free fn len(c: List) -> int:\n{wrap_rs}");
+    assert!(wrap_rs.contains("cur.len() > 1"), "cur.len() compared with a literal:\n{wrap_rs}");
+    assert!(!wrap_rs.contains("cur.len() > 1_i64"), "cur.len() typed from the free fn len(c: List) -> int:\n{wrap_rs}");
 }

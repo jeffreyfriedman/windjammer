@@ -11,8 +11,7 @@ use crate::type_inference::int_conversion_table::{is_lossless, written_name, Int
 use crate::type_inference::int_values::{bounds, constant, fits, width};
 
 /// `wj_as::<T, _>(x)` converts an integer.
-const CHECKED: &str = r#"#[inline]
-#[track_caller]
+const CHECKED: &str = r#"#[track_caller]
 fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
     match T::try_from(n) {
         Ok(v) => v,
@@ -23,8 +22,7 @@ fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
 
 /// `wj_any(x, |n| n as i128, T::MIN, T::MAX)` converts a value whose type was not known when the code was generated: an
 /// integer, a `char` and an enum value are checked, a float goes to the nearest value as `as` does it.
-const UNKNOWN: &str = r#"#[inline]
-#[track_caller]
+const UNKNOWN: &str = r#"#[track_caller]
 fn wj_any<T: std::convert::TryFrom<i128>, S>(n: S, number: fn(S) -> i128, low: T, high: T) -> T {
     let n = number(n);
     match T::try_from(n) {

@@ -167,7 +167,7 @@ fn main() {
     let isp = v.intersperse(0).len()
     let w: Vec<i64> = [10, 20]
     let z = v.zip_with(w, |a, b| a + b).len()
-    let ix = v.index_of(2).unwrap_or(9)
+    let ix: usize = v.index_of(2).unwrap_or(9)
     let so = v.sorted().get(0).unwrap_or(0)
     let sk = v.sorted_by_key(|x| 0 - x).get(0).unwrap_or(0)
     let skd = v.sorted_by_key_desc(|x| x * 2).get(3).unwrap_or(0)

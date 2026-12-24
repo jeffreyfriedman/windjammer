@@ -157,6 +157,25 @@ impl IntInference {
             .map(|(_, sig)| sig.clone())
     }
 
+    /// `position.unwrap_or(0 - 1)`: a default below zero makes the result of an index an `int`, as `-1` does.
+    fn with_default_below_zero(
+        signature: (Vec<Type>, Option<Type>),
+        method: &str,
+        arguments: &[(Option<String>, &Expression<'_>)],
+    ) -> (Vec<Type>, Option<Type>) {
+        use crate::type_inference::int_conversion_table::IntWidth;
+        use crate::type_inference::int_values::{constant, width};
+        match (method, signature.0.as_slice(), arguments) {
+            ("unwrap_or", [index], [(_, default)])
+                if width(index) == Some(IntWidth::Usize)
+                    && constant(default, &|_| None).is_some_and(|n| n < 0) =>
+            {
+                (vec![Type::Int], Some(Type::Int))
+            }
+            _ => signature,
+        }
+    }
+
     fn collect_expression_constraints<'ast>(
         &mut self,
         expr: &Expression<'ast>,
@@ -342,8 +361,9 @@ impl IntInference {
             } => {
                 self.collect_expression_constraints(object, return_type);
 
-                if let Some((param_types, ret)) =
-                    self.resolve_method_signature(object, method, arguments.len(), return_type)
+                if let Some((param_types, ret)) = self
+                    .resolve_method_signature(object, method, arguments.len(), return_type)
+                    .map(|signature| Self::with_default_below_zero(signature, method, arguments))
                 {
                     self.apply_method_param_int_constraints(
                         &param_types,

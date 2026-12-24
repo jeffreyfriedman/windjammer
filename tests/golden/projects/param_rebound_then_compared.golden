@@ -7,7 +7,6 @@ pub mod lookup;
 // Re-export public items
 pub use lookup::*;
 // ==== lookup.rs ====
-#[inline]
 #[track_caller]
 fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
     match T::try_from(n) {
