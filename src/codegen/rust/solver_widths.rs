@@ -320,6 +320,23 @@ impl<'ast> CodeGenerator<'ast> {
         self.core_surface().numeric_method_returns_receiver(false, method)
     }
 
+    /// An operand printed at 32 bits beside `peer`. An `int` constant is one only beside a literal that was
+    /// printed as 32-bit (`N / 2` where the result goes to an `i32`): its declaration says 64 bits.
+    pub(in crate::codegen::rust) fn i32_coord_operand_beside(
+        &self,
+        expr: &Expression<'ast>,
+        peer: &Expression<'ast>,
+    ) -> bool {
+        self.wj_int_coord_builder_operand(expr) || self.int_const_beside_i32_literal(expr, peer)
+    }
+
+    pub(in crate::codegen::rust) fn int_const_beside_i32_literal(&self, expr: &Expression<'ast>, peer: &Expression<'ast>) -> bool {
+        matches!(peer, Expression::Literal { value: Literal::Int(_), .. })
+            && self.contains_printed(peer, BaseType::I32)
+            && matches!(expr, Expression::Identifier { name, .. }
+                if self.identifier_is_wj_int_module_const(name))
+    }
+
     /// Some numeric literal inside the expression was printed with a suffix of `width`.
     pub(in crate::codegen::rust) fn contains_printed(&self, expr: &Expression<'ast>, width: BaseType) -> bool {
         if let Some(fact) = self.printed_fact(expr) {
