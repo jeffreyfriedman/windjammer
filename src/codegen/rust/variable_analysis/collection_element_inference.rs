@@ -466,6 +466,14 @@ impl<'ast> CodeGenerator<'ast> {
                     _ => {}
                 }
             }
+            // So has a pushed integer literal (`v.push(0)` on a list that then takes an `i32`).
+            if let Expression::Literal { value: crate::parser::Literal::Int(_), .. } = arg_expr {
+                let solved = self.current_ir_function.as_ref().and_then(|f| f.literal_widths.get(&crate::ir::numeric_defaults::literal_key(arg_expr)?));
+                match solved.and_then(crate::codegen::rust::solver_widths::rust_int_name) {
+                    Some("i64") | None => {}
+                    Some(width) => return Some(Type::Custom(width.into())),
+                }
+            }
             return self.infer_expression_type(arg_expr);
         }
         None

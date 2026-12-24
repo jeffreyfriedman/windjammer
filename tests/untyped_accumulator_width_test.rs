@@ -208,6 +208,27 @@ fn main() {
     );
 }
 
+/// The first element of a list has the width of what the list holds.
+#[test]
+fn a_list_that_starts_with_a_literal_takes_the_width_of_the_next_element() {
+    both(
+        &[(
+            "main.wj",
+            r#"struct Row { v: i32 }
+
+fn main() {
+    let row = Row { v: 7 }
+    let mut kept = Vec::new()
+    kept.push(0)
+    kept.push(row.v)
+    println("${kept[0] + kept[1]}")
+}
+"#,
+        )],
+        "7\n",
+    );
+}
+
 /// `conn.read(n)` returns std's `NetResult<Vec<u8>>`: the alias is std's, and the length it gives is not cut.
 #[test]
 fn a_length_behind_a_std_alias_is_not_cut() {
