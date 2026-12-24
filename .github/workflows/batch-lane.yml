@@ -90,9 +90,10 @@ jobs:
           jq -e 'type == "array" and length >= 1 and length <= 10
                  and all(.[]; type == "object" and (keys == ["pr", "sha"])
                    and (.pr | type == "number" and . >= 1 and . == floor)
-                   and (.sha | type == "string" and test("^[0-9a-f]{40}$")))' <<<"$MEMBERS" > /dev/null \
-            || { echo "::error::the member list is not 1 to 10 entries of a positive PR number and a 40-hex lowercase sha; no status is posted"; exit 1; }
-          printf '%s' "$TESTED" | grep -Eq '^[0-9a-f]{40}$' \
+                   and (.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")))
+                 and ((map(.pr) | unique | length) == length) and ((map(.sha) | unique | length) == length)' <<<"$MEMBERS" > /dev/null \
+            || { echo "::error::the member list is not 1 to 10 distinct entries, each a positive PR number and a 40-hex lowercase sha; no status is posted"; exit 1; }
+          [[ $TESTED =~ ^[0-9a-f]{40}$ ]] \
             || { echo "::error::the tested tree '$TESTED' is not a 40-hex lowercase sha"; exit 1; }
       - name: Pending status on every member head; cancel their per-PR runs
         shell: bash
@@ -110,14 +111,16 @@ jobs:
             if [ "$head" != "$sha" ]; then echo "::warning::#$pr moved to $head after the batch was cut; the lane result goes on $sha only and the runs of the new head are left alone"; continue; fi
             if [ "$base" = "$default" ]; then echo "#$pr targets $default, whose ruleset requires a check: its runs are left alone"; continue; fi
             # a head sha that is also open as a PR into the default branch keeps its runs (its ruleset requires a check)
+            # protect the sha when any other open PR (any base, fork or not) shares it; an unreadable or surprising lookup cancels nothing
             prs_of=$(gh api "repos/$REPO/commits/$sha/pulls?per_page=100" 2> /dev/null) \
               || { echo "::warning::#$pr: cannot list the PRs of $sha; its runs are left alone"; continue; }
-            into_default=$(jq -r --arg d "$default" '[.[] | select(.state == "open" and .base.ref == $d)] | length' <<<"$prs_of") || { echo "::warning::#$pr: unreadable PR list; its runs are left alone"; continue; }
-            if [ "$into_default" != 0 ]; then echo "#$pr: $sha is also open as a PR into $default: its runs are left alone"; continue; fi
-            # and a run is skipped when its own PR targets the default branch
+            others=$(jq -r --argjson pr "$pr" 'if (type == "array" and any(.[]; .number == $pr and .state == "open")) then [.[] | select(.state == "open" and .number != $pr)] | length else "unknown" end' <<<"$prs_of" 2> /dev/null) \
+              || others=unknown
+            if [ "$others" != 0 ]; then echo "#$pr: $sha is shared with another open PR or the lookup is uncertain ($others): its runs are left alone"; continue; fi
+            # cancel only the runs that name this very PR and its base; a run with an empty pull_requests list (a fork run) is left alone
             runs=$(gh api "repos/$REPO/actions/runs?head_sha=$sha&event=pull_request&per_page=100" 2> /dev/null) \
               || { echo "::warning::#$pr: cannot list the runs of $sha; they are left alone"; continue; }
-            for id in $(jq -r --arg d "$default" '.workflow_runs[] | select(.status != "completed") | select(([.pull_requests[]?.base.ref] | index($d)) == null) | .id' <<<"$runs"); do
+            for id in $(jq -r --argjson pr "$pr" --arg b "$base" '.workflow_runs[] | select(.status != "completed") | select(any(.pull_requests[]?; .number == $pr and .base.ref == $b)) | .id' <<<"$runs" 2> /dev/null); do
               if gh api -X POST "repos/$REPO/actions/runs/$id/cancel" > /dev/null 2>&1; then echo "#$pr: canceled run $id"; else echo "#$pr: run $id finished before it could be canceled"; fi
             done
           done < <(jq -r '.[] | "\(.pr) \(.sha)"' <<<"$MEMBERS")
@@ -149,9 +152,10 @@ jobs:
           jq -e 'type == "array" and length >= 1 and length <= 10
                  and all(.[]; type == "object" and (keys == ["pr", "sha"])
                    and (.pr | type == "number" and . >= 1 and . == floor)
-                   and (.sha | type == "string" and test("^[0-9a-f]{40}$")))' <<<"$MEMBERS" > /dev/null \
-            || { echo "::error::the member list is not 1 to 10 entries of a positive PR number and a 40-hex lowercase sha; no status is posted"; exit 1; }
-          printf '%s' "$TESTED" | grep -Eq '^[0-9a-f]{40}$' \
+                   and (.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")))
+                 and ((map(.pr) | unique | length) == length) and ((map(.sha) | unique | length) == length)' <<<"$MEMBERS" > /dev/null \
+            || { echo "::error::the member list is not 1 to 10 distinct entries, each a positive PR number and a 40-hex lowercase sha; no status is posted"; exit 1; }
+          [[ $TESTED =~ ^[0-9a-f]{40}$ ]] \
             || { echo "::error::the tested tree '$TESTED' is not a 40-hex lowercase sha"; exit 1; }
       - name: Wait for the Offload run of this lane head
         if: steps.validate.outcome == 'success'
