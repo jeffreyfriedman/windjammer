@@ -669,3 +669,48 @@ fn an_inherent_method_answers_a_receiver_only_the_running_program_types() {
     let (o, s) = run(d.path(), &["run", "--interpret", "main.wj"]);
     assert!(o.status.success() && s.contains('7'), "{s}");
 }
+
+const T_ONLY: &str = r#"struct T { n: int }
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+mod m2 {
+    use super::T
+    use super::b::Port
+    impl Port for T {
+        fn id(self) -> int { 2 }
+    }
+}
+"#;
+
+#[test]
+fn wj_check_reports_an_ambiguous_method_call_when_both_traits_come_in_by_globs_in_the_body() {
+    let d = TempDir::new().unwrap();
+    let main = "fn main() {\n    use a::*\n    use b::*\n    let t = T { n: 0 }\n    println(\"${t.id()}\")\n}\n";
+    write(d.path(), "main.wj", &format!("{TWO_PORTS}{T_ONLY}{main}"));
+    let (o, s) = run(d.path(), &["check", "main.wj"]);
+    assert!(!o.status.success() && s.contains("E0034"), "{s}");
+}
+
+#[test]
+fn wj_check_reports_an_ambiguous_method_call_when_one_trait_is_named_and_one_comes_in_by_a_glob_in_the_body() {
+    let d = TempDir::new().unwrap();
+    let main = "fn main() {\n    use b::*\n    let t = T { n: 0 }\n    println(\"${t.id()}\")\n}\n";
+    write(d.path(), "main.wj", &format!("{TWO_PORTS}use a::Port as APort\n{T_ONLY}{main}"));
+    let (o, s) = run(d.path(), &["check", "main.wj"]);
+    assert!(!o.status.success() && s.contains("E0034"), "{s}");
+}
+
+#[test]
+fn wj_check_does_not_let_a_body_glob_bring_traits_into_scope_in_another_function() {
+    let d = TempDir::new().unwrap();
+    let main = "fn other() {\n    use a::*\n    use b::*\n}\nfn main() {\n    let t = T { n: 0 }\n    println(\"${t.id()}\")\n}\n";
+    write(d.path(), "main.wj", &format!("{TWO_PORTS}{T_ONLY}{main}"));
+    let (o, s) = run(d.path(), &["check", "main.wj"]);
+    assert!(!s.contains("E0034"), "{s}");
+    let _ = o;
+}

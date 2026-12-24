@@ -280,7 +280,14 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         if self.c.defs.get(tr).module == module {
             return true;
         }
-        let by_body = |u: &UseDecl| matches!(u.binding, Binding::Named(_)) && self.c.resolve_type_path(module, &u.segments).contains(&Found::Def(tr));
+        let by_body = |u: &UseDecl| match &u.binding {
+            Binding::Named(_) => self.c.resolve_type_path(module, &u.segments).contains(&Found::Def(tr)),
+            Binding::Glob => {
+                let mut path = u.segments.clone();
+                path.push(self.c.defs.get(tr).name.clone());
+                self.c.resolve_type_path(module, &path).contains(&Found::Def(tr))
+            }
+        };
         if self.ctx.body_uses.iter().any(by_body) {
             return true;
         }
