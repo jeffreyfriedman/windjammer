@@ -127,7 +127,11 @@ pub(crate) fn generate_main_rust_code<'ast>(
         ));
 
         generator.set_source_file(input_path);
-        generator.set_import_starts(module_compiler.import_starts(source_root).of_file(input_path));
+        generator.set_import_starts(
+            module_compiler
+                .import_starts(source_root)
+                .of_file(input_path),
+        );
         let output_file_path =
             project_paths::get_relative_output_path(source_root, input_path, output_dir)?;
         if let Some(parent) = output_file_path.parent() {
@@ -239,7 +243,11 @@ pub(crate) fn generate_main_rust_code<'ast>(
     }
 
     generator.set_source_file(input_path);
-    generator.set_import_starts(module_compiler.import_starts(source_root).of_file(input_path));
+    generator.set_import_starts(
+        module_compiler
+            .import_starts(source_root)
+            .of_file(input_path),
+    );
     let output_file_path =
         project_paths::get_relative_output_path(source_root, input_path, output_dir)?;
     if let Some(parent) = output_file_path.parent() {

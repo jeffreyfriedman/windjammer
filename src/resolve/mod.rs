@@ -18,7 +18,9 @@ pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
 pub use lookup::{Found, Ns};
 pub use meanings::{Meanings, Outside};
-pub use near::{import_starts, unclear_imports, ImportStart, ImportStarts, UnclearImport, UNCLEAR_IMPORT};
+pub use near::{
+    import_starts, unclear_imports, ImportStart, ImportStarts, UnclearImport, UNCLEAR_IMPORT,
+};
 pub use prelude::is_prelude_type;
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
 pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUseKind};

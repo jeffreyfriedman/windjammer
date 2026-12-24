@@ -49,7 +49,10 @@ impl UnclearImport<'_> {
             Other::Imported(path) => format!("`{path}`, which this file imports under that name"),
             Other::Package => format!("the package `{head}`"),
         };
-        format!("`{head}` names two modules here: `crate::{}` and {other}", self.near)
+        format!(
+            "`{head}` names two modules here: `crate::{}` and {other}",
+            self.near
+        )
     }
 
     pub fn help(&self) -> String {
@@ -72,14 +75,25 @@ impl Collected<'_> {
         if file.and_then(|f| f.file_stem()).is_some_and(|s| s == "mod") {
             return None;
         }
-        let own = self.modules.get(&module)?.items.get(head).into_iter().flatten();
+        let own = self
+            .modules
+            .get(&module)?
+            .items
+            .get(head)
+            .into_iter()
+            .flatten();
         if own.copied().any(|d| self.defs.get(d).in_type_ns()) {
             return None;
         }
         // from a module written inside of the file to the file's module
         let mut of_file = module;
         while let Some(parent) = self.parent_of(of_file) {
-            let declared_in = self.defs.get(of_file).location.as_ref().map(|l| l.file.as_path());
+            let declared_in = self
+                .defs
+                .get(of_file)
+                .location
+                .as_ref()
+                .map(|l| l.file.as_path());
             if file.is_none() || declared_in != file {
                 break;
             }
@@ -95,7 +109,8 @@ impl Collected<'_> {
 
     /// The module `name` that `folder` declares. A package mounted at the root of the program is not one.
     fn module_in(&self, folder: DefId, name: &str) -> Option<DefId> {
-        self.child_module_named(folder, name).filter(|d| !self.crate_roots.contains(d))
+        self.child_module_named(folder, name)
+            .filter(|d| !self.crate_roots.contains(d))
     }
 
     /// The path of `def` from the root of its crate.
@@ -112,7 +127,9 @@ impl Collected<'_> {
     pub fn placed(&self, module: DefId, u: &UseDecl) -> Option<Vec<String>> {
         let near = self.near_module(module, u)?;
         let path = self.path_in_crate(near);
-        let start = std::iter::once("crate").chain(path.split("::")).map(str::to_string);
+        let start = std::iter::once("crate")
+            .chain(path.split("::"))
+            .map(str::to_string);
         Some(start.chain(u.segments[1..].iter().cloned()).collect())
     }
 
@@ -120,7 +137,9 @@ impl Collected<'_> {
     fn imported_as(&self, module: DefId, u: &UseDecl) -> Option<&UseDecl> {
         let head = u.written.first()?;
         let uses = &self.modules.get(&module)?.uses;
-        uses.iter().find(|other| other.binding == Binding::Named(head.clone()) && other.written.first() != Some(head))
+        uses.iter().find(|other| {
+            other.binding == Binding::Named(head.clone()) && other.written.first() != Some(head)
+        })
     }
 
     /// Write the bare imports of every module down with the path they start at.
@@ -146,17 +165,28 @@ impl Collected<'_> {
         match found {
             Found::Def(d) => Some(format!("crate::{}", self.path_in_crate(*d))),
             Found::External(path) => {
-                let modules_end = if EXTERN_ROOTS.contains(&path.first()?.as_str()) { 2 } else { 1 };
+                let modules_end = if EXTERN_ROOTS.contains(&path.first()?.as_str()) {
+                    2
+                } else {
+                    1
+                };
                 (path.len() == modules_end).then(|| path.join("::"))
             }
         }
     }
 
-    fn unclear_import<'u>(&self, module: DefId, u: &'u UseDecl, packages: &HashSet<String>) -> Option<UnclearImport<'u>> {
+    fn unclear_import<'u>(
+        &self,
+        module: DefId,
+        u: &'u UseDecl,
+        packages: &HashSet<String>,
+    ) -> Option<UnclearImport<'u>> {
         let near = self.near_module(module, u)?;
         let head = u.written.first()?;
         let root = self.crate_root_of(module);
-        let imported = self.imported_as(module, u).map(|import| self.resolve_type_path(module, &import.segments));
+        let imported = self
+            .imported_as(module, u)
+            .map(|import| self.resolve_type_path(module, &import.segments));
         let imported = imported.unwrap_or_default();
         if imported.contains(&Found::Def(near)) {
             return None;
@@ -170,7 +200,12 @@ impl Collected<'_> {
         } else {
             return None;
         };
-        Some(UnclearImport { head: head.clone(), near: self.path_in_crate(near), other, location: &u.location })
+        Some(UnclearImport {
+            head: head.clone(),
+            near: self.path_in_crate(near),
+            other,
+            location: &u.location,
+        })
     }
 }
 
@@ -208,7 +243,12 @@ impl ImportStarts {
 impl Collected<'_> {
     /// Where the bare import `u` of `module` starts: the module near the file that [`place_imports`] writes it from, else
     /// what its first word names from `module`.
-    fn import_start(&self, module: DefId, u: &UseDecl, packages: &HashSet<String>) -> Option<ImportStart> {
+    fn import_start(
+        &self,
+        module: DefId,
+        u: &UseDecl,
+        packages: &HashSet<String>,
+    ) -> Option<ImportStart> {
         let head = bare_head(u)?;
         if let Some(near) = self.near_module(module, u) {
             return Some(ImportStart::Program(self.path_in_crate(near)));
@@ -216,16 +256,22 @@ impl Collected<'_> {
         let own = self.crate_root_of(module);
         let found = self.resolve_type_path(module, std::slice::from_ref(head));
         let def = found.iter().find_map(|f| match f {
-            Found::Def(d) if self.crate_root_of(*d) == own && !self.crate_roots.contains(d) => Some(*d),
+            Found::Def(d) if self.crate_root_of(*d) == own && !self.crate_roots.contains(d) => {
+                Some(*d)
+            }
             _ => None,
         });
         match def {
             Some(d) => Some(ImportStart::Program(self.path_in_crate(d))),
             // outside the program: a package, mounted at the root of the program or not
-            None if packages.contains(head) && found.iter().all(|f| match f {
-                Found::Def(d) => self.crate_roots.contains(d),
-                Found::External(_) => true,
-            }) => Some(ImportStart::Package),
+            None if packages.contains(head)
+                && found.iter().all(|f| match f {
+                    Found::Def(d) => self.crate_roots.contains(d),
+                    Found::External(_) => true,
+                }) =>
+            {
+                Some(ImportStart::Package)
+            }
             None => None,
         }
     }
@@ -236,35 +282,69 @@ impl Collected<'_> {
 /// the program's packages. A path that two imports of one file give different starts has no entry.
 pub fn import_starts(r: &ResolvedProgram<'_>, packages: &HashSet<String>) -> ImportStarts {
     let c = &r.collected;
-    let at_top = c.modules.iter().flat_map(|(module, scope)| scope.uses.iter().map(move |u| (*module, u)));
+    let at_top = c
+        .modules
+        .iter()
+        .flat_map(|(module, scope)| scope.uses.iter().map(move |u| (*module, u)));
     let in_bodies = r.body_uses.iter().map(|(module, u)| (*module, u));
     let mut out: HashMap<PathBuf, HashMap<String, Option<ImportStart>>> = HashMap::new();
     for (module, u) in at_top.chain(in_bodies) {
-        let Some(file) = u.location.as_ref().map(|l| l.file.clone()) else { continue };
-        let Some(start) = c.import_start(module, u, packages) else { continue };
-        let entry = out.entry(file).or_default().entry(u.written.join("::")).or_insert_with(|| Some(start.clone()));
+        let Some(file) = u.location.as_ref().map(|l| l.file.clone()) else {
+            continue;
+        };
+        let Some(start) = c.import_start(module, u, packages) else {
+            continue;
+        };
+        let entry = out
+            .entry(file)
+            .or_default()
+            .entry(u.written.join("::"))
+            .or_insert_with(|| Some(start.clone()));
         if entry.as_ref() != Some(&start) {
             *entry = None;
         }
     }
-    let decided = out.into_iter().map(|(file, starts)| (file, starts.into_iter().filter_map(|(path, s)| Some((path, s?))).collect()));
+    let decided = out.into_iter().map(|(file, starts)| {
+        (
+            file,
+            starts
+                .into_iter()
+                .filter_map(|(path, s)| Some((path, s?)))
+                .collect(),
+        )
+    });
     ImportStarts(decided.collect())
 }
 
 /// The first word of an import that does not say where it starts.
 fn bare_head(u: &UseDecl) -> Option<&String> {
     let head = u.written.first()?;
-    let rooted = matches!(head.as_str(), "crate" | "self" | "super" | "std" | "core" | "alloc" | "");
+    let rooted = matches!(
+        head.as_str(),
+        "crate" | "self" | "super" | "std" | "core" | "alloc" | ""
+    );
     (!rooted).then_some(head)
 }
 
 /// Every import, at the top of a file or in a function body, whose first word names two modules: the one near the file, and
 /// one at the crate root, one that the file imports under that name, or one of `packages`.
-pub fn unclear_imports<'r>(r: &'r ResolvedProgram<'_>, packages: &HashSet<String>) -> Vec<UnclearImport<'r>> {
+pub fn unclear_imports<'r>(
+    r: &'r ResolvedProgram<'_>,
+    packages: &HashSet<String>,
+) -> Vec<UnclearImport<'r>> {
     let c = &r.collected;
-    let mut modules: Vec<_> = c.modules.iter().map(|(module, scope)| (*module, &scope.uses)).collect();
+    let mut modules: Vec<_> = c
+        .modules
+        .iter()
+        .map(|(module, scope)| (*module, &scope.uses))
+        .collect();
     modules.sort_by_key(|(module, _)| *module);
-    let at_top = modules.into_iter().flat_map(|(module, uses)| uses.iter().map(move |u| (module, u)));
+    let at_top = modules
+        .into_iter()
+        .flat_map(|(module, uses)| uses.iter().map(move |u| (module, u)));
     let in_bodies = r.body_uses.iter().map(|(module, u)| (*module, u));
-    at_top.chain(in_bodies).filter_map(|(module, u)| c.unclear_import(module, u, packages)).collect()
+    at_top
+        .chain(in_bodies)
+        .filter_map(|(module, u)| c.unclear_import(module, u, packages))
+        .collect()
 }

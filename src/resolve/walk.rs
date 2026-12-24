@@ -463,9 +463,15 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
             }
             Statement::Loop { body, .. } => self.block(body),
             Statement::Defer { statement, .. } => self.stmt(statement),
-            Statement::Use { path, alias, location, .. } => {
+            Statement::Use {
+                path,
+                alias,
+                location,
+                ..
+            } => {
                 let uses = expand_use(path, alias, false, location);
-                self.body_uses.extend(uses.into_iter().map(|u| (self.ctx.module, u)));
+                self.body_uses
+                    .extend(uses.into_iter().map(|u| (self.ctx.module, u)));
                 self.bind_body_use(path, alias.as_deref());
             }
             Statement::Break { .. } | Statement::Continue { .. } => {}

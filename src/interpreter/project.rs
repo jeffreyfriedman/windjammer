@@ -195,9 +195,14 @@ impl Interpreter {
             self.open_trait_calls.insert(o.key.0, keys.collect());
         }
         // an import that could start at two modules (the check `wj check` and `wj build` run, WJ0225)
-        if let Some(bad) = crate::resolve::unclear_imports(&resolved, &dep_names.iter().cloned().collect()).first() {
+        if let Some(bad) =
+            crate::resolve::unclear_imports(&resolved, &dep_names.iter().cloned().collect()).first()
+        {
             let code = crate::resolve::UNCLEAR_IMPORT;
-            return Err(semantic_at(format!("{} ({code}); {}", bad.message(), bad.help()), bad.location.as_ref()));
+            return Err(semantic_at(
+                format!("{} ({code}); {}", bad.message(), bad.help()),
+                bad.location.as_ref(),
+            ));
         }
         // the privacy check `wj check` and `wj build` run (`resolve::private_uses`): imports, re-exports and calls
         if let Some(bad) = crate::resolve::private_uses(&resolved).first() {

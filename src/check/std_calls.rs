@@ -385,7 +385,12 @@ impl Calls<'_, '_> {
     }
 
     /// The names that a `use` binds, each with the path it starts at (`resolve::Collected::placed`).
-    fn placed_uses(&self, path: &[String], alias: &Option<String>, location: &Option<Location>) -> Vec<UseDecl> {
+    fn placed_uses(
+        &self,
+        path: &[String],
+        alias: &Option<String>,
+        location: &Option<Location>,
+    ) -> Vec<UseDecl> {
         let mut uses = resolve::expand_use(path, alias, false, location);
         for u in &mut uses {
             if let Some(segments) = self.scopes.placed(self.module, u) {
@@ -736,7 +741,12 @@ impl Visitor for Calls<'_, '_> {
         let uses = stmts
             .iter()
             .filter_map(|s| match s {
-                Statement::Use { path, alias, location, .. } => Some(self.placed_uses(path, alias, location)),
+                Statement::Use {
+                    path,
+                    alias,
+                    location,
+                    ..
+                } => Some(self.placed_uses(path, alias, location)),
                 _ => None,
             })
             .flatten()

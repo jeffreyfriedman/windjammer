@@ -321,7 +321,12 @@ impl CodeGenerator<'_> {
             } else if is_actual_module_file {
                 format!("{}use {}::{} as {};\n", pub_prefix, self.sibling_module_scope(), rust_path, alias_name)
             } else {
-                format!("{}use {} as {};\n", pub_prefix, self.path_with_its_root(path, rust_path), alias_name)
+                format!(
+                    "{}use {} as {};\n",
+                    pub_prefix,
+                    self.path_with_its_root(path, rust_path),
+                    alias_name
+                )
             }
         } else if rust_path.ends_with("::*") {
             format!("{}use {};\n", pub_prefix, rust_path)
@@ -389,7 +394,9 @@ impl CodeGenerator<'_> {
     /// Does the import `written` name a package of the program: one that name resolution starts it at (as `wj check` and
     /// the interpreter do), or a crate the project's wj.toml declares (`use dep::m::T`)?
     fn names_a_package(&self, written: &[String], rust_path: &str) -> bool {
-        let declared = rust_path.split_once("::").is_some_and(|(first, _)| self.idiom.dependency_crates.contains(first));
+        let declared = rust_path
+            .split_once("::")
+            .is_some_and(|(first, _)| self.idiom.dependency_crates.contains(first));
         declared || self.import_starts.get(&written.join("::")) == Some(&ImportStart::Package)
     }
 
@@ -397,7 +404,9 @@ impl CodeGenerator<'_> {
     /// name only in the importing module. Name resolution says where it starts (`crate::resolve::import_starts`); any other
     /// path (a package's) stands as it is.
     fn path_with_its_root(&self, written: &[String], path: String) -> String {
-        let Some((_, rest)) = path.split_once("::") else { return path };
+        let Some((_, rest)) = path.split_once("::") else {
+            return path;
+        };
         match self.import_starts.get(&written.join("::")) {
             Some(ImportStart::Program(module)) => format!("crate::{module}::{rest}"),
             _ => path,

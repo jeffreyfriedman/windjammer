@@ -1288,8 +1288,17 @@ pub(crate) fn build_library_multipass(
             codegen.set_global_struct_field_types((*global_struct_fields).clone());
             codegen.set_library_const_types(&library_consts);
             codegen.set_global_enum_variant_types((*global_enum_variant_types).clone());
-            super::library_codegen_inputs::apply_stdlib_api_types(&mut codegen, &needed_stdlib_modules, config);
-            super::library_codegen_inputs::place_file(&mut codegen, file, (analysis.output_file.as_path(), output, src_base.as_path()), &import_starts);
+            super::library_codegen_inputs::apply_stdlib_api_types(
+                &mut codegen,
+                &needed_stdlib_modules,
+                config,
+            );
+            super::library_codegen_inputs::place_file(
+                &mut codegen,
+                file,
+                (analysis.output_file.as_path(), output, src_base.as_path()),
+                &import_starts,
+            );
             codegen.set_library_source_root(src_base.clone());
             codegen.set_package_scope(&type_defining_modules_arc, &sources, &parsed_programs);
             codegen.set_extern_submodule_qualifiers((*extern_submodule_qualifiers_arc).clone());

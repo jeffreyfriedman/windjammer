@@ -161,7 +161,8 @@ fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedPr
 /// Where every bare import of the program at `root` starts, by the resolution `wj check` runs (files named canonically).
 pub(super) fn import_starts(root: &Path, parsed: &[&Parsed]) -> resolve::ImportStarts {
     let (r, _, _) = resolve_files(root, parsed);
-    resolve::import_starts(&r, &manifest_deps(root)).renamed(|f| f.canonicalize().unwrap_or_else(|_| f.to_path_buf()))
+    resolve::import_starts(&r, &manifest_deps(root))
+        .renamed(|f| f.canonicalize().unwrap_or_else(|_| f.to_path_buf()))
 }
 
 /// Is some inherent `impl` in `items` on a type the file does not declare (a method a package may add to another's type)?
@@ -375,10 +376,22 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
                     || STD_LIKE_HEADS.contains(&head)
                     || matches!(head, "self" | "super" | "crate")
                     || deps.contains(head)
-                    || r.body_uses.iter().any(|(module, u)| *module == c.module && u.binding == resolve::Binding::Named(head.to_string()))
-                    || !r.collected.lookup(c.module, head, resolve::Ns::Type).is_empty();
+                    || r.body_uses.iter().any(|(module, u)| {
+                        *module == c.module
+                            && u.binding == resolve::Binding::Named(head.to_string())
+                    })
+                    || !r
+                        .collected
+                        .lookup(c.module, head, resolve::Ns::Type)
+                        .is_empty();
                 if lowercase && !known {
-                    let mut d = Diagnostic::error("WJ0002", format!("{UNKNOWN_MODULE} `{head}` in this scope (in `{}`)", c.callee));
+                    let mut d = Diagnostic::error(
+                        "WJ0002",
+                        format!(
+                            "{UNKNOWN_MODULE} `{head}` in this scope (in `{}`)",
+                            c.callee
+                        ),
+                    );
                     if let Some(sp) = span_for(&c.location, head) {
                         d = d.at(sp.with_label("no module with this name"));
                     }

@@ -281,7 +281,9 @@ fn resolver_errors(program: &Program) -> Checked {
 /// Where every bare import of the program at `path` (a file or a project directory) starts, by the same resolution as
 /// `wj check` and the interpreter: the import writer of the compiled build reads this. Files are named canonically.
 pub fn import_starts(path: &Path) -> ImportStarts {
-    let Ok(program) = Program::at(path) else { return Default::default() };
+    let Ok(program) = Program::at(path) else {
+        return Default::default();
+    };
     silent(|| {
         let parsed = parse_all(&program.sources);
         let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();

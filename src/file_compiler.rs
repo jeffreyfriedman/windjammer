@@ -55,7 +55,10 @@ impl ModuleCompiler {
     pub(crate) fn import_starts(&mut self, source_root: &Path) -> &crate::check::ImportStarts {
         let resolved = matches!(&self.import_starts, Some((root, _)) if root == source_root);
         if !resolved {
-            self.import_starts = Some((source_root.to_path_buf(), crate::check::import_starts(source_root)));
+            self.import_starts = Some((
+                source_root.to_path_buf(),
+                crate::check::import_starts(source_root),
+            ));
         }
         &self.import_starts.as_ref().expect("resolved above").1
     }

@@ -39,14 +39,28 @@ fn program(tag: &str, files: &[(&str, &str)]) -> Scratch {
 }
 
 fn wj(dir: &Scratch, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new(env!("CARGO_BIN_EXE_wj")).args(args).current_dir(&**dir).env("NO_COLOR", "1").output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(args)
+        .current_dir(&**dir)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-    (out.status.success(), text(&out.stdout), format!("{}{}", text(&out.stdout), text(&out.stderr)))
+    (
+        out.status.success(),
+        text(&out.stdout),
+        format!("{}{}", text(&out.stdout), text(&out.stderr)),
+    )
 }
 
 /// Every command stops on the program and says each of `words`.
 fn refused(dir: &Scratch, words: &[&str]) {
-    for args in [&["check", "."][..], &["run", "--interpret", "main.wj"], &["run", "--compiled", "main.wj"], &["build", "main.wj", "--no-cargo", "-o", "out"]] {
+    for args in [
+        &["check", "."][..],
+        &["run", "--interpret", "main.wj"],
+        &["run", "--compiled", "main.wj"],
+        &["build", "main.wj", "--no-cargo", "-o", "out"],
+    ] {
         let (ok, _, text) = wj(dir, args);
         assert!(!ok, "{args:?} must refuse the program:\n{text}");
         for word in words {
@@ -61,15 +75,34 @@ fn prints(dir: &Scratch, main: &str, lines: &[&str]) {
         let (ok, out, text) = wj(dir, &["run", engine, main]);
         assert!(ok, "{engine}:\n{text}");
         let all: Vec<&str> = out.lines().collect();
-        assert!(all.ends_with(lines), "{engine} must print {lines:?}:\n{text}");
+        assert!(
+            all.ends_with(lines),
+            "{engine} must print {lines:?}:\n{text}"
+        );
     }
 }
 
 // Must-fail: without `resolve::unclear_imports` the interpreter prints `root`, the compiled program `near`.
 #[test]
 fn an_import_that_names_two_modules_is_refused_by_every_command() {
-    let dir = program("refused", &[("main.wj", MAIN), ("one.wj", ROOT_ONE), ("a/mod.wj", FOLDER), ("a/one.wj", NEAR_ONE), ("a/user.wj", &format!("use one::get\n{GO}"))]);
-    refused(&dir, &["WJ0225", "`one` names two modules here: `crate::a::one` and `crate::one`", "start the import with `crate::a::one` or with `crate::one`"]);
+    let dir = program(
+        "refused",
+        &[
+            ("main.wj", MAIN),
+            ("one.wj", ROOT_ONE),
+            ("a/mod.wj", FOLDER),
+            ("a/one.wj", NEAR_ONE),
+            ("a/user.wj", &format!("use one::get\n{GO}")),
+        ],
+    );
+    refused(
+        &dir,
+        &[
+            "WJ0225",
+            "`one` names two modules here: `crate::a::one` and `crate::one`",
+            "start the import with `crate::a::one` or with `crate::one`",
+        ],
+    );
 }
 
 #[test]
@@ -81,16 +114,44 @@ fn every_form_of_the_import_is_refused() {
         ("glob", format!("use one::*\n{GO}")),
         ("alias", format!("use one::get as g\n{}", call("g()"))),
         ("reexport", format!("pub use one::get\n{GO}")),
-        ("type", format!("use one::P\n{}", call("\"${P { x: 1 }.x}\""))),
+        (
+            "type",
+            format!("use one::P\n{}", call("\"${P { x: 1 }.x}\"")),
+        ),
         ("body", call("\n    use one::get\n    get()\n")),
-        ("other-import", format!("use crate::one\nuse one::get\n{GO}")),
-        ("inline-module", format!("pub mod inner {{\n    use one::get\n    {GO}}}\n{}", call("inner::go()"))),
+        (
+            "other-import",
+            format!("use crate::one\nuse one::get\n{GO}"),
+        ),
+        (
+            "inline-module",
+            format!(
+                "pub mod inner {{\n    use one::get\n    {GO}}}\n{}",
+                call("inner::go()")
+            ),
+        ),
     ];
     for (tag, user) in &forms {
-        let dir = program(tag, &[("main.wj", MAIN), ("one.wj", ROOT_ONE), ("a/mod.wj", FOLDER), ("a/one.wj", NEAR_ONE), ("a/user.wj", user)]);
+        let dir = program(
+            tag,
+            &[
+                ("main.wj", MAIN),
+                ("one.wj", ROOT_ONE),
+                ("a/mod.wj", FOLDER),
+                ("a/one.wj", NEAR_ONE),
+                ("a/user.wj", user),
+            ],
+        );
         let (ok, _, text) = wj(&dir, &["check", "."]);
-        assert!(!ok && text.contains("WJ0225") && text.contains("`crate::a::one` and `crate::one`"), "{tag}:\n{text}");
-        assert_eq!(text.matches("WJ0225]").count(), 1, "{tag} is one report:\n{text}");
+        assert!(
+            !ok && text.contains("WJ0225") && text.contains("`crate::a::one` and `crate::one`"),
+            "{tag}:\n{text}"
+        );
+        assert_eq!(
+            text.matches("WJ0225]").count(),
+            1,
+            "{tag} is one report:\n{text}"
+        );
     }
 }
 
@@ -99,25 +160,99 @@ fn every_form_of_the_import_is_refused() {
 fn wherever_the_two_modules_come_from_the_import_is_refused() {
     let user = format!("use one::get\n{GO}");
     let main = MAIN;
-    let inline = MAIN.replacen("mod one\n", "mod one { pub fn get() -> string { \"root\" } }\n", 1);
+    let inline = MAIN.replacen(
+        "mod one\n",
+        "mod one { pub fn get() -> string { \"root\" } }\n",
+        1,
+    );
     let no_one = MAIN.replacen("mod one\n", "", 1);
     let x = MAIN.replacen("mod one", "mod x", 1);
     let deep = MAIN.replace("a::user", "a::one::user");
     let as_one = format!("use crate::x as one\n{user}");
-    let std_one = "use std::fs as one\nuse one::exists\npub fn go() -> string { \"${exists(\"none\")}\" }\n";
+    let std_one =
+        "use std::fs as one\nuse one::exists\npub fn go() -> string { \"${exists(\"none\")}\" }\n";
     let whole = "use a as inner\npub fn go() -> string { inner::get() }\n";
     let cases: [(&str, &str, Files); 6] = [
-        ("same-as-folder", "`crate::a::a` and `crate::a`", vec![("main.wj", &no_one), ("a/mod.wj", "pub mod a\npub mod user\npub fn get() -> string { \"root\" }\n"), ("a/a.wj", NEAR_ONE), ("a/user.wj", whole)]),
-        ("folders", "`crate::a::one` and `crate::one`", vec![("main.wj", main), ("one/mod.wj", ROOT_ONE), ("a/mod.wj", FOLDER), ("a/one/mod.wj", NEAR_ONE), ("a/user.wj", &user)]),
-        ("in-main", "`crate::a::one` and `crate::one`", vec![("main.wj", &inline), ("a/mod.wj", FOLDER), ("a/one.wj", NEAR_ONE), ("a/user.wj", &user)]),
-        ("own-folder", "`crate::a::one` and `crate::one`", vec![("main.wj", &deep), ("one.wj", ROOT_ONE), ("a/mod.wj", "pub mod one\n"), ("a/one/mod.wj", "pub mod user\npub fn get() -> string { \"near\" }\n"), ("a/one/user.wj", &user)]),
-        ("import-as", "`crate::a::one` and `crate::x`, which this file imports under that name", vec![("main.wj", &x), ("x.wj", ROOT_ONE), ("a/mod.wj", FOLDER), ("a/one.wj", NEAR_ONE), ("a/user.wj", &as_one)]),
-        ("std-module", "`crate::a::one` and `std::fs`, which this file imports under that name", vec![("main.wj", &no_one), ("a/mod.wj", FOLDER), ("a/one.wj", "pub fn exists(p: string) -> bool { p == \"none\" }\n"), ("a/user.wj", std_one)]),
+        (
+            "same-as-folder",
+            "`crate::a::a` and `crate::a`",
+            vec![
+                ("main.wj", &no_one),
+                (
+                    "a/mod.wj",
+                    "pub mod a\npub mod user\npub fn get() -> string { \"root\" }\n",
+                ),
+                ("a/a.wj", NEAR_ONE),
+                ("a/user.wj", whole),
+            ],
+        ),
+        (
+            "folders",
+            "`crate::a::one` and `crate::one`",
+            vec![
+                ("main.wj", main),
+                ("one/mod.wj", ROOT_ONE),
+                ("a/mod.wj", FOLDER),
+                ("a/one/mod.wj", NEAR_ONE),
+                ("a/user.wj", &user),
+            ],
+        ),
+        (
+            "in-main",
+            "`crate::a::one` and `crate::one`",
+            vec![
+                ("main.wj", &inline),
+                ("a/mod.wj", FOLDER),
+                ("a/one.wj", NEAR_ONE),
+                ("a/user.wj", &user),
+            ],
+        ),
+        (
+            "own-folder",
+            "`crate::a::one` and `crate::one`",
+            vec![
+                ("main.wj", &deep),
+                ("one.wj", ROOT_ONE),
+                ("a/mod.wj", "pub mod one\n"),
+                (
+                    "a/one/mod.wj",
+                    "pub mod user\npub fn get() -> string { \"near\" }\n",
+                ),
+                ("a/one/user.wj", &user),
+            ],
+        ),
+        (
+            "import-as",
+            "`crate::a::one` and `crate::x`, which this file imports under that name",
+            vec![
+                ("main.wj", &x),
+                ("x.wj", ROOT_ONE),
+                ("a/mod.wj", FOLDER),
+                ("a/one.wj", NEAR_ONE),
+                ("a/user.wj", &as_one),
+            ],
+        ),
+        (
+            "std-module",
+            "`crate::a::one` and `std::fs`, which this file imports under that name",
+            vec![
+                ("main.wj", &no_one),
+                ("a/mod.wj", FOLDER),
+                (
+                    "a/one.wj",
+                    "pub fn exists(p: string) -> bool { p == \"none\" }\n",
+                ),
+                ("a/user.wj", std_one),
+            ],
+        ),
     ];
     for (tag, both, files) in &cases {
         let dir = program(tag, files);
         let (ok, _, text) = wj(&dir, &["check", "."]);
-        assert!(!ok && text.contains("WJ0225") && text.contains(both), "{tag}:\n{text}");
+        assert!(
+            !ok && text.contains("WJ0225") && text.contains(both),
+            "{tag}:\n{text}"
+        );
     }
 }
 
@@ -135,9 +270,17 @@ fn a_package_and_a_module_of_one_name_are_refused() {
             ("one/src/lib.wj", ROOT_ONE),
         ],
     );
-    for args in [&["check", "src"][..], &["run", "--interpret", "src/main.wj"], &["run", "--compiled", "src/main.wj"]] {
+    for args in [
+        &["check", "src"][..],
+        &["run", "--interpret", "src/main.wj"],
+        &["run", "--compiled", "src/main.wj"],
+    ] {
         let (ok, _, text) = wj(&dir, args);
-        assert!(!ok && text.contains("WJ0225") && text.contains("`crate::a::one` and the package `one`"), "{args:?}:\n{text}");
+        assert!(
+            !ok && text.contains("WJ0225")
+                && text.contains("`crate::a::one` and the package `one`"),
+            "{args:?}:\n{text}"
+        );
     }
 }
 
@@ -152,7 +295,10 @@ fn a_clear_import_means_the_same_module_in_both_engines() {
     let dir = program(
         "clear",
         &[
-            ("main.wj", &main.replacen("mod a", "mod only_root\nmod a", 1)),
+            (
+                "main.wj",
+                &main.replacen("mod a", "mod only_root\nmod a", 1),
+            ),
             ("one.wj", ROOT_ONE),
             ("only_root.wj", ROOT_ONE),
             ("a/mod.wj", folder),
@@ -167,7 +313,11 @@ fn a_clear_import_means_the_same_module_in_both_engines() {
     );
     let (ok, _, text) = wj(&dir, &["check", "."]);
     assert!(ok, "{text}");
-    prints(&dir, "main.wj", &["near folder root near root TEXT", "near", "root"]);
+    prints(
+        &dir,
+        "main.wj",
+        &["near folder root near root TEXT", "near", "root"],
+    );
 }
 
 /// The rename of an imported function or constant holds when two modules declare a type of one name.
@@ -176,7 +326,16 @@ fn a_clear_import_means_the_same_module_in_both_engines() {
 fn a_renamed_function_is_found_beside_two_types_of_one_name() {
     let one = format!("{ROOT_ONE}pub const LIMIT: int = 7\n");
     let user = "use crate::one::get as g\nuse crate::one::LIMIT as most\npub fn go() -> string { \"${g()} ${most}\" }\n";
-    let dir = program("renamed", &[("main.wj", MAIN), ("one.wj", &one), ("a/mod.wj", FOLDER), ("a/one.wj", NEAR_ONE), ("a/user.wj", user)]);
+    let dir = program(
+        "renamed",
+        &[
+            ("main.wj", MAIN),
+            ("one.wj", &one),
+            ("a/mod.wj", FOLDER),
+            ("a/one.wj", NEAR_ONE),
+            ("a/user.wj", user),
+        ],
+    );
     prints(&dir, "main.wj", &["root 7"]);
 }
 
@@ -204,17 +363,32 @@ fn a_bare_import_in_a_package_does_not_reach_the_program() {
 
     // what only the program has, the package does not
     std::fs::write(dir.join("src/only_app.wj"), ROOT_ONE).unwrap();
-    std::fs::write(dir.join("src/main.wj"), "mod only_app\nuse libx::a::user\nfn main() { println(user::go()) }\n").unwrap();
-    std::fs::write(dir.join("libx/src/a/user.wj"), format!("use only_app::get\n{GO}")).unwrap();
+    std::fs::write(
+        dir.join("src/main.wj"),
+        "mod only_app\nuse libx::a::user\nfn main() { println(user::go()) }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("libx/src/a/user.wj"),
+        format!("use only_app::get\n{GO}"),
+    )
+    .unwrap();
     let (ok, _, text) = wj(&dir, &["run", "--interpret", "src/main.wj"]);
     assert!(!ok && !text.contains("root"), "{text}");
 
     // two modules of the package share the name: its paths are named from its own root
     std::fs::write(dir.join("libx/src/a/mod.wj"), "pub mod user\npub mod one\n").unwrap();
     std::fs::write(dir.join("libx/src/a/one.wj"), NEAR_ONE).unwrap();
-    std::fs::write(dir.join("libx/src/a/user.wj"), format!("use one::get\n{GO}")).unwrap();
+    std::fs::write(
+        dir.join("libx/src/a/user.wj"),
+        format!("use one::get\n{GO}"),
+    )
+    .unwrap();
     let (ok, _, text) = wj(&dir, &["run", "--interpret", "src/main.wj"]);
-    assert!(!ok && text.contains("WJ0225") && text.contains("`crate::a::one` and `crate::one`"), "{text}");
+    assert!(
+        !ok && text.contains("WJ0225") && text.contains("`crate::a::one` and `crate::one`"),
+        "{text}"
+    );
 }
 
 /// `wj check` judges what comes in through a bare import like any other import.
@@ -224,21 +398,38 @@ fn the_checker_follows_a_bare_import() {
     let user = "use helper::{there, two, hidden}\npub fn go() -> bool { there(\"none\") }\npub fn sum() -> int { two(1) + hidden() }\n";
     let dir = program(
         "checked",
-        &[("main.wj", "mod a\nfn main() { println(\"${a::user::go()}\") }\n"), ("a/mod.wj", "pub mod helper\npub mod user\n"), ("a/helper.wj", helper), ("a/user.wj", user)],
+        &[
+            (
+                "main.wj",
+                "mod a\nfn main() { println(\"${a::user::go()}\") }\n",
+            ),
+            ("a/mod.wj", "pub mod helper\npub mod user\n"),
+            ("a/helper.wj", helper),
+            ("a/user.wj", user),
+        ],
     );
     let (_, _, text) = wj(&dir, &["check", "."]);
     for code in ["WJ0019", "WJ0013"] {
         assert!(text.contains(code), "{code} is missing:\n{text}");
     }
 
-    let user = |call: &str| format!("use helper::files\npub fn go() -> bool {{ files::{call}(\"none\") }}\n");
+    let user = |call: &str| {
+        format!("use helper::files\npub fn go() -> bool {{ files::{call}(\"none\") }}\n")
+    };
     for (call, declared) in [("exists", true), ("no_such_function", false)] {
         std::fs::write(dir.join("a/helper.wj"), "pub use std::fs as files\n").unwrap();
         std::fs::write(dir.join("a/user.wj"), user(call)).unwrap();
         let (ok, _, text) = wj(&dir, &["check", "."]);
-        assert_eq!(ok, declared, "`{call}` in std::fs through the module beside the file:\n{text}");
+        assert_eq!(
+            ok, declared,
+            "`{call}` in std::fs through the module beside the file:\n{text}"
+        );
     }
-    std::fs::write(dir.join("a/user.wj"), "use helper::files::no_such_function\npub fn go() -> bool { true }\n").unwrap();
+    std::fs::write(
+        dir.join("a/user.wj"),
+        "use helper::files::no_such_function\npub fn go() -> bool { true }\n",
+    )
+    .unwrap();
     let (ok, _, text) = wj(&dir, &["check", "."]);
     assert!(!ok, "{text}");
 }
@@ -249,29 +440,69 @@ fn the_checker_follows_a_bare_import() {
 fn a_compiled_run_refuses_a_call_into_a_module_that_is_not_imported() {
     let main = MAIN.replacen("mod one\n", "", 1);
     let user = "pub fn go() -> string { one::get() }\n";
-    let dir = program("not-imported", &[("main.wj", &main), ("a/mod.wj", FOLDER), ("a/one.wj", NEAR_ONE), ("a/user.wj", user)]);
+    let dir = program(
+        "not-imported",
+        &[
+            ("main.wj", &main),
+            ("a/mod.wj", FOLDER),
+            ("a/one.wj", NEAR_ONE),
+            ("a/user.wj", user),
+        ],
+    );
     refused(&dir, &["WJ0002", "cannot find module `one` in this scope"]);
 
     // a module of its own hides the one beside the file
     let user = "pub mod one { pub fn get() -> string { \"own\" } }\nuse one::get\npub fn go() -> string { get() }\n";
-    let dir = program("own-module", &[("main.wj", &main), ("a/mod.wj", FOLDER), ("a/one.wj", "pub fn other() -> int { 1 }\n"), ("a/user.wj", user)]);
+    let dir = program(
+        "own-module",
+        &[
+            ("main.wj", &main),
+            ("a/mod.wj", FOLDER),
+            ("a/one.wj", "pub fn other() -> int { 1 }\n"),
+            ("a/user.wj", user),
+        ],
+    );
     let (ok, _, text) = wj(&dir, &["check", "."]);
     assert!(ok, "{text}");
 
     // an imported function of that name is no second module, and hides none
     let user = "use std::env::args as one\nuse one::get\npub fn go() -> string { \"${get()}${one().len() * 0}\" }\n";
-    let near = [("a/mod.wj", FOLDER), ("a/one.wj", NEAR_ONE), ("a/user.wj", user)];
-    let dir = program("imported-function", &[&[("main.wj", main.as_str())][..], &near].concat());
+    let near = [
+        ("a/mod.wj", FOLDER),
+        ("a/one.wj", NEAR_ONE),
+        ("a/user.wj", user),
+    ];
+    let dir = program(
+        "imported-function",
+        &[&[("main.wj", main.as_str())][..], &near].concat(),
+    );
     let (ok, _, text) = wj(&dir, &["check", "."]);
     assert!(ok, "{text}");
-    let dir = program("imported-function-two", &[&[("main.wj", MAIN), ("one.wj", ROOT_ONE)][..], &near].concat());
+    let dir = program(
+        "imported-function-two",
+        &[&[("main.wj", MAIN), ("one.wj", ROOT_ONE)][..], &near].concat(),
+    );
     let (ok, _, text) = wj(&dir, &["check", "."]);
-    assert!(!ok && text.contains("`crate::a::one` and `crate::one`"), "{text}");
+    assert!(
+        !ok && text.contains("`crate::a::one` and `crate::one`"),
+        "{text}"
+    );
 
     let user = "pub fn go() -> string { use one; one::get() }\n";
-    let dir = program("body-import", &[("main.wj", &main), ("a/mod.wj", FOLDER), ("a/one.wj", NEAR_ONE), ("a/user.wj", user)]);
+    let dir = program(
+        "body-import",
+        &[
+            ("main.wj", &main),
+            ("a/mod.wj", FOLDER),
+            ("a/one.wj", NEAR_ONE),
+            ("a/user.wj", user),
+        ],
+    );
     let (_, _, text) = wj(&dir, &["check", "."]);
-    assert!(!text.contains("cannot find module"), "the body imports it:\n{text}");
+    assert!(
+        !text.contains("cannot find module"),
+        "the body imports it:\n{text}"
+    );
 }
 
 /// A folder at the source root that holds no module (assets, shaders) is not a module of the program: a renamed import
@@ -296,6 +527,9 @@ fn a_folder_that_is_no_module_does_not_hide_a_package() {
     let (ok, _, text) = wj(&dir, &["build", "src/main.wj", "--no-cargo", "-o", "out"]);
     assert!(ok, "{text}");
     let user = std::fs::read_to_string(dir.join("out/user.rs")).unwrap();
-    assert!(user.contains("use one as o;") && !user.contains("crate::one"), "the import names the package:\n{user}");
+    assert!(
+        user.contains("use one as o;") && !user.contains("crate::one"),
+        "the import names the package:\n{user}"
+    );
     prints(&dir, "src/main.wj", &["package"]);
 }

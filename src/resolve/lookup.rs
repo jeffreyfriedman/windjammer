@@ -256,7 +256,8 @@ impl<'a> Collected<'a> {
     /// Does a path in `module` reach what the scope of `root` has? A package sees the other packages mounted at the root
     /// of the program, and nothing of the program itself.
     pub(super) fn seen_from(&self, module: DefId, root: DefId, found: &Found) -> bool {
-        root == self.crate_root_of(module) || matches!(found, Found::Def(d) if self.crate_roots.contains(d))
+        root == self.crate_root_of(module)
+            || matches!(found, Found::Def(d) if self.crate_roots.contains(d))
     }
 
     fn step(&self, cur: Vec<Found>, seg: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {

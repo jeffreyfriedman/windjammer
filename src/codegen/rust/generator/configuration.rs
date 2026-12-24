@@ -257,7 +257,10 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// Where each bare import of the file being generated starts (`crate::resolve::import_starts`, by the path as
     /// written): the import writer takes these over the files it can see around the output.
-    pub fn set_import_starts(&mut self, starts: std::collections::HashMap<String, crate::resolve::ImportStart>) {
+    pub fn set_import_starts(
+        &mut self,
+        starts: std::collections::HashMap<String, crate::resolve::ImportStart>,
+    ) {
         self.import_starts = starts;
     }
 }
