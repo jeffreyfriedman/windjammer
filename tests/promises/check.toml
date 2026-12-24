@@ -459,6 +459,14 @@ args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
 [[case]]
+name = "check rejects a type's function called with a dot (WJ0213)"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let v = Vec.new()\n    println(\"${v.len()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0213\"", "Vec::new(..)"]
+
+[[case]]
 name = "check leaves out generated directories and says so"
 polarity = "positive"
 files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/src/main.wj" = "fn main() {\n    println(\"ok\")\n}\n", "proj/gen/old.wj" = "fn main( {\n" }

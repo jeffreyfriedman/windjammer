@@ -425,6 +425,21 @@ impl<'ast> CodeGenerator<'ast> {
             || self.ffi_module_aliases.contains(name)
     }
 
+    /// Does `name.method(..)` keep its dot although `name` looks like a path root? An enum variant path, which
+    /// parses as one identifier (`ShaderFile::HiZCull.to_path()`), or a unit struct's value (`Logger.log(..)`),
+    /// by the rule `wj check` uses for WJ0213 ([`crate::resolve::is_unit_value_call`]).
+    pub(in crate::codegen::rust) fn dot_call_names_a_value(
+        &self,
+        name: &str,
+        method: &str,
+    ) -> bool {
+        let facts = &self.idiom.unit_values;
+        Self::is_enum_variant_qualified_path(name)
+            || !self.identifier_is_local_binding(name)
+                && !self.identifier_names_constant(name)
+                && crate::resolve::is_unit_value_call(&facts.file, &facts.crate_wide, name, method)
+    }
+
     /// Single-file inline `mod gpu { … }` callees (`gpu::load_shader`) — registry cannot
     /// prove module origin, so string literal coercion stays conservative (no `.to_string()`).
     pub(in crate::codegen::rust) fn inline_module_qualified_call(&self, func_name: &str) -> bool {

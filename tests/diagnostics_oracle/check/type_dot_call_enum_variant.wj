@@ -1,0 +1,14 @@
+// expect: WJ0213
+enum Shape {
+    Circle(f64),
+    Square(f64),
+}
+
+fn main() {
+    let s = Shape.Circle(5.0)
+//~@13+5 ERROR WJ0213 `Shape.Circle(..)`: `Shape` is a type, and a type's functions are called with `::`
+    match s {
+        Shape::Circle(r) => println("${r}"),
+        Shape::Square(w) => println("${w}"),
+    }
+}

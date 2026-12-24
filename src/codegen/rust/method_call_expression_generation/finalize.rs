@@ -1624,8 +1624,8 @@ impl<'ast> CodeGenerator<'ast> {
         let separator = match object {
             Expression::Call { .. } | Expression::MethodCall { .. } => ".", // Instance method on return value
             Expression::Identifier { name, .. } => {
-                // Enum variant paths parse as one identifier: `ShaderFile::HiZCull.to_path()`
-                if Self::is_enum_variant_qualified_path(name) {
+                // An enum variant path (`ShaderFile::HiZCull.to_path()`) or a unit struct (`Logger.log(..)`)
+                if self.dot_call_names_a_value(name, method) {
                     "."
                 } else if self.identifier_is_static_call_root(name) {
                     "::" // Vec::new(), std::fs::read(), tokio::spawn()

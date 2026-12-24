@@ -6,7 +6,7 @@ use csv
 // Read CSV from string, returns vector of string records
 fn parse(data: string) -> Result<Vec<Vec<string>>, string> {
     let mut reader = csv.Reader.from_reader(data.as_bytes())
-    let mut records = Vec.new()
+    let mut records = Vec::new()
     
     for result in reader.records() {
         let record = result?
@@ -27,7 +27,7 @@ fn parse_with_headers(data: string) -> Result<(Vec<string>, Vec<Vec<string>>), s
         .collect()
     
     // Get records
-    let mut records = Vec.new()
+    let mut records = Vec::new()
     for result in reader.records() {
         let record = result?
         let row: Vec<string> = record.map(|field| "${field}").collect()
@@ -74,7 +74,7 @@ fn write_with_headers(headers: &[string], records: &[Vec<string>]) -> Result<str
 // Parse CSV from bytes
 fn parse_bytes(data: &[u8]) -> Result<Vec<Vec<string>>, string> {
     let mut reader = csv.Reader.from_reader(data)
-    let mut records = Vec.new()
+    let mut records = Vec::new()
     
     for result in reader.records() {
         let record = result?

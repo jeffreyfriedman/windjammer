@@ -584,6 +584,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
+            code: "WJ0213".to_string(),
+            title: "Type's function called with a dot".to_string(),
+            explanation: "A type name is followed by `.` and a call, as in `Vec.new()` or `String.from_utf8(b)`. A type is not a value: its functions (`new`, `from_utf8`, `with_capacity`) are reached with `::`. A dot works only on a value.".to_string(),
+            causes: vec!["`let v = Vec.new()`: `Vec` is a type, so there is nothing for the dot to read from.".to_string()],
+            solutions: vec!["Write the path form: `Vec::new()`, `String::from_utf8(b)`".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
             code: "WJ0214".to_string(),
             title: "Method call two traits in scope both answer".to_string(),
             explanation: "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we. Call the trait you mean, `Trait::m(x)`; the interpreter refuses the same call at run time. When only one of the traits is in scope the call is fine.".to_string(),
@@ -591,6 +601,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             solutions: vec!["Write `a::Port::id(t)` (or `Port::id(t)` under the import you mean), or leave the trait you do not need out of scope.".to_string()],
             example: None,
             rust_codes: vec!["E0034".to_string()],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
+            code: "WJ0221".to_string(),
+            title: "Windjammer package linked by Cargo.toml but not declared in wj.toml".to_string(),
+            explanation: "A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]`. `wj.toml` is the one source of a package's Windjammer dependencies: the interpreter loads dependency source from it and the compiled build orders packages by it, so an edge only Cargo knows is a failure at run time (and a silent difference between the two loops). Declare the edge in `wj.toml`; the message names the line to add.".to_string(),
+            causes: vec!["`Cargo.toml` has `sib = { path = \"../sib\" }` where `../sib` is a Windjammer package, and `wj.toml` has no `sib` dependency.".to_string()],
+            solutions: vec!["Add `sib = { path = \"../sib\" }` under `[dependencies]` in `wj.toml` (the message gives the exact line).".to_string()],
+            example: None,
+            rust_codes: vec![],
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {

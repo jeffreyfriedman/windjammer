@@ -8,6 +8,7 @@ mod paths;
 mod prelude;
 mod reexports;
 mod res;
+mod unit_value;
 mod uses;
 mod visibility;
 mod walk;
@@ -25,6 +26,7 @@ pub use res::{
     DiagnosticKind, ExprKey, ExtensionCall, ExtensionCallKind, FnRef, OpenTraitCall, Reason, Res,
     ResolveReport,
 };
+pub use unit_value::{is_unit_value_call, UnitValueFacts};
 
 use crate::parser::ast::core::Program;
 use std::path::{Path, PathBuf};

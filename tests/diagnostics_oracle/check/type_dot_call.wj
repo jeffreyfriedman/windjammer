@@ -1,0 +1,6 @@
+// expect: WJ0213
+fn main() {
+    let v = Vec.new()
+//~@13+3 ERROR WJ0213 `Vec.new(..)`: `Vec` is a type, and a type's functions are called with `::`
+    println("${v.len()}")
+}

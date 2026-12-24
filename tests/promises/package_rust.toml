@@ -1,0 +1,36 @@
+# Acceptance cases for a package's own Rust half under `wj test --interpret` (docs/design/interp-package-rust-half.md):
+# the edge between two Windjammer packages is declared in wj.toml, never inferred from Cargo.toml (WJ0221).
+
+[[case]]
+name = "a Cargo.toml link to a Windjammer package that wj.toml does not declare is refused with the line to add (WJ0221)"
+polarity = "negative"
+files = { "sib/wj.toml" = "[package]\nname = \"sib\"\nversion = \"0.1.0\"\n\n[lib]\n", "sib/Cargo.toml" = "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n", "sib/lib.rs" = "mod ffi;\ninclude!(\"gen/mod.rs\");\n", "sib/ffi/mod.rs" = "pub mod helper;\n", "sib/ffi/helper.rs" = "#[no_mangle]\npub extern \"C\" fn sib_twice_ffi(x: i64) -> i64 {\n    x * 2\n}\n", "sib/src/mod.wj" = "pub mod twice\n", "sib/src/twice.wj" = "extern fn sib_twice_ffi(x: i64) -> i64\n\npub fn twice(x: i64) -> i64 {\n    sib_twice_ffi(x)\n}\n", "app/wj.toml" = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n\n[capabilities]\nffi = [\"app_quad_ffi\", \"sib_twice_ffi\"]\n", "app/Cargo.toml" = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\nsib = { path = \"../sib\" }\n", "app/lib.rs" = "mod ffi;\ninclude!(\"gen/mod.rs\");\n", "app/ffi/mod.rs" = "pub mod quad;\n", "app/ffi/quad.rs" = "#[no_mangle]\npub extern \"C\" fn app_quad_ffi(x: i64) -> i64 {\n    sib::ffi::helper::twice(sib::ffi::helper::twice(x))\n}\n", "app/src/mod.wj" = "pub mod quad\n", "app/src/quad.wj" = "extern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n", "app/tests/quad_test.wj" = "use std::test\nuse crate::quad::quad\n\n@test\nfn quad_through_the_sibling() {\n    assert_eq(quad(5), 20)\n}\n" }
+args = ["test", "--interpret", "tests"]
+cwd = "app"
+output_has = ["WJ0221", "does not declare it", "sib = { path = \"../sib\" }"]
+
+[[case]]
+name = "wj explain WJ0221 describes the undeclared edge and the fix"
+polarity = "positive"
+args = ["explain", "WJ0221"]
+stdout_has = ["Cargo.toml", "wj.toml", "[dependencies]"]
+
+[[case]]
+name = "wj explain W0020 describes the warning for a Rust half that names a sibling's generated items"
+polarity = "positive"
+args = ["explain", "W0020"]
+stdout_has = ["ffi", "sibling"]
+
+[[case]]
+name = "an extern fn nothing defines is a W0021 warning naming the symbol and the file, and the tests that do not call it run"
+polarity = "positive"
+files = { "app/wj.toml" = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n", "app/Cargo.toml" = "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n", "app/lib.rs" = "mod ffi;\ninclude!(\"gen/mod.rs\");\n", "app/ffi/mod.rs" = "#[no_mangle]\npub extern \"C\" fn app_quad_ffi(x: i64) -> i64 {\n    x * 4\n}\n", "app/src/mod.wj" = "pub mod quad\n", "app/src/quad.wj" = "extern fn app_quad_fff(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    x * 4\n}\n", "app/tests/quad_test.wj" = "use std::test\nuse crate::quad::quad\n\n@test\nfn quad_without_the_extern() {\n    assert_eq(quad(5), 20)\n}\n" }
+args = ["test", "--interpret", "tests"]
+cwd = "app"
+output_has = ["W0021", "app_quad_fff", "quad.wj"]
+
+[[case]]
+name = "wj explain W0021 describes an extern fn that nothing defines and the fix"
+polarity = "positive"
+args = ["explain", "W0021"]
+stdout_has = ["extern fn", "ffi", "C library"]

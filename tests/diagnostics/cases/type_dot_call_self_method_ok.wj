@@ -1,0 +1,19 @@
+// expect: none
+// A unit struct's name is also its value: `Logger.log(..)` with a `self` receiver is a value call, not a mistyped `Logger::log`.
+struct Logger;
+
+impl Logger {
+    fn log(self, msg: string) {
+        println("${msg}")
+    }
+
+    fn make() -> Logger {
+        Logger
+    }
+}
+
+fn main() {
+    Logger.log("abc")
+    let l = Logger::make()
+    l.log("def")
+}

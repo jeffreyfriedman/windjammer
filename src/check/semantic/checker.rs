@@ -826,8 +826,49 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         Some(fix)
     }
 
+    /// `Vec.new()`, `String.from_utf8(b)`: a type name followed by `.` is not a path. WJ0213 names the `::` form.
+    /// The one exception is a call on a unit struct's value (`Logger.log(..)`), by the rule the Rust backend keeps
+    /// the dot with ([`crate::resolve::is_unit_value_call`]).
+    fn dot_assoc_call(
+        &mut self,
+        object: &Expression<'_>,
+        method: &str,
+        loc: &SourceLocation,
+    ) -> bool {
+        let Expression::Identifier { name, .. } = object else {
+            return false;
+        };
+        let cx = &self.cx;
+        let is_type = cx.idx.types.contains(name) || crate::resolve::is_prelude_type(name);
+        if self.locals.contains(name)
+            || !is_type
+            || crate::resolve::is_unit_value_call(
+                &cx.names.unit_values,
+                &cx.idx.unit_values,
+                name,
+                method,
+            )
+        {
+            return false;
+        }
+        let mut d = Diagnostic::error(
+            "WJ0213",
+            format!("`{name}.{method}(..)`: `{name}` is a type, and a type's functions are called with `::`"),
+        );
+        if let Some(sp) = self.cx.loc.word(loc, name) {
+            d = d.at(sp.with_label("type name used like a value"));
+        }
+        self.cx
+            .out
+            .push(d.with_help(format!("write `{name}::{method}(..)`")));
+        true
+    }
+
     /// `x.m()` where `x` is known to be a user struct/enum: `m` must exist on it (WJ0015).
     fn method_call(&mut self, object: &Expression<'_>, method: &str, loc: &SourceLocation) {
+        if self.dot_assoc_call(object, method, loc) {
+            return;
+        }
         self.unknown_anywhere(object, method, loc);
         if let Some(root) = self.iterator_of(object) {
             if iterators::lists_only(method, &root) {

@@ -14,7 +14,7 @@ fn main() {
     let mut d = 1
     let r = p.m(d)
     let mut k = 5
-    let q = P.make(k)
+    let q = P::make(k)
     let mut v = [1, 2]
     let e = p.m(v[1])
     let mut o = P { n: 7 }

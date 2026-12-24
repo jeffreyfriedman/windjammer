@@ -154,7 +154,7 @@ fn main() {
     p.m(d + 1)
     p.m(v[2])
     for i in 0..2 { p.m(1) }
-    let q = P.make(4)
+    let q = P::make(4)
     let mut t = "s"
     let mut e: f32 = 1.0
     let mut b = true

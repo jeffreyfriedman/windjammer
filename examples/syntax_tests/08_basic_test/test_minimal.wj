@@ -16,8 +16,8 @@ enum Shape {
 
 fn area(shape: &Shape) -> f64 {
     match shape {
-        Shape.Circle(radius) => 3.14159 * radius * radius,
-        Shape.Square(side) => side * side,
+        Shape::Circle(radius) => 3.14159 * radius * radius,
+        Shape::Square(side) => side * side,
     }
 }
 
@@ -33,7 +33,7 @@ fn main() {
     let p = Point::new(3, 4)
     println("Point(${p.x}, ${p.y})")
     
-    let circle = Shape.Circle(5.0)
+    let circle = Shape::Circle(5.0)
     println("Circle area: ${area(&circle)}")
     
     println("fibonacci(10) = ${fibonacci(10)}")

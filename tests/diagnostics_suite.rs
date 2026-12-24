@@ -59,6 +59,28 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// One table per severity: a `WJxxxx` code is an error; a warning is a `Wxxxx` code of the lints table.
+#[test]
+fn a_warning_lives_in_the_warnings_table_not_the_error_table() {
+    use windjammer::diagnostics::model::Severity;
+    let misplaced: Vec<&str> = codes::all()
+        .filter(|c| c.code.starts_with("WJ") && matches!(c.severity, Severity::Warning))
+        .map(|c| c.code)
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "warnings with a WJ code (give them a W code in codes_lints.rs): {misplaced:?}"
+    );
+    assert!(matches!(
+        codes::lookup("W0020").map(|c| c.severity),
+        Some(Severity::Warning)
+    ));
+    assert!(
+        codes::lookup("WJ0222").is_none(),
+        "WJ0222 moved to W0020; a code is never reused"
+    );
+}
+
 /// A code literal anywhere in `src/` (outside the registry itself and tests) must be registered.
 #[test]
 fn no_unregistered_code_literals_in_source() {
@@ -261,8 +283,8 @@ fn check_has_no_false_positives_on_the_build_corpus() {
     }
     files.sort();
     let semantic = [
-        "WJ0001", "WJ0002", "WJ0003", "WJ0005", "WJ0006", "WJ0008", "WJ0009", "WJ0013",
-        "WJ0014", "WJ0021", "WJ0051", "WJ0203", "WJ0210", "WJ0211", "WJ0212", "WJ0214",
+        "WJ0001", "WJ0002", "WJ0003", "WJ0005", "WJ0006", "WJ0008", "WJ0009", "WJ0013", "WJ0014",
+        "WJ0021", "WJ0051", "WJ0203", "WJ0210", "WJ0211", "WJ0212", "WJ0213", "WJ0214",
     ];
     // Corpus files the build accepts although they contain a real error that only rustc reports.
     let true_positives = [

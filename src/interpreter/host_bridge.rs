@@ -11,7 +11,7 @@ use super::engine::Interpreter;
 use super::error::{semantic, unsupported, R};
 use super::int::IntTy;
 use super::value::{FloatTy, Value};
-use crate::parser::{Item, Program, Type};
+use crate::parser::{FunctionDecl, Item, Parameter, Program, Type};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -103,8 +103,29 @@ pub struct ExternSig {
 impl ExternSig {
     /// The signature of a declared `extern fn`; `None` when a type cannot cross the bridge (nothing can serve it by signature).
     pub(crate) fn of_def(f: &super::engine::FuncDef) -> Option<ExternSig> {
-        let params = f.params.iter().map(|p| abi_of(Some(&p.type_)).ok().map(|a| (p.name.clone(), a))).collect::<Option<Vec<_>>>()?;
-        Some(ExternSig { name: f.name.clone(), params, ret: abi_of(f.ret).ok()? })
+        Self::of_parts(&f.name, f.params, f.ret)
+    }
+
+    /// The same for a parsed declaration (before the program is loaded).
+    pub(crate) fn of_decl(d: &FunctionDecl<'_>) -> Option<ExternSig> {
+        Self::of_parts(&d.name, &d.parameters, d.return_type.as_ref())
+    }
+
+    fn of_parts(name: &str, params: &[Parameter<'_>], ret: Option<&Type>) -> Option<ExternSig> {
+        let params = params
+            .iter()
+            .map(|p| abi_of(Some(&p.type_)).ok().map(|a| (p.name.clone(), a)))
+            .collect::<Option<Vec<_>>>()?;
+        Some(ExternSig {
+            name: name.to_string(),
+            params,
+            ret: abi_of(ret).ok()?,
+        })
+    }
+
+    /// Does the C library serve this extern fn: the symbol exists and the signature is one the interpreter can call.
+    pub(crate) fn in_c_library(&self) -> bool {
+        super::c_library::callable(self)
     }
 }
 
@@ -245,7 +266,12 @@ impl Interpreter {
     /// Can anything run this `extern fn`: the host bridge, the crate host, or the C library (a scalar signature whose symbol
     /// exists). The one predicate behind both the load warning and the call's trap.
     pub(crate) fn extern_served(&self, name: &str, sig: Option<&ExternSig>) -> bool {
-        self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || sig.is_some_and(super::c_library::callable)
+        self.has_host_fn(name)
+            || self
+                .crate_host
+                .as_ref()
+                .is_some_and(|h| h.extern_path(name).is_some())
+            || sig.is_some_and(ExternSig::in_c_library)
     }
 
     /// The static warning for each `extern fn` the load preflight found unserved, one line each (empty when all are served).

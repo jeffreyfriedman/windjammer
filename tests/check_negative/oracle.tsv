@@ -187,6 +187,7 @@ tests/diagnostics/cases/syntax_unclosed_brace.wj	324af53a05a07dbf	fail	skip
 tests/diagnostics/cases/trait_bound.wj	bcb589dccca50c42	ok	fail
 tests/diagnostics/cases/trait_shared_receiver.wj	836c692046bdb810	fail	skip
 tests/diagnostics/cases/trait_shared_receiver_ok.wj	1940785dd2f30944	ok	ok
+tests/diagnostics/cases/type_dot_call_self_method_ok.wj	b82dbcdc324463b3	ok	ok
 tests/diagnostics/cases/undefined_function.wj	1546e76d874e620e	ok	fail
 tests/diagnostics/cases/undefined_variable.wj	2ce501a4fd3f1281	ok	fail
 tests/diagnostics/cases/undefined_variable_plain.wj	ac44a03ec3f70dfe	ok	fail

@@ -78,7 +78,7 @@ fn process_file(path: string, args: &Args) -> Result<ProcessResult, string> {
 }
 
 fn main() -> Result<(), string> {
-    let args = Args.parse()
+    let args = Args::parse()
     
     // Create output directory if needed
     match &args.output_dir {

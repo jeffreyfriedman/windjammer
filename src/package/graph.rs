@@ -429,7 +429,7 @@ pub fn is_windjammer_path_dep(dir: &Path) -> bool {
 
 /// `path = "../pkg/build"` names the generated output of the Windjammer package `../pkg`: the package is the
 /// dependency (its `src/` and `wj.toml`), not the Rust crate that was transpiled from it.
-fn package_of_build_output(dir: PathBuf) -> PathBuf {
+pub(crate) fn package_of_build_output(dir: PathBuf) -> PathBuf {
     if dir.file_name().is_some_and(|n| n == "build") && classify(&dir) == DepKind::Rust {
         if let Some(parent) = dir.parent() {
             if classify(parent) == DepKind::Windjammer {

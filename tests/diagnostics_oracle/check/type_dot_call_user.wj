@@ -1,0 +1,14 @@
+// expect: WJ0213
+struct Point { x: int }
+
+impl Point {
+    fn origin() -> Point {
+        Point { x: 0 }
+    }
+}
+
+fn main() {
+    let p = Point.origin()
+//~@13+5 ERROR WJ0213 `Point.origin(..)`: `Point` is a type, and a type's functions are called with `::`
+    println("${p.x}")
+}

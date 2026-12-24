@@ -1,7 +1,7 @@
 //! Project-wide symbol index: structs, functions and the names each file brings into scope.
 
 use crate::parser::{FunctionDecl, ImplBlock, Item, Program, Type};
-use crate::resolve::{Collected, DefId, DefKind, Found};
+use crate::resolve::{Collected, DefId, DefKind, Found, UnitValueFacts};
 use std::collections::{HashMap, HashSet};
 
 pub struct StructInfo {
@@ -28,6 +28,8 @@ pub struct Index {
     pub fns: HashMap<String, Vec<FnInfo>>,
     /// Every user-declared type-like name (struct, enum, trait, alias, bound).
     pub types: HashSet<String>,
+    /// The project's unit structs and their `self` methods (`Logger.log(..)` is then a value call).
+    pub unit_values: UnitValueFacts,
     /// Struct/enum name -> methods available on it (inherent, project-trait and known std-trait impls).
     pub methods: HashMap<String, HashSet<String>>,
     /// (type, method) -> signatures of the methods an `impl` of a concrete type declares (one entry per impl).
@@ -149,6 +151,8 @@ pub struct FileNames {
     pub crate_types: HashSet<String>,
     /// Names imported from another crate (`use wj_stats::median`): a project function of the same name is not it.
     pub foreign: HashSet<String>,
+    /// The file's own unit structs and their `self` methods.
+    pub unit_values: UnitValueFacts,
 }
 
 /// Std modules usable without an explicit `use` (auto-imported by the compiler).
@@ -201,6 +205,7 @@ impl Index {
         idx.collect_traits(resolved);
         for p in programs {
             idx.add_items(&p.items);
+            idx.unit_values.add(&p.items);
         }
         let mut modules: Vec<String> = programs.iter().flat_map(|p| crate::check::std_calls::std_imports(&p.items).into_values()).collect();
         modules.sort();
@@ -503,6 +508,7 @@ impl FileNames {
     pub fn collect(items: &[Item<'_>]) -> Self {
         let mut n = FileNames::default();
         n.add(items);
+        n.unit_values = UnitValueFacts::of(items);
         n
     }
 
