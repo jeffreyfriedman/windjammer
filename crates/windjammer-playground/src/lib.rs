@@ -85,7 +85,7 @@ pub fn run_project(files: &[(String, String)], opts: &Options) -> Outcome {
         out.stderr.push('\n');
     }
     out.exit_code = code;
-    out.steps = it.usage().0;
+    out.fuel_used = it.usage().0;
     out
 }
 

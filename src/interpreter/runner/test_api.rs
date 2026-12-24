@@ -31,6 +31,7 @@ pub fn run_specs_shared_with(
         parse,
         JitSwitches::default(),
         None,
+        None,
     )
     .0
 }

@@ -61,7 +61,7 @@ function show(r, ms) {
     : r.exit_code === 124 ? "Stopped at a limit"
     : r.exit_code === 126 ? "Denied: the playground grants no files, network or environment"
     : `Exited with status ${r.exit_code}`;
-  const steps = typeof r.steps === "number" ? `, ${r.steps.toLocaleString()} steps` : "";
+  const steps = typeof r.fuel_used === "number" ? `, ${r.fuel_used.toLocaleString()} steps` : "";
   setStatus(`${what} (exit ${r.exit_code}${steps}, ${Math.round(ms)} ms)`, r.exit_code === 0 ? "ok" : "error");
 }
 

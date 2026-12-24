@@ -4,7 +4,7 @@
 The Windjammer interpreter for the book's browser playground (ADR-0034): `run(source)` compiled to `wasm32-unknown-unknown`, loaded by `docs/book/playground/` in a Web Worker.
 
 ## Inputs/Outputs
-In: one program's source text, fuel and output limits, a seed. Out: `Outcome { stdout, stderr, diagnostics (wj check JSON), exit_code, steps }`, as JSON across the wasm boundary.
+In: one program's source text, fuel and output limits, a seed. Out: `Outcome { stdout, stderr, diagnostics (wj check JSON), exit_code, fuel_used }`, as JSON across the wasm boundary.
 
 ## Invariants
 - A run is `wj run --interpret --sandbox --simulate --seed N --limits fuel=F,output=B` on one in-memory file: `wj check` first (errors refuse the run), then the tree walker under `Grant::sandbox`, the simulated world and the limits. `scripts/book/book_samples.wj --wasm` holds it to exactly that native command on every book sample.
