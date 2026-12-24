@@ -96,6 +96,47 @@ fn main() {
     assert_eq!(verified("regex-json", program), "true false\ntrue\nfalse\n\"a \\\"quote\\\"\\n\"\n");
 }
 
+/// Standard error of `wj run <engine>` on `program`, without the time stamps of the log lines.
+fn log_lines(engine: &str, program: &str) -> Vec<String> {
+    let dir = Scratch::new("std-log");
+    let file = dir.join("prog.wj");
+    std::fs::write(&file, program).unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["run", engine, "--allow", "env.read=RUST_LOG"])
+        .arg(&file)
+        .current_dir(dir.path())
+        .env_remove("RUST_LOG")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(o.status.success(), "{engine}: {err}");
+    assert_eq!(String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"), "false false\ntrue true true false false\n", "{engine}");
+    err.lines().filter(|l| l.contains("log_mod]")).map(|l| l.split_once('Z').map_or(l, |(_, rest)| rest).to_string()).collect()
+}
+
+#[test]
+fn log_with_context_and_the_level_checks_are_the_same_in_both_engines() {
+    let program = r#"use std::log
+
+fn main() {
+    println("${log.error_enabled()} ${log.info_enabled()}")
+    log.error_with("before init", "k", "v")
+    log.init_with_level(log::LogLevel::Info)
+    println("${log.error_enabled()} ${log.warn_enabled()} ${log.info_enabled()} ${log.debug_enabled()} ${log.trace_enabled()}")
+    log.error_with("failed", "code", "7")
+    log.warn_with("slow", "ms", "80")
+    log.info_with("started", "port", "3000")
+    log.debug_with("hidden", "k", "v")
+    log.trace_with("hidden", "k", "v")
+}
+"#;
+    let interpreted = log_lines("--interpret", program);
+    let line = |level: &str, text: &str| format!(" {level:<5} windjammer_runtime::log_mod] {text}");
+    assert_eq!(interpreted, [line("ERROR", "failed code=7"), line("WARN", "slow ms=80"), line("INFO", "started port=3000")]);
+    assert_eq!(log_lines("--compiled", program), interpreted);
+}
+
 /// `join` and `file_name` have one spelling, `std::path`: the `std::fs` forms are gone and `wj check` says so.
 #[test]
 fn join_and_file_name_have_one_spelling_under_path() {

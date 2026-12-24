@@ -77,6 +77,56 @@ pub fn trace(message: &str) {
     log::trace!("{}", message);
 }
 
+/// Log error message with one `key=value`
+pub fn error_with(message: &str, key: &str, value: &str) {
+    log::error!("{}", crate::log_core::with_context(message, key, value));
+}
+
+/// Log warning message with one `key=value`
+pub fn warn_with(message: &str, key: &str, value: &str) {
+    log::warn!("{}", crate::log_core::with_context(message, key, value));
+}
+
+/// Log info message with one `key=value`
+pub fn info_with(message: &str, key: &str, value: &str) {
+    log::info!("{}", crate::log_core::with_context(message, key, value));
+}
+
+/// Log debug message with one `key=value`
+pub fn debug_with(message: &str, key: &str, value: &str) {
+    log::debug!("{}", crate::log_core::with_context(message, key, value));
+}
+
+/// Log trace message with one `key=value`
+pub fn trace_with(message: &str, key: &str, value: &str) {
+    log::trace!("{}", crate::log_core::with_context(message, key, value));
+}
+
+/// Whether error messages are written
+pub fn error_enabled() -> bool {
+    log::log_enabled!(log::Level::Error)
+}
+
+/// Whether warn messages are written
+pub fn warn_enabled() -> bool {
+    log::log_enabled!(log::Level::Warn)
+}
+
+/// Whether info messages are written
+pub fn info_enabled() -> bool {
+    log::log_enabled!(log::Level::Info)
+}
+
+/// Whether debug messages are written
+pub fn debug_enabled() -> bool {
+    log::log_enabled!(log::Level::Debug)
+}
+
+/// Whether trace messages are written
+pub fn trace_enabled() -> bool {
+    log::log_enabled!(log::Level::Trace)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

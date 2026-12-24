@@ -5,7 +5,7 @@
 use super::core_value::core_value;
 use super::*;
 use crate::interpreter::native::{downcast, Native};
-use crate::interpreter::path_core;
+use crate::interpreter::{log_core, path_core};
 use rand::{Rng as _, SeedableRng};
 use std::any::Any;
 use std::path::Path;
@@ -472,12 +472,12 @@ fn register_uuid_log_strings(r: &mut Registry) {
     macro_rules! log_fn {
         ($($path:literal, $with:literal, $en:literal, $lvl:expr);*) => {$(
             r.func($path, |it, a| {
-                it.log_emit($lvl, &arg_str(&a, 0, $path)?, None);
+                it.log_emit($lvl, &arg_str(&a, 0, $path)?);
                 Ok(Value::Unit)
             });
             r.func($with, |it, a| {
-                let kv = (arg_str(&a, 1, $with)?, arg_str(&a, 2, $with)?);
-                it.log_emit($lvl, &arg_str(&a, 0, $with)?, Some(kv));
+                let text = log_core::with_context(&arg_str(&a, 0, $with)?, &arg_str(&a, 1, $with)?, &arg_str(&a, 2, $with)?);
+                it.log_emit($lvl, &text);
                 Ok(Value::Unit)
             });
             r.func($en, |it, _| Ok(Value::Bool(it.log_enabled($lvl))));
@@ -632,7 +632,7 @@ impl Interpreter {
         matches!(self.log_level, Some(l) if level <= l)
     }
 
-    pub(crate) fn log_emit(&mut self, level: i32, msg: &str, kv: Option<(Rc<String>, Rc<String>)>) {
+    pub(crate) fn log_emit(&mut self, level: i32, msg: &str) {
         if !self.log_enabled(level) {
             return;
         }
@@ -640,7 +640,6 @@ impl Interpreter {
         let ts = chrono::DateTime::from_timestamp((self.wall_ns() / 1_000_000_000) as i64, 0)
             .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string())
             .unwrap_or_default();
-        let extra = kv.map(|(k, v)| format!(" {}={}", k, v)).unwrap_or_default();
-        self.write_err(&format!("[{} {:<5} windjammer_runtime::log_mod] {}{}\n", ts, name, msg, extra));
+        self.write_err(&format!("[{} {:<5} windjammer_runtime::log_mod] {}\n", ts, name, msg));
     }
 }

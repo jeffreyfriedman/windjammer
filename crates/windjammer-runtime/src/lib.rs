@@ -72,6 +72,8 @@ pub mod ffi;
 pub mod fixtures;
 pub mod io;
 #[cfg(feature = "log")]
+mod log_core;
+#[cfg(feature = "log")]
 pub mod log_mod;
 pub mod marker;
 pub mod math;

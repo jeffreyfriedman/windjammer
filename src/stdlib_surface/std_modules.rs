@@ -117,6 +117,7 @@ const MODULES: &[(&str, u8)] = &[
     ("jwt", WINDJAMMER),
     ("line", RUST_MACRO),
     ("log", WINDJAMMER),
+    ("log_core", WINDJAMMER | INTERNAL),
     ("log_mod", WINDJAMMER),
     ("map", WINDJAMMER),
     ("marker", WINDJAMMER | RUST | PURE),
@@ -324,7 +325,7 @@ mod tests {
         assert_eq!(internal_in("std", "caps"), Some("caps"));
         assert_eq!(internal_in("windjammer_runtime", "caps"), Some("caps"));
         assert_eq!(internal_in("app", "caps"), None);
-        assert_eq!(internal().collect::<Vec<_>>(), vec!["caps", "caps_core", "csv_core", "durable_core", "json_core", "net_core", "path_core", "platform_core", "regex_core", "strings_core"]);
+        assert_eq!(internal().collect::<Vec<_>>(), vec!["caps", "caps_core", "csv_core", "durable_core", "json_core", "log_core", "net_core", "path_core", "platform_core", "regex_core", "strings_core"]);
     }
 
     #[test]

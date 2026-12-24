@@ -36,16 +36,6 @@ csv::writer_with_delimiter
 encoding::json_decode
 encoding::json_encode
 encoding::json_encode_pretty
-log::debug_enabled
-log::debug_with
-log::error_enabled
-log::error_with
-log::info_enabled
-log::info_with
-log::trace_enabled
-log::trace_with
-log::warn_enabled
-log::warn_with
 math::acos
 math::asin
 math::atan
