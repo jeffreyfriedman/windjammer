@@ -128,7 +128,11 @@ fn no_worker_is_one_line_and_the_cpu_output() {
     let p = program("saxpy_rep_f32.wj");
     let cpu = run(&p, None, Arm::NONE);
     let (_d, root) = spool();
-    std::fs::create_dir_all(&root).unwrap();
+    // The worker refuses a spool others can write (022), so make it private whatever the umask is.
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&root).unwrap();
+    }
     let r = run(&p, Some(&root), Arm::NONE);
     assert_eq!((r.code, &r.out), (Some(0), &cpu.out), "{}", r.err);
     assert_eq!(r.err.matches("[gpu] worker: no worker listening").count(), 1, "{}", gpu_lines(&r));
