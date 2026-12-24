@@ -324,9 +324,17 @@ pub fn merge_external_crate_metadata_with_aliases(
                 Some(crate_key.as_str()),
             );
             // Metadata written before `declared_types` existed is stale: rebuild that one fact from the crate's
-            // generated source rather than guess by name.
+            // generated source rather than guess by name. The source sits beside `metadata.json`, whether `path`
+            // named that file or the directory holding it.
             if registry.dependency_declares_type(crate_key, "").is_none() {
-                registry.record_dependency_declared_types(crate_key, &type_derives::declared_type_names_in_dir(path));
+                let generated = meta_path
+                    .parent()
+                    .filter(|dir| !dir.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                registry.record_dependency_declared_types(
+                    crate_key,
+                    &type_derives::declared_type_names_in_dir(generated),
+                );
             }
             continue;
         }
