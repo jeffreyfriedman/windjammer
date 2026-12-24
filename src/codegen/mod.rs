@@ -23,6 +23,7 @@
 pub mod backend;
 pub mod go;
 pub mod javascript;
+pub(crate) mod manifest_deps;
 pub mod portable;
 pub mod rust;
 pub mod wasm;

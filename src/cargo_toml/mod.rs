@@ -258,6 +258,14 @@ mod tests {
     }
 
     #[test]
+    fn wasm_cargo_toml_decodes_json_floats_correctly_rounded() {
+        let t = tempfile::tempdir().unwrap();
+        fs::write(t.path().join("lib.rs"), "pub fn f() {}\n").unwrap();
+        generate_wasm_cargo_toml(t.path(), t.path()).unwrap();
+        crate::codegen::manifest_deps::assert_serde_json_float_roundtrip(&fs::read_to_string(t.path().join("Cargo.toml")).unwrap());
+    }
+
+    #[test]
     fn test_infer_project_name_defaults_to_dir_name_without_config() {
         let temp = std::env::temp_dir().join("wj_infer_default");
         let _ = fs::remove_dir_all(&temp);

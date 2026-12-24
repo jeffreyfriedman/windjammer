@@ -9,7 +9,7 @@ use super::dependency_management::{
     dep_spec_to_cargo_line_with_base, detect_external_crate_deps, find_windjammer_runtime_path_with,
     path_to_toml_string, propagate_source_cargo_deps, walk_rs_files,
 };
-use super::feature_management::{wasm_output_needs_runtime, WEB_SYS_CARGO_FEATURES};
+use super::feature_management::wasm_output_needs_runtime;
 
 /// Scan generated `.rs` files to determine which windjammer-runtime features are needed.
 fn detect_runtime_features(output_dir: &Path, runtime_dir: &Path) -> Vec<String> {
@@ -345,17 +345,7 @@ crate-type = ["cdylib"]
 path = "{lib_rel}"
 
 [dependencies]
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-serde-wasm-bindgen = "0.6"
-web-sys = {{ version = "0.3", features = [
-{web_sys_features}
-] }}
-js-sys = "0.3"
-serde = {{ version = "1.0", features = ["derive"] }}
-serde_json = "1.0"
-console_error_panic_hook = "0.1"
-{smallvec}{runtime}{extra}{getrandom_section}
+{wasm_deps}{smallvec}{runtime}{extra}{getrandom_section}
 [profile.release]
 opt-level = "z"
 lto = true
@@ -365,7 +355,7 @@ lto = true
         pkg = package_name,
         version = crate::cargo_cache::crate_version(output_dir),
         lib_rel = lib_rel,
-        web_sys_features = WEB_SYS_CARGO_FEATURES,
+        wasm_deps = crate::codegen::manifest_deps::wasm_bindgen_dependencies(),
         smallvec = smallvec_line,
         runtime = runtime_line,
         extra = extra_section,
