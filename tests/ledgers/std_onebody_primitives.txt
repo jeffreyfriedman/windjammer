@@ -36,6 +36,7 @@ env::get | process environment syscall behind the env capability
 env::home_dir | process environment syscall behind the env capability
 env::remove | process environment syscall behind the env capability
 env::set | process environment syscall behind the env capability
+env::temp_dir | host temp-directory query (std::env::temp_dir), or the sandbox's private scratch dir: the grant table is the host side
 env::vars | process environment syscall behind the env capability
 process::exit | process control syscall behind the process capability
 process::pid | process control syscall behind the process capability
@@ -79,6 +80,7 @@ crypto::sha512 | cryptographic primitive (digest, MAC, constant-time compare): o
 crypto::hmac_sha256 | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
 crypto::hmac_sha256_bytes | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
 crypto::constant_time_eq | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
+encoding::utf8_decode | UTF-8 validation primitive: one call to the host library's String::from_utf8 (the runtime makes the same call; the error text is the library's)
 math::abs_i64 | numeric primitive on one machine value
 math::max_f64 | numeric primitive on one machine value
 math::max_i64 | numeric primitive on one machine value
