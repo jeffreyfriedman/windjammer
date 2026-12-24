@@ -329,7 +329,8 @@ Widths are decided by the numeric solver in principle (WP 8). Today four compone
 **Rule.** A declared type (`x: u8`, `-> i32`, a struct field type) is exact. It is never widened or narrowed. A type
 written through a `type` alias is the alias's target in every position (SPEC-ITEM-006, ADR-0051 D3): with
 `type Quat = (f32, f32, f32, f32)`, a `rotation: Quat` field initialized with `(0.0, 0.0, 0.0, 1.0)` emits four `f32`
-literals.
+literals. An alias path resolves by declaration in the scope it is written in. `units::Meters` is the alias that
+`units` declares, and a bare `Meters` is its own module's alias or the one `use` imports.
 **Status.** Conforms.
 
 ### NUM-FIELD-DECLARED

@@ -558,7 +558,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             .struct_field_types
             .and_then(|f| f.get(struct_name))
             .and_then(|fs| fs.get(field))
-            .map(|ty| parser_type_to_base_type(&expand_aliases(ty, &self.analyzed.type_aliases)));
+            .map(|ty| self.declared_base(ty));
         match declared {
             Some(base) if base != BaseType::Inferred => {
                 self.note_opaque_formal(&base, v);
@@ -607,13 +607,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 Expression::Literal { value: Literal::Int(_), .. } => Some(false),
                 _ => None,
             };
-            let aliases = &self.analyzed.type_aliases;
             let fits = |s: &crate::analyzer::FunctionSignature| -> bool {
                 let Some(rhs) = rhs_of(s).map(|t| strip_refs_owned(&t)) else { return false };
                 match (&operand, literal) {
                     (Some(t), _) => *t == rhs,
                     (None, Some(float)) => {
-                        let b = parser_type_to_base_type(&expand_aliases(&rhs, aliases));
+                        let b = self.declared_base(&rhs);
                         if float { matches!(b, BaseType::F32 | BaseType::F64) } else { crate::ir::solver::is_integer_type(&b) }
                     }
                     (None, None) => false,
@@ -718,62 +717,22 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     }
 }
 
-/// A type with the file's `type` aliases replaced by their targets (`Pair<int>` with `type Pair<T> = (T, T)` is
-/// `(int, int)`), so the solver reads the structure an alias names.
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// A declared type as the solver sees it: a `type` alias is a synonym (SPEC-ITEM-006,
     /// ADR-0051 D3), so its width is its target's. Every declared position (formal, return,
     /// `let`, `const`, `static`, field, payload) reads its type through here.
     pub(super) fn declared_base(&self, ty: &Type) -> BaseType {
-        parser_type_to_base_type(&expand_aliases(ty, &self.analyzed.type_aliases))
+        parser_type_to_base_type(&self.expand_declared_aliases(ty))
     }
-}
 
-pub(crate) fn expand_aliases(ty: &Type, aliases: &std::collections::HashMap<String, (Vec<String>, Type)>) -> Type {
-    expand_aliases_depth(ty, aliases, 0)
-}
-
-fn expand_aliases_depth(ty: &Type, aliases: &std::collections::HashMap<String, (Vec<String>, Type)>, depth: usize) -> Type {
-    if depth > 8 || aliases.is_empty() {
-        return ty.clone();
-    }
-    let rec = |t: &Type| expand_aliases_depth(t, aliases, depth + 1);
-    match ty {
-        Type::Custom(n) => match aliases.get(n) {
-            Some((params, target)) if params.is_empty() => rec(target),
-            _ => ty.clone(),
-        },
-        Type::Parameterized(n, args) => match aliases.get(n) {
-            Some((params, target)) if params.len() == args.len() => {
-                let args: Vec<Type> = args.iter().map(rec).collect();
-                rec(&substitute_params(target, params, &args))
-            }
-            _ => Type::Parameterized(n.clone(), args.iter().map(rec).collect()),
-        },
-        Type::Vec(x) => Type::Vec(Box::new(rec(x))),
-        Type::Option(x) => Type::Option(Box::new(rec(x))),
-        Type::Reference(x) => Type::Reference(Box::new(rec(x))),
-        Type::MutableReference(x) => Type::MutableReference(Box::new(rec(x))),
-        Type::Array(x, n) => Type::Array(Box::new(rec(x)), *n),
-        Type::Result(a, b) => Type::Result(Box::new(rec(a)), Box::new(rec(b))),
-        Type::Tuple(xs) => Type::Tuple(xs.iter().map(rec).collect()),
-        other => other.clone(),
-    }
-}
-
-fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {
-    let sub = |x: &Type| substitute_params(x, params, args);
-    match t {
-        Type::Custom(n) | Type::Generic(n) => params.iter().position(|p| p == n).map_or_else(|| t.clone(), |i| args[i].clone()),
-        Type::Parameterized(n, xs) => Type::Parameterized(n.clone(), xs.iter().map(sub).collect()),
-        Type::Vec(x) => Type::Vec(Box::new(sub(x))),
-        Type::Option(x) => Type::Option(Box::new(sub(x))),
-        Type::Reference(x) => Type::Reference(Box::new(sub(x))),
-        Type::MutableReference(x) => Type::MutableReference(Box::new(sub(x))),
-        Type::Array(x, n) => Type::Array(Box::new(sub(x)), *n),
-        Type::Result(a, b) => Type::Result(Box::new(sub(a)), Box::new(sub(b))),
-        Type::Tuple(xs) => Type::Tuple(xs.iter().map(sub).collect()),
-        other => other.clone(),
+    /// `ty` with its aliases replaced by their targets, each resolved in this function's module and imports
+    /// (`type_alias::expand_aliases`).
+    pub(super) fn expand_declared_aliases(&self, ty: &Type) -> Type {
+        expand_aliases(
+            ty,
+            &self.analyzed.type_aliases,
+            AliasScope::of_function(self.analyzed),
+        )
     }
 }
 

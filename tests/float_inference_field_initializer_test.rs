@@ -400,3 +400,128 @@ pub mod units {
     );
     assert!(!rust.contains("_f64"), "D3: no literal in this program is f64. Got:\n{rust}");
 }
+
+/// ADR-0051 D3 (NUM-ALIAS): an alias named by its module path (`units::Meters`) resolves to the alias that module
+/// declares, in a `const`, a `static`, a struct field and a function formal. Unresolved, each literal would default to
+/// f64.
+#[test]
+fn test_module_qualified_alias_takes_target_width() {
+    let source = r#"
+pub mod units {
+    pub type Meters = f32
+}
+
+pub const R: units::Meters = 2.5
+
+pub static S: units::Meters = 0.75
+
+pub struct Probe {
+    pub reach: units::Meters,
+}
+
+pub fn probe() -> Probe {
+    Probe { reach: 1.25 }
+}
+
+pub fn half(x: units::Meters) -> units::Meters {
+    x * 0.5
+}
+"#;
+
+    let rust = test_utils::compile_single(source);
+    for (needle, position) in [
+        ("2.5_f32", "a `const` declared as `units::Meters`"),
+        ("0.75_f32", "a `static` declared as `units::Meters`"),
+        (
+            "reach: 1.25_f32",
+            "a struct field declared as `units::Meters`",
+        ),
+        (
+            "x * 0.5_f32",
+            "a formal declared as `units::Meters`, read in the body",
+        ),
+    ] {
+        assert!(
+            rust.contains(needle),
+            "D3: {position} takes the target's f32 width (`{needle}`). Got:\n{rust}"
+        );
+    }
+    assert!(
+        !rust.contains("_f64"),
+        "D3: no literal in this program is f64. Got:\n{rust}"
+    );
+}
+
+/// ADR-0051 D3 (NUM-ALIAS): two modules may each declare an alias of one name with different targets. Each alias is
+/// its own declaration: a bare name inside its module and a qualified path outside both resolve to that module's
+/// alias, never to whichever module registered last.
+#[test]
+fn test_same_alias_name_in_two_modules_resolves_by_module() {
+    let source = r#"
+pub mod a {
+    pub type Speed = f32
+
+    pub const A_LOCAL: Speed = 1.5
+}
+
+pub mod b {
+    pub type Speed = f64
+
+    pub const B_LOCAL: Speed = 2.5
+}
+
+pub const A_ROOT: a::Speed = 3.5
+
+pub const B_ROOT: b::Speed = 4.5
+"#;
+
+    let rust = test_utils::compile_single(source);
+    for (needle, position) in [
+        ("1.5_f32", "a bare `Speed` inside `a`"),
+        ("2.5_f64", "a bare `Speed` inside `b`"),
+        ("3.5_f32", "`a::Speed` at the root"),
+        ("4.5_f64", "`b::Speed` at the root"),
+    ] {
+        assert!(
+            rust.contains(needle),
+            "D3: {position} takes its own module's alias width (`{needle}`). Got:\n{rust}"
+        );
+    }
+}
+
+/// ADR-0051 D3 (NUM-ALIAS): `use units::Meters` brings that alias into scope, so a bare `Meters` is the one `units`
+/// declares, even where another module declares a `Meters` of a different width.
+#[test]
+fn test_imported_alias_resolves_through_use() {
+    let source = r#"
+use units::Meters
+
+pub mod units {
+    pub type Meters = f32
+}
+
+pub mod wide {
+    pub type Meters = f64
+}
+
+pub const R: Meters = 2.5
+
+pub fn half(x: Meters) -> Meters {
+    x * 0.5
+}
+"#;
+
+    let rust = test_utils::compile_single(source);
+    assert!(
+        rust.contains("2.5_f32"),
+        "D3: a `const` declared as an imported alias takes the imported target's f32 width. Got:\n{rust}"
+    );
+    assert!(
+        rust.contains("x * 0.5_f32"),
+        "D3: a formal declared as an imported alias takes the imported target's f32 width. Got:\n{rust}"
+    );
+    assert!(
+        !rust.contains("_f64"),
+        "D3: no literal in this program is f64. Got:\n{rust}"
+    );
+}

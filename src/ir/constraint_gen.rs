@@ -20,7 +20,8 @@ mod stored;
 mod call_result;
 mod opaque_receiver;
 mod structure;
-pub(crate) use structure::expand_aliases;
+mod type_alias;
+pub(crate) use type_alias::{expand_aliases, AliasScope};
 pub(crate) mod text_formals;
 use numeric::{emit_numeric_class_constraint, is_int_literal_tree, literal_rule, literal_to_base_type};
 
@@ -182,9 +183,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             let var = cs.fresh_var();
             param_vars.insert(param.name.clone(), var);
 
-            let base = parser_type_to_base_type(&structure::expand_aliases(
+            let base = parser_type_to_base_type(&expand_aliases(
                 &param.type_,
                 &analyzed.type_aliases,
+                AliasScope::of_function(analyzed),
             ));
             if base != BaseType::Inferred {
                 cs.add_because(
@@ -301,7 +303,11 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         for (idx, inferred_ty) in analyzed.inferred_param_types.iter().enumerate() {
             if let Some(param) = analyzed.decl.parameters.get(idx) {
                 if let Some(&var) = param_vars.get(&param.name) {
-                    let base = parser_type_to_base_type(&structure::expand_aliases(inferred_ty, &analyzed.type_aliases));
+                    let base = parser_type_to_base_type(&expand_aliases(
+                        inferred_ty,
+                        &analyzed.type_aliases,
+                        AliasScope::of_function(analyzed),
+                    ));
                     if base != BaseType::Inferred {
                         cs.add_because(Constraint::TypeIs(var, base.clone()), tagged("TY-ANALYZER-SEED"));
                         emit_numeric_class_constraint(&mut cs, var, &base);
@@ -332,7 +338,13 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             .decl
             .return_type
             .as_ref()
-            .map(|rt| parser_type_to_base_type(&structure::expand_aliases(rt, &analyzed.type_aliases)))
+            .map(|rt| {
+                parser_type_to_base_type(&expand_aliases(
+                    rt,
+                    &analyzed.type_aliases,
+                    AliasScope::of_function(analyzed),
+                ))
+            })
             .unwrap_or(BaseType::Unit);
         if return_base != BaseType::Inferred {
             cs.add_because(Constraint::TypeIs(return_var, return_base.clone()), tagged("NUM-DECLARED"));
@@ -509,7 +521,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 .or_else(|| sig.formal_param_type(param_idx))
                 .or_else(|| sig.param_types.get(param_idx))
             {
-                let base = parser_type_to_base_type(&structure::expand_aliases(ty, &self.analyzed.type_aliases));
+                let base = self.declared_base(ty);
                 self.note_opaque_formal(&base, arg_var);
                 if base == BaseType::Usize {
                     // A `usize` formal is an index slot (ADR-0028): the argument keeps its class and is converted here.
@@ -768,7 +780,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     );
                 }
                 if let Some(ty) = type_ {
-                    let base = parser_type_to_base_type(&structure::expand_aliases(ty, &self.analyzed.type_aliases));
+                    let base = self.declared_base(ty);
                     if let Pattern::Identifier(n) | Pattern::MutBinding(n) = pattern {
                         self.local_decl_types.insert(n.clone(), base.clone());
                     }

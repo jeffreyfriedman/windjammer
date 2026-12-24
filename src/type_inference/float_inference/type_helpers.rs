@@ -165,9 +165,14 @@ impl FloatInference {
     }
 
     /// Extract FloatType from a Type. Aliases are expanded first by the shared, depth-bounded `expand_aliases`
-    /// (generic substitution and cycle safety included), so no alias resolution lives here.
+    /// (generic substitution and cycle safety included), each resolved in the module being walked and the file's
+    /// imports, so no alias resolution lives here.
     fn extract_float_type(&self, ty: &Type) -> Option<FloatType> {
-        let expanded = crate::ir::constraint_gen::expand_aliases(ty, &self.type_aliases);
+        let scope = crate::ir::constraint_gen::AliasScope {
+            module: &self.current_file_module_path,
+            imports: &self.imported_paths,
+        };
+        let expanded = crate::ir::constraint_gen::expand_aliases(ty, &self.type_aliases, scope);
         Self::float_type_of_expanded(&expanded)
     }
 

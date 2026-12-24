@@ -173,6 +173,30 @@ impl<'ast> Analyzer<'ast> {
                     let params = type_params.iter().map(|p| p.name.clone()).collect();
                     std::sync::Arc::make_mut(&mut self.type_aliases).insert(name.clone(), (params, target.clone()));
                 }
+                Item::Mod {
+                    name: mod_name,
+                    items,
+                    ..
+                } => {
+                    // An inline module's aliases are keyed by their module path (`units::Meters`), the identity
+                    // `AnalyzedFunction::module_path` gives (C3): two modules may each declare a `Speed`.
+                    for (module_path, inner) in
+                        crate::analyzer::nested_mod_items::flatten_with_paths(mod_name, items)
+                    {
+                        if let Item::TypeAlias {
+                            name,
+                            type_params,
+                            target,
+                            ..
+                        } = inner
+                        {
+                            let params = type_params.iter().map(|p| p.name.clone()).collect();
+                            let key = format!("{}::{name}", module_path.join("::"));
+                            std::sync::Arc::make_mut(&mut self.type_aliases)
+                                .insert(key, (params, target.clone()));
+                        }
+                    }
+                }
                 _ => {}
             }
         }

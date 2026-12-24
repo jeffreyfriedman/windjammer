@@ -81,6 +81,13 @@ result), `let`, `const` and `static` annotations, reads of a module constant, ca
 constructor arguments and the formal of an operator overload. A literal's width never depends on whether its type was spelled through an alias:
 `rotation: (0.0, 0.0, 0.0, 1.0)` for a `rotation: Quat` field emits four `f32` literals.
 
+An alias is identified by its declaration, the way every other item is. Each alias is registered under its
+module-qualified path (`units::Meters`), so two modules may each declare a `Speed` of a different width. A written
+path resolves in the scope it is written in, through one resolver (`src/ir/constraint_gen/type_alias.rs`) that the
+solver and float inference share. Resolution tries the current module first, then the file's `use` imports, then the
+crate root. It accepts a bare `Meters`, a qualified `units::Meters` and an anchored `crate::`, `self::` or `super::`
+path. A bare name that no scope reaches resolves only when exactly one module declares it.
+
 ## The tests, flipped
 
 Each test now asserts the decided model exactly, with no either-or alternatives:
