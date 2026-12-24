@@ -19,7 +19,7 @@ the interpreter must never print something the compiled program would not print.
 - `compiled_facts.rs`    the compiler's decisions the interpreter adopts: emitted `&mut` parameters, solver literal widths (lazy, per program; kept by content in the store the driver installs, `install_fact_store`: `cli::check` keys it with `check::run_cache`)
 - `generics.rs`, `fasthash.rs`  type-parameter bindings (`T::new()`); address hasher for call-site caches
 - `iter.rs`, `builtins/{iter,shared}.rs`  lazy iterators; Rc/Weak/cells. `heap.rs` reachability: Rc counts, `impl Drop`; `moves.rs` ownership moves
-- `call.rs`, `analysis.rs`  name resolution, calls, closures, inferred-`&mut` parameter analysis
+- `call.rs`, `analysis.rs`, `receiver.rs`  name resolution, calls, closures, inferred-`&mut` parameter analysis; whose value a method's `self` is
 - `from_impls.rs`, `type_keys.rs`, `c_library.rs`  `From` impl choice by argument type; same-name struct/enum keys (`b::P`); scalar `extern fn` in the C library
 - `ops.rs`, `coerce.rs`, `format.rs`, `defaults.rs`  operators, `as`/binding coercions, `format!`, `Default`
 - `intrinsics.rs`        ADR-0014 intrinsics (print/panic/assert/debug/list) driven by `crate::intrinsics::Intrinsic`

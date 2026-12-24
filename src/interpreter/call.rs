@@ -1099,7 +1099,7 @@ impl Interpreter {
             return self.call_user_method(&f, recv, place, args);
         }
         let r = self.call_builtin_method(recv, place, method, args)?;
-        if matches!(method, "push" | "push_back" | "push_front" | "insert" | "send" | "try_send") {
+        if super::receiver::keeps_its_argument(method) {
             self.note_moves(arguments.iter().map(|(_, e)| *e));
         }
         Ok(r)
