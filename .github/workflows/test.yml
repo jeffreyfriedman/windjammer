@@ -30,7 +30,7 @@ jobs:
           components: rustfmt, clippy
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -79,7 +79,7 @@ jobs:
           components: clippy
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Clippy ratchet (counts may only go down)
         run: scripts/ci/clippy-ratchet.sh
@@ -101,7 +101,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build wj
         run: cargo build --release --bin wj
@@ -134,7 +134,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Build wj and wj-docs
         run: cargo build --release --bin wj --bin wj-docs
@@ -159,7 +159,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Run examples/EXAMPLES.toml (interpreter runs with expect, in-process checks)
         run: cargo test --release --features cli --test examples_gate
@@ -336,7 +336,7 @@ jobs:
         run: rustc -vV
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
@@ -468,7 +468,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Install tarpaulin
         run: cargo install cargo-tarpaulin
@@ -494,7 +494,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Install Node.js
         uses: actions/setup-node@v6
@@ -630,7 +630,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       
       - name: Run sccache
-        uses: mozilla-actions/sccache-action@v0.0.9
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6
