@@ -1,0 +1,6 @@
+[[case]]
+name = "eject of a missing input fails"
+polarity = "negative"
+args = ["eject", "{w}/nope.wj", "-o", "{w}/ejected"]
+exit = 1
+output_has = ["does not exist"]

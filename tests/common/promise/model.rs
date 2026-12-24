@@ -1,6 +1,9 @@
 //! Promise registry model: what `wj` promises (derived from the clap tree, the generated error
-//! reference and `docs/promises.toml`) and the acceptance cases in `tests/promises/*.toml`.
+//! reference and the one-file-per-promise registry `registry/promises/*.toml`, whose ratchet lives in
+//! `docs/promises.toml`) and the acceptance cases, one file per case in `tests/promises/<group>/*.toml`
+//! (registry/README.md).
 
+use super::fragments;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -120,21 +123,29 @@ impl Case {
     }
 }
 
+/// `docs/promises.toml` (the `max_pending` ratchet) and every promise in `registry/promises/` (one per file, named
+/// by `fragments::slug` of its id), in file order. A missing registry directory is empty.
 pub fn load_registry(root: &Path) -> Registry {
-    let text = std::fs::read_to_string(root.join("docs/promises.toml")).expect("docs/promises.toml");
-    toml::from_str(&text).unwrap_or_else(|e| panic!("docs/promises.toml: {e}"))
+    let mut text = std::fs::read_to_string(root.join("docs/promises.toml")).expect("docs/promises.toml");
+    let frags = fragments::list(root, "registry/promises", "toml").unwrap_or_else(|p| panic!("registry/promises:\n  {}", p.join("\n  ")));
+    text.push('\n');
+    text.push_str(&fragments::concat(&frags).unwrap_or_else(|e| panic!("{e}")));
+    toml::from_str(&text).unwrap_or_else(|e| panic!("docs/promises.toml + registry/promises: {e}"))
 }
 
-/// `(file name, case)` for every `tests/promises/*.toml`.
+/// `(group/file name, case)` for every case: one `[[case]]` per file in `tests/promises/<group>/`, in group then
+/// file order.
 pub fn load_cases(root: &Path) -> Vec<(String, Case)> {
     let mut out = Vec::new();
-    let mut files: Vec<_> = std::fs::read_dir(root.join("tests/promises")).unwrap().flatten().map(|e| e.path()).collect();
-    files.sort();
-    for f in files.into_iter().filter(|p| p.extension().is_some_and(|x| x == "toml")) {
-        let text = std::fs::read_to_string(&f).unwrap();
-        let cf: CaseFile = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
-        let name = f.file_name().unwrap().to_string_lossy().to_string();
-        out.extend(cf.cases.into_iter().map(|c| (name.clone(), c)));
+    let groups = fragments::groups(root, "tests/promises").unwrap_or_else(|p| panic!("tests/promises:\n  {}", p.join("\n  ")));
+    for g in groups {
+        let files = fragments::list(root, &g.name, "toml").unwrap_or_else(|p| panic!("{}:\n  {}", g.name, p.join("\n  ")));
+        for f in files {
+            let text = std::fs::read_to_string(&f.path).unwrap();
+            let cf: CaseFile = toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", f.name));
+            let name = format!("{}/{}.toml", g.stem, f.stem);
+            out.extend(cf.cases.into_iter().map(|c| (name.clone(), c)));
+        }
     }
     out
 }

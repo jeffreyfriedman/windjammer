@@ -1,0 +1,8 @@
+[[case]]
+name = "eject rejects an unsupported target"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["eject", "{w}/m.wj", "-o", "{w}/ejected", "--target", "go"]
+exit = 1
+output_has = ["supports --target rust or wasm"]
+absent = ["ejected/Cargo.toml"]

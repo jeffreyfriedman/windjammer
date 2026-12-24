@@ -1,0 +1,7 @@
+[[case]]
+name = "fmt --rust formats the crate given as a path"
+polarity = "positive"
+needs = "toolchain"
+files = { "c/Cargo.toml" = "[package]\nname = \"c\"\nversion = \"0.1.0\"\nedition = \"2021\"\n", "c/src/main.rs" = "fn main(){println!(\"x\");}\n" }
+args = ["fmt", "--rust", "{w}/c"]
+file_has = { "c/src/main.rs" = "fn main() {" }

@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a call to an undefined function (WJ0002)"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let n = frobnicate(1)\n    println(\"${n}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0002\""]

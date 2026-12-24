@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj run --hot"
+statement = "Interpret and apply edits to function bodies while the program runs, keeping its state (preview, ADR-0021)"
+pending = "no acceptance cases yet"

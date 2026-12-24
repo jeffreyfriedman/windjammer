@@ -1,0 +1,8 @@
+[[case]]
+name = "install-dev --from a binary that cannot run installs nothing"
+polarity = "negative"
+files = { "fake" = "not a program" }
+args = ["install-dev", "--from", "{w}/fake", "--to", "{w}/dest/wj"]
+exit = 1
+stderr_has = ["cannot run"]
+absent = ["dest/wj"]

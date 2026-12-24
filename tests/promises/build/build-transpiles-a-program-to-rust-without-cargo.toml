@@ -1,0 +1,8 @@
+[[case]]
+name = "build transpiles a program to Rust without cargo"
+polarity = "positive"
+covers = ["feature ownership-visible"]
+files = { "m.wj" = "fn main() {\n    println(\"hi ${40 + 2}\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--output", "{w}/out"]
+creates = ["out/m.rs", "out/Cargo.toml"]
+file_has = { "out/m.rs" = "fn main()" }

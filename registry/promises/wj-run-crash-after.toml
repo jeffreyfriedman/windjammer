@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --crash-after"
+statement = "With --journal: exit abruptly after the N-th journaled step, to test crash recovery"

@@ -1,0 +1,7 @@
+[[case]]
+name = "build --no-generate-cargo-toml leaves the manifest to the project"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--no-generate-cargo-toml", "-o", "{w}/out"]
+creates = ["out/m.rs"]
+absent = ["out/Cargo.toml"]

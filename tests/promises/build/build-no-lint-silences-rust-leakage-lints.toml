@@ -1,0 +1,6 @@
+[[case]]
+name = "build --no-lint silences Rust-leakage lints"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let v = Some(1).unwrap()\n    println(\"${v}\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--no-lint", "-o", "{w}/out"]
+output_lacks = ["W0002"]

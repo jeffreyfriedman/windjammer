@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0214",
+    title: "Method call two traits in scope both answer",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0034"],
+    explanation: "Two traits in scope each provide the method, the receiver's type has no inherent method of that name, and the call is written `x.m()`: Rust's rule is that the call does not pick one (E0034), and neither do we. Call the trait you mean, `Trait::m(x)`; the interpreter refuses the same call at run time. When only one of the traits is in scope the call is fine.",
+    cause: "`t.id()` where `T` implements both `a::Port` and `b::Port` and both are imported",
+    fix: "Write `a::Port::id(t)` (or `Port::id(t)` under the import you mean), or leave the trait you do not need out of scope.",
+    example_bad: "mod a {\n    pub trait Port { fn id(self) -> int }\n}\nmod b {\n    pub trait Port { fn id(self) -> int }\n}\nstruct T { n: int }\nmod m1 {\n    use super::T\n    use super::a::Port\n    impl Port for T {\n        fn id(self) -> int { 1 }\n    }\n}\nmod m2 {\n    use super::T\n    use super::b::Port\n    impl Port for T {\n        fn id(self) -> int { 2 }\n    }\n}\nuse a::Port as APort\nuse b::Port as BPort\n\nfn main() {\n    let t = T { n: 0 }\n    println(\"${t.id()}\")\n}",
+    example_good: "mod a {\n    pub trait Port { fn id(self) -> int }\n}\nmod b {\n    pub trait Port { fn id(self) -> int }\n}\nstruct T { n: int }\nmod m1 {\n    use super::T\n    use super::a::Port\n    impl Port for T {\n        fn id(self) -> int { 1 }\n    }\n}\nmod m2 {\n    use super::T\n    use super::b::Port\n    impl Port for T {\n        fn id(self) -> int { 2 }\n    }\n}\nuse a::Port as APort\nuse b::Port as BPort\n\nfn main() {\n    let t = T { n: 0 }\n    println(\"${APort::id(t)} ${BPort::id(t)}\")\n}",
+    front_end_checked: true,
+}

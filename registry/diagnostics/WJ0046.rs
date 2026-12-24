@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0046",
+    title: "Step mutates the durable body",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "heuristic",
+    rust_codes: &[],
+    explanation: "A step passes a variable of the `durable fn` to a function that changes it. When the function is replayed after a crash the step is skipped, so the change would be lost and the body would continue with a different value than the first run.",
+    cause: "The called function takes the variable by `&mut`, or its body mutates the parameter.",
+    fix: "Return the new value from the step and bind it in the durable body (`let acc = add_noise(acc)`).",
+    example_bad: "use std::random\nfn add_noise(acc: Vec<int>) { acc.push(random::range(0, 9)) }\ndurable fn sample() -> int {\n    let mut acc = []\n    add_noise(acc)\n    acc.len()\n}\nfn main() {\n    println(\"${sample()}\")\n}",
+    example_good: "use std::random\nfn add_noise(acc: Vec<int>) -> Vec<int> {\n    let mut out = acc\n    out.push(random::range(0, 9))\n    out\n}\ndurable fn sample() -> int {\n    let acc = add_noise([])\n    acc.len()\n}\nfn main() {\n    println(\"${sample()}\")\n}",
+    front_end_checked: true,
+}

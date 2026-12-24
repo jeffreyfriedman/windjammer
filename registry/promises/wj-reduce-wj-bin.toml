@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj reduce --wj-bin"
+statement = "Compiler binary used by the oracles (default: this executable)"

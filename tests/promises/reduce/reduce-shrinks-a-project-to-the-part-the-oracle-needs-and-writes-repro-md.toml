@@ -1,0 +1,10 @@
+[[case]]
+name = "reduce shrinks a project to the part the oracle needs and writes repro.md"
+os = "unix"
+polarity = "positive"
+files = { "p/main.wj" = "use util\n\nfn main() {\n    println(\"${util::helper(2)}\")\n}\n", "p/util.wj" = "pub fn helper(x: int) -> int {\n    let unused = x + 1\n    x * 4242\n}\n\npub fn other(y: int) -> int {\n    y + 1\n}\n" }
+args = ["reduce", "{w}/p", "--oracle", "cmd '/usr/bin/grep -rqE \"[*] *4242\" .'", "-o", "{w}/out"]
+creates = ["out/repro.md"]
+file_has = { "out/repro.md" = "| files | 2 | 1 |" }
+output_has = ["reduced 2 -> 1 files"]
+output_lacks = ["helper", "unused"]

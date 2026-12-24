@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0010",
+    title: "Non-canonical string type",
+    severity: Severity::Error,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "Windjammer has one string type, `string`. `str`, `String` and `&str` are Rust spellings.",
+    cause: "A Rust string type name in a signature or annotation.",
+    fix: "Write `string`.",
+    example_bad: "fn greet(name: str) {\n    println(\"${name}\")\n}\n\nfn main() {\n    greet(\"a\")\n}",
+    example_good: "fn greet(name: string) {\n    println(\"${name}\")\n}\n\nfn main() {\n    greet(\"a\")\n}",
+    front_end_checked: true,
+}

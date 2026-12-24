@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0201",
+    title: "WJSL identifier contains a double underscore",
+    severity: Severity::Error,
+    category: Category::Module,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A `.wjsl` identifier contains `__`. The double underscore is reserved for module-qualified emitted names such as `brdf__fresnel_schlick`, which keeps those names collision-free.",
+    cause: "`fn bad__name()` in a `.wjsl` file.",
+    fix: "Rename the identifier without a double underscore.",
+    example_bad: "fn bad__name() -> f32 {\n    return 1.0;\n}",
+    example_good: "fn good_name() -> f32 {\n    return 1.0;\n}",
+    front_end_checked: false,
+}

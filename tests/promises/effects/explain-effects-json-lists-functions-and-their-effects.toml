@@ -1,0 +1,7 @@
+[[case]]
+name = "explain-effects --json lists functions and their effects"
+polarity = "positive"
+files = { "m.wj" = "use std::random\n\nfn roll() -> int {\n    random::range(1, 7)\n}\n\nfn main() {\n    println(\"${roll()}\")\n}\n" }
+args = ["explain-effects", "{w}/m.wj", "--json"]
+json = true
+stdout_has = ["\"function\": \"roll\"", "\"effect\": \"random\""]

@@ -1,0 +1,8 @@
+[[case]]
+name = "without agent mode the output is untouched (no exit line, no bound)"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let mut i = 0\n    while i < 400 {\n        println(\"row ${i}\")\n        i += 1\n    }\n}\n" }
+args = ["run", "--interpret", "{w}/m.wj"]
+exit = 0
+stdout_has = ["row 200"]
+output_lacks = ["exit status:", "omitted"]

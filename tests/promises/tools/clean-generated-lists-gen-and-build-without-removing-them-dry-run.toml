@@ -1,0 +1,8 @@
+[[case]]
+name = "clean --generated lists gen/ and build/ without removing them (dry run)"
+polarity = "positive"
+files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/gen/x.rs" = "// stale\n" }
+cwd = "proj"
+args = ["clean", "--generated"]
+creates = ["proj/gen/x.rs"]
+output_has = ["would remove gen/", "dry run: pass --yes to remove"]

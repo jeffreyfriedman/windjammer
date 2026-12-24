@@ -1,0 +1,4 @@
+[[case]]
+name = "cache prune --force --wait succeeds when no build holds the cache"
+polarity = "positive"
+args = ["cache", "prune", "--force", "--wait"]

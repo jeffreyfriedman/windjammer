@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --journal"
+statement = "Interpreted runs keep the step journals of durable fn runs in a directory, so a crashed run resumes where it stopped (ADR-0021)"

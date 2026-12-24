@@ -1,0 +1,7 @@
+[[case]]
+name = "fix --check fails on deprecated code and does not write"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    println!(\"{}\", 1)\n}\n" }
+args = ["fix", "--check", "{w}/m.wj"]
+exit = 1
+file_has = { "m.wj" = "println!(" }

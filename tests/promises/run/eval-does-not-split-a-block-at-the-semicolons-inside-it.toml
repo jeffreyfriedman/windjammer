@@ -1,0 +1,7 @@
+[[case]]
+name = "eval does not split a block at the semicolons inside it"
+polarity = "negative"
+exit = 0
+args = ["eval", "for i in 0..2 {\n    println(\"row ${i};\")\n}"]
+stdout_has = ["row 0;", "row 1;"]
+output_lacks = ["error"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj build --library"
+statement = "Library mode: exclude test main() functions from output"

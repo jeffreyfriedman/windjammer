@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj lock"
+statement = "Resolve dependencies and write or verify wj.lock (exact revisions and content hashes)"

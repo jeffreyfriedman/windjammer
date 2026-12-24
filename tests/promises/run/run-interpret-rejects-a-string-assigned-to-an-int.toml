@@ -1,0 +1,8 @@
+[[case]]
+name = "run --interpret rejects a string assigned to an int"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let x: int = \"s\"\n    println(\"${x}\")\n}\n" }
+args = ["run", "--interpret", "{w}/m.wj"]
+exit = 1
+output_has = ["WJ0003", "not running", "the interpreter runs only programs the compiler accepts"]
+output_lacks = ["\ns\n"]

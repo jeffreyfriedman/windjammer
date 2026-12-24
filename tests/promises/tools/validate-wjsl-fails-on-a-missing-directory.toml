@@ -1,0 +1,6 @@
+[[case]]
+name = "validate-wjsl fails on a missing directory"
+polarity = "negative"
+args = ["validate-wjsl", "{w}/nope"]
+exit = 1
+output_has = ["path not found"]

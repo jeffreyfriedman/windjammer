@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0036",
+    title: "Unknown standard-library function",
+    severity: Severity::Error,
+    category: Category::NameResolution,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A `std::` function was called that the standard library does not define (for example a stdin helper borrowed from another language).",
+    cause: "Calling `std::io::read_all`, `read_line` or similar, which Windjammer does not provide.",
+    fix: "Read standard input with `use std::fs` and `fs::read_to_string(\"/dev/stdin\")`, then loop over `text.lines()`.",
+    example_bad: "use std::io\n\nfn main() {\n    let text = io::read_all()\n    println(text)\n}",
+    example_good: "use std::fs\n\nfn main() {\n    let text = fs::read_to_string(\"/dev/stdin\") ?? \"\"\n    println(text)\n}",
+    front_end_checked: false,
+}

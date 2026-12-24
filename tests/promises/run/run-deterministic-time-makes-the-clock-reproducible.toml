@@ -1,0 +1,6 @@
+[[case]]
+name = "run --deterministic-time makes the clock reproducible"
+polarity = "positive"
+files = { "m.wj" = "use std::thread\nuse std::time::{Duration, Instant}\n\nfn main() {\n    let a = Instant::now()\n    thread::sleep(Duration::from_millis(1500))\n    println(\"${a.elapsed():?}\")\n}\n" }
+args = ["run", "--interpret", "--deterministic-time", "{w}/m.wj"]
+stdout_has = ["1.5s"]

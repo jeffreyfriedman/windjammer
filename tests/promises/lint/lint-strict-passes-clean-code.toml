@@ -1,0 +1,5 @@
+[[case]]
+name = "lint --strict passes clean code"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"ok\")\n}\n" }
+args = ["lint", "--strict", "{w}/m.wj"]

@@ -1,0 +1,6 @@
+[[case]]
+name = "install-dev installs the running wj and verifies it"
+polarity = "positive"
+args = ["install-dev", "--to", "{w}/dest/wj"]
+creates = ["dest/wj"]
+stdout_has = ["installed wj "]

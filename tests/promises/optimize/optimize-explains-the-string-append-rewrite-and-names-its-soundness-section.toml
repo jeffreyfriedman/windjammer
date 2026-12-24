@@ -1,0 +1,6 @@
+[[case]]
+name = "optimize explains the string_append rewrite and names its soundness section"
+polarity = "positive"
+files = { "s.wj" = "fn build(words: Vec<string>) -> string {\n    let mut out = \"\"\n    for w in words {\n        out = out + w + \",\"\n    }\n    out\n}\n\nfn main() {\n    println(build([\"a\", \"b\"]))\n}\n" }
+args = ["optimize", "--explain", "{w}/s.wj"]
+stdout_has = ["string_append: 1 edit(s)", "docs/optimization/PASSES.md#p5-string_append-on"]

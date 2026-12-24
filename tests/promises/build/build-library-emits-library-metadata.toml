@@ -1,0 +1,6 @@
+[[case]]
+name = "build --library emits library metadata"
+polarity = "positive"
+files = { "src/lib.wj" = "pub fn add(a: int, b: int) -> int {\n    a + b\n}\n" }
+args = ["build", "{w}/src", "--no-cargo", "--library", "-o", "{w}/out"]
+creates = ["out/lib.rs", "out/metadata.json"]

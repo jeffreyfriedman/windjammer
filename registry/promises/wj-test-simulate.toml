@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --simulate"
+statement = "Run each interpreted test in the deterministic simulated world (ADR-0021)"

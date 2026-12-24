@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj install-dev --from"
+statement = "Binary to install (default: the running wj)"

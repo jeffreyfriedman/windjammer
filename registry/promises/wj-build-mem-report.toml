@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj build --mem-report"
+statement = "Print resident memory (current and peak MiB) at each build phase to stderr as `[wj-mem]` lines"

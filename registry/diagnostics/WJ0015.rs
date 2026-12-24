@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0015",
+    title: "No such method",
+    severity: Severity::Error,
+    category: Category::NameResolution,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0599"],
+    explanation: "A method is called on a value whose type has no method of that name.",
+    cause: "A typo, a method from a trait that is not implemented, or the wrong receiver type.",
+    fix: "Fix the method name, or implement the method or trait for the type.",
+    example_bad: "struct Counter {\n    n: int,\n}\n\nfn main() {\n    let c = Counter { n: 1 }\n    c.bump()\n}",
+    example_good: "struct Counter {\n    n: int,\n}\n\nimpl Counter {\n    fn bump(self) {\n        println(\"${self.n}\")\n    }\n}\n\nfn main() {\n    let c = Counter { n: 1 }\n    c.bump()\n}",
+    front_end_checked: true,
+}

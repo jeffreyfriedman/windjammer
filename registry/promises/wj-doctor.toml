@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj doctor"
+statement = "Find every wj on PATH, flag stale or conflicting builds and a missing shared cache, and print the fixes (exit 1 on problems)"

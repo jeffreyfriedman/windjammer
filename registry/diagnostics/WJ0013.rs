@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0013",
+    title: "Wrong number of arguments",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &["E0061"],
+    explanation: "A function is called with more or fewer arguments than it declares.",
+    cause: "An argument was forgotten or added, or the function signature changed.",
+    fix: "Pass exactly the declared number of arguments.",
+    example_bad: "fn add(a: int, b: int) -> int {\n    a + b\n}\n\nfn main() {\n    println(\"${add(1)}\")\n}",
+    example_good: "fn add(a: int, b: int) -> int {\n    a + b\n}\n\nfn main() {\n    println(\"${add(1, 2)}\")\n}",
+    front_end_checked: true,
+}

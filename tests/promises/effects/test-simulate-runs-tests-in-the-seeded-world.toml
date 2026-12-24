@@ -1,0 +1,6 @@
+[[case]]
+name = "test --simulate runs tests in the seeded world"
+polarity = "positive"
+files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert_eq(1 + 1, 2)\n}\n" }
+args = ["test", "--interpret", "--simulate", "{w}/t"]
+stdout_has = ["1 passed; 0 failed"]

@@ -1,0 +1,8 @@
+[[case]]
+name = "reduce --keep-names accepts a result that keeps oracle-essential text"
+os = "unix"
+polarity = "positive"
+files = { "p/main.wj" = "fn main() {\n    println(\"needle-text\")\n}\n" }
+args = ["reduce", "{w}/p", "--oracle", "cmd '/usr/bin/grep -rq needle-text .'", "-o", "{w}/out", "--keep-names"]
+creates = ["out/repro.md"]
+file_has = { "out/repro.md" = "could not be anonymized" }

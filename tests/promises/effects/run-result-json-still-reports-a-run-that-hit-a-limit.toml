@@ -1,0 +1,6 @@
+[[case]]
+name = "run --result-json still reports a run that hit a limit"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    while true { }\n}\n" }
+args = ["run", "--interpret", "--limits", "fuel=20000", "--result-json", "{w}/r.json", "{w}/m.wj"]
+exit = 124

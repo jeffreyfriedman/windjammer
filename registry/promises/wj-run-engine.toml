@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --engine"
+statement = "Interpreted runs: `resolved` (default: compiled closures, ADR-0020; functions outside its subset run in the tree walker) or `walker` (the tree walker only, the reference semantics)"

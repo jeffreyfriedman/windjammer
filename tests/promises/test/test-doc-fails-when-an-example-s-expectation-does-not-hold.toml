@@ -1,0 +1,7 @@
+[[case]]
+name = "test --doc fails when an example's expectation does not hold"
+polarity = "negative"
+files = { "t/lib.wj" = "/// Doubles.\n///\n/// ```wj\n/// println(\"${double(21)}\")\n/// // expect: 41\n/// ```\nfn double(x: int) -> int {\n    x * 2\n}\n" }
+args = ["test", "--doc", "{w}/t"]
+exit = 1
+output_has = ["FAILED", "41"]

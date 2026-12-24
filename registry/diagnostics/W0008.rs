@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0008",
+    title: "`{}` format string is deprecated",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "Format strings use interpolation: `\"v = ${v}\"`, not `{}` placeholders with trailing arguments (ADR-0014).",
+    cause: "A `{}` / `{:?}` template followed by arguments.",
+    fix: "Run `wj check --fix` (or `wj fix`) to rewrite it.",
+    example_bad: "fn main() {\n    let x = 1\n    println(\"x = {}\", x)\n}",
+    example_good: "fn main() {\n    let x = 1\n    println(\"x = ${x}\")\n}",
+    front_end_checked: true,
+}

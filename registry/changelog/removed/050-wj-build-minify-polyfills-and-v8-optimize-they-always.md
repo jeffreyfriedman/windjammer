@@ -1,0 +1,1 @@
+- `wj build --minify`, `--polyfills` and `--v8-optimize` (they always failed with "were removed").

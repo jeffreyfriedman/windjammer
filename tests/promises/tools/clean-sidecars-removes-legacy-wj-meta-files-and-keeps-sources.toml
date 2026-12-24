@@ -1,0 +1,9 @@
+[[case]]
+name = "clean --sidecars removes legacy .wj.meta files and keeps sources"
+polarity = "positive"
+files = { "proj/a.wj" = "fn main() {}\n", "proj/a.wj.meta" = "legacy" }
+cwd = "proj"
+args = ["clean", "--sidecars"]
+absent = ["proj/a.wj.meta"]
+creates = ["proj/a.wj"]
+output_has = ["legacy sidecar(s) removed"]

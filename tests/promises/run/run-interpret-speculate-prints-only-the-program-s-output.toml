@@ -1,0 +1,6 @@
+[[case]]
+name = "run --interpret --speculate prints only the program's output"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"s ${2 * 3}\")\n}\n" }
+args = ["run", "--interpret", "--speculate", "{w}/m.wj"]
+stdout_has = ["s 6"]

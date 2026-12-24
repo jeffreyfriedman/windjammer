@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj replay --json"
+statement = "Print the debugger events as JSON Lines, one object per line"

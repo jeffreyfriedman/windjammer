@@ -1,0 +1,7 @@
+[[case]]
+name = "explain-ownership shows the inferred borrow and its rule"
+polarity = "positive"
+covers = ["feature ownership-inferred"]
+files = { "m.wj" = "struct Big {\n    items: Vec<int>,\n}\n\nfn count(b: Big) -> int {\n    b.items.len() as int\n}\n\nfn main() {\n    let b = Big { items: [1, 2, 3] }\n    println(\"${count(b)} ${count(b)}\")\n}\n" }
+args = ["explain-ownership", "{w}/m.wj"]
+stdout_has = ["fn count", "param b: Big  ->  &", "OWN-READ-FIELD"]

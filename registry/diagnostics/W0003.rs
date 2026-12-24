@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0003",
+    title: "Explicit .iter()",
+    severity: Severity::Error,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "Iterating a collection does not need `.iter()` / `.iter_mut()`; `for x in collection` borrows as needed.",
+    cause: "A call to `.iter()` or `.iter_mut()`.",
+    fix: "Iterate the collection directly.",
+    example_bad: "fn main() {\n    let v = [1, 2]\n    for x in v.iter() {\n        println(\"${x}\")\n    }\n}",
+    example_good: "fn main() {\n    let v = [1, 2]\n    for x in v {\n        println(\"${x}\")\n    }\n}",
+    front_end_checked: true,
+}

@@ -1,0 +1,6 @@
+[[case]]
+name = "run --deterministic-time still reports parse errors"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["run", "--interpret", "--deterministic-time", "{w}/m.wj"]
+exit = 1

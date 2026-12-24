@@ -28,14 +28,14 @@ pub const PUBLISHED: &[(&str, &str)] = &[
     ("docs/book/src/reference/grammar.md", "grammar"),
     ("llms.txt", "llms_txt"),
     ("llms-full.txt", "llms_full"),
-    ("docs/errors/errors.md", "error_catalog"),
+    ("docs/errors/errors.md", "error_pages"),
     ("docs/generated/metrics.json", "metrics"),
     ("docs/generated/deps.md", "deps_md"),
     ("docs/generated/deps.dot", "deps_dot"),
 ];
 
 /// Published files under `docs/generated/` are written only by `gen --out`. Every other published file (reference pages,
-/// book reference pages, `llms*.txt`, the error catalog) is also built in place by `wj-docs build` / `gen`, because
+/// book reference pages, `llms*.txt`, the error-code page) is also built in place by `wj-docs build` / `gen`, because
 /// documents link to them and other checks read them; the checkout lists them in `.gitignore`.
 pub fn in_place(path: &str) -> bool {
     !path.starts_with("docs/generated/")
@@ -63,8 +63,8 @@ pub fn body(ctx: &Ctx, name: &str) -> Result<String, String> {
         "cli" => gen_cli::cli(&ctx.cli),
         "keywords" => gen_lang::keywords(),
         "intrinsics" => gen_lang::intrinsics(),
-        "errors" => gen_errors::errors(),
-        "error_catalog" => windjammer::error_catalog::ErrorCatalog::new().generate_markdown(),
+        "errors" => gen_errors::errors(ctx),
+        "error_pages" => windjammer::diagnostics::pages::markdown(),
         "targets" => gen_targets::targets(ctx),
         "stdlib" => gen_stdlib::stdlib(ctx),
         "metrics" => gen_meta::metrics_json(ctx),

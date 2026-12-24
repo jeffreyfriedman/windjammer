@@ -1,0 +1,6 @@
+[[case]]
+name = "fmt --rust fails outside a Rust crate"
+polarity = "negative"
+needs = "toolchain"
+files = { "d/readme.txt" = "x" }
+args = ["fmt", "--rust", "{w}/d"]

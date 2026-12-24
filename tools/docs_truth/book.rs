@@ -6,7 +6,7 @@
 //! * `~` at the start of a line hides it in the rendered book (mdBook `hidelines`) but keeps it in the program;
 //! * `// expect: line` comments are the expected stdout, interpreted and compiled;
 //! * `extract` writes the runnable samples to a directory; `scripts/book/book_samples.wj` runs them both ways;
-//! * every entry of docs/promises.toml must be mentioned by some page (`max_uncovered_promises` may only shrink).
+//! * every promise (registry/promises/) must be mentioned by some page (`max_uncovered_promises` may only shrink).
 
 use super::config::Config;
 use super::{md, util, Ctx, Finding};
@@ -299,12 +299,13 @@ fn links_check(ctx: &Ctx) -> Vec<Finding> {
 
 // ---- promise coverage ----
 
+/// `docs/promises.toml` (the ratchet) plus every promise in `registry/promises/` (one per file). Either may be absent.
 fn promises(ctx: &Ctx) -> toml::Value {
-    let text = ctx.read("docs/promises.toml");
-    if text.is_empty() {
-        return toml::Value::Table(Default::default());
-    }
-    toml::from_str(&text).unwrap_or_else(|e| panic!("docs/promises.toml: {e}"))
+    let mut text = ctx.read("docs/promises.toml");
+    let frags = super::fragments::list(&ctx.root, "registry/promises", "toml").unwrap_or_else(|p| panic!("registry/promises:\n  {}", p.join("\n  ")));
+    text.push('\n');
+    text.push_str(&super::fragments::concat(&frags).unwrap_or_else(|e| panic!("{e}")));
+    toml::from_str(&text).unwrap_or_else(|e| panic!("docs/promises.toml + registry/promises: {e}"))
 }
 
 pub fn promise_ids(ctx: &Ctx) -> Vec<String> {
@@ -414,7 +415,8 @@ pub fn cli_promises(ctx: &Ctx) -> String {
         let status = if p.get("pending").is_some() { "preview" } else { "tested" };
         rows.push(vec![format!("`{id}`"), st, status.to_string()]);
     }
-    format!("# Command and flag guarantees\n\nGenerated from `docs/promises.toml`. *Tested* entries have acceptance cases that run through the installed `wj`; *preview* entries are in place and still gaining cases.\n\n{}", util::table(&["Command or flag", "What it does", "Status"], &rows))
+    rows.sort();
+    format!("# Command and flag guarantees\n\nGenerated from `registry/promises/`. *Tested* entries have acceptance cases that run through the installed `wj`; *preview* entries are in place and still gaining cases.\n\n{}", util::table(&["Command or flag", "What it does", "Status"], &rows))
 }
 
 #[cfg(test)]

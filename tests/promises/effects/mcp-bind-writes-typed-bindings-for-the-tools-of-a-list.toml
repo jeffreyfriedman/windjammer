@@ -1,0 +1,6 @@
+[[case]]
+name = "mcp bind writes typed bindings for the tools of a list"
+polarity = "positive"
+files = { "tools.json" = "{\"tools\": [{\"name\": \"ping\", \"description\": \"p\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}}, {\"name\": \"echo\", \"description\": \"e\", \"inputSchema\": {\"type\": \"object\", \"required\": [\"text\"], \"properties\": {\"text\": {\"type\": \"string\"}}}}]}" }
+args = ["mcp", "bind", "demo", "--tools", "{w}/tools.json"]
+stdout_has = ["pub fn ping()", "pub fn echo(args: EchoArgs)", "mcp::call(\"demo\", \"ping\""]

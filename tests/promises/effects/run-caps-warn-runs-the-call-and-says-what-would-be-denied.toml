@@ -1,0 +1,8 @@
+[[case]]
+name = "run --caps warn runs the call and says what would be denied"
+polarity = "positive"
+covers = ["wj run --caps"]
+files = { "secret.txt" = "x\n", "app/m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"secret.txt\")}\")\n}\n" }
+args = ["run", "--interpret", "--caps", "warn", "{w}/app/m.wj"]
+stdout_has = ["exists true"]
+output_has = ["warning[WJ0040]", "secret.txt) is outside this project's capabilities"]

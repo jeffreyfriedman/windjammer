@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0001",
+    title: "Variable not found",
+    severity: Severity::Error,
+    category: Category::NameResolution,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &["E0425"],
+    explanation: "A name is used as a value but no variable, parameter, constant or function with that name is in scope.",
+    cause: "A typo, a variable that was never declared, or a variable declared in a different block.",
+    fix: "Fix the spelling, declare the variable before its first use, or move the declaration to an enclosing block.",
+    example_bad: "fn main() {\n    let total = 100\n    println(\"count = ${count}\")\n}",
+    example_good: "fn main() {\n    let count = 100\n    println(\"count = ${count}\")\n}",
+    front_end_checked: true,
+}

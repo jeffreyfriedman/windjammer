@@ -1,0 +1,6 @@
+[[case]]
+name = "run --no-lint runs a program despite a lint"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let v: Option<int> = Some(1)\n    println(\"${v.unwrap()}\")\n}\n" }
+args = ["run", "--interpret", "--no-lint", "{w}/m.wj"]
+stdout_has = ["1"]

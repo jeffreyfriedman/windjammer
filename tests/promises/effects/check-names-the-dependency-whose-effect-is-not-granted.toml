@@ -1,0 +1,8 @@
+[[case]]
+name = "check names the dependency whose effect is not granted"
+polarity = "negative"
+covers = ["wj caps"]
+files = { "app/wj.toml" = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n\n[capabilities]\nfs.read = [\"./**\"]\n", "app/src/main.wj" = "use lib\n\nfn main() {\n    println(lib::load(\"x\"))\n}\n", "lib/wj.toml" = "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n", "lib/src/lib.wj" = "use std::fs\n\npub fn load(p: string) -> string {\n    fs::read_to_string(p).unwrap_or(\"\")\n}\n" }
+args = ["check", "{w}/app"]
+exit = 1
+output_has = ["not granted to dependency `lib`", "wj caps approve"]

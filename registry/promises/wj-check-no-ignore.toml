@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj check --no-ignore"
+statement = "Check every .wj file under the path, including generated and git-ignored directories that wj check leaves out by default"

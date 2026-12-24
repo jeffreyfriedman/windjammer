@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0199",
+    title: "WJSL import cycle",
+    severity: Severity::Error,
+    category: Category::Module,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "Two or more `.wjsl` modules import each other, directly or through a chain. WGSL has no recursion and a cycle never buys anything; the message lists the chain.",
+    cause: "`a.wjsl` has `use crate::b::g` and `b.wjsl` has `use crate::a::f`.",
+    fix: "Move the shared items into a third module that both import.",
+    example_bad: "use crate::b::g\n\npub fn f() -> f32 {\n    return g();\n}",
+    example_good: "pub fn f() -> f32 {\n    return 1.0;\n}",
+    front_end_checked: false,
+}

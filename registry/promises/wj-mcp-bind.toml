@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj mcp bind"
+statement = "Generate a typed Windjammer module for the tools of an MCP server: a function per tool, structs for arguments and results"

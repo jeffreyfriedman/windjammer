@@ -1,0 +1,6 @@
+[[case]]
+name = "eject --target wasm is accepted"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"hi\")\n}\n" }
+args = ["eject", "{w}/m.wj", "-o", "{w}/ejected", "--target", "wasm"]
+creates = ["ejected/Cargo.toml"]

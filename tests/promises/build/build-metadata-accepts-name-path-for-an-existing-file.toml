@@ -1,0 +1,6 @@
+[[case]]
+name = "build --metadata accepts NAME=PATH for an existing file"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n}\n", "dep/metadata.json" = "{}" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--metadata", "dep={w}/dep/metadata.json", "-o", "{w}/out"]
+creates = ["out/m.rs"]

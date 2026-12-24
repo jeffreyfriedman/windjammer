@@ -1,0 +1,8 @@
+[[case]]
+name = "reduce accepts budgets, seed, jobs, timeout and verbose"
+os = "unix"
+polarity = "positive"
+files = { "p/main.wj" = "fn main() {\n    let a = 1\n    let b = 4242\n    println(\"${a + b}\")\n}\n" }
+args = ["reduce", "{w}/p", "--oracle", "cmd '/usr/bin/grep -rq 4242 .'", "-o", "{w}/out", "--jobs", "1", "--seed", "5", "--max-steps", "500", "--time-budget", "60", "--candidate-timeout", "30", "--verbose"]
+creates = ["out/repro.md"]
+output_has = ["reduced 1 -> 1 files"]

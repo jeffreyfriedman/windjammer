@@ -1,0 +1,7 @@
+[[case]]
+name = "repl reports an input that never completes instead of waiting for it"
+polarity = "negative"
+args = ["repl"]
+stdin = "let x = (1 +\n\n"
+exit = 0
+stderr_has = ["parse error"]

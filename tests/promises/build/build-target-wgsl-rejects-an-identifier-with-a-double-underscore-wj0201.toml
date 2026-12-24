@@ -1,0 +1,7 @@
+[[case]]
+name = "build --target wgsl rejects an identifier with a double underscore (WJ0201)"
+polarity = "negative"
+files = { "e.wjsl" = "fn bad__name() -> f32 {\n    return 1.0;\n}\n" }
+args = ["build", "{w}/e.wjsl", "--target", "wgsl", "--no-cargo", "-o", "{w}/out"]
+exit = 1
+output_has = ["error[WJ0201]", "reserved for module-qualified names"]

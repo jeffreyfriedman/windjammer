@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0014",
+    title: "Rust crate call without a signature surface",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A call into a Rust crate dependency is checked against the crate's signature surface (ADR-0026): a hand-written `rust/<crate>.wji`, or one generated from the crate source into `.wj-cache/rust-surfaces/`. This crate has neither, so names, argument counts and argument kinds are not checked and the build cannot pass arguments the way the crate expects.",
+    cause: "A new Rust crate dependency that has not been built yet, or a crate whose source is not in the local Cargo registry.",
+    fix: "Run the command in the help (`wj rust-surface <crate>`), or `wj build`, which generates the surface into the cache. `wj rust-surface <crate> --write` writes an editable copy to commit.",
+    example_bad: "// wj.toml: [dependencies] strsim = \"0.11\" and no surface yet\nuse strsim\nfn main() {\n    println(\"${strsim::levenshtein(\"a\", \"b\")}\")\n}",
+    example_good: "// after `wj rust-surface strsim` (or `wj build`)\nuse strsim\nfn main() {\n    println(\"${strsim::levenshtein(\"a\", \"b\")}\")\n}",
+    front_end_checked: false,
+}

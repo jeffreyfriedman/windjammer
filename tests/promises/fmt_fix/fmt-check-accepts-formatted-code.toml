@@ -1,0 +1,5 @@
+[[case]]
+name = "fmt --check accepts formatted code"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let x = 1\n    println(\"${x}\")\n}\n" }
+args = ["fmt", "--check", "{w}/m.wj"]

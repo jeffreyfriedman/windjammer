@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --jobs"
+statement = "Run at most N tests at once (N=1 is sequential); also caps the compiler's thread pool share. Env: WJ_TEST_JOBS (the flag wins). Default: all cores"

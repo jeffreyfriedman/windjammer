@@ -1,0 +1,7 @@
+[[case]]
+name = "reduce runs oracle commands with the chosen compiler binary in $WJ"
+os = "unix"
+polarity = "positive"
+files = { "p/main.wj" = "fn main() {\n}\n" }
+args = ["reduce", "{w}/p", "--oracle", "cmd 'test \"$WJ\" = /bin/echo'", "-o", "{w}/out", "--wj-bin", "/bin/echo"]
+creates = ["out/repro.md"]

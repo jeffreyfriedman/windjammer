@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj install-dev --dry-run"
+statement = "Print what would happen without writing anything"

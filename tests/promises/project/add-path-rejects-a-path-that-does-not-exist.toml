@@ -1,0 +1,7 @@
+[[case]]
+name = "add --path rejects a path that does not exist"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["add", "dep", "-p", "{w}/missing"]
+exit = 1
+output_has = ["path not found"]

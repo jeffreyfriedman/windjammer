@@ -16,7 +16,7 @@ No generated file is committed: every one is built by the docs pipeline and list
 | `reference/cli.md` | clap definitions, `src/bin/wj_cli_args.rs` |
 | `reference/keywords.md` | `src/lexer/keywords.rs` (pinned to the lexer by tests); operators derived by lexing |
 | `reference/intrinsics.md` | `src/intrinsics/mod.rs` |
-| `reference/errors.md` | `src/error_codes.rs`, `src/error_catalog.rs`, `src/linter/codes.rs` |
+| `reference/errors.md` | `registry/diagnostics/` |
 | `reference/targets.md` | `tests/conformance_programs/SUPPORT.toml` + corpus |
 | `reference/stdlib.md` | scan of `std/**/*.wj` |
 | `target/docs-gen/metrics.json` (published) | computed counts (see below) |
@@ -88,9 +88,9 @@ The Windjammer Book is an mdBook (`docs/book/book.toml`, pages under `docs/book/
   the two outputs to agree. `wj,test` fences run with `wj test --interpret`. `sh,verify` fences run like everywhere else.
 * `wj,ignore` needs a `<!-- ignore: reason -->` line above it and is counted: `[book] max_ignored` in `docs/docs-truth.toml` may only
   shrink, as may `max_drafts` (unwritten chapters, written `[Title]()` in SUMMARY) and `max_uncovered_promises`.
-* Every id in `docs/promises.toml` must be mentioned by a page: a command by `wj NAME`, a flag by `--flag`, a code by its number, a feature by
+* Every promise id (`registry/promises/`) must be mentioned by a page: a command by `wj NAME`, a flag by `--flag`, a code by its number, a feature by
   a `<!-- promise: feature ID -->` comment on the page that teaches it. `wj-docs book-uncovered` lists what is missing.
-* Pages under `docs/book/src/reference/` are generated (CLI, CLI guarantees from `promises.toml`, keywords, diagnostic codes, targets,
+* Pages under `docs/book/src/reference/` are generated (CLI, CLI guarantees from `registry/promises/`, keywords, diagnostic codes, targets,
   standard library from `std/**/*.wj`, grammar from the parser-checked `docs/spec/grammar.ebnf`); built by `wj-docs build` (`scripts/docs_gen.sh`).
 * Counts in prose are bounds, `<!-- wj:claim key=book.examples op=>= value=130 -->more than 130<!-- /wj:claim -->` (keys `book.pages`, `book.drafts`, `book.examples`,
   `book.examples_ignored`, `book.promises_uncovered`), never typed numbers.

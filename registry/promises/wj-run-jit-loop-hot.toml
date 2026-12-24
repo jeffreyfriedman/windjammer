@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --jit-loop-hot"
+statement = "Interpreted runs (internal, hidden from help; env WJ_JIT_LOOP_HOT): closure-engine iterations before a hot loop enters machine code; 0 makes every loop try at its first iteration (stress tests)"

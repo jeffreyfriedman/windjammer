@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a task nobody waits on (WJ0190), with the scope fix"
+polarity = "negative"
+files = { "m.wj" = "fn work(n: int) -> int {\n    n * 2\n}\n\nfn main() {\n    spawn work(1)\n    println(\"done\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0190\"", "scope {"]

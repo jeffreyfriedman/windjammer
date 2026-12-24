@@ -1,0 +1,9 @@
+[[case]]
+name = "doctor --strict fails when the wj on PATH is not built from the checkout's sources"
+polarity = "negative"
+files = { "cache/cargo-target/shared/keep" = "", "co/Cargo.toml" = "[package]\nname = \"windjammer\"\n", "co/.git/HEAD" = "ref: refs/heads/main\n" }
+cwd = "co"
+env = { PATH = "{bin_dir}", WJ_TOOLCHAIN_NOW = "1", WJ_CARGO_TARGET_ROOT = "{w}/cache", WJ_CHECKOUT_HEAD = "fffffffffffffffffffffffffffffffffffffff0@9999999999" }
+args = ["doctor", "--strict"]
+exit = 1
+stdout_has = ["warning [behind]", "is not built from this checkout's sources", "install-dev"]

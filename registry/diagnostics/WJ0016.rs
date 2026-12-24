@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0016",
+    title: "Conflicting borrows",
+    severity: Severity::Error,
+    category: Category::Ownership,
+    origin: Origin::RustcMapped,
+    maturity: "high_confidence",
+    rust_codes: &["E0499", "E0502", "E0503", "E0505", "E0506", "E0507"],
+    explanation: "A value is borrowed in a way that conflicts with another live borrow (two writers, or a reader and a writer).",
+    cause: "A reference stays alive while the same value is changed or lent out again. Windjammer code rarely writes `&`: the compiled build takes these borrows itself, for a value read from a collection or field (`let r = items[i]`) or an argument read from `self`, while the same collection or `self` is changed.",
+    fix: "End the first borrow before starting the second (use the reference earlier, or restructure). For a borrow the compiler took, read what you need into a local before the change (`let v = obj.field`), or copy the value with `.clone()`.",
+    example_bad: "fn main() {\n    let mut v = [1, 2, 3]\n    let a = &mut v\n    let b = &mut v\n    println(\"${a.len()} ${b.len()}\")\n}",
+    example_good: "fn main() {\n    let mut v = [1, 2, 3]\n    let a = &mut v\n    println(\"${a.len()}\")\n    let b = &mut v\n    println(\"${b.len()}\")\n}",
+    front_end_checked: false,
+}

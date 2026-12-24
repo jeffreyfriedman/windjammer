@@ -1,0 +1,5 @@
+[[case]]
+name = "cache prune rejects arguments"
+polarity = "negative"
+args = ["cache", "prune", "--aggressive", "extra"]
+exit = 2

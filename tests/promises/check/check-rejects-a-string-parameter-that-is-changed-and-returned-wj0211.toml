@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a string parameter that is changed and returned (WJ0211)"
+polarity = "negative"
+files = { "m.wj" = "fn exclaim(s: string) -> string {\n    s.push_str(\"!\")\n    s\n}\n\nfn main() {\n    let mut a = \"hi\"\n    println(exclaim(a))\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0211\"", "is changed and also returned", "let mut s = s"]

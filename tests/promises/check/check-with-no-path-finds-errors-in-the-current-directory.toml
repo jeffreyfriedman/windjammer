@@ -1,0 +1,6 @@
+[[case]]
+name = "check with no path finds errors in the current directory"
+polarity = "negative"
+files = { "src/main.wj" = "fn main() {\n    let s = \"unterminated\n}\n" }
+args = ["check"]
+exit = 1

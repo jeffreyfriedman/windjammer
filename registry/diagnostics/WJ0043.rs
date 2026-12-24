@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0043",
+    title: "Policy violation",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A `[policy]` rule in wj.toml is violated: a module performs an effect it is forbidden (`forbid.<module>`), or an effect is performed outside the modules allowed by `only_via`.",
+    cause: "The code crosses an architectural boundary the project declared.",
+    fix: "Route the call through the allowed module, or change the policy deliberately.",
+    example_bad: "// wj.toml: [policy] \"ledger.post\" = { only_via = [\"billing\"] }\nmod reports {\n    pub fn adjust() { ledger::post(1) }\n}",
+    example_good: "// wj.toml: [policy] \"ledger.post\" = { only_via = [\"billing\"] }\nmod billing {\n    pub fn charge() { ledger::post(1) }\n}",
+    front_end_checked: false,
+}

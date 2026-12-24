@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --filter"
+statement = "Run only tests matching this pattern"

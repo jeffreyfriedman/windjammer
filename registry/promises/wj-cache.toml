@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj cache"
+statement = "Manage the shared Cargo target cache (outside application repos)"

@@ -1,0 +1,7 @@
+[[case]]
+name = "build --json reports success as JSON"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"hi\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--json", "-o", "{w}/out"]
+json = true
+stdout_has = ["\"success\": true"]

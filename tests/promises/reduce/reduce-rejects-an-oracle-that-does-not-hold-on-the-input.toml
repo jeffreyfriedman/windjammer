@@ -1,0 +1,9 @@
+[[case]]
+name = "reduce rejects an oracle that does not hold on the input"
+os = "unix"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n    println(\"hi\")\n}\n" }
+args = ["reduce", "{w}/p", "--oracle", "cmd '/usr/bin/grep -rq 4242 .'", "-o", "{w}/out"]
+exit = 1
+output_has = ["does not hold"]
+absent = ["out/repro.md"]

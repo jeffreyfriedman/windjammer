@@ -1,0 +1,7 @@
+[[case]]
+name = "test --seeds names the first failing seed"
+polarity = "negative"
+files = { "t/x_test.wj" = "use std::random\n\n@test\nfn test_r() {\n    assert(random::range(0, 2) == 0)\n}\n" }
+args = ["test", "--interpret", "--simulate", "--seeds", "1..50", "{w}/t"]
+exit = 1
+output_has = ["failed; reproduce: wj test --interpret --simulate --seed"]

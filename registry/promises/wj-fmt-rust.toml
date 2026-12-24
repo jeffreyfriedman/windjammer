@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj fmt --rust"
+statement = "Format generated Rust crates with `cargo fmt --all` instead of .wj files"

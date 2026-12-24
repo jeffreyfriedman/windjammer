@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj mcp bind --out"
+statement = "Write the generated module to a file instead of standard output"

@@ -1,0 +1,8 @@
+[[case]]
+name = "replay takes the grants the recording had"
+polarity = "positive"
+files = { "p/main.wj" = "use std::env\n\nfn main() {\n    let v = env::var(\"WJ_PROMISE_REPLAY\").unwrap_or(\"none\")\n    println(v)\n}\n", "p/cmds.txt" = "break 5\ncontinue\nprint v\n" }
+env = { "WJ_PROMISE_REPLAY" = "from-the-journal" }
+setup = [["run", "--interpret", "--no-lint", "--allow", "env.read=WJ_PROMISE_REPLAY", "--record", "{w}/p/run.wjlog", "{w}/p/main.wj"]]
+args = ["replay", "--allow", "env.read=WJ_PROMISE_REPLAY", "--script", "{w}/p/cmds.txt", "{w}/p/run.wjlog", "{w}/p/main.wj"]
+stdout_has = ["v = \"from-the-journal\""]

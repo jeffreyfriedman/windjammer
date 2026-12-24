@@ -1,0 +1,5 @@
+[[case]]
+name = "clean --tmp lists stale scratch dirs without removing them (dry run)"
+polarity = "positive"
+args = ["clean", "--tmp"]
+output_has = ["dry run, pass --yes to remove"]

@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a closure that forwards its parameter to such a function (WJ0212)"
+polarity = "negative"
+files = { "m.wj" = "struct P { n: int }\n\nfn add(p: P) {\n    p.n += 1\n}\n\nfn main() {\n    let mut a = P { n: 1 }\n    let f = |x: P| add(x)\n    f(a)\n    println(\"${a.n}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0212\"", "the closure changes its parameter `x`", "return the new value"]

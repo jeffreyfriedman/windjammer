@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --speculate"
+statement = "Interpreted runs: also start a compiled build of the same content in the background (lowest priority, offline, one at a time, skipped on a busy machine); the next interpreted run reports a failed build (ADR-0033)"

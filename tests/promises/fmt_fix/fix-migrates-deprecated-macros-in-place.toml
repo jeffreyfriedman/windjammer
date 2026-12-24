@@ -1,0 +1,7 @@
+[[case]]
+name = "fix migrates deprecated macros in place"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let v = vec![1, 2]\n    println!(\"{}\", v.len())\n}\n" }
+args = ["fix", "{w}/m.wj"]
+file_has = { "m.wj" = "println(\"${v.len()}\")" }
+output_has = ["2 rewrite(s)"]

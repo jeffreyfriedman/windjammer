@@ -1,0 +1,7 @@
+[[case]]
+name = "rust-surface prints the signature surface of a path crate"
+polarity = "positive"
+files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\ntinycrate = { path = \"tinycrate\" }\n", "proj/tinycrate/Cargo.toml" = "[package]\nname = \"tinycrate\"\nversion = \"0.1.0\"\nedition = \"2021\"\n", "proj/tinycrate/src/lib.rs" = "pub fn double(x: i64) -> i64 {\n    x * 2\n}\n\npub fn triple(x: i64) -> i64 {\n    x * 3\n}\n" }
+cwd = "proj"
+args = ["rust-surface", "tinycrate"]
+stdout_has = ["double", "triple"]

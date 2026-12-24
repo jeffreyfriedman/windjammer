@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj remove"
+statement = "Remove a dependency from wj.toml"

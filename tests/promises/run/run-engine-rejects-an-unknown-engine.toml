@@ -1,0 +1,7 @@
+[[case]]
+name = "run --engine rejects an unknown engine"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    println(\"hello\")\n}\n" }
+args = ["run", "--interpret", "--engine", "bogus", "{w}/m.wj"]
+exit = 1
+output_has = ["unknown --engine", "walker or resolved"]

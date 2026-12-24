@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0002",
+    title: "Function not found",
+    severity: Severity::Error,
+    category: Category::NameResolution,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A call names a function that is not defined in this program and is not part of the standard library.",
+    cause: "A typo in the function name, a function that was never written, or a missing `use`.",
+    fix: "Fix the spelling, define the function, or import it with `use`.",
+    example_bad: "fn main() {\n    let r = calculate_total(100, 200)\n    println(\"${r}\")\n}",
+    example_good: "fn calculate_total(a: int, b: int) -> int {\n    a + b\n}\n\nfn main() {\n    let r = calculate_total(100, 200)\n    println(\"${r}\")\n}",
+    front_end_checked: true,
+}

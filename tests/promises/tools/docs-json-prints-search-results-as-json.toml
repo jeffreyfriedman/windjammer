@@ -1,0 +1,6 @@
+[[case]]
+name = "docs --json prints search results as JSON"
+polarity = "positive"
+args = ["docs", "hashmap", "--json", "--limit", "2"]
+json = true
+stdout_has = ["\"kind\""]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj explain-effects"
+statement = "Explain the effects (files, network, environment, processes, time, randomness, FFI) each function performs"

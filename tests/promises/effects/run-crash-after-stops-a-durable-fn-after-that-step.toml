@@ -1,0 +1,8 @@
+[[case]]
+name = "run --crash-after stops a durable fn after that step"
+polarity = "negative"
+files = { "m.wj" = "durable fn job() -> int {\n    println(\"step\")\n    7\n}\n\nfn main() {\n    println(\"${job()}\")\n}\n" }
+args = ["run", "--interpret", "--journal", "{w}/j", "--crash-after", "1", "{w}/m.wj"]
+exit = 137
+stdout_has = ["step"]
+output_lacks = ["\n7\n"]

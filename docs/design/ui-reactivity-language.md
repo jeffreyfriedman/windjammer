@@ -435,7 +435,7 @@ ordinary match on `Resource`'s state enum.
 **Code allocation.** WJ0400-WJ0424 is proposed as one block for this work. A tree-wide search of every
 `compiler` branch, internal-docs and windjammer-ui found no WJ04xx code. The `edit` work claims WJ02xx codes
 (WJ0218, WJ0219 and WJ0220 on `lang/edit-marker-2`, plus WJ0212), so the two efforts do not collide. The block is confirmed through the code
-registry (`src/diagnostics/codes_errors.rs`) when step R1-1 lands, and any unused code is never reused.
+registry (`registry/diagnostics/`) when step R1-1 lands, and any unused code is never reused.
 
 ### 4.8 Interactions with explicit `mut` (ADR-0002) and `edit`: the conflict, resolved
 

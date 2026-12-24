@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --jit-debug"
+statement = "Interpreted tests (internal, hidden from help; env WJ_JIT_DEBUG): print the fast-path counters of the whole run (one `[fast]` line) on stderr; stdout is unchanged"

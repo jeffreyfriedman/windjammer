@@ -1,0 +1,7 @@
+[[case]]
+name = "fix keeps vec! where no declared Vec type reaches the position and says how to resolve it"
+polarity = "positive"
+files = { "m.wj" = "fn id<T>(x: T) -> T {\n    x\n}\n\nfn main() {\n    let n = id(vec![1, 2]).len()\n    println(\"${n}\")\n}\n" }
+args = ["fix", "{w}/m.wj"]
+file_has = { "m.wj" = "id(vec![1, 2])" }
+output_has = ["no declared `Vec<T>` type reaches this position", "1 occurrence(s) need manual migration"]

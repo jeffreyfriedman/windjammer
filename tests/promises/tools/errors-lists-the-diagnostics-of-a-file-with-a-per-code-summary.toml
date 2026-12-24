@@ -1,0 +1,7 @@
+[[case]]
+name = "errors lists the diagnostics of a file with a per-code summary"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"${missing}\")\n}\n" }
+args = ["errors", "{w}/m.wj"]
+stdout_has = ["by code:", "WJ0001  x1", "[1] error[WJ0001]", "wj explain WJ0001"]
+output_lacks = ["coming soon"]

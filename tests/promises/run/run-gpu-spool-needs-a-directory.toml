@@ -1,0 +1,6 @@
+[[case]]
+name = "run --gpu-spool needs a directory"
+polarity = "negative"
+args = ["run", "--interpret", "--gpu-spool"]
+exit = 2
+output_has = ["a value is required"]

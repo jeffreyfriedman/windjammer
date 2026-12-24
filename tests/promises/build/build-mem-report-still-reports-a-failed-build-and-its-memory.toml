@@ -1,0 +1,6 @@
+[[case]]
+name = "build --mem-report still reports a failed build and its memory"
+polarity = "negative"
+files = { "src/lib.wj" = "pub fn add(a: int, b: int -> int {\n" }
+args = ["build", "{w}/src", "--no-cargo", "--library", "--mem-report", "-o", "{w}/out"]
+output_has = ["Parse error", "phase=build end"]

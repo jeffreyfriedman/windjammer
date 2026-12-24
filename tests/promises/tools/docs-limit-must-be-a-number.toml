@@ -1,0 +1,6 @@
+[[case]]
+name = "docs --limit must be a number"
+polarity = "negative"
+args = ["docs", "hashmap", "--limit", "many"]
+exit = 2
+output_has = ["invalid value 'many'"]

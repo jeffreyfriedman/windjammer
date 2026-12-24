@@ -10,10 +10,9 @@ bench/agent-dx/tasks_set3/t309_order_book/** | cancelled | the task's required o
 bench/agent-dx/solutions/*/t309_order_book/** | cancelled | reference solutions print the task's required output token
 
 # a deliberately misspelled shader builtin: the undefined-function diagnostic (WJ code for an unknown helper) must fire on British `normalise`
-src/diagnostics/codes_errors.rs | normalise | diagnostic documentation names the misspelling `normalise` of the builtin `normalize` on purpose
-src/error_codes.rs | normalise | diagnostic documentation names the misspelling `normalise` of the builtin `normalize` on purpose
+registry/diagnostics/WJ0195.rs | normalise | diagnostic documentation names the misspelling `normalise` of the builtin `normalize` on purpose
 tests/wjsl_undefined_function_test.rs | normalise | the test feeds the misspelled builtin on purpose and expects the undefined-function error
-tests/promises/tools.toml | normalise | promise case that feeds the misspelled builtin on purpose and expects the undefined-function error
+tests/promises/tools/build-target-wgsl-rejects-a-call-to-an-undefined-function-wj0195-and-writes.toml | normalise | promise case that feeds the misspelled builtin on purpose and expects the undefined-function error
 
 # a classifier that must still recognize a user type spelled `Colour` as a small Copy value type
 src/type_classification.rs | colour | the Copy-type name list matches user type names, including the British spelling `Colour`

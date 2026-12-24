@@ -1,0 +1,6 @@
+[[case]]
+name = "replay --faults rejects a non-number"
+polarity = "negative"
+args = ["replay", "--simulate", "--faults", "often", "{w}/p/main.wj"]
+exit = 2
+output_has = ["invalid value"]

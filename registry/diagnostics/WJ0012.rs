@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0012",
+    title: "Invalid character",
+    severity: Severity::Error,
+    category: Category::Syntax,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "The source contains a character that is not part of Windjammer's lexical grammar.",
+    cause: "A stray symbol such as `#` outside a decorator, or a character pasted from a document.",
+    fix: "Delete the character, or put it inside a string literal.",
+    example_bad: "fn main() {\n    let x = 1 # one\n    println(\"${x}\")\n}",
+    example_good: "fn main() {\n    let x = 1 // one\n    println(\"${x}\")\n}",
+    front_end_checked: true,
+}

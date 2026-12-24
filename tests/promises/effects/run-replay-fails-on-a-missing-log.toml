@@ -1,0 +1,7 @@
+[[case]]
+name = "run --replay fails on a missing log"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    println(\"x\")\n}\n" }
+args = ["run", "--interpret", "--replay", "{w}/nope.wjlog", "{w}/m.wj"]
+exit = 1
+output_has = ["cannot read effect log"]

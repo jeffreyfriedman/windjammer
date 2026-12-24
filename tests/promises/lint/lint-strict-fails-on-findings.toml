@@ -1,0 +1,7 @@
+[[case]]
+name = "lint --strict fails on findings"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let v = [1]\n    let w = v.clone()\n    println(\"${w.len()}\")\n}\n" }
+args = ["lint", "--strict", "{w}/m.wj"]
+exit = 1
+output_has = ["W0005"]

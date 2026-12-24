@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj eject"
+statement = "Eject to a standalone Cargo project (the `wj build` output plus vendored path dependencies)"

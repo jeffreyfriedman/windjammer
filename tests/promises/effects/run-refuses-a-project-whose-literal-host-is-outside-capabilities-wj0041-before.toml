@@ -1,0 +1,9 @@
+[[case]]
+name = "run refuses a project whose literal host is outside [capabilities] (WJ0041, before anything runs)"
+polarity = "negative"
+covers = ["wj run --allow"]
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[capabilities]\nnet.connect = [\"api.example.com\"]\n", "src/main.wj" = "use std::http\n\nfn main() {\n    let r = http::get(\"http://other.example/\")\n    println(\"done ${r.is_ok()}\")\n}\n" }
+args = ["run", "--interpret", "{w}"]
+exit = 1
+output_has = ["WJ0041", "net.connect(other.example)` is outside the grant"]
+output_lacks = ["done"]

@@ -1,0 +1,6 @@
+[[case]]
+name = "replay --seed needs --simulate"
+polarity = "negative"
+args = ["replay", "--seed", "4", "{w}/p/run.wjlog", "{w}/p/main.wj"]
+exit = 2
+output_has = ["--simulate"]

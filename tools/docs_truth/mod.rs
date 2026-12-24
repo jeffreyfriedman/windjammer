@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 pub mod book;
+pub mod changelog;
 pub mod book_features;
 pub mod book_pilot;
 pub mod book_playground;
@@ -37,6 +38,9 @@ pub mod regions;
 pub mod spec_grammar;
 pub mod spec_random;
 pub mod util;
+/// The one-file-per-entry registry loader (registry/README.md), shared with build.rs and the tests.
+#[path = "../../build_support/fragments.rs"]
+pub mod fragments;
 
 use std::path::PathBuf;
 

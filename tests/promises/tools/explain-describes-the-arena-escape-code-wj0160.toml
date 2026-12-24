@@ -1,0 +1,5 @@
+[[case]]
+name = "explain describes the arena escape code (WJ0160)"
+polarity = "positive"
+args = ["explain", "WJ0160"]
+stdout_has = ["WJ0160", "arena"]

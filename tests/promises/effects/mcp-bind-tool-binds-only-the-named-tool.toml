@@ -1,0 +1,7 @@
+[[case]]
+name = "mcp bind --tool binds only the named tool"
+polarity = "positive"
+files = { "tools.json" = "{\"tools\": [{\"name\": \"ping\", \"description\": \"p\", \"inputSchema\": {\"type\": \"object\", \"properties\": {}}}, {\"name\": \"echo\", \"description\": \"e\", \"inputSchema\": {\"type\": \"object\", \"required\": [\"text\"], \"properties\": {\"text\": {\"type\": \"string\"}}}}]}" }
+args = ["mcp", "bind", "demo", "--tools", "{w}/tools.json", "--tool", "ping"]
+stdout_has = ["pub fn ping()"]
+output_lacks = ["pub fn echo"]

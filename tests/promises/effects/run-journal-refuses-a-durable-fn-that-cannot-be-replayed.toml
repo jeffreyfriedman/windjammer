@@ -1,0 +1,7 @@
+[[case]]
+name = "run --journal refuses a durable fn that cannot be replayed"
+polarity = "negative"
+files = { "m.wj" = "use std::collections::HashMap\n\ndurable fn first(m: HashMap<string, int>) -> int {\n    let mut n = 0\n    for (k, v) in m {\n        n = v\n    }\n    n\n}\n\nfn main() {\n    println(\"x\")\n}\n" }
+args = ["run", "--interpret", "--journal", "{w}/j", "{w}/m.wj"]
+exit = 1
+output_has = ["WJ0048"]

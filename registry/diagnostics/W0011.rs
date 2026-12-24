@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0011",
+    title: "Owned parameter is never returned or stored",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "hint",
+    rust_codes: &[],
+    explanation: "A function takes ownership of a value it only reads, which forces callers to give it up.",
+    cause: "The parameter is only read inside the function.",
+    fix: "Usually nothing: the compiler borrows automatically. Treat as a hint.",
+    example_bad: "fn show(s: string) {\n    println(\"${s}\")\n}\n\nfn main() {\n    show(\"a\")\n}",
+    example_good: "fn show(s: string) {\n    println(\"${s}\")\n}\n\nfn main() {\n    show(\"a\")\n}",
+    front_end_checked: false,
+}

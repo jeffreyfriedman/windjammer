@@ -1,0 +1,7 @@
+[[case]]
+name = "build --source-maps writes a source map for Rust"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--source-maps", "-o", "{w}/out"]
+creates = ["out/m.rs.map"]
+file_has = { "out/m.rs.map" = "\"wj_line\": 1" }

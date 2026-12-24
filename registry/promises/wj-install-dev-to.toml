@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj install-dev --to"
+statement = "Destination (default: $CARGO_HOME/bin/wj, else ~/.cargo/bin/wj)"

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj errors --severity"
+statement = "Show only this severity (error, warning)"

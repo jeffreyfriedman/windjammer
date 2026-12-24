@@ -1,0 +1,6 @@
+[[case]]
+name = "cache warm builds a program once so later builds start warm"
+polarity = "positive"
+needs = "cargo"
+args = ["cache", "warm"]
+stdout_has = ["runtime cache ready"]

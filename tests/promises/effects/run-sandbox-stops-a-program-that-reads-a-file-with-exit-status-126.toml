@@ -1,0 +1,10 @@
+[[case]]
+name = "run --sandbox stops a program that reads a file with exit status 126"
+polarity = "negative"
+covers = ["wj run --sandbox"]
+files = { "secret.txt" = "x\n", "m.wj" = "use std::fs\n\nfn main() {\n    println(\"start\")\n    let r = fs::read_to_string(\"secret.txt\")\n    println(\"leaked ${r.is_ok()}\")\n}\n" }
+args = ["run", "--interpret", "--sandbox", "{w}/m.wj"]
+exit = 126
+stdout_has = ["start"]
+output_has = ["capability denied: fs.read(./secret.txt)", "--allow fs.read=./secret.txt"]
+output_lacks = ["leaked"]

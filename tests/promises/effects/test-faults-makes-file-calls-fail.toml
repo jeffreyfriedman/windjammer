@@ -1,0 +1,7 @@
+[[case]]
+name = "test --faults makes file calls fail"
+polarity = "negative"
+files = { "t/x_test.wj" = "use std::env\nuse std::fs\n\n@test\nfn test_w() {\n    assert(fs::write(\"${env::temp_dir()}/o.txt\", \"abcd\").is_ok())\n}\n" }
+args = ["test", "--interpret", "--simulate", "--faults", "1", "{w}/t"]
+exit = 1
+output_has = ["test_w ... FAILED"]

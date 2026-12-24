@@ -6,14 +6,14 @@ status: proposal
 > **Proposal: `wj optimize` is implemented; `--diff` and `wj economics` are not implemented.** Read the rest as specification.
 
 - **Status:** `wj optimize` implemented (2026-11-16): `FILE`/`--explain`, `--pass`, `--json`, `--list`, with promise
-  entries in `docs/promises.toml` and cases in `tests/promises/optimize.toml`. `--diff` and all of `wj economics` are
+  entries in `registry/promises/` and cases in `tests/promises/optimize/`. `--diff` and all of `wj economics` are
   specified, not implemented (the suite numbers come from `scripts/wj/economics.wj`).
-- **Related:** [DEFINITION.md](DEFINITION.md), [PASSES.md](../optimization/PASSES.md), `docs/promises.toml`,
-  `tests/promises/*.toml`, `tests/promise_registry_test.rs`
+- **Related:** [DEFINITION.md](DEFINITION.md), [PASSES.md](../optimization/PASSES.md), `registry/promises/`,
+  `tests/promises/<group>/`, `tests/promise_registry_test.rs`
 
 Both commands follow the repository's CLI promise rule: every flag is a `[[promise]]` entry with a one-line statement,
 covered by at least one positive and one negative acceptance case in `tests/promises/<command>.toml`, and the entries
-move into `docs/promises.toml` in the change that implements them (never as `pending`, which is a shrink-only ratchet).
+move into `registry/promises/` in the change that implements them (never as `pending`, which is a shrink-only ratchet).
 
 ## `wj optimize`
 
@@ -44,7 +44,7 @@ Behavior:
 - No `--apply`: the optimizer is already applied by every build. Turning a default-off pass on stays a compiler
   configuration (`WJ_AUTO_ARENA=1` for P8), reported by `--list`.
 
-Acceptance cases (`tests/promises/optimize.toml`):
+Acceptance cases (`tests/promises/optimize/`):
 
 | Case | Polarity | Checks |
 |---|---|---|
@@ -86,7 +86,7 @@ Behavior:
 - Exit 0 on success; with `--baseline`, exit 1 when any dimension is more than 3% above its baseline (the same rule as
   `scripts/wj/interp_instr.wj --check`).
 
-Acceptance cases (`tests/promises/economics.toml`): `static` on a fixed file prints the exact token and ceremony counts
+Acceptance cases (`tests/promises/economics/`): `static` on a fixed file prints the exact token and ceremony counts
 (positive, deterministic); `--json --dims static` has `"tokens"`; `--dims nope` exits 1 listing the dimension names
 (negative); `--baseline` with no `.wj-economics.json` exits 1 and says how to write one (negative); a recorded baseline
 plus a file edited to add tokens exits 1 (negative, the gate fails when it should).

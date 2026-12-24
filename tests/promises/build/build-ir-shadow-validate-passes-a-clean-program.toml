@@ -1,0 +1,6 @@
+[[case]]
+name = "build --ir-shadow-validate passes a clean program"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let v = [1, 2, 3]\n    println(\"${v.len()}\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--ir-shadow-validate", "-o", "{w}/out"]
+creates = ["out/m.rs"]

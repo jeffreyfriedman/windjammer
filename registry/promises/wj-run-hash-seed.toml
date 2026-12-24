@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --hash-seed"
+statement = "Interpreted runs: perturb HashMap/HashSet iteration order (0 = key order; N = a reproducible shuffle) to expose programs that depend on Rust's unspecified hash order (ADR-0021 D6)"

@@ -1,0 +1,6 @@
+[[case]]
+name = "mcp bind --stdio reports a server that cannot be started"
+polarity = "negative"
+args = ["mcp", "bind", "demo", "--stdio", "wj-no-such-server-binary"]
+exit = 1
+output_has = ["cannot start the MCP server"]

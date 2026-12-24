@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj build --ir-shadow-validate"
+statement = "Run IR shadow validation (compare solver results against legacy analyzer). Discrepancies are reported as errors instead of warnings (CI gate)"

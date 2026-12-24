@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj update"
+statement = "Update Windjammer to the latest version"
+pending = "needs network access to the release server; add a case against a local mirror"

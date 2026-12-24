@@ -1,0 +1,5 @@
+[[case]]
+name = "lint of a missing path fails"
+polarity = "negative"
+args = ["lint", "{w}/nope.wj"]
+output_has = ["Path does not exist"]

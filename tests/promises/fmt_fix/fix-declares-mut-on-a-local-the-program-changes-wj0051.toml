@@ -1,0 +1,7 @@
+[[case]]
+name = "fix declares mut on a local the program changes (WJ0051)"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let v = Vec::new()\n    v.push(1)\n    println(\"${v.len()}\")\n}\n" }
+args = ["fix", "{w}/m.wj"]
+file_has = { "m.wj" = "let mut v = Vec::new()" }
+output_has = ["`v` is changed: `mut` added (WJ0051)"]

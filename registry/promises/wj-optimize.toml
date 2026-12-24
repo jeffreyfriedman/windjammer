@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj optimize"
+statement = "Show what the post-codegen optimizer changes in a file's emitted Rust, with each pass's soundness argument"

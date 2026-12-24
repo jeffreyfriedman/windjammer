@@ -1,0 +1,1 @@
+- `wj lint` exits non-zero when an error-level lint (W0001-W0004, W0006, ...) fires; `--strict` still also fails on warnings.

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --for-mut-lower"
+statement = "Interpreted runs (internal, hidden from help; env WJ_FOR_MUT_LOWER; on by default, WJ_FOR_MUT_LOWER=0 turns it off): the resolved engine runs a writing loop `for p in mut v` whose body only updates float fields of `p` with arithmetic that cannot fail as an index loop over `v`; output is unchanged"

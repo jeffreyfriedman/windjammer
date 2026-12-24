@@ -1,0 +1,1 @@
+- **Two traits of one name in different modules stay two traits**, in `--interpret` and in `wj check`. Each impl is matched to the trait its scope names (`use`, `as`, a qualified path), so `impl Port for Socket` must define the `open` its own `Port` requires, and `use a::Show as S; impl S for P` keeps `Show`'s default methods.

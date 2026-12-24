@@ -1,0 +1,6 @@
+[[case]]
+name = "repl lists its history and evaluates an earlier input again"
+polarity = "positive"
+args = ["repl"]
+stdin = "println(\"hist-marker\")\n:history\n!1\n"
+stdout_has = ["  1  println(\"hist-marker\")"]

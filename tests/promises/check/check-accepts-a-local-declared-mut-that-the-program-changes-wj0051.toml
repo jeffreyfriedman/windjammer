@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts a local declared mut that the program changes (WJ0051)"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let mut v = Vec::new()\n    v.push(1)\n    println(\"${v.len()} WJ0051-free\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

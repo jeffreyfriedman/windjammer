@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj explain-ownership"
+statement = "Explain inferred ownership, clones and numeric widths for a file (rule IDs and use sites)"

@@ -1,0 +1,7 @@
+[[case]]
+name = "check --fix leaves a file with errors failing"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["check", "--fix", "{w}/m.wj"]
+exit = 1
+output_has = ["0 edit(s) applied"]

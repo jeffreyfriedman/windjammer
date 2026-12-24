@@ -1,0 +1,7 @@
+[[case]]
+name = "check leaves out generated directories and says so"
+polarity = "positive"
+files = { "proj/wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "proj/src/main.wj" = "fn main() {\n    println(\"ok\")\n}\n", "proj/gen/old.wj" = "fn main( {\n" }
+cwd = "proj"
+args = ["check"]
+output_has = ["0 error(s)", "skipped 1 ignored/generated files (see --no-ignore)"]

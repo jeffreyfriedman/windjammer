@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --use-project-cargo"
+statement = "Merge `[dependencies]` from project root `Cargo.toml` into the test library crate"
+pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = cargo case)"

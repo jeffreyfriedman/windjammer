@@ -1,0 +1,7 @@
+[[case]]
+name = "build --defer-drop rejects an unknown mode"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--defer-drop", "bogus", "-o", "{w}/out"]
+exit = 2
+output_has = ["invalid value 'bogus'"]

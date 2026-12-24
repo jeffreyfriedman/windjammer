@@ -1,0 +1,6 @@
+[[case]]
+name = "build --json exits non-zero when the build fails"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--json", "-o", "{w}/out"]
+json = true

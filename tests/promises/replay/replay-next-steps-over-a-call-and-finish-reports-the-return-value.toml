@@ -1,0 +1,7 @@
+[[case]]
+name = "replay next steps over a call and finish reports the return value"
+polarity = "positive"
+files = { "p/main.wj" = "fn double(x: int) -> int {\n    let y = x * 2\n    y\n}\n\nfn main() {\n    let a = double(4)\n    println(\"${a}\")\n}\n" }
+args = ["replay", "--simulate", "--seed", "3", "{w}/p/main.wj"]
+stdin = "next\nprint a\nback 3\nstep\nfinish\n"
+stdout_has = ["[step 4] next in main", "a = 8", "double returned 8", "[step 4] finish in main"]

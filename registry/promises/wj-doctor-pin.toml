@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj doctor --pin"
+statement = "Print the toolchain pin line for this wj (its source key), ready to paste under `[toolchain]` in wj.toml"

@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --watch"
+statement = "Re-run the tests on every source change"
+pending = "no acceptance cases yet"

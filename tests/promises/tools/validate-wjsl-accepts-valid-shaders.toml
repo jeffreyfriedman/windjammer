@@ -1,0 +1,6 @@
+[[case]]
+name = "validate-wjsl accepts valid shaders"
+polarity = "positive"
+files = { "sh/s.wjsl" = "// Test Shader - Solid MAGENTA (WJSL)\n//\n// Minimal shader to test WJSL→WGSL transpilation pipeline.\n// Should output solid MAGENTA color to all pixels.\n\n@group(0) @binding(0) uniform screen_size: vec2<u32>;\n@group(0) @binding(1) storage read_write output: array<vec4<f32> >;\n\n@compute @workgroup_size(8, 8, 1)\nfn main(@builtin(global_invocation_id) id: vec3<u32>) {\n    if (id.x >= screen_size.x || id.y >= screen_size.y) { return; }\n    let pixel_idx = id.y * screen_size.x + id.x;\n    output[pixel_idx] = vec4(1.0, 0.0, 1.0, 1.0); // MAGENTA\n}\n" }
+args = ["validate-wjsl", "{w}/sh"]
+output_has = ["1 shader(s) validated successfully"]

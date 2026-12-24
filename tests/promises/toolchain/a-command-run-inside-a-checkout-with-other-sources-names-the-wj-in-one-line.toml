@@ -1,0 +1,9 @@
+[[case]]
+name = "a command run inside a checkout with other sources names the wj in one line"
+polarity = "positive"
+files = { "co/Cargo.toml" = "[package]\nname = \"windjammer\"\n", "co/.git/HEAD" = "ref: refs/heads/main\n" }
+cwd = "co"
+env = { WJ_CHECKOUT_HEAD = "fffffffffffffffffffffffffffffffffffffff0@9999999999" }
+args = ["eval", "1 + 1"]
+stdout_has = ["2"]
+stderr_has = ["is not built from this checkout's sources", "run `wj install-dev --from"]

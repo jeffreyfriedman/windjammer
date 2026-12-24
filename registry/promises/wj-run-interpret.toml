@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --interpret"
+statement = "Interpret directly (Windjammerscript mode): no cargo, no rustc, instant start. Accepts a file or a project directory. Same source compiles with `wj build` for release"

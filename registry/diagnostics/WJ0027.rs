@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0027",
+    title: "Numeric type inference failed",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "The compiler could not choose one numeric type for an expression (for example mixing `int` and `float` without a conversion).",
+    cause: "Operands of different numeric types meet in one operation.",
+    fix: "Convert one operand explicitly with `as`.",
+    example_bad: "fn main() {\n    let a: int = 1\n    let b: float = 2.0\n    let c = a + b\n    println(\"${c}\")\n}",
+    example_good: "fn main() {\n    let a: int = 1\n    let b: float = 2.0\n    let c = a as float + b\n    println(\"${c}\")\n}",
+    front_end_checked: false,
+}

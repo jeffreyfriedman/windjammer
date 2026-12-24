@@ -1,0 +1,8 @@
+[[case]]
+name = "fmt --check fails on unformatted code without touching it"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\nlet x=1\n}\n" }
+args = ["fmt", "--check", "{w}/m.wj"]
+exit = 1
+output_has = ["need formatting"]
+file_has = { "m.wj" = "let x=1" }

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj optimize --list"
+statement = "List every optimizer pass: name, default state, rewrite and soundness section"

@@ -1,0 +1,5 @@
+[[case]]
+name = "clean --yes rejects unexpected arguments"
+polarity = "negative"
+args = ["clean", "--yes", "extra"]
+exit = 2

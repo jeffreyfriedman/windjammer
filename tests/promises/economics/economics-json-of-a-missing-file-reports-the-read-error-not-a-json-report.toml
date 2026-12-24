@@ -1,0 +1,6 @@
+[[case]]
+name = "economics --json of a missing file reports the read error, not a JSON report"
+polarity = "negative"
+args = ["economics", "{w}/missing.wj", "--json"]
+exit = 1
+output_has = ["reading", "missing.wj"]

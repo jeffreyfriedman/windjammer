@@ -1,0 +1,7 @@
+[[case]]
+name = "replay watch needs the name of a local and a condition must be an expression"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n}\n", "p/cmds.txt" = "watch a.b\n" }
+args = ["replay", "--simulate", "--script", "{w}/p/cmds.txt", "{w}/p/main.wj"]
+exit = 1
+output_has = ["script line 1: `watch` takes the name of a local"]

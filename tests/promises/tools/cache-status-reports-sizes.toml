@@ -1,0 +1,5 @@
+[[case]]
+name = "cache status reports sizes"
+polarity = "positive"
+args = ["cache", "status"]
+stdout_has = ["Windjammer Cargo cache"]

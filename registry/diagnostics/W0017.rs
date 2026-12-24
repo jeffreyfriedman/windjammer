@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0017",
+    title: "Escaped dollar before braces",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "In a string literal `$$` is an escaped `$`. In `$${x}` the braces after it are therefore plain text: the program prints `${x}`, not a dollar sign followed by the value of `x`. The program runs, so nothing else reports it.",
+    cause: "`$${` inside a string literal, usually a price or amount meant as a dollar sign and a value.",
+    fix: "Write `\\$${x}` (an escaped dollar sign, then the interpolation). Keep `$${` only when the text `${` itself is wanted.",
+    example_bad: "fn main() {\n    let d = 4\n    println(\"$${d}.50\")\n}",
+    example_good: "fn main() {\n    let d = 4\n    println(\"\\$${d}.50\")\n}",
+    front_end_checked: true,
+}

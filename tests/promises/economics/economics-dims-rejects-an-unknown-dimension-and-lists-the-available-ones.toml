@@ -1,0 +1,7 @@
+[[case]]
+name = "economics --dims rejects an unknown dimension and lists the available ones"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["economics", "{w}/m.wj", "--dims", "nope"]
+exit = 1
+output_has = ["unknown dimension `nope`", "static"]

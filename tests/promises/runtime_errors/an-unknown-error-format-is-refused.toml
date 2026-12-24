@@ -1,0 +1,8 @@
+[[case]]
+name = "an unknown --error-format is refused"
+polarity = "negative"
+covers = ["feature interpreter-matches-compiled"]
+files = { "m.wj" = "fn main() {\n    println(\"x\")\n}\n" }
+args = ["run", "--interpret", "--error-format", "xml", "{w}/m.wj"]
+exit = 2
+output_has = ["human", "json"]

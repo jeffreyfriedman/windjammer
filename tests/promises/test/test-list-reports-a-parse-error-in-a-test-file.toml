@@ -1,0 +1,6 @@
+[[case]]
+name = "test --list reports a parse error in a test file"
+polarity = "negative"
+files = { "t/x_test.wj" = "@test\nfn test_one( {\n" }
+args = ["test", "--list", "{w}/t"]
+exit = 1

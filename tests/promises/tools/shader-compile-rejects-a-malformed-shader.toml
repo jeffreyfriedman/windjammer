@@ -1,0 +1,7 @@
+[[case]]
+name = "shader-compile rejects a malformed shader"
+polarity = "negative"
+files = { "s.wjsl" = "garbage {{{\n" }
+args = ["shader-compile", "{w}/s.wjsl", "-o", "{w}/s.wgsl"]
+exit = 1
+absent = ["s.wgsl"]

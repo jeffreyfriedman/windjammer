@@ -1,0 +1,8 @@
+[[case]]
+name = "--error-format json prints one diagnostics-schema line with the stack and the locals"
+polarity = "positive"
+covers = ["feature interpreter-matches-compiled"]
+files = { "m.wj" = "fn pick(scores: Vec<int>, which: int) -> int {\n    scores[which]\n}\n\nfn main() {\n    println(\"${pick([90, 85, 70], 5)}\")\n}\n" }
+args = ["run", "--interpret", "--no-lint", "--error-format", "json", "{w}/m.wj"]
+exit = 101
+stderr_has = ["\"command\":\"run\"", "\"code\":\"WJ0170\"", "\"stack\":[", "\"locals\":[", "\"name\":\"which\""]

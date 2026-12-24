@@ -53,7 +53,7 @@ pub async fn handle(
     Ok(text_response(response_json))
 }
 
-/// Explain errors using agent index catalog first, then heuristics.
+/// Explain errors from the diagnostics registry first, then heuristics.
 fn explain_error_with_catalog(
     error: &str,
     code_context: Option<&str>,
@@ -69,35 +69,6 @@ fn explain_error_with_catalog(
                     info.fix.to_string(),
                     Some(info.example_good.to_string()),
                 );
-            }
-            if let Ok(catalog) = crate::agent_index::load_errors_json() {
-                if let Some(entry) = catalog.get(token.trim_matches(|c: char| !c.is_alphanumeric()))
-                {
-                    if let Some(obj) = entry.as_object() {
-                        let explanation = obj
-                            .get("explanation")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("See error catalog")
-                            .to_string();
-                        let suggestion = obj
-                            .get("solutions")
-                            .and_then(|v| v.as_array())
-                            .and_then(|a| a.first())
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("See Windjammer error catalog")
-                            .to_string();
-                        let corrected = obj
-                            .get("example")
-                            .and_then(|v| v.as_str())
-                            .map(String::from);
-                        return (explanation, suggestion, corrected);
-                    }
-                }
-            }
-            let registry = windjammer::error_codes::get_registry();
-            if let Some(wj) = registry.get(token.trim_matches(|c: char| !c.is_alphanumeric())) {
-                let suggestion = wj.solutions.first().cloned().unwrap_or_default();
-                return (wj.explanation.clone(), suggestion, wj.example.clone());
             }
         }
     }

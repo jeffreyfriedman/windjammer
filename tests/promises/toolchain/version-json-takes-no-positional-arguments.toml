@@ -1,0 +1,5 @@
+[[case]]
+name = "version --json takes no positional arguments"
+polarity = "negative"
+args = ["version", "--json", "extra"]
+exit = 2

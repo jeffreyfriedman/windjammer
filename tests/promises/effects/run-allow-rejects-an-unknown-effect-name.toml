@@ -1,0 +1,8 @@
+[[case]]
+name = "run --allow rejects an unknown effect name"
+polarity = "negative"
+covers = ["wj run --allow"]
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--allow", "net.conect=x", "{w}/m.wj"]
+exit = 1
+output_has = ["unknown effect `net.conect`"]

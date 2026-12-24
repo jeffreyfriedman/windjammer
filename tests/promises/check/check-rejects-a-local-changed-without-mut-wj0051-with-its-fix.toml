@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a local changed without mut (WJ0051), with its fix"
+polarity = "negative"
+files = { "m.wj" = "struct Counter {\n    n: int,\n}\nimpl Counter {\n    fn bump(self) {\n        self.n = self.n + 1\n    }\n}\nfn main() {\n    let c = Counter { n: 0 }\n    c.bump()\n    println(\"${c.n}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0051\"", "\"replacement\": \"mut \""]

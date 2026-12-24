@@ -1,0 +1,7 @@
+[[case]]
+name = "run - reads the program from stdin"
+polarity = "positive"
+covers = ["feature run-stdin"]
+args = ["run", "--interpret", "-"]
+stdin = "fn main() {\n    println(\"from stdin\")\n}\n"
+stdout_has = ["from stdin"]

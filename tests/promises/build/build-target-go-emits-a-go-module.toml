@@ -1,0 +1,7 @@
+[[case]]
+name = "build --target go emits a Go module"
+polarity = "positive"
+covers = ["feature multi-backend"]
+files = { "m.wj" = "fn main() {\n    println(\"hi\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "-t", "go", "-o", "{w}/out"]
+creates = ["out/main.go", "out/go.mod"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --interpret"
+statement = "Run tests (`@test` / `test_*` in `*_test.wj`) in the interpreter: no cargo, no rustc"

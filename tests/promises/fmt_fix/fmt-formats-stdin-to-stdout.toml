@@ -1,0 +1,6 @@
+[[case]]
+name = "fmt - formats stdin to stdout"
+polarity = "positive"
+args = ["fmt", "-"]
+stdin = "fn main() {\nlet x=1\n    println(\"${x}\")\n}\n"
+stdout_has = ["fn main() {\n    let x = 1\n"]

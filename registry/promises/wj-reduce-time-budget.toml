@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj reduce --time-budget"
+statement = "Wall-clock budget for the reduction search, in seconds"

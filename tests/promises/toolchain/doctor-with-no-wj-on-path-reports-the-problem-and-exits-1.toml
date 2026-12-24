@@ -1,0 +1,6 @@
+[[case]]
+name = "doctor with no wj on PATH reports the problem and exits 1"
+polarity = "negative"
+args = ["doctor"]
+exit = 1
+stdout_has = ["no `wj` found on PATH", "fix:"]

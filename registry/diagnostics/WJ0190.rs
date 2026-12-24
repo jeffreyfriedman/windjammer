@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0190",
+    title: "Task is never waited on",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "Concurrency is structured (ADR-0004): every task (`spawn f()`, `spawn { }`, `async f()`, `async { }`, or a call of a function returning `Task<T>`) is waited on, so its result and its panic reach someone. A `scope { }` waits for every task started inside it; outside a scope, keep the task and call `.wait()` on it. This task is used as a statement, bound to `_`, or bound to a name nothing mentions afterwards. Reported by `wj check`, `wj build` and `wj run`; `wj fix` wraps the rest of the block in `scope { }` for a dropped task.",
+    cause: "A fire-and-forget `spawn` (the old `thread { }`), or a task handle that is never used.",
+    fix: "Start the task inside `scope { ... }`, or write `let t = spawn f()` and `t.wait()` where the result is needed.",
+    example_bad: "fn work(n: int) -> int {\n    n * 2\n}\n\nfn main() {\n    spawn work(1)\n    println(\"done\")\n}",
+    example_good: "fn work(n: int) -> int {\n    n * 2\n}\n\nfn main() {\n    scope {\n        spawn work(1)\n        println(\"done\")\n    }\n}",
+    front_end_checked: true,
+}

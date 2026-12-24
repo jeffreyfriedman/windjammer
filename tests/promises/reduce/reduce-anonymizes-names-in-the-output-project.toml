@@ -1,0 +1,8 @@
+[[case]]
+name = "reduce anonymizes names in the output project"
+os = "unix"
+polarity = "positive"
+files = { "p/main.wj" = "fn secret_calc(secret_arg: int) -> int {\n    secret_arg * 4242\n}\n\nfn main() {\n    println(\"${secret_calc(2)}\")\n}\n" }
+args = ["reduce", "{w}/p", "--oracle", "cmd '/usr/bin/grep -rqE \"[*] *4242\" .'", "-o", "{w}/out"]
+file_has = { "out/main.wj" = "4242" }
+output_lacks = ["secret_calc", "secret_arg"]

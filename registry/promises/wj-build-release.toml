@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj build --release"
+statement = "Build in release mode"
+pending = "needs a cargo build of the generated crate (add a needs = cargo case)"

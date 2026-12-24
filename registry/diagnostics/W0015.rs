@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0015",
+    title: "Generated Rust crate surface is stale",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A generated signature surface records the crate version it was generated from (`// crate: <name> <version>`). `Cargo.lock` now locks a different version, so the surface may describe functions that were added, removed or changed.",
+    cause: "The crate was upgraded (`cargo update`, a new requirement in `wj.toml`) after the surface was generated or pinned.",
+    fix: "`wj build` or `wj rust-surface <crate>` regenerates a cached surface; a pinned copy is regenerated with `wj rust-surface <crate> --write` (then re-apply your edits).",
+    example_bad: "// rust/strsim.wji header: `// crate: strsim 0.10.0`, Cargo.lock: strsim 0.11.1",
+    example_good: "// rust/strsim.wji header: `// crate: strsim 0.11.1`, Cargo.lock: strsim 0.11.1",
+    front_end_checked: false,
+}

@@ -1,0 +1,7 @@
+[[case]]
+name = "install-dev --force does not bypass the verification of a broken binary"
+polarity = "negative"
+files = { "fake" = "not a program" }
+args = ["install-dev", "--force", "--from", "{w}/fake", "--to", "{w}/dest/wj"]
+exit = 1
+absent = ["dest/wj"]

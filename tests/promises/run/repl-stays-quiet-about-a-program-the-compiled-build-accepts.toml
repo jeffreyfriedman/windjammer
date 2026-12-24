@@ -1,0 +1,8 @@
+[[case]]
+name = "repl stays quiet about a program the compiled build accepts"
+polarity = "negative"
+args = ["repl"]
+exit = 0
+stdin = "let a = 2\nprintln(\"${a * 3}\")\n"
+stdout_has = ["6"]
+output_lacks = ["the compiled build would reject"]

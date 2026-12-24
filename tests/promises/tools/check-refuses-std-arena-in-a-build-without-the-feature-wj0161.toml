@@ -1,0 +1,7 @@
+[[case]]
+name = "check refuses std::arena in a build without the feature (WJ0161)"
+polarity = "negative"
+files = { "m.wj" = "use std::arena\n\nfn main() {\n    println(\"x\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["WJ0161", "WJ0160"]

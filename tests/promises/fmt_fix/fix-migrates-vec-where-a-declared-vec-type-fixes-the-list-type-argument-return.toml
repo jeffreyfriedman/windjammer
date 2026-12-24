@@ -1,0 +1,7 @@
+[[case]]
+name = "fix migrates vec! where a declared Vec type fixes the list type (argument, return, assignment)"
+polarity = "positive"
+files = { "m.wj" = "pub struct Box {\n    pub xs: Vec<int>,\n}\n\nfn total(xs: Vec<int>) -> int {\n    xs.len()\n}\n\nfn make() -> Vec<int> {\n    vec![4, 5]\n}\n\nfn main() {\n    let mut b = Box { xs: [] }\n    b.xs = vec![1]\n    let n = total(vec![1, 2])\n    println(\"${n} ${make().len()} ${b.xs.len()}\")\n}\n" }
+args = ["fix", "{w}/m.wj"]
+file_has = { "m.wj" = "total([1, 2])" }
+output_has = ["3 rewrite(s)"]

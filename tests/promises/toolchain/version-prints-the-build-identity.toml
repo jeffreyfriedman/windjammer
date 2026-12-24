@@ -1,0 +1,5 @@
+[[case]]
+name = "version prints the build identity"
+polarity = "positive"
+args = ["version"]
+stdout_has = ["wj ", "(commit ", ", built "]

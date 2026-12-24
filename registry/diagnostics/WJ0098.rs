@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0098",
+    title: "Missing boundary signature (internal)",
+    severity: Severity::Error,
+    category: Category::Internal,
+    origin: Origin::Internal,
+    maturity: "heuristic",
+    rust_codes: &[],
+    explanation: "The compiler could not find the signature of a function in another module or crate, so it could not decide how to pass arguments.",
+    cause: "Stale `.wj.meta` / metadata files, or a callee from a crate built without metadata.",
+    fix: "Rebuild the dependency (`wj build --library`) so its metadata is regenerated; if that does not help, report a compiler bug.",
+    example_bad: "// internal: raised during code generation, not by user code alone\nfn main() {\n    println(\"x\")\n}",
+    example_good: "// rebuild dependencies, then build again\nfn main() {\n    println(\"x\")\n}",
+    front_end_checked: false,
+}

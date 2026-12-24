@@ -1,0 +1,7 @@
+[[case]]
+name = "repl reports an error for an undefined name"
+polarity = "negative"
+args = ["repl"]
+stdin = "println(\"${nope_undefined}\")\n"
+exit = 0
+output_has = ["nope_undefined"]

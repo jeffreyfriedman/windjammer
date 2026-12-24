@@ -1680,7 +1680,7 @@ stage 1's IR nodes land. Stage 4 follows 3b, and stage 5 waits on its measuremen
    checks the trait's contracts at every call of the method, static or dynamic, in addition to the implementation's
    own. Proving that an implementation refines the trait's contract (weaker `@requires`, stronger `@ensures`) waits for
    T2, in stage 3b; until then a refinement is not checked.
-10. **Diagnostic codes?** Recommended: allocated from `src/error_codes.rs` in stage 1, one code per contract kind and
+10. **Diagnostic codes?** Recommended: allocated in `registry/diagnostics/` in stage 1, one code per contract kind and
     per verdict, with explain pages (ADR-0042).
 11. **How does `wj-prove` ship?** Recommended: bundled with `wj` as an interpreted package, so proving needs only an
     external solver, and a missing solver degrades to T0 with a note.

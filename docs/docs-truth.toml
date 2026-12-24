@@ -29,6 +29,11 @@ reason = "release notes record numbers as of their release"
 
 [[exclude]]
 check = "claims"
+glob = "registry/changelog/**"
+reason = "unreleased release notes (CHANGELOG.md entries, one file each) record numbers as of their change"
+
+[[exclude]]
+check = "claims"
 glob = "bench/agent-dx/results/**"
 reason = "agent-pilot reports and notes record the numbers of one recorded run (the trial records beside them are the data); the live cost proxies are in docs/generated/measured.json"
 
@@ -43,9 +48,19 @@ glob = "CHANGELOG.md"
 reason = "release notes quote the syntax as it was at their release"
 
 [[exclude]]
+check = "fences"
+glob = "registry/changelog/**"
+reason = "unreleased release notes (CHANGELOG.md entries, one file each) quote the syntax as it was at their change"
+
+[[exclude]]
 check = "links"
 glob = "CHANGELOG.md"
 reason = "release notes name files, commands and docs as they were at their release; many were deleted or renamed since"
+
+[[exclude]]
+check = "links"
+glob = "registry/changelog/**"
+reason = "unreleased release notes (CHANGELOG.md entries, one file each) name files, commands and docs as they were at their change"
 
 [[exclude]]
 check = "links"

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj install-dev"
+statement = "Atomically install this wj (or --from another build) to ~/.cargo/bin/wj, keeping a timestamped backup"

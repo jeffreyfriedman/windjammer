@@ -19,12 +19,9 @@ fn test_mcp_manifest_matches_catalog_count() {
 
 /// Registry codes that `errors` (an `errors.json` render) does not list; empty means the render covers the registry.
 fn codes_missing_from(errors: &serde_json::Value) -> Vec<String> {
-    let registry = windjammer::error_codes::get_registry();
-    registry
-        .all_codes()
-        .into_iter()
-        .filter(|c| errors.get(&c.code).is_none())
-        .map(|c| c.code.clone())
+    windjammer::diagnostics::codes::all()
+        .filter(|c| errors.get(c.code).is_none())
+        .map(|c| c.code.to_string())
         .collect()
 }
 
@@ -42,11 +39,8 @@ fn test_agent_index_errors_cover_registry() {
 #[test]
 fn agent_index_generator_that_drops_a_code_is_caught() {
     let mut fresh = windjammer::agent_index::render_artifact("errors.json").unwrap();
-    let dropped = windjammer::error_codes::get_registry().all_codes()[0]
-        .code
-        .clone();
-    fresh.as_object_mut().unwrap().remove(&dropped);
-    assert_eq!(codes_missing_from(&fresh), vec![dropped]);
+    fresh.as_object_mut().unwrap().remove("WJ0214");
+    assert_eq!(codes_missing_from(&fresh), ["WJ0214"]);
 }
 
 /// The script the publish job runs before it publishes the core with `--allow-dirty`: it compares `cargo package --list` with

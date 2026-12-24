@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --no-generate-cargo-toml"
+statement = "Skip auto-generated Cargo.toml for library compile"
+pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = cargo case)"

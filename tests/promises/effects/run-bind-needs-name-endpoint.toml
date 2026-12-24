@@ -1,0 +1,7 @@
+[[case]]
+name = "run --bind needs NAME=ENDPOINT"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--bind", "nope", "{w}/m.wj"]
+exit = 1
+output_has = ["--bind takes NAME=ENDPOINT"]

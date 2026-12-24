@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0019",
+    title: "Private item",
+    severity: Severity::Error,
+    category: Category::Module,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &["E0603", "E0616"],
+    explanation: "An item or field is used outside the module where it is visible: called, imported with `use`, or re-exported with `pub use`.",
+    cause: "The item was not declared `pub`.",
+    fix: "Declare the item or field `pub`.",
+    example_bad: "mod shapes {\n    fn hidden() -> int {\n        1\n    }\n}\n\nfn main() {\n    println(\"${shapes::hidden()}\")\n}",
+    example_good: "mod shapes {\n    pub fn hidden() -> int {\n        1\n    }\n}\n\nfn main() {\n    println(\"${shapes::hidden()}\")\n}",
+    front_end_checked: true,
+}

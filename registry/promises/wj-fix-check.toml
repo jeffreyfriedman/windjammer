@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj fix --check"
+statement = "Do not write; exit non-zero if any file would change"

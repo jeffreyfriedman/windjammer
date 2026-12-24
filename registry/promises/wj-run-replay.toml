@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --replay"
+statement = "Interpreted runs re-run from an effect log: every effect is answered from the log and none is performed (ADR-0021)"

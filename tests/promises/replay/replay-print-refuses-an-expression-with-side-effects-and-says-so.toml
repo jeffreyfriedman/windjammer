@@ -1,0 +1,8 @@
+[[case]]
+name = "replay print refuses an expression with side effects and says so"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n    let mut xs = [3, 1, 4]\n    xs.push(1)\n    println(\"${xs.len()}\")\n}\n" }
+args = ["replay", "--simulate", "--seed", "3", "{w}/p/main.wj"]
+stdin = "break 4\ncontinue\nprint xs.push(9)\nprint xs.len()\n"
+exit = 0
+stdout_has = ["read-only expressions with no side effects", "xs.len() = 4"]

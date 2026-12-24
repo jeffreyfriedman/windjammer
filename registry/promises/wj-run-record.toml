@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --record"
+statement = "Interpreted runs write every effect (file, env, process and network results, stdin, real-clock readings) to a replayable log (ADR-0021)"

@@ -4,12 +4,13 @@
 //!
 //! Regenerate goldens with `UPDATE_GOLDEN=1 cargo test --release --test diagnostics_suite`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 #[path = "common/rel_key.rs"]
 mod rel_key;
 use rel_key::rel_key;
 use std::path::{Path, PathBuf};
+use windjammer::agent_index::docs_search::{self, DocEntry};
 use windjammer::check::check_sources;
 use windjammer::diagnostics::{codes, render, Diagnostic, Report};
 
@@ -59,29 +60,60 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A code literal anywhere in `src/` (outside the registry itself and tests) must be registered.
-#[test]
-fn no_unregistered_code_literals_in_source() {
+/// `WJ` or `W` followed by exactly four digits, standing alone, in `line`.
+fn code_tokens(line: &str) -> Vec<&str> {
+    line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|t| t.strip_prefix("WJ").or_else(|| t.strip_prefix('W')).is_some_and(|d| d.len() == 4 && d.bytes().all(|b| b.is_ascii_digit())))
+        .collect()
+}
+
+/// Every code the compiler can emit, with a file that names it: a code token on any line of `src/` that is not a
+/// comment line (`"WJ0214"`, but also `"error[WJ0160]: .."` composed into a message).
+fn codes_named_in_source() -> BTreeMap<String, String> {
     let mut files = Vec::new();
     collect_rs(&manifest().join("src"), &mut files);
-    let mut missing = BTreeSet::new();
+    files.sort();
+    let mut out = BTreeMap::new();
     for f in files {
-        let name = f.file_name().unwrap().to_string_lossy().to_string();
-        if name.starts_with("codes") || name == "error_codes.rs" {
-            continue;
-        }
         let text = fs::read_to_string(&f).unwrap();
-        let body = text.split("#[cfg(test)]").next().unwrap_or(&text);
-        for q in body.split('"').skip(1).step_by(2) {
-            let b = q.as_bytes();
-            let wj = q.len() == 6 && q.starts_with("WJ") && b[2..].iter().all(u8::is_ascii_digit);
-            let w = q.len() == 5 && q.starts_with('W') && b[1..].iter().all(u8::is_ascii_digit);
-            if (wj || w) && codes::lookup(q).is_none() {
-                missing.insert(format!("{q} ({})", f.strip_prefix(manifest()).unwrap().display()));
+        for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+            for c in code_tokens(line) {
+                out.entry(c.to_string()).or_insert_with(|| f.strip_prefix(manifest()).unwrap().display().to_string());
             }
         }
     }
-    assert!(missing.is_empty(), "codes without an explain entry: {missing:?}");
+    out
+}
+
+/// A code named anywhere in `src/` must be registered.
+#[test]
+fn no_unregistered_code_literals_in_source() {
+    let emitted = codes_named_in_source();
+    assert!(emitted.len() > 80, "the scan finds the compiler's codes: {emitted:?}");
+    let missing: Vec<_> = emitted.iter().filter(|(c, _)| codes::lookup(c).is_none()).collect();
+    assert!(missing.is_empty(), "codes without a registry/diagnostics/ entry: {missing:?}");
+}
+
+/// The codes for which `wj docs CODE`, answered from `index`, does not put the code's own entry first.
+fn codes_missing_from_docs(index: &[DocEntry], emitted: &BTreeMap<String, String>) -> Vec<String> {
+    let found = |code: &str| docs_search::search(index, code, 1).first().is_some_and(|e| e.kind == "error" && e.name == code);
+    emitted.keys().filter(|c| !found(c)).cloned().collect()
+}
+
+#[test]
+fn every_code_the_compiler_can_emit_is_in_wj_docs() {
+    let emitted = codes_named_in_source();
+    let missing = codes_missing_from_docs(&docs_search::embedded_index(), &emitted);
+    let named_in: Vec<_> = missing.iter().map(|c| format!("{c} ({})", emitted[c])).collect();
+    assert!(missing.is_empty(), "`wj docs CODE` does not find these codes: {named_in:?}");
+}
+
+/// Must-fail: a docs index without WJ0214 (the code an index built from a second, older table once lost) is caught.
+#[test]
+fn a_docs_index_without_wj0214_is_caught() {
+    let mut index = docs_search::embedded_index();
+    index.retain(|e| e.name != "WJ0214");
+    assert_eq!(codes_missing_from_docs(&index, &codes_named_in_source()), ["WJ0214"]);
 }
 
 #[test]
@@ -108,6 +140,27 @@ fn rustc_codes_map_to_registered_codes() {
     for rust in ["E0425", "E0308", "E0382", "E0499", "E0502", "E0599", "E0277", "E0004", "E0384", "E0596"] {
         assert!(codes::from_rust_code(rust).is_some(), "{rust} has no WJ code");
     }
+}
+
+/// A rustc code that several entries list answers with the lowest-numbered one. The collisions are pinned: a new one
+/// must be looked at before it is accepted.
+#[test]
+fn a_rustc_code_listed_twice_maps_to_its_lowest_code() {
+    let mut listed: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for c in codes::all() {
+        for r in c.rust_codes {
+            listed.entry(r).or_default().push(c.code);
+        }
+    }
+    let mut collisions = Vec::new();
+    for (rust, mut wj) in listed {
+        wj.sort();
+        assert_eq!(codes::from_rust_code(rust).unwrap().code, wj[0], "{rust}: {wj:?}");
+        if wj.len() > 1 {
+            collisions.push(format!("{rust}->{}", wj.join("/")));
+        }
+    }
+    assert_eq!(collisions, ["E0425->WJ0001/WJ0194", "E0433->WJ0006/WJ0194", "E0505->WJ0016/WJ0160", "E0597->WJ0022/WJ0160"]);
 }
 
 // ---------- cases + goldens ----------

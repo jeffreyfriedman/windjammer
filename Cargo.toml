@@ -45,6 +45,8 @@ include = [
     "crates/windjammer-runtime/Cargo.toml",
     "crates/windjammer-runtime/src/**/*",
     "build_support/**/*",
+    "registry/diagnostics/**/*",
+    "registry/std_methods/**/*",
     "Cargo.toml",
     "Cargo.lock",
     "README.md",

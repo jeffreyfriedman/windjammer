@@ -1,0 +1,7 @@
+[[case]]
+name = "check warns that $${ prints the braces literally (W0017)"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let d = 4\n    println(\"$${d}.50\")\n}\n" }
+args = ["check", "--error-format", "agent", "{w}/m.wj"]
+exit = 0
+output_has = ["warning W0017", "| fix: replace `$${` with `\\$${`"]

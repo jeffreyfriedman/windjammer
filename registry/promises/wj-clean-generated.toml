@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj clean --generated"
+statement = "Remove the project's generated gen/ and build/ directories, never one that holds tracked files (dry run unless --yes)"

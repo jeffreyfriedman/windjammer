@@ -1,0 +1,6 @@
+[[case]]
+name = "run --result-json reports the run"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"done\")\n}\n" }
+args = ["run", "--interpret", "--result-json", "{w}/r.json", "{w}/m.wj"]
+stdout_has = ["done"]

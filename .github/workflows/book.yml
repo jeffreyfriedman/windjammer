@@ -6,7 +6,7 @@ name: Book
 on:
   push:
     branches: [main]
-    paths: ['docs/book/**', 'crates/windjammer-playground/**', 'docs/promises.toml', 'docs/spec/grammar.ebnf', 'std/**', 'src/**', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'tools/docs_truth/**', 'scripts/book/**', '.github/workflows/book.yml']
+    paths: ['docs/book/**', 'crates/windjammer-playground/**', 'docs/promises.toml', 'registry/**', 'docs/spec/grammar.ebnf', 'std/**', 'src/**', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'tools/docs_truth/**', 'scripts/book/**', '.github/workflows/book.yml']
   pull_request:
     paths: ['docs/book/**', 'crates/windjammer-playground/**', 'src/**', 'std/**', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'tools/docs_truth/**', 'scripts/book/**', '.github/workflows/book.yml']
   workflow_dispatch:
@@ -63,14 +63,14 @@ jobs:
           ./target/release/wj run --interpret scripts/book/playground_check.wj -- ./target/release/wj ./target/release/wj-docs "$RUNNER_TEMP/playground-check"
 
       # Generated pages are built, never committed: the reference pages, the book's reference chapter, llms*.txt and the
-      # error catalog are written in place (gitignored) before mdbook reads them, then served with the site.
+      # error-code page are written in place (gitignored) before mdbook reads them, then served with the site.
       - name: Build the generated pages
         run: ./target/release/wj-docs build
 
       - name: Build the book
         run: mdbook build docs/book
 
-      - name: Add the reference pages, the error catalog and llms.txt to the site root (genfiles::site_url)
+      - name: Add the reference pages, the error-code page and llms.txt to the site root (genfiles::site_url)
         run: |
           mkdir -p target/book/reference
           cp docs/reference/*.md target/book/reference/

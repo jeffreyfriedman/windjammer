@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0200",
+    title: "WJSL module declares something only an entry file may",
+    severity: Severity::Error,
+    category: Category::Module,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A library module (a `.wjsl` file imported by another) declares a binding, a `var<...>` global or an entry point, or `pub` is used on something other than `fn`, `struct` or `const`. Library modules hold only functions, structs and consts so that they can run on the CPU as well; bindings and pipeline layout belong to the entry file.",
+    cause: "`brdf.wjsl` declares `@group(0) @binding(0) uniform u: f32;` and another file imports from it.",
+    fix: "Move the binding or entry point to the entry file and pass the resource to the library function as a parameter.",
+    example_bad: "@group(0) @binding(0) uniform u: f32;\n\npub fn f() -> f32 {\n    return 1.0;\n}",
+    example_good: "pub fn f(u: f32) -> f32 {\n    return u;\n}",
+    front_end_checked: false,
+}

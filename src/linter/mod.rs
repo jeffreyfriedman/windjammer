@@ -8,7 +8,6 @@
 //! This follows the Rust/Clippy model: code compiles, but warnings guide toward better patterns.
 
 pub mod clone_use;
-pub mod codes;
 pub mod dollar_escape;
 pub mod rust_leakage;
 pub mod surface_syntax;

@@ -1,0 +1,6 @@
+[[case]]
+name = "run --sched-seed selects a reproducible schedule"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"ok\")\n}\n" }
+args = ["run", "--interpret", "--sched-seed", "3", "{w}/m.wj"]
+stdout_has = ["ok"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj lock check"
+statement = "Verify that wj.lock matches the manifests and dependency contents; exit 1 when it does not"

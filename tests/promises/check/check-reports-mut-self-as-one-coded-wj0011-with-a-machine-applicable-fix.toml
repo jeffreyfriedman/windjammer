@@ -1,0 +1,8 @@
+[[case]]
+name = "check reports `mut self` as one coded WJ0011 with a machine-applicable fix"
+polarity = "negative"
+files = { "m.wj" = "struct Acc {\n    total: int,\n}\n\nimpl Acc {\n    fn add(mut self, x: int) {\n        self.total += x\n    }\n}\n\nfn main() {\n    let mut a = Acc { total: 0 }\n    a.add(1)\n    println(\"${a.total}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+exit = 1
+output_has = ["error[WJ0011]", "`mut self` is not Windjammer", "m.wj:6:12", "remove `mut`", "fix (auto-fixable)"]
+output_lacks = ["Parse error", "(at line"]

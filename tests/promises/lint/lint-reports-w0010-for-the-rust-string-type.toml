@@ -1,0 +1,7 @@
+[[case]]
+name = "lint reports W0010 for the Rust String type"
+polarity = "negative"
+exit = 1
+files = { "m.wj" = "fn main() {\n    let n: String = \"x\"\n    println(\"${n}\")\n}\n" }
+args = ["lint", "{w}/m.wj"]
+output_has = ["W0010"]

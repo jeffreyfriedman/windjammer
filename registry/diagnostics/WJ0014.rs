@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0014",
+    title: "No such field",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &["E0609", "E0560"],
+    explanation: "A field is read or initialized that the struct does not declare.",
+    cause: "A typo in the field name or a field that was never added to the struct.",
+    fix: "Use one of the declared fields, or add the field to the struct.",
+    example_bad: "struct Point {\n    x: int,\n    y: int,\n}\n\nfn main() {\n    let p = Point { x: 1, z: 2 }\n    println(\"${p.x}\")\n}",
+    example_good: "struct Point {\n    x: int,\n    y: int,\n}\n\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    println(\"${p.x}\")\n}",
+    front_end_checked: true,
+}

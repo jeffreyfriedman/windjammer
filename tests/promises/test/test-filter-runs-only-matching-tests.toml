@@ -1,0 +1,7 @@
+[[case]]
+name = "test --filter runs only matching tests"
+polarity = "positive"
+files = { "t/x_test.wj" = "@test\nfn test_good() {\n    assert(true)\n}\n\n@test\nfn test_bad() {\n    assert(false)\n}\n" }
+args = ["test", "--interpret", "--filter", "test_good", "{w}/t"]
+stdout_has = ["1 passed; 0 failed"]
+output_lacks = ["test_bad"]

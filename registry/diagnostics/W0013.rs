@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0013",
+    title: "Mixed integer widths",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "Explicit integer widths are never widened or narrowed silently (ADR-0015); an expression that mixes two declared widths needs a conversion.",
+    cause: "Arithmetic or comparison between values of different declared integer types.",
+    fix: "Convert one side explicitly with `as`.",
+    example_bad: "fn main() {\n    let a: u8 = 1\n    let b: i64 = 2\n    println(\"${a + b}\")\n}",
+    example_good: "fn main() {\n    let a: u8 = 1\n    let b: i64 = 2\n    println(\"${(a as i64) + b}\")\n}",
+    front_end_checked: false,
+}

@@ -1,0 +1,6 @@
+[[case]]
+name = "run --faults makes file calls fail"
+polarity = "positive"
+files = { "m.wj" = "use std::fs\n\nfn main() {\n    match fs::write(\"x.txt\", \"abcd\") {\n        Ok(_) => println(\"written\"),\n        Err(e) => println(\"failed\"),\n    }\n}\n" }
+args = ["run", "--interpret", "--simulate", "--faults", "1", "{w}/m.wj"]
+stdout_has = ["failed"]

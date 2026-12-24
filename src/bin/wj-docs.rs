@@ -5,7 +5,9 @@
 //!   wj-docs check [NAME..]     run all checks (or: gen regions fences links claims freshness proposal ebnf spec-grammar)
 //!   wj-docs book-extract DIR  write the book's runnable samples (scripts/book/book_samples.wj runs them)
 //!   wj-docs book-regen [--wj PATH]  rewrite every `rust,generated` fence from real `wj build --no-cargo` output, and the Run links
-//!   wj-docs book-uncovered     promises (docs/promises.toml) no book page mentions yet
+//!   wj-docs book-uncovered     promises (registry/promises/) no book page mentions yet
+//!   wj-docs changelog [--release VERSION DATE]  print the unreleased entries (registry/changelog/) as changelog
+//!                              sections, or write them into CHANGELOG.md as that release and delete the entry files
 //!   wj-docs update-baseline    lower ratchet baselines to the current counts; refuses to raise or add any
 //!   wj-docs stamp FILE [STATUS]  set front matter `last_verified` to HEAD
 
@@ -18,7 +20,7 @@ mod docs_truth;
 #[path = "wj_cli_args.rs"]
 mod wj_cli_args;
 
-use docs_truth::{book, book_regen, bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, spec_grammar, Ctx, Finding};
+use docs_truth::{book, book_regen, changelog, bounds, claims, config, ebnf, failures, fences, freshness, genfiles, links, proposal, regions, spec_grammar, Ctx, Finding};
 
 fn main() {
     std::panic::set_hook(Box::new(|_| {})); // the parser/lexer panic on junk snippets; checks catch it
@@ -68,6 +70,32 @@ fn main() {
             println!("{}", book::report_uncovered(&ctx));
             0
         }
+        Some("changelog") => match args.get(1).map(|s| s.as_str()) {
+            None => match changelog::render(&ctx) {
+                Ok(text) => {
+                    print!("{text}");
+                    0
+                }
+                Err(p) => {
+                    eprintln!("registry/changelog:\n  {}", p.join("\n  "));
+                    1
+                }
+            },
+            Some("--release") if args.len() == 4 => match changelog::release(&ctx, &args[2], &args[3]) {
+                Ok(n) => {
+                    println!("{n} entries written to CHANGELOG.md as {} - {}; the entry files are deleted", args[2], args[3]);
+                    0
+                }
+                Err(p) => {
+                    eprintln!("{}", p.join("\n"));
+                    1
+                }
+            },
+            _ => {
+                eprintln!("usage: wj-docs changelog [--release VERSION DATE]");
+                2
+            }
+        },
         Some("stamp") if args.len() >= 2 => match freshness::stamp(&ctx, &args[1], args.get(2).map(|s| s.as_str()).unwrap_or("current")) {
             Ok(()) => 0,
             Err(e) => {
@@ -84,7 +112,7 @@ fn main() {
     std::process::exit(code);
 }
 
-/// `build`: write the published pages (reference pages, book reference pages, llms*.txt, the error catalog) in place.
+/// `build`: write the published pages (reference pages, book reference pages, llms*.txt, the error-code page) in place.
 /// They are listed in `.gitignore`; documents link to them and other checks read them, so every pipeline runs this first.
 fn build(ctx: &Ctx) -> i32 {
     match genfiles::build_in_place(ctx) {

@@ -144,13 +144,13 @@ fn panic_hook_is_only_touched_by_the_delegating_helper() {
 }
 
 /// Every `W####` code emitted anywhere in `src/` (linter, parser, CLI diagnostics) is registered in
-/// `linter::codes` or the error catalog. Only string literals count (comments may mention codes freely).
+/// `registry/diagnostics/`. Only string literals count (comments may mention codes freely).
 #[test]
 fn lint_codes_are_registered() {
     let ctx = real();
     let known = docs_truth::gen_errors::known_codes();
     for f in docs_truth::util::walk(&ctx.root.join("src")) {
-        if !f.ends_with(".rs") || f == "linter/codes.rs" {
+        if !f.ends_with(".rs") {
             continue;
         }
         let text = ctx.read(&format!("src/{f}"));
@@ -158,7 +158,10 @@ fn lint_codes_are_registered() {
         for c in links::scan_ids(&code_lines, "W", 4) {
             let quoted = code_lines.contains(&format!("\"{c}")) || code_lines.contains(&format!("`{c}"));
             if quoted {
-                assert!(known.contains(&c), "src/{f} emits {c}, which is not in src/linter/codes.rs or the error catalog");
+                assert!(
+                    known.contains(&c),
+                    "src/{f} emits {c}, which is not in registry/diagnostics/"
+                );
             }
         }
     }
@@ -214,7 +217,7 @@ impl Scratch {
         let s = Scratch { dir: tempfile::tempdir().unwrap() };
         s.write(
             "docs/docs-truth.toml",
-            "[freshness]\ntracked = [\"docs/design/*.md\"]\n\n[[exclude]]\ncheck = \"links\"\nglob = \"docs/reference/**\"\nreason = \"generated from the real CLI definition, whose help text cites the repository's ADRs; the scratch repo has none of them\"\n\n[[exclude]]\ncheck = \"links\"\nglob = \"docs/book/src/reference/**\"\nreason = \"the book's copies of the same generated pages\"\n",
+            "[freshness]\ntracked = [\"docs/design/*.md\"]\n\n[[exclude]]\ncheck = \"links\"\nglob = \"docs/reference/**\"\nreason = \"generated from the real CLI definition, whose help text cites the repository's ADRs; the scratch repo has none of them\"\n\n[[exclude]]\ncheck = \"links\"\nglob = \"docs/book/src/reference/**\"\nreason = \"the book's copies of the same generated pages\"\n\n[[exclude]]\ncheck = \"links\"\nglob = \"docs/errors/**\"\nreason = \"generated from the real registry, whose entries cite the repository's ADRs\"\n",
         );
         s.write("docs/adr/0001-first.md", "# ADR-0001: First\n\n- **Status:** Accepted (2026-01-01)\n");
         s.write("tests/conformance_programs/SUPPORT.toml", "[[unsupported]]\nprogram = \"01_a\"\nbackend = \"go\"\nreason = \"x: y\"\n");
@@ -226,7 +229,12 @@ impl Scratch {
         s.write(".gitignore", &genfiles::PUBLISHED.iter().map(|(p, _)| format!("/{p}\n")).collect::<String>());
         s.write("docs/MODULE_MAP.toml", "[modules]\n");
         // paths cited by the generated headers must exist, as in the real repo
-        for f in ["src/bin/wj_cli_args.rs", "src/error_codes.rs", "src/error_catalog.rs", "src/linter/codes.rs", "src/intrinsics/mod.rs", "src/lexer/keywords.rs", "docs/adr/0014-surface.md"] {
+        for f in [
+            "src/bin/wj_cli_args.rs",
+            "src/intrinsics/mod.rs",
+            "src/lexer/keywords.rs",
+            "docs/adr/0014-surface.md",
+        ] {
             s.write(f, "");
         }
         // the llms.txt generators' declared inputs: link targets must exist, inlined documents must have a body
@@ -428,7 +436,7 @@ fn committed_pages_link_built_pages_through_the_site() {
     }
 }
 
-/// The docs pipeline's pages (reference, book reference, llms*.txt, error catalog) are published, not committed:
+/// The docs pipeline's pages (reference, book reference, llms*.txt, error codes) are published, not committed:
 /// must be built, current, ignored and untracked; a hand-written page next to them fails, the README does not.
 #[test]
 fn pipeline_pages_are_published_built_current_and_untracked() {
@@ -773,7 +781,7 @@ fn freshness_front_matter_becomes_required_once_configured() {
 }
 
 #[test]
-fn generated_error_catalog_is_registered_and_checked() {
+fn the_generated_error_page_is_registered_and_checked() {
     let s = Scratch::new();
     assert!(s.read("docs/errors/errors.md").contains("GENERATED FILE"));
     s.write("docs/errors/errors.md", "# hand edited\n");
@@ -853,7 +861,7 @@ fn update_baseline_refuses_to_raise_or_add_baselines() {
     assert!(config::check_no_increase(&old, &new).is_err());
 }
 
-/// `wj docs` (the shipped command) must produce exactly the generated, checked-in catalog, and twice the same bytes.
+/// `wj docs` (the shipped command) must produce exactly the published page, and twice the same bytes.
 #[test]
 fn wj_docs_command_output_is_deterministic_and_matches_the_generated_file() {
     let wj = std::env::var("CARGO_BIN_EXE_wj").unwrap_or_else(|_| env!("CARGO_BIN_EXE_wj").to_string());
@@ -865,7 +873,7 @@ fn wj_docs_command_output_is_deterministic_and_matches_the_generated_file() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (first, second) = (run(a.path()), run(b.path()));
     assert_eq!(first, second, "wj docs output differs between runs");
-    let want = genfiles::body(&real(), "error_catalog").unwrap();
+    let want = genfiles::body(&real(), "error_pages").unwrap();
     assert_eq!(first, want, "`wj docs -f markdown` and the registered generator disagree");
 }
 

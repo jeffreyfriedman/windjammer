@@ -1,0 +1,8 @@
+[[case]]
+name = "new refuses to overwrite an existing directory"
+polarity = "negative"
+files = { "app/keep.txt" = "mine" }
+args = ["new", "app"]
+exit = 1
+output_has = ["already exists"]
+file_has = { "app/keep.txt" = "mine" }

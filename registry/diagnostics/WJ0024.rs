@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0024",
+    title: "Effect violation",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A function performs an effect (I/O, network, ...) that the project's declared capabilities do not allow.",
+    cause: "The effect is missing from `[app_capabilities]` in `wj.toml`, or the call should not be there.",
+    fix: "Declare the capability in `wj.toml` or remove the call.",
+    example_bad: "// wj.toml: [app_capabilities] allow = []\nfn main() {\n    println(\"hi\")\n}",
+    example_good: "// wj.toml: [app_capabilities] allow = [\"io\"]\nfn main() {\n    println(\"hi\")\n}",
+    front_end_checked: false,
+}

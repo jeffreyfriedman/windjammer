@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --bind"
+statement = "Let mcp::call reach an MCP server: NAME=ENDPOINT with mock:FILE or stdio:COMMAND (ADR-0021)"

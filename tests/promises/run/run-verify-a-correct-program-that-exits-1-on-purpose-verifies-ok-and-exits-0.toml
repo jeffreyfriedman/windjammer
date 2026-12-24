@@ -1,0 +1,9 @@
+[[case]]
+name = "run --verify: a correct program that exits 1 on purpose verifies OK and exits 0"
+polarity = "positive"
+needs = "toolchain"
+files = { "m.wj" = "use std::process\n\nfn main() {\n    println(\"error: bad command\")\n    process::exit(1)\n}\n" }
+args = ["run", "--verify", "{w}/m.wj"]
+exit = 0
+stdout_has = ["error: bad command"]
+stderr_has = ["wj verify: OK, the compiled run matches the interpreted run", "program exit status 1"]

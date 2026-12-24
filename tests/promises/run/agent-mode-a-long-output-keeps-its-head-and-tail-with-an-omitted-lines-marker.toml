@@ -1,0 +1,8 @@
+[[case]]
+name = "agent mode: a long output keeps its head and tail with an omitted-lines marker"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    let mut i = 0\n    while i < 400 {\n        println(\"row ${i}\")\n        i += 1\n    }\n}\n" }
+args = ["run", "--error-format", "agent", "--interpret", "{w}/m.wj"]
+exit = 0
+stdout_has = ["row 0\n", "row 399", "output omitted (WJ_MAX_OUTPUT=160)", "exit status: 0"]
+output_lacks = ["row 200"]

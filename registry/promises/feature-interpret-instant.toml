@@ -1,0 +1,4 @@
+[[promise]]
+id = "feature interpret-instant"
+source = "README.md"
+quote = "`wj run` starts a whole multi-module project in milliseconds"

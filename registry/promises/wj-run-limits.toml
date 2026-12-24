@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --limits"
+statement = "Resource limits of a run: fuel, wall, output, calls, mem; exceeding one stops it with exit status 124"

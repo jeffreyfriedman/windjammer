@@ -1,0 +1,7 @@
+[[case]]
+name = "docs names the term that matches nothing"
+polarity = "negative"
+covers = ["feature offline-docs"]
+args = ["docs", "hashmap", "zzzzqqqxx"]
+exit = 0
+output_has = ["no matches for `hashmap zzzzqqqxx`", "`zzzzqqqxx`: 0 entr(ies)"]

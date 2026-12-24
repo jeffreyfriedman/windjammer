@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --error-format"
+statement = "How diagnostics and failed runs report on stderr: `human` (default: for a failed interpreted run, the panic message, the failing source line, the call stack and the bindings of the failing frame); `agent`, one compact line per diagnostic (location, code, message, first help, fixes) for tools and coding agents; or `json` (interpreted runs: one line in the diagnostics schema with `stack` and `locals`, ADR-0036). Program stdout and the exit status do not change; `WJ_ERROR_FORMAT` sets the default for every command"

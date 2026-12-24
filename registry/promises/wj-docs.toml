@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj docs"
+statement = "Search the offline docs index (stdlib signatures, built-in methods, idioms, verified examples, error codes); with no query, generate error documentation"

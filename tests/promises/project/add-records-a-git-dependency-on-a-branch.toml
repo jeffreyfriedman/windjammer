@@ -1,0 +1,6 @@
+[[case]]
+name = "add records a git dependency on a branch"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["add", "lib", "--git", "https://example.com/lib.git", "--branch", "dev"]
+file_has = { "wj.toml" = "branch = \"dev\"" }

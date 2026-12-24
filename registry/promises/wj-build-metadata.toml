@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj build --metadata"
+statement = "External crate metadata for cross-crate type inference (NAME=PATH, repeatable)"

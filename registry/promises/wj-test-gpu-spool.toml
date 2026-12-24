@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj test --gpu-spool"
+statement = "Interpreted tests (internal, hidden from help; env WJ_GPU_SPOOL): the same switch as `wj run --gpu-spool`, applied to every test's interpreter; output is unchanged"

@@ -3,8 +3,8 @@
 //!
 //! Promises: every `wj` subcommand and long flag (read from the clap tree, so adding a flag forces
 //! a registry entry and tests), every code in docs/reference/errors.md, and every feature statement
-//! registered in docs/promises.toml (with a verbatim quote of its source). Acceptance cases live in
-//! tests/promises/*.toml; which CLI promises a case covers is derived from clap's own parse of its
+//! registered in registry/promises/ (one file per promise, with a verbatim quote of its source). Acceptance cases
+//! live one per file in tests/promises/<group>/; which CLI promises a case covers is derived from clap's own parse of its
 //! arguments, which codes it covers from its expected output, never from a hand-written claim.
 //! `pending` promises are a ratchet (`max_pending` may only shrink). See docs/testing/INVARIANTS.md.
 
@@ -68,18 +68,17 @@ fn registry_lists_every_cli_flag_and_documented_code() {
         .filter(|id| (id.starts_with("wj ") || id.starts_with("code ")) && !derived.contains_key(*id))
         .collect();
     if !missing.is_empty() && std::env::var("PROMISES_BLESS").is_ok() {
-        let mut text = std::fs::read_to_string(root().join("docs/promises.toml")).unwrap();
         for id in &missing {
             let st = derived[*id].replace('"', "'");
-            text.push_str(&format!("\n[[promise]]\nid = {id:?}\nstatement = {st:?}\npending = \"no acceptance cases yet\"\n"));
+            let text = format!("[[promise]]\nid = {id:?}\nstatement = {st:?}\npending = \"no acceptance cases yet\"\n");
+            promise::fragments::write_entry(&root(), "registry/promises", &promise::fragments::slug(id), "toml", &text).unwrap();
         }
-        std::fs::write(root().join("docs/promises.toml"), text).unwrap();
         return;
     }
     assert!(
         missing.is_empty(),
-        "new promises without a registry entry in docs/promises.toml (a new flag/command/code needs acceptance tests):\n  {}\n\
-         Add [[promise]] entries and cases in tests/promises/ (PROMISES_BLESS=1 appends them as pending).",
+        "new promises without a registry entry in registry/promises/ (a new flag/command/code needs acceptance tests):\n  {}\n\
+         Add one file per promise there and cases in tests/promises/<group>/ (PROMISES_BLESS=1 writes them as pending).",
         missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n  ")
     );
     assert!(stale.is_empty(), "registry promises that no longer exist (removed flag/code?): {stale:?}");

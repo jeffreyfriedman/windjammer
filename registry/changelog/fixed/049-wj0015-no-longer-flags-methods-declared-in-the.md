@@ -1,0 +1,1 @@
+- WJ0015 no longer flags methods declared in the standard library (`status_code`, `with_header`, ...).

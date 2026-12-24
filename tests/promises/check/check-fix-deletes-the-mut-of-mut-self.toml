@@ -1,0 +1,7 @@
+[[case]]
+name = "check --fix deletes the `mut` of `mut self`"
+polarity = "positive"
+files = { "m.wj" = "struct Acc {\n    total: int,\n}\n\nimpl Acc {\n    fn add(mut self, x: int) {\n        self.total += x\n    }\n}\n\nfn main() {\n    let mut a = Acc { total: 0 }\n    a.add(1)\n    println(\"${a.total}\")\n}\n" }
+args = ["check", "--fix", "{w}/m.wj"]
+file_has = { "m.wj" = "fn add(self, x: int)" }
+output_has = ["1 edit(s) applied"]

@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts tasks inside a scope or waited on (WJ0190)"
+polarity = "positive"
+files = { "m.wj" = "fn work(n: int) -> int {\n    n * 2\n}\n\nfn main() {\n    let t = spawn work(2)\n    scope {\n        spawn work(1)\n    }\n    println(\"${t.wait()}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

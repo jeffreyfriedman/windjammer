@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0005",
+    title: "Explicit .clone()",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "The compiler inserts clones where ownership requires them; hand-written `.clone()` is usually unnecessary.",
+    cause: "A call to `.clone()`.",
+    fix: "Remove it; if the program then fails to compile, report the missing automatic clone.",
+    example_bad: "fn main() {\n    let s = \"a\"\n    let t = s.clone()\n    println(\"${t}\")\n}",
+    example_good: "fn main() {\n    let s = \"a\"\n    let t = s\n    println(\"${t}\")\n}",
+    front_end_checked: true,
+}

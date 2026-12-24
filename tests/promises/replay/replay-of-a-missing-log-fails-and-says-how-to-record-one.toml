@@ -1,0 +1,7 @@
+[[case]]
+name = "replay of a missing log fails and says how to record one"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n}\n" }
+args = ["replay", "--json", "--script", "{w}/p/none.txt", "{w}/p/missing.wjlog", "{w}/p/main.wj"]
+exit = 1
+output_has = ["no effect log at", "wj run --record"]

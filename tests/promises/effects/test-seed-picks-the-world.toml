@@ -1,0 +1,6 @@
+[[case]]
+name = "test --seed picks the world"
+polarity = "positive"
+files = { "t/x_test.wj" = "use std::random\n\n@test\nfn test_r() {\n    assert(random::range(0, 10) < 10)\n}\n" }
+args = ["test", "--interpret", "--simulate", "--seed", "9", "{w}/t"]
+stdout_has = ["1 passed; 0 failed"]

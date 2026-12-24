@@ -1,0 +1,8 @@
+[[case]]
+name = "check --json emits machine-readable success"
+polarity = "positive"
+covers = ["feature json-diagnostics"]
+files = { "m.wj" = "fn main() {\n    println(\"ok\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+json = true
+stdout_has = ["\"success\": true", "\"schema_version\""]

@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0197",
+    title: "WJSL import does not resolve",
+    severity: Severity::Error,
+    category: Category::Module,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A `.wjsl` import `use crate::module::item` names a module file that is not in the entry file's folder, an item the module does not declare, a name that is already declared or imported in the importing file, or uses a form the module system does not support yet (only `crate::` paths into the same folder). The module is the file stem; `crate` is the entry file's folder (docs/design/wjsl-modules.md).",
+    cause: "`use crate::brdf::fresnel` where `brdf.wjsl` is missing from the folder or declares no `fresnel`.",
+    fix: "Create the module file next to the entry file, fix the spelling, or import each name once; import two same-named items through their modules (`use crate::a`, then `a::name(..)`).",
+    example_bad: "use crate::nope::helper\n\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(helper());\n}",
+    example_good: "use crate::brdf::fresnel_schlick\n\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(fresnel_schlick(0.5, 0.04));\n}",
+    front_end_checked: false,
+}

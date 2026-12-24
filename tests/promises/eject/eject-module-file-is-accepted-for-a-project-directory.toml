@@ -1,0 +1,6 @@
+[[case]]
+name = "eject --module-file is accepted for a project directory"
+polarity = "positive"
+files = { "p/main.wj" = "fn main() {\n    println(\"hi\")\n}\n" }
+args = ["eject", "{w}/p", "-o", "{w}/ejected", "--module-file"]
+creates = ["ejected/Cargo.toml"]

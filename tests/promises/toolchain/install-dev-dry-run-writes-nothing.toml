@@ -1,0 +1,6 @@
+[[case]]
+name = "install-dev --dry-run writes nothing"
+polarity = "positive"
+args = ["install-dev", "--dry-run", "--to", "{w}/dest/wj"]
+stdout_has = ["would install"]
+absent = ["dest/wj"]

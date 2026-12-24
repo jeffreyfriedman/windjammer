@@ -1,0 +1,7 @@
+[[case]]
+name = "lock check accepts a fresh lock"
+polarity = "positive"
+files = { "app/wj.toml" = "[package]\nname = \"app\"\n\n[dependencies]\nlib = { path = \"../lib\" }\n", "app/src/main.wj" = "fn main() {\n}\n", "lib/wj.toml" = "[package]\nname = \"lib\"\n", "lib/src/lib.wj" = "pub fn f() -> int { 1 }\n" }
+setup = [["lock", "update", "{w}/app"]]
+args = ["lock", "check", "{w}/app"]
+output_has = ["matches the dependencies"]

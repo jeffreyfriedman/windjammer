@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj eject --library"
+statement = "Library crate (as `wj build --library`)"

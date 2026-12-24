@@ -1,0 +1,8 @@
+[[case]]
+name = "eject refuses a non-empty output directory"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n", "out/keep.txt" = "user data" }
+args = ["eject", "{w}/m.wj", "--output", "{w}/out"]
+exit = 1
+output_has = ["not empty"]
+absent = ["out/m.rs"]

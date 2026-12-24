@@ -41,6 +41,6 @@ mod tests {
         }
         let mut missing = Vec::new();
         walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("std"), &mut missing);
-        assert!(missing.is_empty(), "std methods missing from KNOWN_METHODS:\n{}", missing.join("\n"));
+        assert!(missing.is_empty(), "std methods missing from KNOWN_METHODS (add an empty file `registry/std_methods/<name>` for each):\n{}", missing.join("\n"));
     }
 }

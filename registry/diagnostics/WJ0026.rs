@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0026",
+    title: "Execution mode violation",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A function is used in an execution mode (async, spawned, parallel) that its effects do not permit.",
+    cause: "Spawning or awaiting a function with incompatible effects.",
+    fix: "Run the function synchronously or remove the conflicting effect.",
+    example_bad: "// spawn of a function with incompatible effects\nfn main() {\n    println(\"x\")\n}",
+    example_good: "// call the function directly\nfn main() {\n    println(\"x\")\n}",
+    front_end_checked: false,
+}

@@ -1,0 +1,6 @@
+[[case]]
+name = "build --ir-shadow-validate rejects broken sources"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--ir-shadow-validate", "-o", "{w}/out"]
+output_has = ["Parse error"]

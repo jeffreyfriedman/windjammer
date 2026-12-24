@@ -1,0 +1,6 @@
+[[case]]
+name = "run --target rejects an unknown target"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--target", "nope", "{w}/m.wj"]
+output_has = ["nope"]

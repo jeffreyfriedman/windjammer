@@ -1,0 +1,4 @@
+[[promise]]
+id = "feature multi-backend"
+source = "README.md"
+quote = "with Go, JavaScript and WebAssembly backends alongside"

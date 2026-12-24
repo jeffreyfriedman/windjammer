@@ -1,0 +1,6 @@
+[[case]]
+name = "docs finds a diagnostic code (WJ0214)"
+polarity = "positive"
+covers = ["feature offline-docs"]
+args = ["docs", "WJ0214", "--limit", "1"]
+stdout_has = ["[error] Method call two traits in scope both answer"]

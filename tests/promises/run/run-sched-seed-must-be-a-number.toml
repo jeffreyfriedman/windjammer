@@ -1,0 +1,7 @@
+[[case]]
+name = "run --sched-seed must be a number"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["run", "--interpret", "--sched-seed", "abc", "{w}/m.wj"]
+exit = 2
+output_has = ["invalid value 'abc'"]

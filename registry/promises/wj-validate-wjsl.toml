@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj validate-wjsl"
+statement = "Validate WJSL shader files (transpile to WGSL and check for errors)"

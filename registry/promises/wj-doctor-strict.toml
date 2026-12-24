@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj doctor --strict"
+statement = "Also fail (exit 1) on warnings, such as a wj built from an older commit than the enclosing checkout"

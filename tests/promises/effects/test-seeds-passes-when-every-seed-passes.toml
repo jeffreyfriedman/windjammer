@@ -1,0 +1,6 @@
+[[case]]
+name = "test --seeds passes when every seed passes"
+polarity = "positive"
+files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert_eq(2 * 2, 4)\n}\n" }
+args = ["test", "--interpret", "--simulate", "--seeds", "1..5", "{w}/t"]
+stdout_has = ["1 passed; 0 failed"]

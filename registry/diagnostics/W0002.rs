@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0002",
+    title: "Explicit unwrap / expect",
+    severity: Severity::Error,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "`.unwrap()` and `.expect()` turn a recoverable absence into a crash and are Rust idioms.",
+    cause: "A call to `.unwrap()` or `.expect(..)`.",
+    fix: "Handle the case with `match`, `if let`, or propagate with `?`.",
+    example_bad: "fn main() {\n    let v: Option<int> = Some(1)\n    println(\"${v.unwrap()}\")\n}",
+    example_good: "fn main() {\n    let v: Option<int> = Some(1)\n    match v {\n        Some(n) => println(\"${n}\"),\n        None => println(\"none\"),\n    }\n}",
+    front_end_checked: true,
+}

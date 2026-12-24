@@ -1,0 +1,7 @@
+[[case]]
+name = "run --allow grants one effect to a sandboxed run"
+polarity = "positive"
+covers = ["wj run --allow"]
+files = { "secret.txt" = "x\n", "m.wj" = "use std::fs\n\nfn main() {\n    println(\"exists ${fs::exists(\"secret.txt\")}\")\n}\n" }
+args = ["run", "--interpret", "--sandbox", "--allow", "fs.read=secret.txt", "{w}/m.wj"]
+stdout_has = ["exists true"]

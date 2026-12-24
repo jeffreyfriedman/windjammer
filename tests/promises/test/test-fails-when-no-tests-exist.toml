@@ -1,0 +1,7 @@
+[[case]]
+name = "test fails when no tests exist"
+polarity = "negative"
+files = { "t/readme.txt" = "nothing" }
+args = ["test", "--interpret", "{w}/t"]
+exit = 1
+output_has = ["no tests found"]

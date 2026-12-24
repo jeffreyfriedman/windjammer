@@ -1,0 +1,7 @@
+[[case]]
+name = "replay watch stops when a local changes"
+polarity = "positive"
+files = { "p/main.wj" = "fn main() {\n    let mut n = 0\n    while n < 3 {\n        n = n + 1\n    }\n    println(\"${n}\")\n}\n" }
+args = ["replay", "--simulate", "--seed", "3", "{w}/p/main.wj"]
+stdin = "watch n\ncontinue\ncontinue\n"
+stdout_has = ["watching n in main", "watch in main", "n: <unset> -> 0", "n: 0 -> 1"]

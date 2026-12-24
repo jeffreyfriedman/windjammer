@@ -1,0 +1,7 @@
+[[case]]
+name = "build --target wgsl rejects an import cycle (WJ0199)"
+polarity = "negative"
+files = { "a.wjsl" = "use crate::b::g\npub fn f() -> f32 {\n    return g();\n}\n", "b.wjsl" = "use crate::a::f\npub fn g() -> f32 {\n    return f();\n}\n", "e.wjsl" = "use crate::a::f\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(1.0);\n}\n" }
+args = ["build", "{w}/e.wjsl", "--target", "wgsl", "--no-cargo", "-o", "{w}/out"]
+exit = 1
+output_has = ["error[WJ0199]", "import cycle"]

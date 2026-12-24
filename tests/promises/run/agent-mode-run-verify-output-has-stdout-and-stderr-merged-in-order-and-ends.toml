@@ -1,0 +1,8 @@
+[[case]]
+name = "agent mode: run --verify output has stdout and stderr merged in order and ends with the exit status"
+polarity = "positive"
+needs = "toolchain"
+files = { "m.wj" = "use std::process\n\nfn main() {\n    println(\"error: bad command\")\n    process::exit(1)\n}\n" }
+args = ["run", "--error-format", "agent", "--verify", "{w}/m.wj"]
+exit = 0
+stdout_has = ["error: bad command", "wj verify: OK", "program exit status 1", "exit status: 0"]

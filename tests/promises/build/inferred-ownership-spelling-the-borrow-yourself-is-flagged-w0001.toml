@@ -1,0 +1,8 @@
+[[case]]
+name = "inferred ownership: spelling the borrow yourself is flagged (W0001)"
+polarity = "negative"
+covers = ["feature ownership-inferred", "feature ownership-visible"]
+exit = 1
+files = { "m.wj" = "fn count(v: &Vec<int>) -> int {\n    v.len() as int\n}\n\nfn main() {\n    println(\"${count([1])}\")\n}\n" }
+args = ["lint", "{w}/m.wj"]
+output_has = ["[W0001]"]

@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0009",
+    title: "Missing field in struct literal",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &["E0063"],
+    explanation: "A struct literal does not give a value for every field of the struct.",
+    cause: "A field was forgotten when constructing the struct.",
+    fix: "Add the missing field(s) to the literal.",
+    example_bad: "struct Point {\n    x: int,\n    y: int,\n}\n\nfn main() {\n    let p = Point { x: 1 }\n    println(\"${p.x}\")\n}",
+    example_good: "struct Point {\n    x: int,\n    y: int,\n}\n\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    println(\"${p.x}\")\n}",
+    front_end_checked: true,
+}

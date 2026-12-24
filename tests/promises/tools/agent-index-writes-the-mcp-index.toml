@@ -1,0 +1,5 @@
+[[case]]
+name = "agent-index writes the MCP index"
+polarity = "positive"
+args = ["agent-index", "--output", "{w}/ai"]
+creates = ["ai/errors.json", "ai/stdlib.json", "ai/spec.json"]

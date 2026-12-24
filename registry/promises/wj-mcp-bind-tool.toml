@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj mcp bind --tool"
+statement = "Bind only the named tool (repeatable), so the program's effect set is as small as the script"

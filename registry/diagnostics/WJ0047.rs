@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0047",
+    title: "Durable body reads state it does not own",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "heuristic",
+    rust_codes: &[],
+    explanation: "A `durable fn` must give the same answers when it is re-run from the start after a crash. Receiving from a channel, taking a lock or reading an atomic depends on other tasks, which are not replayed.",
+    cause: "The body calls `recv`, `lock`, `select` or an atomic operation outside a step.",
+    fix: "Pass the value in as an argument, or do the receive inside a step that returns data.",
+    example_bad: "use std::sync\ndurable fn consume(rx: sync::Receiver<int>) -> int {\n    rx.recv()\n}\nfn main() {\n    let (tx, rx) = sync::channel()\n    tx.send(1)\n    println(\"${consume(rx)}\")\n}",
+    example_good: "durable fn consume(value: int) -> int {\n    value\n}\nfn main() {\n    println(\"${consume(1)}\")\n}",
+    front_end_checked: true,
+}

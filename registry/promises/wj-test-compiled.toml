@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --compiled"
+statement = "Also build and run each doctest through the Rust backend (default: interpreter only)"
+pending = "needs a cargo build (add a needs = cargo case)"

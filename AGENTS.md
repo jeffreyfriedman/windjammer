@@ -51,12 +51,13 @@ Design: [docs/superpowers/specs/2026-09-04-shared-cargo-cache-design.md](docs/su
    downstream project's code or name.
 6. Minimal repros, one bug each; delete duplicates a broader test subsumes.
 7. Tests write to temp dirs only; no `*.rlib`, `tmp_*`, binaries or archives in the repo.
-8. No status/session docs in the repo; user-visible changes go in `CHANGELOG.md`.
+8. No status/session docs in the repo; user-visible changes get one new file in `registry/changelog/<section>/`
+   (registry/README.md: diagnostic codes, promises, cases and std method names are one file each too; never edit a shared list).
 9. Gates before commit: `cargo fmt --check`, `cargo clippy -- -D warnings`, targeted tests, `tests/architecture.rs`.
 10. Docs honesty: README and CLI help claim only what exists and is tested. Mark experimental backends (JS, Go, WASM,
     interpreter) as such.
 11. Promises are tested, not assumed: every `wj` subcommand and flag, documented error code and README feature claim
-    is listed in `docs/promises.toml` and has a positive AND a negative acceptance case in `tests/promises/*.toml`
+    has an entry in `registry/promises/` and a positive AND a negative acceptance case in `tests/promises/<group>/`
     that runs through the installed binary. Adding a flag without both fails `tests/promise_registry_test.rs`.
 12. Code no user can reach is a bug: `tests/capability_reachability_test.rs` fails on new modules or pub fns that no
     entry point (`wj`, `wj-lint`, LSP, MCP) reaches. Wire it into `wj`, declare it in `docs/MODULE_MAP.toml`

@@ -1,0 +1,7 @@
+[[case]]
+name = "add --rev without --git is refused"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n" }
+args = ["add", "lib", "--rev", "abc123"]
+exit = 2
+output_has = ["--git"]

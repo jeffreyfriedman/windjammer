@@ -1,0 +1,5 @@
+[[case]]
+name = "new --template lib creates a library"
+polarity = "positive"
+args = ["new", "mylib", "--template", "lib"]
+creates = ["mylib/src/lib.wj", "mylib/wj.toml"]

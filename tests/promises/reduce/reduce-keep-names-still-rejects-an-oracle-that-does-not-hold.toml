@@ -1,0 +1,8 @@
+[[case]]
+name = "reduce --keep-names still rejects an oracle that does not hold"
+os = "unix"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n}\n" }
+args = ["reduce", "{w}/p", "--oracle", "cmd '/usr/bin/grep -rq absent-text .'", "-o", "{w}/out", "--keep-names"]
+exit = 1
+output_has = ["does not hold"]

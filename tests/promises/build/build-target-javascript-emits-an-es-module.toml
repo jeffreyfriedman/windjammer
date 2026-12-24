@@ -1,0 +1,6 @@
+[[case]]
+name = "build --target javascript emits an ES module"
+polarity = "positive"
+files = { "m.wj" = "fn main() {\n    println(\"hi\")\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--target", "javascript", "-o", "{w}/out"]
+creates = ["out/main.mjs"]

@@ -1,0 +1,7 @@
+[[case]]
+name = "replay a recorded file read and print a binding as JSON, from a script"
+polarity = "positive"
+files = { "p/main.wj" = "use std::fs\n\nfn main() {\n    let text = fs::read_to_string(\"data.txt\").unwrap()\n    let words = text.trim()\n    println(words)\n}\n", "data.txt" = "hello journal\n", "p/cmds.txt" = "break 6\ncontinue\nprint words\ncontinue\n" }
+setup = [["run", "--interpret", "--no-lint", "--allow", "fs.read", "--record", "{w}/p/run.wjlog", "{w}/p/main.wj"]]
+args = ["replay", "--json", "--allow", "fs.read", "--script", "{w}/p/cmds.txt", "{w}/p/run.wjlog", "{w}/p/main.wj"]
+stdout_has = ["\"reason\":\"breakpoint\"", "\"name\":\"words\"", "\"value\":\"\\\"hello journal\\\"\"", "\"event\":\"exited\""]

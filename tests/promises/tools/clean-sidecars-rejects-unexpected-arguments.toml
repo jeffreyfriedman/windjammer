@@ -1,0 +1,5 @@
+[[case]]
+name = "clean --sidecars rejects unexpected arguments"
+polarity = "negative"
+args = ["clean", "--sidecars", "extra"]
+exit = 2

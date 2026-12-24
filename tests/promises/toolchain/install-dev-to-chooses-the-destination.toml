@@ -1,0 +1,5 @@
+[[case]]
+name = "install-dev --to chooses the destination"
+polarity = "positive"
+args = ["install-dev", "--to", "{w}/elsewhere/bin/wj"]
+creates = ["elsewhere/bin/wj"]

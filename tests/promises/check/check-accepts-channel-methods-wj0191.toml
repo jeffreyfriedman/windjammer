@@ -1,0 +1,6 @@
+[[case]]
+name = "check accepts channel methods (WJ0191)"
+polarity = "positive"
+files = { "m.wj" = "use std::sync\n\nfn main() {\n    let (tx, rx) = sync::channel()\n    tx.send(5)\n    println(\"${rx.recv()}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]

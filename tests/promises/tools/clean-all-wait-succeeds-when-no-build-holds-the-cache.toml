@@ -1,0 +1,6 @@
+[[case]]
+name = "clean --all --wait succeeds when no build holds the cache"
+polarity = "positive"
+files = { "proj/Cargo.toml" = "[package]\nname = \"x\"\n" }
+cwd = "proj"
+args = ["clean", "--all", "--wait"]

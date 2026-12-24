@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --copy-runtime"
+statement = "Force copying windjammer-runtime into the temp tree (overrides path-dep inference)"
+pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = cargo case)"

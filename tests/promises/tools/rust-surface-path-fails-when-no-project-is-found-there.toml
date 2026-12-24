@@ -1,0 +1,6 @@
+[[case]]
+name = "rust-surface --path fails when no project is found there"
+polarity = "negative"
+args = ["rust-surface", "tinycrate", "--path", "nowhere"]
+exit = 1
+output_has = ["no wj.toml found"]

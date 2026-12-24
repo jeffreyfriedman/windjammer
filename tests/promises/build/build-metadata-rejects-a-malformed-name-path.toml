@@ -1,0 +1,7 @@
+[[case]]
+name = "build --metadata rejects a malformed NAME=PATH"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--metadata", "bad", "-o", "{w}/out"]
+exit = 1
+output_has = ["invalid --metadata 'bad'", "NAME=PATH"]

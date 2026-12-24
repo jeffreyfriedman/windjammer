@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --module-file"
+statement = "Generate scoped `mod.rs` layout after transpile (same as `wj build --module-file`)"
+pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = cargo case)"

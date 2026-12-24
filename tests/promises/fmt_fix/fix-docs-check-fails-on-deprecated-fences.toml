@@ -1,0 +1,7 @@
+[[case]]
+name = "fix --docs --check fails on deprecated fences"
+polarity = "negative"
+files = { "d.md" = "# t\n\n```windjammer\nfn main() {\n    println!(\"hi\")\n}\n```\n" }
+args = ["fix", "--docs", "--check", "{w}/d.md"]
+exit = 1
+file_has = { "d.md" = "println!(" }

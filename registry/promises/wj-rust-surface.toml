@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj rust-surface"
+statement = "Generate the signature surface of a Rust crate dependency (ADR-0026) from its source"

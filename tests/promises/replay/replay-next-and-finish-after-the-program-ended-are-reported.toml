@@ -1,0 +1,8 @@
+[[case]]
+name = "replay next and finish after the program ended are reported"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n    println(\"done\")\n}\n" }
+args = ["replay", "--simulate", "--seed", "3", "{w}/p/main.wj"]
+stdin = "continue\nnext\nfinish\n"
+exit = 0
+stdout_has = ["next: the program has exited", "finish: the program has exited"]

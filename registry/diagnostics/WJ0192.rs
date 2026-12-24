@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0192",
+    title: "Task changes a captured variable",
+    severity: Severity::Error,
+    category: Category::Type,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A task (`spawn` or `async`) works on its own copy of every variable it reads from the code that started it, and a `spawn` task runs in parallel with that code (ADR-0004). An assignment to such a variable inside the task could never be seen outside it, and two tasks would race on it, so it is refused in `wj check`, `wj build` and `wj run` alike.",
+    cause: "`spawn { total += x }` or `async { count = count + 1 }` where `total` / `count` is a local of the enclosing function.",
+    fix: "Return the value from the task and read it with `t.wait()`, or send it on a channel and receive it in the enclosing code.",
+    example_bad: "fn main() {\n    let mut total = 0\n    scope {\n        spawn { total += 1 }\n    }\n    println(\"${total}\")\n}",
+    example_good: "fn main() {\n    let t = spawn { 1 }\n    let total = t.wait()\n    println(\"${total}\")\n}",
+    front_end_checked: true,
+}

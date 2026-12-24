@@ -29,7 +29,7 @@ Four gaps remain, measured at commit `c5f404e22`:
 
 1. **Rust's codes are still part of the user's vocabulary.** `src` names 62 distinct rustc `E0xxx` codes in 117
    files; more than half of the mentions are outside the Rust backend. `wj explain` prints a "Rust equivalents" line
-   and answers to rustc codes, and the registry (`src/diagnostics/codes.rs`, `src/error_codes.rs`) carries
+   and answers to rustc codes, and the registry (`src/diagnostics/codes.rs`, `registry/diagnostics/`) carries
    `rust_codes` as a user-facing field.
 2. **The translation reads rustc's sentences.** `src/diagnostics/rustc_text.rs` picks the Windjammer code and
    message from the rustc code plus the wording of rustc's message (`msg.contains("function")`, text between two

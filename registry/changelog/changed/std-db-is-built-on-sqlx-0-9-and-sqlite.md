@@ -1,0 +1,1 @@
+- **`std::db` is built on sqlx 0.9 and SQLite 3.54.1** (sqlx 0.8 and SQLite 3.46 before), in the interpreter and in compiled builds. SQLite versions before 3.54.0 can return uninitialized memory when a program opens a database with a crafted `-wal` file next to it (CVE-2026-119375).

@@ -1,0 +1,7 @@
+[[case]]
+name = "replay refuses a script with an unknown command"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n}\n", "p/cmds.txt" = "step\nrewind everything\n" }
+args = ["replay", "--json", "--simulate", "--script", "{w}/p/cmds.txt", "{w}/p/main.wj"]
+exit = 1
+output_has = ["script line 2: unknown command `rewind`"]

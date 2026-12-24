@@ -1,0 +1,7 @@
+[[case]]
+name = "run --sandbox still allows pure computation, time and random"
+polarity = "positive"
+covers = ["wj run --sandbox"]
+files = { "m.wj" = "use std::random\n\nfn main() {\n    let n = random::range(0, 10)\n    println(\"ok ${n < 10}\")\n}\n" }
+args = ["run", "--interpret", "--sandbox", "{w}/m.wj"]
+stdout_has = ["ok true"]

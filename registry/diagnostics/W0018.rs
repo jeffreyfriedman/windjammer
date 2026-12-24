@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "W0018",
+    title: "Generated directory is older than its sources",
+    severity: Severity::Warning,
+    category: Category::Lint,
+    origin: Origin::Lint,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "`wj check` leaves generated output directories (`gen/`, `build/`) out of the program it checks, so stale output never changes a diagnostic. This warning says the output on disk was written before the newest source changed, so tools that read it (cargo on `gen/`, an editor) see old code.",
+    cause: "A source file was edited after the last `wj build` wrote `gen/` or `build/`.",
+    fix: "Run `wj build` to regenerate the directory, or `wj clean --generated` to remove it (never a directory that holds tracked files).",
+    example_bad: "gen/lib.rs written on Monday, src/main.wj edited on Tuesday",
+    example_good: "wj build run after the edit, or wj clean --generated",
+    front_end_checked: false,
+}

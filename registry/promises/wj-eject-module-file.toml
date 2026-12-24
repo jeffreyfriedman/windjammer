@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj eject --module-file"
+statement = "Generate mod.rs re-exports (as `wj build --module-file`)"

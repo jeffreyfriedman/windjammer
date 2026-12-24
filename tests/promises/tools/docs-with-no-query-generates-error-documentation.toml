@@ -1,0 +1,5 @@
+[[case]]
+name = "docs with no query generates error documentation"
+polarity = "positive"
+args = ["docs", "--output", "{w}/errs", "--format", "markdown"]
+creates = ["errs/errors.md"]

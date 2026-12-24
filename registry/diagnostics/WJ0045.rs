@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0045",
+    title: "Value cannot be journaled",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A `durable fn` journals the arguments it receives, the result of every step and the value it returns, so that after a crash it can continue without repeating finished work. A function value, a trait object, a raw pointer or a live handle (file, socket, child process) has no stable serialization.",
+    cause: "A step returns a closure or a handle, or a durable function takes or returns one.",
+    fix: "Do the work inside the step and return data: numbers, strings, collections, and structs or enums of those.",
+    example_bad: "use std::random\nfn make_counter() -> fn() -> int {\n    let n = random::range(0, 9)\n    move || n\n}\ndurable fn pick() -> int {\n    let c = make_counter()\n    c()\n}\nfn main() {\n    println(\"${pick()}\")\n}",
+    example_good: "use std::random\nfn make_value() -> int {\n    random::range(0, 9)\n}\ndurable fn pick() -> int {\n    make_value()\n}\nfn main() {\n    println(\"${pick()}\")\n}",
+    front_end_checked: true,
+}

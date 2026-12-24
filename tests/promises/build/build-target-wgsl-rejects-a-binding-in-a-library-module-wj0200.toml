@@ -1,0 +1,7 @@
+[[case]]
+name = "build --target wgsl rejects a binding in a library module (WJ0200)"
+polarity = "negative"
+files = { "lib.wjsl" = "@group(0) @binding(0) uniform u: f32;\npub fn f() -> f32 {\n    return 1.0;\n}\n", "e.wjsl" = "use crate::lib::f\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(1.0);\n}\n" }
+args = ["build", "{w}/e.wjsl", "--target", "wgsl", "--no-cargo", "-o", "{w}/out"]
+exit = 1
+output_has = ["error[WJ0200]", "not allowed in library module"]

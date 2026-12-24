@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj version"
+statement = "Show this wj's identity: version, commit, commit date, dirty flag, build profile, build date"

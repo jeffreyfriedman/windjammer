@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --output"
+statement = "Output directory for library compile (default: temp `{lib}/`)"
+pending = "compiled-mode `wj test` flag: needs a cargo build (add a needs = cargo case)"

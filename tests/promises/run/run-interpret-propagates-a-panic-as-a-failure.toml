@@ -1,0 +1,7 @@
+[[case]]
+name = "run --interpret propagates a panic as a failure"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    println(\"before\")\n    panic(\"boom\")\n}\n" }
+args = ["run", "--interpret", "{w}/m.wj"]
+stdout_has = ["before"]
+output_has = ["boom"]

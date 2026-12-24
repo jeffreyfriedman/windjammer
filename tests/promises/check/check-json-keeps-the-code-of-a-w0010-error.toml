@@ -1,0 +1,7 @@
+[[case]]
+name = "check --json keeps the code of a W0010 error"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let n: String = \"x\"\n    println(\"${n}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"W0010\""]

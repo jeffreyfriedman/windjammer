@@ -1,0 +1,7 @@
+[[case]]
+name = "build rejects an unknown target"
+polarity = "negative"
+covers = ["feature multi-backend"]
+files = { "m.wj" = "fn main() {\n}\n" }
+args = ["build", "{w}/m.wj", "--no-cargo", "--target", "nope", "-o", "{w}/out"]
+output_has = ["Unknown target: nope"]

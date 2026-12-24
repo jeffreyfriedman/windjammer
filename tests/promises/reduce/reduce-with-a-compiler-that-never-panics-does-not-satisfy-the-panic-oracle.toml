@@ -1,0 +1,8 @@
+[[case]]
+name = "reduce with a compiler that never panics does not satisfy the panic oracle"
+os = "unix"
+polarity = "negative"
+files = { "p/main.wj" = "fn main() {\n}\n" }
+args = ["reduce", "{w}/p", "--oracle", "panic", "-o", "{w}/out", "--wj-bin", "/usr/bin/true"]
+exit = 1
+output_has = ["does not hold"]

@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0198",
+    title: "WJSL item is private to its module",
+    severity: Severity::Error,
+    category: Category::Module,
+    origin: Origin::FrontEnd,
+    maturity: "high_confidence",
+    rust_codes: &[],
+    explanation: "A `.wjsl` file imports or calls a function, struct or const that its module does not declare `pub`. Items are private unless `pub`, as in Windjammer.",
+    cause: "`use crate::brdf::pow5` where `fn pow5` in `brdf.wjsl` has no `pub`.",
+    fix: "Declare the item `pub` in its module; the message names the file and the exact declaration to change.",
+    example_bad: "use crate::brdf::pow5\n\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(pow5(2.0));\n}",
+    example_good: "use crate::brdf::fresnel_schlick\n\n@fragment\nfn fs() -> @location(0) vec4<f32> {\n    return vec4<f32>(fresnel_schlick(0.5, 0.04));\n}",
+    front_end_checked: false,
+}

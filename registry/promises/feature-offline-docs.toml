@@ -1,0 +1,4 @@
+[[promise]]
+id = "feature offline-docs"
+source = "README.md"
+quote = "look things up with `wj docs <terms>`"

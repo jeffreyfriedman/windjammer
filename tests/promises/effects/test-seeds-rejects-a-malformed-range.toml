@@ -1,0 +1,7 @@
+[[case]]
+name = "test --seeds rejects a malformed range"
+polarity = "negative"
+files = { "t/x_test.wj" = "@test\nfn test_ok() {\n    assert(true)\n}\n" }
+args = ["test", "--interpret", "--simulate", "--seeds", "9..2", "{w}/t"]
+exit = 1
+output_has = ["--seeds takes A..B"]

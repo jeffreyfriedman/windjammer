@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj replay"
+statement = "Step through a recorded or simulated run deterministically: breakpoints, stepping, going back, and the values of bindings at any step, from a script of commands (ADR-0035)"

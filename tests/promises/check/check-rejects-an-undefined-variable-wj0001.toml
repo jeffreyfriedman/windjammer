@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects an undefined variable (WJ0001)"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let y = undefined_thing + 1\n    println(\"${y}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["WJ0001"]

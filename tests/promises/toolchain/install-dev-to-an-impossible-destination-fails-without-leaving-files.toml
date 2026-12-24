@@ -1,0 +1,7 @@
+[[case]]
+name = "install-dev --to an impossible destination fails without leaving files"
+polarity = "negative"
+files = { "blocked" = "a file, not a directory" }
+args = ["install-dev", "--to", "{w}/blocked/wj"]
+exit = 1
+stderr_has = ["error:"]

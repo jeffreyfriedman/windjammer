@@ -1,0 +1,4 @@
+[[promise]]
+id = "wj test --allow-empty"
+statement = "Exit 0 when no tests are found (default: finding none is an error)"
+pending = "BUG: ignored with --interpret (xfail case); compiled mode needs cargo"

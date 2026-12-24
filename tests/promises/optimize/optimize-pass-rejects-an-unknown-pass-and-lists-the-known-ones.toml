@@ -1,0 +1,7 @@
+[[case]]
+name = "optimize --pass rejects an unknown pass and lists the known ones"
+polarity = "negative"
+files = { "s.wj" = "fn main() {\n    println(\"x\")\n}\n" }
+args = ["optimize", "--explain", "{w}/s.wj", "--pass", "nope"]
+exit = 1
+output_has = ["unknown pass `nope`", "string_append", "scratch_reuse"]

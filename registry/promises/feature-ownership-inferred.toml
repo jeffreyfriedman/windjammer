@@ -1,0 +1,4 @@
+[[promise]]
+id = "feature ownership-inferred"
+source = "README.md"
+quote = "Parameters and `self` become `&`, `&mut` or moves automatically"

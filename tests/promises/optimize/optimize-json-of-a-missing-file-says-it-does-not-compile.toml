@@ -1,0 +1,6 @@
+[[case]]
+name = "optimize --json of a missing file says it does not compile"
+polarity = "negative"
+args = ["optimize", "--json", "{w}/missing.wj"]
+exit = 1
+output_has = ["does not compile"]

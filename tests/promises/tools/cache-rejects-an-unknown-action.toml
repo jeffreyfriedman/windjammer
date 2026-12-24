@@ -1,0 +1,5 @@
+[[case]]
+name = "cache rejects an unknown action"
+polarity = "negative"
+args = ["cache", "explode"]
+exit = 2

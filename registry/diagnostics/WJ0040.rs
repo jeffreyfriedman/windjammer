@@ -1,0 +1,15 @@
+CodeInfo {
+    code: "WJ0040",
+    title: "Effect not granted",
+    severity: Severity::Error,
+    category: Category::Effects,
+    origin: Origin::FrontEnd,
+    maturity: "proven",
+    rust_codes: &[],
+    explanation: "A function performs an effect (file, network, environment, process, FFI, or a user-defined effect) that the project's `[capabilities]` table does not grant. Effects are inferred from the calls a function makes, directly or through callees (ADR-0021).",
+    cause: "The `[capabilities]` table in wj.toml lacks the effect, or the call should not be there.",
+    fix: "Add the effect to `[capabilities]` (for example `fs.read = [\"./data/**\"]`), run with `--allow EFFECT=RESOURCE`, or remove the call. `wj explain-effects` shows which calls introduce each effect.",
+    example_bad: "// wj.toml: [capabilities]\nuse std::process\nfn main() {\n    let _ = process::run(\"ls\")\n}",
+    example_good: "// wj.toml: [capabilities]\n// process = [\"ls\"]\nuse std::process\nfn main() {\n    let _ = process::run(\"ls\")\n}",
+    front_end_checked: false,
+}

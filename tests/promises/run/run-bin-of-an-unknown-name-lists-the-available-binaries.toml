@@ -1,0 +1,7 @@
+[[case]]
+name = "run --bin of an unknown name lists the available binaries"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n", "src/main.wj" = "fn main() {\n    println(\"main\")\n}\n" }
+args = ["run", "--interpret", "--bin", "nope", "{w}"]
+exit = 1
+output_has = ["no binary named `nope`"]

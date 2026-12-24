@@ -1,0 +1,7 @@
+[[case]]
+name = "cache prune leaves a target tree written within the hour"
+polarity = "positive"
+files = { "cache/cargo-target/verify/debug/deps/libx.rlib" = "x" }
+env = { WJ_CARGO_TARGET_ROOT = "{w}/cache" }
+args = ["cache", "prune", "--aggressive"]
+creates = ["cache/cargo-target/verify/debug/deps/libx.rlib"]

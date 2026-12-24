@@ -1,0 +1,6 @@
+[[case]]
+name = "remove deletes a dependency"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1.0\"\n" }
+args = ["remove", "serde"]
+output_has = ["Removed serde"]

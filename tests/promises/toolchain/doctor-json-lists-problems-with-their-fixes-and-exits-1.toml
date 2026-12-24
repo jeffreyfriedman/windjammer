@@ -1,0 +1,6 @@
+[[case]]
+name = "doctor --json lists problems with their fixes and exits 1"
+polarity = "negative"
+args = ["doctor", "--json"]
+exit = 1
+stdout_has = ["\"ok\": false", "\"kind\": \"missing\"", "\"fix\""]

@@ -1,0 +1,7 @@
+[[case]]
+name = "run --no-lint still refuses a real compile error"
+polarity = "negative"
+files = { "m.wj" = "fn main( {\n" }
+args = ["run", "--interpret", "--no-lint", "{w}/m.wj"]
+exit = 1
+output_has = ["expected parameter name"]

@@ -1,0 +1,3 @@
+[[promise]]
+id = "wj run --gpu"
+statement = "Interpreted runs (internal, hidden from help; env WJ_GPU; `off` by default): `--gpu force` runs each loop the GPU offload rules admit through the user's GPU worker, verifies every result against the CPU and keeps the CPU's result on any difference, so the output is unchanged; with no worker the CPU runs every loop and `--jit-debug` says so on one `[gpu]` line"

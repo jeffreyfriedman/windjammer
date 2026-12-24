@@ -1,0 +1,6 @@
+[[case]]
+name = "test --parallel runs every test"
+polarity = "positive"
+files = { "t/a_test.wj" = "@test\nfn test_a() {\n    assert(true)\n}\n\n@test\nfn test_b() {\n    assert(true)\n}\n" }
+args = ["test", "--interpret", "--parallel", "{w}/t"]
+stdout_has = ["2 passed; 0 failed"]

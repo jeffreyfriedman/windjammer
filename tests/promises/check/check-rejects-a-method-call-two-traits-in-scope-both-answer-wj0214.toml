@@ -1,0 +1,7 @@
+[[case]]
+name = "check rejects a method call two traits in scope both answer (WJ0214)"
+polarity = "negative"
+files = { "m.wj" = "mod a {\n    pub trait Port { fn id(self) -> int }\n}\nmod b {\n    pub trait Port { fn id(self) -> int }\n}\nstruct T { n: int }\nmod m1 {\n    use super::T\n    use super::a::Port\n    impl Port for T {\n        fn id(self) -> int { 1 }\n    }\n}\nmod m2 {\n    use super::T\n    use super::b::Port\n    impl Port for T {\n        fn id(self) -> int { 2 }\n    }\n}\nuse a::Port as APort\nuse b::Port as BPort\n\nfn main() {\n    let t = T { n: 0 }\n    println(\"${t.id()}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0214\"", "multiple applicable items"]
