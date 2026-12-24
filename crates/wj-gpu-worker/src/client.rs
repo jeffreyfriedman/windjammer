@@ -120,7 +120,7 @@ impl Client {
             }
         }
         let until = Instant::now() + Duration::from_millis(job.deadline_ms as u64) + MARGIN;
-        let expect = (job.kernel.width, job.kernel.n);
+        let expect = job.expect();
         loop {
             match spool::take_file(&self.out, &rname, 1 << 32) {
                 Ok(Ok(bytes)) => return proto::decode_reply(&bytes, expect).map_err(|_| Failure::Malformed),

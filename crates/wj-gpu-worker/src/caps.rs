@@ -24,6 +24,12 @@ pub struct Caps {
     pub max_job_ms: u64,
     /// Consecutive device errors after which the worker stops.
     pub max_device_errors: u32,
+    /// Bytes of resident buffers one client may hold.
+    pub max_resident_bytes: u64,
+    /// Resident buffers one client may hold.
+    pub max_resident_bufs: usize,
+    /// Bytes of resident buffers all clients together may hold.
+    pub max_resident_total_bytes: u64,
 }
 
 impl Default for Caps {
@@ -39,6 +45,9 @@ impl Default for Caps {
             max_queue: 64,
             max_job_ms: 10_000,
             max_device_errors: 3,
+            max_resident_bytes: 256 << 20,
+            max_resident_bufs: 256,
+            max_resident_total_bytes: 1 << 30,
         }
     }
 }

@@ -5,12 +5,14 @@
 
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 use wj_gpu_worker::caps::Caps;
-use wj_gpu_worker::client::{self, Absent, Failure};
+use wj_gpu_worker::client::{self, Absent, Client, Failure};
 use wj_gpu_worker::fake::{FakeDevice, Fault};
 use wj_gpu_worker::kir::{self, Buf, Data, FOp, Kernel, Op, Uni, Width};
-use wj_gpu_worker::proto::{self, Code, Job, Reply};
+use wj_gpu_worker::proto::{self, Code, Expect, Job, Reply, Request, Upload};
 use wj_gpu_worker::worker::{Admitted, Handle, Stopped};
 
 const BOTH: Admitted = Admitted { f32: true, f64: true };
@@ -28,9 +30,9 @@ fn start(root: &Path, fault: Fault, admitted: Admitted, caps: Caps) -> Handle {
 
 fn saxpy(width: Width, n: usize) -> Job {
     let r = |x: f64| if width == Width::F32 { x as f32 as f64 } else { x };
-    Job {
-        deadline_ms: 5_000,
-        kernel: Kernel {
+    Job::run(
+        5_000,
+        Kernel {
             width,
             lo: 0,
             n: n as u32,
@@ -41,12 +43,22 @@ fn saxpy(width: Width, n: usize) -> Job {
             unis: vec![Uni::F(r(2.5))],
             ops: vec![Op::UniF(0), Op::Load(0, 0), Op::F(FOp::Mul, 0, Some(1)), Op::Load(1, 0), Op::F(FOp::Add, 2, Some(3)), Op::Store(1, 4)],
         },
-    }
+    )
+}
+
+fn kernel(j: &Job) -> &Kernel {
+    let Request::Run { kernel, .. } = &j.request else { panic!("a run") };
+    kernel
+}
+
+fn kernel_mut(j: &mut Job) -> &mut Kernel {
+    let Request::Run { kernel, .. } = &mut j.request else { panic!("a run") };
+    kernel
 }
 
 /// The reference answer: the kernel IR's own semantics, lanes `lo..lo+n` of each written buffer.
 fn reference(j: &Job) -> Vec<Vec<f64>> {
-    let k = &j.kernel;
+    let k = kernel(j);
     let mut out = kir::outputs(k);
     let mut s = kir::scratch();
     for l in 0..k.n {
@@ -159,7 +171,7 @@ fn f3_one_bad_spool_entry_does_not_stop_the_worker() {
     std::fs::create_dir(root.join("out").join("bad4-1.res")).unwrap();
     std::fs::write(inq.join("bad4-1.job"), &bytes).unwrap();
     assert!(plant(&root, "good-9.job", |p| std::fs::write(p, &bytes).unwrap()), "the worker stopped serving after a bad entry");
-    let got = proto::decode_reply(&std::fs::read(root.join("out").join("good-9.res")).unwrap(), (Width::F32, 4)).unwrap();
+    let got = proto::decode_reply(&std::fs::read(root.join("out").join("good-9.res")).unwrap(), Expect::Run { width: Width::F32, n: 4 }).unwrap();
     assert!(matches!(got, Reply::Ok { .. }));
     assert!(!root.join("out").join("bad2-1.res").exists() && !root.join("out").join("bad3-1.res").exists() && !root.join("out").join("bad5-1.res").exists(), "a socket, directory or FIFO was answered");
     assert!(root.join("out").join("bad4-1.res").is_dir(), "the directory in out/ is untouched");
@@ -233,7 +245,7 @@ fn s3_a_client_bell_that_is_not_a_fifo_is_not_written() {
 fn reply_of(root: &Path, name: &str, bytes: &[u8], w: Width, n: u32) -> Reply {
     assert!(plant(root, name, |p| std::fs::write(p, bytes).unwrap()), "no result for {name}");
     let b = std::fs::read(root.join("out").join(name.replace(".job", ".res"))).unwrap();
-    proto::decode_reply(&b, (w, n)).expect("decodes")
+    proto::decode_reply(&b, Expect::Run { width: w, n }).expect("decodes")
 }
 
 #[test]
@@ -245,8 +257,8 @@ fn c1_every_cap_fails_closed_exactly_past_its_limit() {
     let _w = start(&root, Fault::None, BOTH, caps);
     assert!(matches!(reply_of(&root, "cap-1.job", &bytes, Width::F64, 8), Reply::Ok { .. }), "exactly at every limit is served");
     let mut big = j.clone();
-    big.kernel.n = 9;
-    if let Data::Float(v) = &mut big.kernel.bufs[0].data {
+    kernel_mut(&mut big).n = 9;
+    if let Data::Float(v) = &mut kernel_mut(&mut big).bufs[0].data {
         v.push(0.0);
     }
     assert_eq!(reply_of(&root, "cap-2.job", &proto::encode_job(&big), Width::F64, 9), Reply::Err(Code::Cap));
@@ -274,9 +286,9 @@ fn c1_one_client_cannot_flood_the_queue() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    let r3 = proto::decode_reply(&std::fs::read(res(3)).unwrap(), (Width::F32, 4)).unwrap();
+    let r3 = proto::decode_reply(&std::fs::read(res(3)).unwrap(), Expect::Run { width: Width::F32, n: 4 }).unwrap();
     assert_eq!(r3, Reply::Err(Code::Busy));
-    assert!(matches!(proto::decode_reply(&std::fs::read(res(1)).unwrap(), (Width::F32, 4)).unwrap(), Reply::Ok { .. }));
+    assert!(matches!(proto::decode_reply(&std::fs::read(res(1)).unwrap(), Expect::Run { width: Width::F32, n: 4 }).unwrap(), Reply::Ok { .. }));
 }
 
 #[test]
@@ -337,7 +349,7 @@ fn f2_panel_jobs_and_garbage_get_fixed_errors() {
     assert_eq!(reply_of(&root, "panel-1.job", &b, Width::F32, 4), Reply::Err(Code::Unsupported));
     assert_eq!(reply_of(&root, "junk-1.job", b"not a job at all", Width::F32, 4), Reply::Err(Code::Malformed));
     let mut bad = saxpy(Width::F32, 4);
-    bad.kernel.ops[2] = Op::F(FOp::Mul, 0, Some(5));
+    kernel_mut(&mut bad).ops[2] = Op::F(FOp::Mul, 0, Some(5));
     assert_eq!(reply_of(&root, "ir-1.job", &proto::encode_job(&bad), Width::F32, 4), Reply::Err(Code::InvalidIr));
 }
 
@@ -373,4 +385,256 @@ fn n1_the_worker_source_has_no_network_process_or_env_reads() {
         }
     }
     assert!(hits.is_empty(), "forbidden reach in the worker crate:\n{}", hits.join("\n"));
+}
+
+// Resident buffers: the job kinds, the per-client namespace, the caps and the fake device's faults.
+
+/// A worker whose fake device reports how many elements it holds.
+fn start_counting(root: &Path, fault: Fault, caps: Caps) -> (Handle, Arc<AtomicU64>) {
+    let dev = FakeDevice::new(BOTH, fault);
+    let held = dev.held_elems.clone();
+    (Handle::spawn(root, Box::new(dev), caps).expect("worker starts"), held)
+}
+
+fn send(c: &mut Client, request: Request) -> Reply {
+    c.submit(&Job { deadline_ms: 5_000, request }).expect("result")
+}
+
+fn floats(n: usize) -> Data {
+    Data::Float((0..n).map(|i| i as f64 + 0.5).collect())
+}
+
+fn upload(c: &mut Client, name: u64, data: Data) -> Reply {
+    send(c, Request::Upload { width: Width::F32, upload: Upload { name, data } })
+}
+
+fn read(c: &mut Client, name: u64, n: u64) -> Reply {
+    send(c, Request::Read { name, lo: 0, n })
+}
+
+fn release(c: &mut Client, name: u64) -> Reply {
+    send(c, Request::Release { names: vec![name] })
+}
+
+fn got(data: Data) -> Reply {
+    Reply::Data { width: Width::F32, data }
+}
+
+/// `saxpy` with both buffers resident under names 1 (read) and 2 (written), and the uploads that fill them.
+fn resident_saxpy(n: usize) -> (Vec<Upload>, Job) {
+    let mut j = saxpy(Width::F32, n);
+    let uploads = kernel_mut(&mut j)
+        .bufs
+        .iter_mut()
+        .zip(1u64..)
+        .map(|(b, name)| {
+            let held = Data::Resident { name, kind: b.data.kind(), len: b.data.len() as u64 };
+            Upload { name, data: std::mem::replace(&mut b.data, held) }
+        })
+        .collect();
+    (uploads, j)
+}
+
+fn with_uploads(mut j: Job, new: Vec<Upload>) -> Job {
+    if let Request::Run { uploads, .. } = &mut j.request {
+        *uploads = new;
+    }
+    j
+}
+
+#[test]
+fn a_resident_run_matches_inline_and_keeps_what_it_wrote() {
+    let root = spool("res");
+    let _w = start(&root, Fault::None, BOTH, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    let inline = saxpy(Width::F32, 100);
+    let want = reference(&inline);
+    let (uploads, j) = resident_saxpy(100);
+    let first = c.submit(&with_uploads(j.clone(), uploads.clone())).expect("result");
+    assert_eq!(ok(first), want, "uploads and the run in one job");
+    assert_eq!(read(&mut c, 2, 100), got(Data::Float(want[0].clone())), "the written buffer keeps the result");
+    assert_eq!(read(&mut c, 1, 100), got(uploads[0].data.clone()), "the read buffer is unchanged");
+    assert_eq!(send(&mut c, Request::Read { name: 2, lo: 7, n: 3 }), got(Data::Float(want[0][7..10].to_vec())));
+    // the second launch reads what the first one wrote
+    let mut again = inline;
+    kernel_mut(&mut again).bufs[1].data = Data::Float(want[0].clone());
+    assert_eq!(ok(c.submit(&j).expect("result")), reference(&again));
+    for bad in [(0, 0), (99, 2), (u64::MAX, 2)] {
+        assert_eq!(send(&mut c, Request::Read { name: 2, lo: bad.0, n: bad.1 }), Reply::Err(Code::Malformed), "{bad:?}");
+    }
+    let ints = Data::Int(vec![-1, 2, 3]);
+    assert_eq!(upload(&mut c, 9, ints.clone()), Reply::Done);
+    assert_eq!(read(&mut c, 9, 3), got(ints));
+}
+
+#[test]
+fn a_wrong_declaration_or_an_aliased_written_buffer_is_refused() {
+    let root = spool("decl");
+    let (_w, held) = start_counting(&root, Fault::None, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    let (uploads, j) = resident_saxpy(8);
+    assert_eq!(c.submit(&j), Ok(Reply::Err(Code::UnknownBuffer)), "nothing uploaded yet");
+    let mut long = j.clone();
+    kernel_mut(&mut long).bufs[0].data = Data::Resident { name: 1, kind: kir::BufKind::Float, len: 9 };
+    assert_eq!(c.submit(&with_uploads(long, uploads.clone())), Ok(Reply::Err(Code::InvalidIr)), "a longer length than held");
+    let mut alias = j.clone();
+    kernel_mut(&mut alias).bufs[0].data = Data::Resident { name: 2, kind: kir::BufKind::Float, len: 8 };
+    assert_eq!(c.submit(&with_uploads(alias, uploads.clone())), Ok(Reply::Err(Code::InvalidIr)), "one buffer read and written");
+    assert_eq!(held.load(Ordering::SeqCst), 0, "a refused run keeps nothing");
+    for (name, data) in uploads.iter().map(|u| (u.name, u.data.clone())) {
+        let at_f64 = Request::Upload { width: Width::F64, upload: Upload { name, data } };
+        assert_eq!(send(&mut c, at_f64), Reply::Done);
+    }
+    assert_eq!(c.submit(&j), Ok(Reply::Err(Code::InvalidIr)), "floats held at f64 are not an f32 buffer");
+}
+
+#[test]
+fn one_client_cannot_read_release_or_bind_anothers_buffer() {
+    let root = spool("ns");
+    let _w = start(&root, Fault::None, BOTH, Caps::default());
+    let mut a = client::connect(&root).expect("connect");
+    let mut b = client::connect(&root).expect("connect");
+    let (uploads, j) = resident_saxpy(8);
+    for u in &uploads {
+        assert_eq!(upload(&mut a, u.name, u.data.clone()), Reply::Done);
+    }
+    assert_eq!(read(&mut b, 1, 8), Reply::Err(Code::UnknownBuffer), "another client read the buffer");
+    assert_eq!(release(&mut b, 1), Reply::Err(Code::UnknownBuffer), "another client released the buffer");
+    assert_eq!(b.submit(&j), Ok(Reply::Err(Code::UnknownBuffer)), "another client bound the buffer");
+    assert_eq!(upload(&mut b, 1, floats(3)), Reply::Done, "the same name is b's own");
+    assert_eq!(read(&mut a, 1, 8), got(uploads[0].data.clone()), "a's buffer changed");
+}
+
+#[test]
+fn a_release_frees_the_buffer() {
+    let root = spool("rel");
+    let (_w, held) = start_counting(&root, Fault::None, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut c, 1, floats(8)), Reply::Done);
+    assert_eq!(upload(&mut c, 2, floats(4)), Reply::Done);
+    assert_eq!(upload(&mut c, 2, floats(5)), Reply::Done, "replaced");
+    assert_eq!(held.load(Ordering::SeqCst), 13, "the replaced buffer is freed");
+    assert_eq!(release(&mut c, 1), Reply::Done);
+    assert_eq!(read(&mut c, 1, 8), Reply::Err(Code::UnknownBuffer), "read after release");
+    assert_eq!(held.load(Ordering::SeqCst), 5, "the device still holds the released buffer");
+    assert_eq!(send(&mut c, Request::Release { names: vec![1, 2] }), Reply::Err(Code::UnknownBuffer), "1 is gone");
+    assert_eq!(held.load(Ordering::SeqCst), 0, "the names it did hold are freed all the same");
+}
+
+#[test]
+fn a_client_that_left_has_its_buffers_freed() {
+    let root = spool("gone");
+    let (_w, held) = start_counting(&root, Fault::None, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut c, 1, floats(8)), Reply::Done);
+    drop(c);
+    for _ in 0..400 {
+        if held.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("a departed client's buffer is still held");
+}
+
+#[test]
+fn resident_byte_cap_per_client() {
+    let root = spool("capb");
+    let (_w, held) = start_counting(&root, Fault::None, Caps { max_resident_bytes: 32, ..Caps::default() });
+    let mut c = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut c, 1, floats(9)), Reply::Err(Code::Cap), "36 bytes over a 32 byte cap");
+    assert_eq!(upload(&mut c, 1, floats(8)), Reply::Done);
+    assert_eq!(upload(&mut c, 2, floats(1)), Reply::Err(Code::Cap), "the cap is on the sum");
+    assert_eq!(upload(&mut c, 1, floats(8)), Reply::Done, "replacing is not adding");
+    let (uploads, j) = resident_saxpy(8);
+    assert_eq!(c.submit(&with_uploads(j, uploads)), Ok(Reply::Err(Code::Cap)), "uploads in a run are capped");
+    assert_eq!(held.load(Ordering::SeqCst), 8, "a refused job keeps nothing");
+}
+
+#[test]
+fn resident_buffer_count_cap_per_client() {
+    let root = spool("capn");
+    let _w = start(&root, Fault::None, BOTH, Caps { max_resident_bufs: 2, ..Caps::default() });
+    let mut c = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut c, 1, floats(1)), Reply::Done);
+    assert_eq!(upload(&mut c, 2, floats(1)), Reply::Done);
+    assert_eq!(upload(&mut c, 3, floats(1)), Reply::Err(Code::Cap), "a third buffer");
+    assert_eq!(release(&mut c, 1), Reply::Done);
+    assert_eq!(upload(&mut c, 3, floats(1)), Reply::Done);
+}
+
+#[test]
+fn resident_total_cap_across_clients() {
+    let root = spool("capt");
+    let _w = start(&root, Fault::None, BOTH, Caps { max_resident_total_bytes: 48, ..Caps::default() });
+    let mut a = client::connect(&root).expect("connect");
+    let mut b = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut a, 1, floats(8)), Reply::Done);
+    assert_eq!(upload(&mut b, 1, floats(8)), Reply::Err(Code::Cap), "64 bytes over a 48 byte total");
+    assert_eq!(upload(&mut b, 1, floats(4)), Reply::Done);
+}
+
+#[test]
+fn a_lost_device_forgets_every_name_and_nothing_is_retried() {
+    let root = spool("lost");
+    let (_w, held) = start_counting(&root, Fault::LoseAfter(1), Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    let mut other = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut other, 1, floats(2)), Reply::Done);
+    let (uploads, j) = resident_saxpy(8);
+    assert!(matches!(c.submit(&with_uploads(j.clone(), uploads.clone())), Ok(Reply::Ok { .. })));
+    assert_eq!(c.submit(&j), Ok(Reply::Err(Code::DeviceLost)));
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+    assert_eq!(read(&mut c, 1, 8), Reply::Err(Code::UnknownBuffer));
+    assert_eq!(read(&mut other, 1, 2), Reply::Err(Code::UnknownBuffer), "every client's buffers went with the device");
+    assert!(matches!(c.submit(&with_uploads(j, uploads)), Ok(Reply::Ok { .. })), "uploading again works");
+}
+
+#[test]
+fn a_timeout_at_the_workers_cap_destroys_the_device_state() {
+    let root = spool("cap-t");
+    let (_w, held) = start_counting(&root, Fault::Delay(100), Caps { max_job_ms: 20, ..Caps::default() });
+    let mut c = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut c, 7, floats(2)), Reply::Done);
+    assert_eq!(c.submit(&saxpy(Width::F32, 4)), Ok(Reply::Err(Code::Timeout)));
+    assert_eq!(read(&mut c, 7, 2), Reply::Err(Code::UnknownBuffer));
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_failed_run_drops_what_it_would_have_written() {
+    let root = spool("fail");
+    let _w = start(&root, Fault::Delay(5), BOTH, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    let (uploads, mut j) = resident_saxpy(8);
+    for u in &uploads {
+        assert_eq!(upload(&mut c, u.name, u.data.clone()), Reply::Done);
+    }
+    j.deadline_ms = 0; // the client's own deadline: the job fails, the device stays
+    assert_eq!(c.submit(&j), Ok(Reply::Err(Code::Timeout)));
+    assert_eq!(read(&mut c, 2, 8), Reply::Err(Code::UnknownBuffer), "the written buffer's contents are unknown");
+    assert_eq!(read(&mut c, 1, 8), got(uploads[0].data.clone()), "the read buffer is intact");
+}
+
+#[test]
+fn a_restart_answers_unknown_buffer() {
+    let root = spool("restart");
+    let _w = start(&root, Fault::Restart(1), BOTH, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    let (uploads, j) = resident_saxpy(8);
+    assert!(matches!(c.submit(&with_uploads(j.clone(), uploads.clone())), Ok(Reply::Ok { .. })));
+    assert_eq!(c.submit(&j), Ok(Reply::Err(Code::UnknownBuffer)));
+    assert!(matches!(c.submit(&with_uploads(j.clone(), uploads)), Ok(Reply::Ok { .. })));
+    assert!(matches!(c.submit(&j), Ok(Reply::Ok { .. })), "one restart only");
+}
+
+#[test]
+fn a_failed_read_back_leaves_the_buffer_held() {
+    let root = spool("readf");
+    let _w = start(&root, Fault::ReadFails, BOTH, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    let (uploads, j) = resident_saxpy(8);
+    assert!(matches!(c.submit(&with_uploads(j.clone(), uploads)), Ok(Reply::Ok { .. })));
+    assert_eq!(read(&mut c, 2, 8), Reply::Err(Code::OutOfMemory));
+    assert!(matches!(c.submit(&j), Ok(Reply::Ok { .. })), "the buffers are still bound");
 }

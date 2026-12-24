@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use wj_gpu_worker::caps::Caps;
 use wj_gpu_worker::client;
 use wj_gpu_worker::kir::{self, Buf, Data, FOp, Kernel, Op, Uni, Width};
-use wj_gpu_worker::proto::{Job, Reply};
+use wj_gpu_worker::proto::{Job, Reply, Request};
 use wj_gpu_worker::worker::{Admitted, Device, DeviceError, Handle, Output};
 
 // ---------------------------------------------------------------- the hardware gate (pure, tested with fixtures)
@@ -186,6 +186,18 @@ impl Device for WgpuDevice {
         // the saxpy probe is checked by the test itself against the CPU; f64 is not lowered here
         Admitted { f32: true, f64: false }
     }
+    // this probe device keeps no resident buffers: a job that asks for one is out of memory
+    fn store(&mut self, _slot: u64, _width: Width, _data: Data) -> Result<(), DeviceError> {
+        Err(DeviceError::OutOfMemory)
+    }
+    fn free(&mut self, _slot: u64) {}
+    fn load(&mut self, _slot: u64, _lo: u64, _n: u64) -> Result<Data, DeviceError> {
+        Err(DeviceError::OutOfMemory)
+    }
+    fn reset(&mut self) {}
+    fn epoch(&self) -> u64 {
+        0
+    }
     fn run(&mut self, k: &Kernel, _deadline: Instant) -> Result<Output, DeviceError> {
         let src = wgsl(k)?;
         let (dev, q) = (&self.device, &self.queue);
@@ -258,9 +270,9 @@ fn spool() -> PathBuf {
 
 fn saxpy(n: usize) -> Job {
     let r = |x: f64| x as f32 as f64;
-    Job {
-        deadline_ms: 20_000,
-        kernel: Kernel {
+    Job::run(
+        20_000,
+        Kernel {
             width: Width::F32,
             lo: 0,
             n: n as u32,
@@ -271,11 +283,11 @@ fn saxpy(n: usize) -> Job {
             unis: vec![Uni::F(r(2.5))],
             ops: vec![Op::UniF(0), Op::Load(0, 0), Op::F(FOp::Mul, 0, Some(1)), Op::Load(1, 0), Op::F(FOp::Add, 2, Some(3)), Op::Store(1, 4)],
         },
-    }
+    )
 }
 
 fn reference(j: &Job) -> Vec<f64> {
-    let k = &j.kernel;
+    let Request::Run { kernel: k, .. } = &j.request else { panic!("a run") };
     let mut out = kir::outputs(k);
     let mut s = kir::scratch();
     for l in 0..k.n {
