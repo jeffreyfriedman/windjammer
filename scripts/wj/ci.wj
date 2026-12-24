@@ -3220,7 +3220,7 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "w4" {
         return wf_case(real, "w4", "token permission widened to write", "permissions:\n  contents: read", "permissions:\n  contents: write", 10)
     }
-    if name == "m5" || name == "i1" || name == "n1" || name == "t1" || name == "m8" || name == "m8b" || name == "m8c" {
+    if name == "m5" || name == "i1" || name == "n1" || name == "t1" || name == "m8" || name == "m8b" || name == "m8c" || name == "m8d" || name == "m8e" || name == "m8f" || name == "m8g" {
         let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
         let mut ok = true
         if name == "m5" {
@@ -3261,6 +3261,57 @@ fn run_case(real: Cfg, name: string) -> bool {
             ok = show("m8b", "aggregate: a mutants record with 0 tested is red", 12, known_agg(real, w.dir, mx, rec, "abc"), "")
             let good = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"mutants\",\"shard\":0,\"of\":1,\"mutants_tested\":9,\"problems\":[]}"
             ok = show("m8b+", "control: 9 tested is green", 0, known_agg(real, w.dir, mx, good, "abc"), "") && ok
+        } else if name == "m8d" {
+            // t-dc2d26: a listed_total that counts a name twice (2) against one expected name must fail the count check (exit 12). A pin of the existing aggregate check: it passes on trunk too and does not exercise this PR's code.
+            let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
+            let rec = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1,\"listed_total\":2,\"expected\":[\"a_test::x\"],\"executed\":[\"a_test::x\"],\"ignored_names\":[],\"ran\":{\"ok\":1,\"failed\":0,\"ignored\":0,\"passed_lines\":1},\"failed_names\":[],\"problems\":[]}"
+            ok = show("m8d", "aggregate: listed_total 2 against one expected name is red (count check)", 12, known_agg(real, w.dir, mx, rec, "abc"), "")
+        } else if name == "m8e" {
+            // t-dc2d26: the coverage control. --list names a_test::x twice (a doubled #[test]); the shard counts it once, so the
+            // coverage math (listed_total, the union of expected) is intact. The aggregate is red only for the duplicate finding
+            // (m8g), so this row pins the math itself: no coverage-hole, no listed_total disagreement, no other problem.
+            let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
+            let out = w.dir + "/m8e.json"
+            let code = run_shard_env(real, w.dir, "suite", 0, 1, "", "", "0", out, "abc", "FAKE_LIST_DUP=a_test::x")
+            ok = show("m8e", "a --list with a duplicated name: the shard exits 0", 0, code, "")
+            ok = show("m8e", "listed_total counts the name once (8, not 9) and expected has it once", 0, run("jq -e '.listed_total == 8 and (.expected | length) == 8' " + quote(out) + " >/dev/null").status, run("jq -c '[.listed_total, (.expected | length)]' " + quote(out)).out) && ok
+            ok = show("m8e", "the union of expected equals listed_total (no step:: names here)", 0, run("jq -e '(.expected | map(select(startswith(\"step::\") | not)) | unique | length) == .listed_total' " + quote(out) + " >/dev/null").status, "") && ok
+            let agg = known_agg(real, w.dir, mx, out_of("cat " + quote(out)), "abc")
+            ok = show("m8e", "aggregate over that record: no coverage hole, no listed_total disagreement, nothing but the duplicate finding", 0, run("jq -e '(.problems | map(test(\"coverage hole|disagree on listed_total|never executed\")) | any | not) and (.problems | length) == 1' " + quote(w.dir + "/agg.json") + " >/dev/null").status, run("jq -c .problems " + quote(w.dir + "/agg.json")).out) && ok
+            ok = show("m8e", "aggregate exit is 12 (the duplicate finding, not coverage)", 12, agg, "") && ok
+        } else if name == "m8g" {
+            // t-dc2d26 (#207 review): a duplicate is a gate. Two shards of 2 both list a_test::x twice and both exit 0; the aggregate
+            // reports it once for the OS (exit 12), not once per shard. A record without duplicate_names counts as none.
+            let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":2},{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":1,\"of\":2}]}"
+            let sd = w.dir + "/m8g"
+            run("mkdir -p " + quote(sd + "/s/0") + " " + quote(sd + "/s/1") + " " + quote(sd + "/c/0") + " " + quote(sd + "/c/1") + " && printf '%s\\n' " + quote(mx) + " > " + quote(sd + "/m.json"))
+            let c0 = run_shard_env(real, w.dir, "suite", 0, 2, "", "", "0", sd + "/s/0/shard.json", "abc", "FAKE_LIST_DUP=a_test::x")
+            let c1 = run_shard_env(real, w.dir, "suite", 1, 2, "", "", "0", sd + "/s/1/shard.json", "abc", "FAKE_LIST_DUP=a_test::x")
+            ok = show("m8g", "both shards with a duplicated --list name exit 0", 0, c0 + c1, "")
+            ok = show("m8g", "each record carries duplicate_names [a_test::x]", 0, run("jq -e '.duplicate_names == [\"a_test::x\"]' " + quote(sd + "/s/0/shard.json") + " " + quote(sd + "/s/1/shard.json") + " >/dev/null").status, "") && ok
+            let a = run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(sd + "/m.json") + " " + quote(sd + "/s") + " abc > " + quote(sd + "/agg.json") + " 2>/dev/null")
+            ok = show("m8g", "aggregate over the 2 shards exits 12", 12, a.status, "") && ok
+            let lines = run("[ \"$(jq -r '.problems[]' " + quote(sd + "/agg.json") + " | grep -c 'duplicate test names in the list: a_test::x')\" = 1 ]")
+            ok = show("m8g", "exactly one duplicate-names finding line (per OS, not per shard)", 0, lines.status, run("jq -c .problems " + quote(sd + "/agg.json")).out) && ok
+            // control: the same two records without duplicate_names (an older record) are green
+            run("jq -c 'del(.duplicate_names)' " + quote(sd + "/s/0/shard.json") + " > " + quote(sd + "/c/0/shard.json") + " && jq -c 'del(.duplicate_names)' " + quote(sd + "/s/1/shard.json") + " > " + quote(sd + "/c/1/shard.json"))
+            let b = run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(sd + "/m.json") + " " + quote(sd + "/c") + " abc > " + quote(sd + "/aggc.json") + " 2>/dev/null")
+            ok = show("m8g+", "control: records without duplicate_names (older shape) aggregate green", 0, b.status, run("jq -c .problems " + quote(sd + "/aggc.json")).out) && ok
+        } else if name == "m8f" {
+            // t-dc2d26: the duplicate is named in the shard's log, once, with its count
+            let wj = getenv_or("WJ", "wj")
+            let base = "cd " + quote(w.dir) + " && FAKE_TESTS=" + quote(w.dir + "/fake/tests.txt") + " FAKE_FAIL='' FAKE_MUTANTS=0 "
+            let tail = " " + quote(wj) + " run --interpret --allow process --allow fs.read --allow fs.write --allow env.read " + quote(tool(real, "shard.wj")) + " --kind suite --shard 0 --of 1 --os ubuntu-latest --out " + quote(w.dir + "/m8f.json") + " --cargo " + quote("sh " + w.dir + "/fake/cargo.sh") + " --tested-sha abc 2>&1"
+            let dup_out = run(base + "FAKE_LIST_DUP=a_test::x" + tail).out
+            let mut hits = 0
+            for l in strings.split_lines(dup_out) {
+                if l == "duplicate test name a_test::x (listed 2 times)" {
+                    hits += 1
+                }
+            }
+            ok = show("m8f", "a duplicated name prints `duplicate test name a_test::x (listed 2 times)` once", 1, hits, "")
+            let clean_out = run(base + tail).out
+            ok = show("m8f+", "control: no duplicate, no finding line", 0, if strings.contains(clean_out, "duplicate test name") { 1 } else { 0 }, "") && ok
         } else {
             let mx = "{\"include\":[{\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1}]}"
             let rec = "{\"tested_sha\":\"abc\",\"os\":\"ubuntu-latest\",\"kind\":\"suite\",\"shard\":0,\"of\":1,\"listed_total\":2,\"expected\":[],\"executed\":[],\"ignored_names\":[],\"ran\":{\"ok\":0,\"failed\":0,\"ignored\":0},\"failed_names\":[],\"problems\":[]}"
@@ -3714,7 +3765,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
