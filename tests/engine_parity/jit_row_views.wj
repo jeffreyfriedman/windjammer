@@ -12,7 +12,7 @@ struct Tag {
     w: f64,
 }
 
-fn drift(bs: Vec<B>, dt: f64) {
+fn drift(edit bs: Vec<B>, dt: f64) {
     let mut i = 0
     while i < bs.len() {
         let mut j = i + 1
@@ -37,7 +37,7 @@ fn main() {
     let before = bs
     let mut k = 0
     while k < 300 {
-        drift(bs, 0.001)
+        drift(edit bs, 0.001)
         k += 1
     }
     println("${bs[0].x} ${bs[0].v} ${bs[1].x} ${bs[2].v} ${before[0].x} ${before[2].n}")

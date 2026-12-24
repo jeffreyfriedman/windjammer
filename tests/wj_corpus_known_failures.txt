@@ -7,7 +7,6 @@ tests/bug_method_call_deref.wj | stale source: `.to_string()` on a string litera
 tests/fixtures/mut_ref_test.wj | stale source: explicit `&` borrow in call is rejected by lint W0004 (Rust leakage)
 tests/framework_validation.wj | stale source: explicit `&` borrow in call is rejected by lint W0004 (Rust leakage)
 tests/function_param_patterns.wj | stale source: no longer parses (Expected Colon, got LBrace (at token position 68))
-tests/generic_owned_param_test.wj | stale source: explicit `&` borrow in call is rejected by lint W0004 (Rust leakage)
 tests/input_keyboard_test.wj | compiler panics on `#` in source (lexer: Unexpected character) instead of reporting a diagnostic
 tests/let_patterns.wj | stale source: no longer parses (Refutable pattern in `let` binding requires an `else` block. Use `let SingleVari)
 tests/stdlib_all_tests.wj | stale source: no longer parses (Expected '<' or identifier after '::', got Int)

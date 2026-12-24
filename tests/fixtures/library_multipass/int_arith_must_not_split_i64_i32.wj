@@ -16,7 +16,9 @@ pub fn days_in_feb(year: int) -> int {
     28
 }
 
-pub fn bump_month(mut y: int, mut m: int) -> int {
+pub fn bump_month(y: int, m: int) -> int {
+    let mut m = m
+    let mut y = y
     m = m + 1
     if m > 12 {
         m = 1

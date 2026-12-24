@@ -216,6 +216,18 @@ pub fn strip_refs(v: Value) -> R<Value> {
 }
 
 impl Interpreter {
+    /// The place an `edit` argument lends (`f(edit p.x)` is `p.x`); any other argument as written.
+    pub(crate) fn edit_arg(e: &'static Expression<'static>) -> &'static Expression<'static> {
+        match e {
+            Expression::Unary {
+                op: crate::parser::UnaryOp::MutRef,
+                operand,
+                ..
+            } if Self::is_place_expr(operand) => operand,
+            _ => e,
+        }
+    }
+
     /// Is this expression an addressable place?
     pub(crate) fn is_place_expr(e: &Expression<'static>) -> bool {
         match e {

@@ -149,9 +149,39 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>, docs: bool) -> Result<()> {
     Ok(())
 }
 
-/// Insert `mut` where a local binding is changed without it (WJ0051), in the program at `path` and, with `docs`, in
-/// every ```wj code fence of the `.md` files under it (each fence is its own program). Returns (files, edits).
-fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize)> {
+/// Insert `mut` where a local binding is changed without it (WJ0051) and migrate changed parameters and arguments to
+/// `edit` (WJ0218, WJ0220), in the program at `path` and, with `docs`, in every ```wj code fence of the `.md` files
+/// under it (each fence is its own program). Returns (files, rewrites, manual): a rewrite is one diagnostic's fix (a
+/// fix that renames a reference in five places is one rewrite), and a diagnostic whose fix is missing or only suggested is a
+/// manual migration.
+fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize, usize)> {
+    // 0.50.0 `edit` (WJ0218): declaring `edit n` makes its calls need `edit a`, which makes `let a` need `mut`; each
+    // round applies what the previous one made visible
+    let (mut files, mut rewrites, mut manual) = (0, 0, 0);
+    let mut changed_files: std::collections::BTreeSet<String> = Default::default();
+    for round in 0..16 {
+        let r = add_missing_mut_round(path, check, docs && round == 0)?;
+        files = files.max(r.files);
+        rewrites += r.rewrites;
+        // what is left after the last round is what a person migrates
+        manual = r.manual;
+        changed_files.extend(r.names);
+        if check || r.rewrites == 0 {
+            break;
+        }
+    }
+    Ok((files.max(changed_files.len()), rewrites, manual))
+}
+
+/// One round of `add_missing_mut`.
+struct MutRound {
+    files: usize,
+    rewrites: usize,
+    manual: usize,
+    names: Vec<String>,
+}
+
+fn add_missing_mut_round(path: &Path, check: bool, docs: bool) -> Result<MutRound> {
     let has_wj = path.is_dir() || path.extension().is_some_and(|e| e == "wj");
     let checked = if has_wj {
         crate::check::local_mutability(path)?
@@ -162,15 +192,71 @@ fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize
     for f in &outcome.files_skipped {
         crate::neprintln!("warning: {f}: adding `mut` would not parse; left unchanged");
     }
-    // only a diagnostic with a fix gets a `mut`: a changed loop copy (WJ0208) is the author's choice of two rewrites
-    for d in checked.report.diagnostics.iter().filter(|d| !d.fixes.is_empty()) {
-        let Some(decl) = d.secondary_spans.first().filter(|s| !outcome.files_skipped.contains(&s.file)) else { continue };
+    // only a diagnostic whose fix `wj fix` applies is a rewrite: a changed loop copy (WJ0208) has no fix, and WJ0211 on an
+    // `edit` parameter only suggests one
+    let mut rewrites = 0;
+    let mut manual = 0;
+    for d in &checked.report.diagnostics {
+        let at = d.secondary_spans.first().or(d.primary_span.as_ref());
+        let skipped = at.is_some_and(|s| outcome.files_skipped.contains(&s.file));
+        let applied = d
+            .fixes
+            .iter()
+            .any(|f| f.applicability == crate::diagnostics::Applicability::MachineApplicable);
+        if !applied || skipped {
+            if d.severity == crate::diagnostics::Severity::Error {
+                manual += 1;
+                if let Some(s) = d.primary_span.as_ref() {
+                    crate::nprintln!(
+                        "{}:{}: {} ({}, needs a manual migration{})",
+                        s.file,
+                        s.line_start,
+                        d.message,
+                        d.code,
+                        // a rewrite that changes what the program does is the author's choice (WJ0211 on an `edit` parameter)
+                        match d.fixes.first().filter(|_| !applied) {
+                            Some(f) => format!("; suggested, not applied: {}", f.description),
+                            None => String::new(),
+                        }
+                    );
+                }
+            }
+            continue;
+        }
+        rewrites += 1;
+        let Some(decl) = at else { continue };
         let name = checked.sources.get(&decl.file).and_then(|t| t.get(decl.byte_start..decl.byte_end)).unwrap_or("?");
         let verb = if check { "is missing" } else { "added" };
-        let what = if d.code == crate::check::local_mut::param_moved::CODE { "a local copy" } else { "`mut`" };
-        crate::nprintln!("{}:{}: `{name}` is changed: {what} {verb} ({})", decl.file, decl.line_start, d.code);
+        let what = match d.code.as_str() {
+            c if c == crate::check::local_mut::param_moved::CODE => "a local copy",
+            c if c == crate::check::local_mut::edit_marker::CODE => "`edit`",
+            _ => "`mut`",
+        };
+        if d.code == crate::check::local_mut::edit_marker::CODE
+            || d.code == crate::check::local_mut::edit_marker::CODE_LOCAL_REF
+        {
+            let fix = &d.fixes[0].description;
+            crate::nprintln!(
+                "{}:{}: {fix} ({}{})",
+                decl.file,
+                decl.line_start,
+                d.code,
+                if check { ", not applied" } else { "" }
+            );
+        } else {
+            crate::nprintln!(
+                "{}:{}: `{name}` is changed: {what} {verb} ({})",
+                decl.file,
+                decl.line_start,
+                d.code
+            );
+        }
     }
-    let (mut files, mut edits) = (outcome.files_changed, outcome.edits_applied);
+    let names: Vec<String> = crate::diagnostics::apply::collect_edits(&checked.report.diagnostics)
+        .into_keys()
+        .filter(|f| !outcome.files_skipped.contains(f))
+        .collect();
+    let (mut files, mut edits) = (outcome.files_changed, rewrites);
     if docs {
         let mut md = Vec::new();
         collect(path, &mut md, true)?;
@@ -187,7 +273,12 @@ fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize
             }
         }
     }
-    Ok((files, edits))
+    Ok(MutRound {
+        files,
+        rewrites: edits,
+        manual,
+        names,
+    })
 }
 
 /// ADR-0040 (WJ0194): add the `pub use child::Name` lines a program relies on without having. Each round adds the
@@ -383,9 +474,10 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
     summary.rewrites += re_edits;
     summary.skipped += re_manual;
     // ADR-0002: every local binding the program changes is declared `mut` (WJ0051), after the rewrites above
-    let (mut_files, mut_edits) = add_missing_mut(path, check, docs)?;
+    let (mut_files, mut_edits, mut_manual) = add_missing_mut(path, check, docs)?;
     summary.files_changed += mut_files;
     summary.rewrites += mut_edits;
+    summary.skipped += mut_manual;
     crate::nprintln!(
         "wj fix: {} file(s) scanned, {} changed, {} rewrite(s), {} occurrence(s) need manual migration",
         summary.files_scanned, summary.files_changed, summary.rewrites, summary.skipped

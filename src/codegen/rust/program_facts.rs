@@ -8,6 +8,8 @@ use super::CodeGenerator;
 /// Facts and flags consumed while emitting one program.
 #[derive(Default)]
 pub(crate) struct IdiomScratch {
+    /// `let` statements for arguments evaluated before the call being generated (`edit_arg_conflict.rs`).
+    pub(crate) call_temps: String,
     /// Every struct and enum name the crate declares (all modules): a runtime type of the same name is not that type.
     pub(crate) crate_user_type_names: HashSet<String>,
     /// `(type, trait)` pairs the user implements by hand; the auto-derive must not also derive them (E0119).

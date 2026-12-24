@@ -1,0 +1,193 @@
+// The same in every form of call: a function, a method, an associated function, a function value, a closure, nested
+// calls, an `edit` parameter passed on, and calls inside a tail, an operator, `if` and `match`. Arguments keep their
+// left-to-right order.
+// expect: 1 3 1
+// expect: say a 3
+// expect: say b 2
+// expect: 2 103 32
+// expect: say c 7
+// expect: say d 103
+// expect: 3 203 173
+// expect: 4 709 2639
+// expect: 5 [ ab abab]
+// expect: 6 [ ab abab< ab abab>< ab abab>]
+// expect: 7 [ ab abab< ab abab>< ab abab> a a]
+// expect: 8 3 nnn
+// expect: 9 7
+// expect: 10 71 nnntu3
+// expect: 11 709 2127 4 4
+// expect: 12 2 25 30
+// expect: 13 2127 4254
+// expect: 14 12761 12762
+// expect: 15 38286
+// expect: 16 114858
+// expect: 17 344574
+// expect: 18b 4 2
+// expect: 18 2
+// expect: six
+// expect: 20 7 8
+// expect: 22 3 4134898
+// expect: 21 24 54
+
+struct P {
+    x: i32,
+    y: i32,
+    name: string,
+    tags: Vec<string>,
+}
+
+struct H {
+    run: fn(edit i32, i32) -> i32,
+}
+
+fn add(edit a: i32, b: i32) -> i32 {
+    a += b
+    a += b
+    b
+}
+
+fn two(edit a: i32, b: i32, c: i32) -> i32 {
+    a += 100
+    b * 10 + c
+}
+
+fn say(tag: string, n: i32) -> i32 {
+    println("say ${tag} ${n}")
+    n
+}
+
+fn addtail(edit s: string, t: string) {
+    s += t
+    s += t
+}
+
+fn absorb(edit p: P, q: P) {
+    p.x += q.x
+    p.x += q.x
+}
+
+fn inner(edit a: i32) -> i32 {
+    // `add` gives its `b` back, so `a` itself may not go there (WJ0211); a value computed from it may
+    add(edit a, a + 0)
+}
+
+fn innerp(edit p: P) {
+    absorb(edit p, p)
+    addtail(edit p.name, p.name)
+}
+
+fn tail(n: i32) -> i32 {
+    let mut m = n
+    add(edit m, m) + 1
+}
+
+fn tailonly(n: i32) -> i32 {
+    let mut m = n
+    add(edit m, m)
+}
+
+fn pair(edit i: int, edit e: i32) {
+    i += 1
+    e += 5
+}
+
+fn maybe(edit a: i32, b: i32) -> Option<i32> {
+    a += b
+    if b > 0 { Some(b) } else { None }
+}
+
+fn total(xs: Vec<string>, edit out: string, n: int) {
+    for t in xs {
+        out += t
+    }
+    out += "${n}"
+}
+
+impl P {
+    fn sum(self) -> i32 {
+        self.x + self.y
+    }
+    fn go(self) {
+        add(edit self.x, self.x)
+        add(edit self.x, self.sum())
+        add(edit self.x, self.y)
+        total(self.tags, edit self.name, self.name.len())
+    }
+    fn lend(self, edit o: i32, n: i32) -> i32 {
+        o += n
+        o += n
+        let now = o
+        now
+    }
+    fn stat(edit o: i32, n: i32) {
+        o += n
+        o += n
+    }
+}
+
+fn main() {
+    let mut x = 1
+    let r = add(edit x, x)
+    println("1 ${x} ${r}")
+    let r2 = two(edit x, say("a", x), say("b", 2))
+    println("2 ${x} ${r2}")
+    let r3 = two(edit x, say("c", 7), say("d", x))
+    println("3 ${x} ${r3}")
+    let r4 = two(edit x, add(edit x, x), x)
+    println("4 ${x} ${r4}")
+    let mut s = " ab "
+    addtail(edit s, s.trim())
+    println("5 [${s}]")
+    addtail(edit s, "<${s}>")
+    println("6 [${s}]")
+    addtail(edit s, s[0..2])
+    println("7 [${s}]")
+    let mut p = P { x: 1, y: 2, name: "n", tags: ["t", "u"] }
+    innerp(edit p)
+    println("8 ${p.x} ${p.name}")
+    add(edit p.x, p.y)
+    println("9 ${p.x}")
+    p.go()
+    println("10 ${p.x} ${p.name}")
+    println("11 ${inner(edit x)} ${x} ${tail(3)} ${tailonly(4)}")
+    let mut i = 1
+    let mut v = [10, 20, 30]
+    pair(edit i, edit v[i])
+    println("12 ${i} ${v[1]} ${v[2]}")
+    match maybe(edit x, x) {
+        Some(n) => println("13 ${n} ${x}"),
+        None => println("13 none"),
+    }
+    let z = p.lend(edit x, x) - 1
+    println("14 ${z} ${x}")
+    P::stat(edit x, x)
+    println("15 ${x}")
+    if add(edit x, x) > 3 {
+        println("16 ${x}")
+    }
+    let h = H { run: add }
+    (h.run)(edit x, x)
+    println("17 ${x}")
+    let mut w = 2
+    let mut gv = [1, 2]
+    let g = |edit a: Vec<int>, b: Vec<int>| {
+        a.push(b.len() as int)
+        a.push(b.len() as int)
+    }
+    g(edit gv, gv)
+    println("18b ${gv.len()} ${gv[3]}")
+    println("18 ${w}")
+    match p.lend(edit w, w) {
+        6 => println("six"),
+        n => println("19 ${n} ${w}"),
+    }
+    let mut vs = [1, 2, 3]
+    add(edit vs[0], vs[2])
+    add(edit vs[1], vs.len() as i32)
+    println("20 ${vs[0]} ${vs[1]}")
+    let k = add(edit w, w) + add(edit w, w)
+    let mut cx = P { x: 1, y: 1, name: "c", tags: [] }
+    absorb(edit cx, cx)
+    println("22 ${cx.x} ${two(edit x, x as i32 + 1, (x * 2))}")
+    println("21 ${k} ${w}")
+}

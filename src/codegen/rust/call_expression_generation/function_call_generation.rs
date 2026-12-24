@@ -1005,13 +1005,9 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
     // Shared-borrow last-writer must not undo Identity reborrow of `&mut T` / `&T`.
     for (i, arg) in args.iter_mut().enumerate() {
         crate::codegen::rust::expression_utilities::sanitize_mut_borrow_clone_temp(arg);
-        let already_rust_ref = arguments.get(i).is_some_and(|(_, expr)| {
-            matches!(
-                expr,
-                Expression::Identifier { name, .. }
-                    if gen.identifier_binding_already_rust_ref(name)
-            )
-        });
+        let already_rust_ref = arguments
+            .get(i)
+            .is_some_and(|(_, expr)| lent_or_rust_ref(gen, expr));
         let stale_shared_clone =
             arg.starts_with('&') && !arg.starts_with("&mut ") && arg.ends_with(".clone()");
         if already_rust_ref {
@@ -1025,7 +1021,7 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         }
     }
     apply_owned_string_literal_coercion(gen, func_name, &signature, arguments, &mut args);
-
+    gen.evaluate_call_reads_first(func_name, signature.as_ref(), arguments, &mut args);
     let needs_format_temp = |arg_str: &str| -> bool {
         arg_str.contains("format!(")
             || arg_str.contains("write!(&mut __s,")
@@ -1137,6 +1133,15 @@ pub(in crate::codegen::rust) fn generate_plain_function_call<'ast>(
         format!("windjammer_runtime::ffi::ffi_to_string({})", call_result)
     } else {
         call_result
+    }
+}
+
+/// `edit place` (lent for change, never re-borrowed shared) or a name already bound to a Rust reference.
+fn lent_or_rust_ref(gen: &CodeGenerator<'_>, arg: &Expression<'_>) -> bool {
+    match arg {
+        Expression::Unary { op, .. } => matches!(op, UnaryOp::MutRef),
+        Expression::Identifier { name, .. } => gen.identifier_binding_already_rust_ref(name),
+        _ => false,
     }
 }
 

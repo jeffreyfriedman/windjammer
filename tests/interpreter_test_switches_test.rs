@@ -27,10 +27,10 @@ use std::process::Command;
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
 /// A step loop calling a function without a result: `--jit-inline-step` inlines the call (`stepinline`).
-const STEP: &str = "fn bump(v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n    assert_eq(v[1], 79802)\n}\n";
+const STEP: &str = "fn bump(edit v: Vec<int>, k: int) {\n    let mut i = 0\n    while i < v.len() {\n        v[i] += k\n        i += 1\n    }\n}\n\n@test\nfn test_step() {\n    let mut v: Vec<int> = Vec::new()\n    let (a, b): (int, int) = (1, 2)\n    v.push(a)\n    v.push(b)\n    let mut s: int = 0\n    while s < 400 {\n        bump(edit v, s)\n        s += 1\n    }\n    assert_eq(v[0], 79801)\n    assert_eq(v[1], 79802)\n}\n";
 
 /// A writing loop over field paths: `--for-mut-lower` runs it as an index loop (`forwbdirect`).
-const FORMUT: &str = "struct C {\n    x: f32,\n}\n\nfn bump(v: Vec<C>, k: f32) {\n    for p in mut v {\n        p.x += k * 2.0\n    }\n}\n\n@test\nfn test_formut() {\n    let mut v: Vec<C> = [C { x: 1.0 }, C { x: 2.0 }]\n    bump(v, 0.25)\n    assert_eq(v[0].x, 1.5)\n    assert_eq(v[1].x, 2.5)\n}\n";
+const FORMUT: &str = "struct C {\n    x: f32,\n}\n\nfn bump(edit v: Vec<C>, k: f32) {\n    for p in mut v {\n        p.x += k * 2.0\n    }\n}\n\n@test\nfn test_formut() {\n    let mut v: Vec<C> = [C { x: 1.0 }, C { x: 2.0 }]\n    bump(edit v, 0.25)\n    assert_eq(v[0].x, 1.5)\n    assert_eq(v[1].x, 2.5)\n}\n";
 
 #[derive(Debug)]
 struct Run {
@@ -123,7 +123,12 @@ fn the_environment_names_work_like_the_flags() {
 /// The switches change nothing a test run prints on stdout, and the counters need `--jit-debug`.
 #[test]
 fn stdout_is_the_same_with_the_switches_and_stderr_is_quiet_without_debug() {
-    let both = format!("{STEP}\n{}", FORMUT.replace("fn bump", "fn bump_c").replace("bump(v, 0.25)", "bump_c(v, 0.25)"));
+    let both = format!(
+        "{STEP}\n{}",
+        FORMUT
+            .replace("fn bump", "fn bump_c")
+            .replace("bump(edit v, 0.25)", "bump_c(edit v, 0.25)")
+    );
     let d = project(&both);
     let base = wj_test(d.path(), &[], &[], Arm::NONE);
     let all = wj_test(d.path(), &["--jit-inline-step", "--for-mut-lower"], &[], Arm::NONE);

@@ -32,8 +32,7 @@ fn get_or(m: &HashMap<int, int>, k: int, d: int) -> int {
     }
 }
 
-fn fill(m: &mut HashMap<int, int>, from: int, to: int) {
-//~@12+5 ERROR W0001 explicit ownership annotation
+fn fill(edit m: HashMap<int, int>, from: int, to: int) {
     let mut i = from
     while i < to {
         m.insert(i, i * i - 7)
@@ -41,8 +40,7 @@ fn fill(m: &mut HashMap<int, int>, from: int, to: int) {
     }
 }
 
-fn bump_all(m: &mut HashMap<int, int>, n: int) {
-//~@16+5 ERROR W0001 explicit ownership annotation
+fn bump_all(edit m: HashMap<int, int>, n: int) {
     let mut i = 0
     while i < n {
         let k = (i * 5) % 40
@@ -99,8 +97,7 @@ fn main() {
 
     // 4. negative keys: an array holds none, so the map must answer for them through the ordinary store
     let mut ng: HashMap<int, int> = HashMap::new()
-    fill(&mut ng, 0, 64)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit ng, 0, 64)
     ng.insert(-1, 11)
     ng.insert(-100, 12)
     println("negative ${ng.len()} ${get_or(&ng, -1, 0)} ${get_or(&ng, -100, 0)} ${get_or(&ng, 5, 0)} ${get_or(&ng, -5, -9)} ${digest(&ng)}")
@@ -111,8 +108,7 @@ fn main() {
 //~@134+1 ERROR W0004 explicit borrow in function
     let mut ng2: HashMap<int, int> = HashMap::new()
     ng2.insert(-3, 1)
-    fill(&mut ng2, 0, 70)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit ng2, 0, 70)
     println("negative2 ${ng2.len()} ${get_or(&ng2, -3, 0)} ${digest(&ng2)}")
 //~@46+1 ERROR W0004 explicit borrow in function
 //~@69+1 ERROR W0004 explicit borrow in function
@@ -151,8 +147,7 @@ fn main() {
 
     // 6. remove then reinsert; remove of an absent key; remove everything; reuse
     let mut rm: HashMap<int, int> = HashMap::new()
-    fill(&mut rm, 0, 100)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit rm, 0, 100)
     let mut gone = 0
     let mut t = 0
     while t < 100 {
@@ -170,8 +165,7 @@ fn main() {
     }
     println("removed ${rm.len()} ${gone} ${again} ${digest(&rm)}")
 //~@60+1 ERROR W0004 explicit borrow in function
-    fill(&mut rm, 50, 120)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit rm, 50, 120)
     println("reinserted ${rm.len()} ${digest(&rm)} ${rm.contains_key(&3)} ${rm.contains_key(&4)}")
 //~@46+1 ERROR W0004 explicit borrow in function
     let mut all = 0
@@ -181,27 +175,23 @@ fn main() {
     }
     println("emptied ${rm.len()} ${rm.is_empty()} ${digest(&rm)}")
 //~@60+1 ERROR W0004 explicit borrow in function
-    fill(&mut rm, 0, 20)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit rm, 0, 20)
     println("reused ${rm.len()} ${digest(&rm)}")
 //~@42+1 ERROR W0004 explicit borrow in function
 
     // 7. clear then reuse (same type, then another value type)
     let mut c: HashMap<int, int> = HashMap::new()
-    fill(&mut c, 0, 80)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit c, 0, 80)
     c.clear()
     println("cleared ${c.len()} ${c.is_empty()} ${get_or(&c, 3, -1)}")
 //~@58+1 ERROR W0004 explicit borrow in function
-    fill(&mut c, 10, 90)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit c, 10, 90)
     println("refilled ${c.len()} ${digest(&c)}")
 //~@43+1 ERROR W0004 explicit borrow in function
 
     // 8. clone then mutate, in both directions
     let mut o: HashMap<int, int> = HashMap::new()
-    fill(&mut o, 0, 64)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit o, 0, 64)
     let mut cl = o.clone()
     cl.insert(3, 999)
     cl.remove(&4)
@@ -224,19 +214,15 @@ fn main() {
 
     // 9. a map passed by &mut to functions that read, fill and bump it
     let mut pm: HashMap<int, int> = HashMap::new()
-    bump_all(&mut pm, 400)
-//~@14+1 ERROR W0004 explicit borrow in function
-    fill(&mut pm, 100, 164)
-//~@10+1 ERROR W0004 explicit borrow in function
-    bump_all(&mut pm, 400)
-//~@14+1 ERROR W0004 explicit borrow in function
+    bump_all(edit pm, 400)
+    fill(edit pm, 100, 164)
+    bump_all(edit pm, 400)
     println("param ${pm.len()} ${digest(&pm)}")
 //~@41+1 ERROR W0004 explicit borrow in function
 
     // 10. an in-place update through the entry API and through get_mut (a mutable reference into the map)
     let mut em: HashMap<int, int> = HashMap::new()
-    fill(&mut em, 0, 32)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit em, 0, 32)
     let mut x = 0
     while x < 100 {
         let e = em.entry(x % 40).or_insert(0)
@@ -299,8 +285,7 @@ fn main() {
 
     // 14. retain and extend over a typed array
     let mut rt: HashMap<int, int> = HashMap::new()
-    fill(&mut rt, 0, 50)
-//~@10+1 ERROR W0004 explicit borrow in function
+    fill(edit rt, 0, 50)
     rt.retain(|k, v| k % 2 == 0 && v > 0)
     let mut ext: HashMap<int, int> = HashMap::new()
     ext.insert(1000, 1)

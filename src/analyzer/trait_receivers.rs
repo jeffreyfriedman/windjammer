@@ -74,13 +74,7 @@ fn for_each_item<'p, 'ast>(items: &'p [Item<'ast>], f: &mut impl FnMut(&'p Item<
     }
 }
 
-/// The trait a bound names, by its declaration: a bare name the file imports under an alias
-/// (`use crate::net::Port as NetPort`, then `P: NetPort`) names the imported trait (`Port`), not the alias.
-fn declared_trait_name(written: &str, imports: &HashMap<String, String>) -> String {
-    let leaf = type_name_leaf(written.trim());
-    let imported = (!written.contains("::")).then(|| imports.get(leaf)).flatten();
-    type_name_leaf(imported.map_or(leaf, String::as_str)).to_string()
-}
+use crate::type_classification::declared_trait_name;
 
 fn collect_bounds(
     bounds: &mut TypeBounds,

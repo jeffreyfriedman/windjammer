@@ -58,7 +58,7 @@ fn make(n: int) -> Vec<Entity> {
 
 /// The kernel's writing loop.
 const INTEGRATE_FOR: &str = "
-fn integrate(v: Vec<Entity>, dt: f32) {
+fn integrate(edit v: Vec<Entity>, dt: f32) {
     for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y += p.vel.y * dt
@@ -68,7 +68,7 @@ fn integrate(v: Vec<Entity>, dt: f32) {
 
 /// The same loop written by hand as an index loop.
 const INTEGRATE_WHILE: &str = "
-fn integrate(v: Vec<Entity>, dt: f32) {
+fn integrate(edit v: Vec<Entity>, dt: f32) {
     let n = v.len()
     let mut i = 0
     while i < n {
@@ -80,7 +80,7 @@ fn integrate(v: Vec<Entity>, dt: f32) {
 ";
 
 const TAIL: &str = "
-fn bounce(v: Vec<Entity>) {
+fn bounce(edit v: Vec<Entity>) {
     let n = v.len()
     let mut i = 0
     while i < n {
@@ -123,8 +123,8 @@ fn main() {{
     while f < {frames} {{
         let mut r = 0
         while r <= {passes} {{
-            integrate(v, 0.1)
-            bounce(v)
+            integrate(edit v, 0.1)
+            bounce(edit v)
             r += 1
         }}
         f += 1

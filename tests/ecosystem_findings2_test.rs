@@ -263,11 +263,11 @@ fn process_pid_compiled_and_interpreted_agree() {
 }
 
 // (2b) An owned handle threaded through generic and concrete wrappers is moved, never cloned: the
-// wrapper's parameter stays owned, and a `mut` parameter reassigned from a call is an owned binding.
+// wrapper's parameter stays owned, and a private copy (`let mut h = h`) reassigned from a call is an owned binding.
 #[test]
 fn owned_handle_threaded_through_generic_wrappers_is_moved() {
     expect_output(
-        "pub struct Handle<T> {\n    items: Vec<T>,\n}\n\npub fn first<T>(h: Handle<T>) -> (Handle<T>, Option<T>) {\n    match h.items.len() {\n        0 => (h, None),\n        _ => (h, None),\n    }\n}\n\npub fn first_int(h: Handle<int>) -> (Handle<int>, int) {\n    let got = first(h)\n    match got.1 {\n        Some(v) => (got.0, v),\n        None => (got.0, 7),\n    }\n}\n\npub fn drain(mut h: Handle<int>) -> int {\n    let mut total = 0\n    let mut n = 0\n    while n < 3 {\n        let got = first_int(h)\n        h = got.0\n        total = total + got.1\n        n = n + 1\n    }\n    total\n}\n\nfn main() {\n    println(\"${drain(Handle { items: Vec::new() })}\")\n}\n",
+        "pub struct Handle<T> {\n    items: Vec<T>,\n}\n\npub fn first<T>(h: Handle<T>) -> (Handle<T>, Option<T>) {\n    match h.items.len() {\n        0 => (h, None),\n        _ => (h, None),\n    }\n}\n\npub fn first_int(h: Handle<int>) -> (Handle<int>, int) {\n    let got = first(h)\n    match got.1 {\n        Some(v) => (got.0, v),\n        None => (got.0, 7),\n    }\n}\n\npub fn drain(h: Handle<int>) -> int {\n    let mut h = h\n    let mut total = 0\n    let mut n = 0\n    while n < 3 {\n        let got = first_int(h)\n        h = got.0\n        total = total + got.1\n        n = n + 1\n    }\n    total\n}\n\nfn main() {\n    println(\"${drain(Handle { items: Vec::new() })}\")\n}\n",
         "21\n",
     );
 }

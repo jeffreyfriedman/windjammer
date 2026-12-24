@@ -8,7 +8,8 @@ fn peek(p: P) -> int {
     p.pos
 }
 
-fn step(mut p: P) -> int {
+fn step(p: P) -> int {
+    let mut p = p
     if peek(p) == 7 {
         p.pos += 1
         return 0

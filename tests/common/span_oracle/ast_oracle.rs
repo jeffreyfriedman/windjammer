@@ -238,7 +238,7 @@ impl<'a> Ctx<'a> {
                 _ => self.starts(f, kind, me, &["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]),
             },
             // `mut v` is the writing loop's iterable (ADR-0049), a `&mut` of the whole collection
-            Unary { .. } => self.starts(f, kind, me, &["-", "!", "*", "&", "mut"]),
+            Unary { .. } => self.starts(f, kind, me, &["-", "!", "*", "&", "mut", "edit "]),
             Closure { .. } => self.starts(f, kind, me, &["|", "move"]),
             Tuple { .. } => {
                 self.starts(f, kind, me, &["("]);
@@ -403,12 +403,26 @@ impl<'a> Ctx<'a> {
             // point exists, and none is needed): it must be exactly one expression statement. `mut v` is only an
             // expression as a writing loop's iterable (ADR-0049), so it is parsed as one.
             let writing = text.starts_with("mut ");
-            let wrapped = if writing { format!("fn __t() {{\nfor __x in {text} {{}}\n}}\n") } else { format!("fn __t() {{\n{text}\n}}\n") };
+            // `edit a` is only an expression as a call argument, so it is parsed as one.
+            let marked = text.starts_with("edit ");
+            let wrapped = if writing {
+                format!("fn __t() {{\nfor __x in {text} {{}}\n}}\n")
+            } else if marked {
+                format!("fn __t() {{\n__f({text})\n}}\n")
+            } else {
+                format!("fn __t() {{\n{text}\n}}\n")
+            };
             let tokens = Lexer::new(&wrapped).tokenize_with_locations();
             let mut p = Parser::new_with_source(tokens, String::new(), wrapped);
             p.parse().map(|prog| match prog.items.first() {
                 Some(Item::Function { decl, .. }) if decl.body.len() == 1 => match decl.body[0] {
-                    Statement::Expression { expr, .. } if !writing => Some((expr_kind(expr), true)),
+                    Statement::Expression {
+                        expr: Expression::Call { arguments, .. },
+                        ..
+                    } if marked && arguments.len() == 1 => Some((expr_kind(arguments[0].1), true)),
+                    Statement::Expression { expr, .. } if !writing && !marked => {
+                        Some((expr_kind(expr), true))
+                    }
                     Statement::For { iterable, .. } if writing => Some((expr_kind(iterable), true)),
                     _ => None,
                 },

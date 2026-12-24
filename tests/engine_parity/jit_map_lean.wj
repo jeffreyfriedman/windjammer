@@ -6,8 +6,7 @@
 // negative keys, values of other widths, unsigned values past i64, a string-keyed map, float values.
 use std::collections::HashMap
 
-fn bump(m: &mut HashMap<int, int>, n: int) {
-//~@12+5 ERROR W0001 explicit ownership annotation
+fn bump(edit m: HashMap<int, int>, n: int) {
     let mut i = 0
     while i < n {
         let k = (i * 13) % 17
@@ -50,10 +49,8 @@ fn main() {
 
     // a map behind a &mut parameter, called twice (the loop runs in the callee)
     let mut shared: HashMap<int, int> = HashMap::new()
-    bump(&mut shared, 500)
-//~@10+1 ERROR W0004 explicit borrow in function
-    bump(&mut shared, 500)
-//~@10+1 ERROR W0004 explicit borrow in function
+    bump(edit shared, 500)
+    bump(edit shared, 500)
     let mut tot = 0
     let mut q = 0
     while q < 17 {

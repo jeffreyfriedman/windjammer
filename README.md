@@ -79,8 +79,9 @@ production path: transpile to Rust, then build with cargo. Details: [docs/INTERP
 
 ## Same program, less noise
 
-A playlist with one mutating and two reading functions. Windjammer has no `&`, `&mut`, `.to_string()` or `format!` here;
-the compiler infers them. The generated Rust has exactly the signatures `fn add_song(list: &mut Playlist, song: String)`,
+A playlist with one mutating and two reading functions. Windjammer has no `&`, `.to_string()` or `format!` here, and the
+function that changes the playlist says so with one word, `edit`, at its parameter and at each call; the compiler infers
+the rest. The generated Rust has exactly the signatures `fn add_song(list: &mut Playlist, song: String)`,
 `fn count(list: &Playlist)` and `fn describe(list: &Playlist)`. Both programs below are compiled and compared by
 [tests/readme_samples_test.rs](tests/readme_samples_test.rs); each prints `Road trip: Africa, Hey Jude` then `2 songs`.
 
@@ -90,7 +91,7 @@ struct Playlist {
     songs: Vec<string>,
 }
 
-fn add_song(list: Playlist, song: string) {
+fn add_song(edit list: Playlist, song: string) {
     list.songs.push(song)
 }
 
@@ -104,8 +105,8 @@ fn describe(list: Playlist) -> string {
 
 fn main() {
     let mut list = Playlist { name: "Road trip", songs: [] }
-    add_song(list, "Africa")
-    add_song(list, "Hey Jude")
+    add_song(edit list, "Africa")
+    add_song(edit list, "Hey Jude")
     println(describe(list))
     println("${count(list)} songs")
 }
@@ -243,9 +244,9 @@ Windjammer is pre-1.0 and moving quickly. Every backend runs the shared conforma
 <!-- wj:gen name=targets_summary -->
 | Backend | Conformance programs passing | Known unsupported |
 |---|---|---|
-| `rust` | 134 | 24 |
-| `go` | 157 | 1 |
-| `js` | 158 | 0 |
+| `rust` | 137 | 23 |
+| `go` | 159 | 1 |
+| `js` | 160 | 0 |
 <!-- wj:end -->
 
 | Area | Tier |

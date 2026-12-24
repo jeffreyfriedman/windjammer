@@ -47,14 +47,14 @@ impl Loader {
     }
 }
 
-fn process(loader: Loader) {
+fn process(edit loader: Loader) {
     loader.add("test")
     loader.add("another")
 }
 
 fn main() {
     let mut ldr = Loader::new()
-    process(ldr)
+    process(edit ldr)
 }
 "#;
 
@@ -148,7 +148,7 @@ impl Config {
     }
 }
 
-fn setup(config: Config) {
+fn setup(edit config: Config) {
     config.set("width")
     config.set("height")
     config.clear()
@@ -156,7 +156,7 @@ fn setup(config: Config) {
 
 fn main() {
     let mut cfg = Config::new()
-    setup(cfg)
+    setup(edit cfg)
 }
 "#;
 

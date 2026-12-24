@@ -3,15 +3,17 @@
 
 pub trait GameState {
     fn tick(self)
+//~@13+4 WARN W0016 trait method `GameState::tick` has
 }
 
 // External FFI that takes &mut reference
-extern fn process_state<S: GameState>(state: &mut S);
+extern fn process_state<S: GameState>(edit state: S);
 
 // This function should OWN the game, then pass &mut to FFI
-pub fn run_game<G: GameState>(mut game: G) {
+pub fn run_game<G: GameState>(game: G) {
+    let mut game = game
     // We own `game` and can lend it mutably to FFI
-    process_state(&mut game)
+    process_state(edit game)
 }
 
 pub struct MyGame {

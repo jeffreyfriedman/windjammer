@@ -22,6 +22,13 @@ fn type_to_rust_mapped_owned_str_slot(type_: &Type, map_custom: &dyn Fn(&str) ->
 
 /// Parse a Windjammer type name from source annotations (closure params, etc.).
 pub fn parse_wj_type_name(s: &str) -> Type {
+    // `|edit w: T|` is recorded as `w: &mut T`
+    if let Some(inner) = s.trim().strip_prefix("&mut ") {
+        return Type::MutableReference(Box::new(parse_wj_type_name(inner)));
+    }
+    if let Some(inner) = s.trim().strip_prefix('&') {
+        return Type::Reference(Box::new(parse_wj_type_name(inner)));
+    }
     if let Some((base, args)) = parse_wj_angled_type_args(s.trim()) {
         return Type::Parameterized(base, args);
     }

@@ -1,12 +1,12 @@
-fn other(s: string) { s = s + "o" }
-fn push(s: string) { s.push_str("p") }
-fn l(s: string) { for i in 0..2 { other(s) } }
-fn l2(s: string) { for i in 0..2 { push(s) } }
-fn l3(s: string) { if s.len() < 100 { push(s) } }
+fn other(edit s: string) { s = s + "o" }
+fn push(edit s: string) { s.push_str("p") }
+fn l(edit s: string) { for i in 0..2 { other(edit s) } }
+fn l2(edit s: string) { for i in 0..2 { push(edit s) } }
+fn l3(edit s: string) { if s.len() < 100 { push(edit s) } }
 fn main() {
     let mut s = "a"
-    l(s)
-    l2(s)
-    l3(s)
+    l(edit s)
+    l2(edit s)
+    l3(edit s)
     println(s)
 }

@@ -9,13 +9,10 @@ use crate::parser::{EnumPatternBinding, Expression, Pattern, Statement, Type, Un
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// Names the body mutates (`all`), names it only reassigns whole with `=` (`rebound`), and names it passes to a method
-/// some but not every user type's version of which mutates (`asked`).
+/// Names the body mutates.
 #[derive(Default)]
 struct Muts {
     all: HashSet<&'static str>,
-    rebound: HashSet<&'static str>,
-    asked: HashSet<&'static str>,
 }
 
 impl Muts {
@@ -100,22 +97,12 @@ pub fn analyze(it: &mut Interpreter, f: &Rc<FuncDef>) -> (Vec<bool>, bool) {
         scan_stmt(it, f.module, s, &mut set);
     }
     let mut out = Vec::new();
+    // a parameter writes through to its caller only when it says `edit`; `mut` is the callee's own copy
     for p in f.params.iter().filter(|p| p.name != "self") {
-        let by_type = matches!(p.type_, Type::MutableReference(_));
-        let name = p.name.as_str();
-        // only reassigned whole (`slot = f(slot)`): a scalar is the caller's, by the analyzer's own predicate; the compiler
-        // takes some other such parameters by value, so its own decision answers (test-only mutant `paramassign`,
-        // debug builds: a reassigned scalar is the callee's copy)
-        let mutated = set.contains(name)
-            || (set.rebound.contains(name)
-                && if crate::analyzer::written_params::is_shared_scalar_formal(p) {
-                    !(cfg!(debug_assertions) && it.jit_mutant.as_deref() == Some("paramassign"))
-                } else {
-                    it.compiled_mut_ref(f, name).unwrap_or(true)
-                })
-            || set.asked.contains(name) && it.compiled_mut_ref(f, name).unwrap_or(true);
-        // a `mut` parameter is an owned local copy (Rust: by value); only inferred `&mut` writes through
-        out.push(by_type || (!p.is_mutable && mutated));
+        out.push(
+            matches!(p.type_, Type::MutableReference(_))
+                || crate::parser::edit_marker::is_edit_parameter(p),
+        );
     }
     let self_mut = set.contains("self")
         || f.params.first().map(|p| p.name == "self" && p.ownership == crate::parser::OwnershipHint::Mut).unwrap_or(false);
@@ -168,9 +155,8 @@ fn scan_stmt(it: &mut Interpreter, module: usize, s: &'static Statement<'static>
         Statement::Const { value, .. } | Statement::Static { value, .. } => scan_expr(it, module, value, out),
         Statement::Assignment { target, value, compound_op, .. } => {
             match (target, compound_op) {
-                (Expression::Identifier { name, .. }, None) => {
-                    out.rebound.insert(name.as_str());
-                }
+                // a whole-value `=` changes no caller's value unless the name is `self`
+                (Expression::Identifier { .. }, None) => {}
                 _ => {
                     if let Some(r) = root(target) {
                         out.insert(r);
@@ -296,8 +282,6 @@ fn scan_expr(it: &mut Interpreter, module: usize, e: &'static Expression<'static
                     if let Some(r) = root(a).filter(|_| writers > 0) {
                         if writers == writes.len() {
                             out.insert(r);
-                        } else {
-                            out.asked.insert(r);
                         }
                     }
                 }

@@ -237,7 +237,7 @@ fn selftest_lint_flags_hash_iteration_and_ignores_ordered_maps() {
     let src = r#"
 use std::collections::{HashMap, BTreeMap};
 struct G { by_name: HashMap<String, u32>, ordered: BTreeMap<String, u32> }
-fn emit(g: &G, out: &mut String) {
+fn emit(g: &G, edit out: String) {
     for (k, v) in &g.by_name { out.push_str(k); }
     let seen: HashSet<String> = HashSet::new();
     let names: Vec<_> = seen.iter().collect();

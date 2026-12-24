@@ -10,12 +10,14 @@ fn peek(p: P) -> int {
     p.pos
 }
 
-fn add(mut p: P, v: int) -> int {
+fn add(p: P, v: int) -> int {
+    let mut p = p
     p.items.push(v)
     p.items.len() as int
 }
 
-fn unary(mut p: P) -> int {
+fn unary(p: P) -> int {
+    let mut p = p
     if peek(p) == 7 {
         p.pos += 1
         return add(p, 0)

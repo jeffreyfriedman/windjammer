@@ -7,7 +7,7 @@ struct P {
 }
 
 // native writes to a `&mut` scalar parameter and to a `&mut` struct parameter's fields, read by the caller after the unit's end
-fn acc(total: int, p: P, xs: Vec<int>) {
+fn acc(edit total: int, edit p: P, xs: Vec<int>) {
     let mut i = 0
     while i < xs.len() {
         total += xs[i]
@@ -20,7 +20,7 @@ fn acc(total: int, p: P, xs: Vec<int>) {
 }
 
 // the last native statement after the loop writes a scalar parameter only
-fn tail_only(total: int, xs: Vec<int>) {
+fn tail_only(edit total: int, edit xs: Vec<int>) {
     let mut i = 0
     while i < xs.len() {
         xs[i] += 1
@@ -35,7 +35,7 @@ fn main() {
     let mut p = P { x: 100, n: 0 }
     let mut k = 0
     while k < 600 {
-        acc(t, p, xs)
+        acc(edit t, edit p, xs)
         k += 1
         if t > 1000000 {
             t = 0
@@ -45,7 +45,7 @@ fn main() {
     let mut u = 5
     let mut r = 0
     while r < 600 {
-        tail_only(u, xs)
+        tail_only(edit u, edit xs)
         r += 1
     }
     println("${u} ${xs[0]}")

@@ -1,0 +1,11 @@
+// expect: WJ0218
+fn bump(n: int) {
+    n += 1
+//~ ^ ERROR WJ0218 parameter `n` is changed but is not declared `edit`
+}
+
+fn main() {
+    let a = 1
+    bump(a)
+    println("${a}")
+}

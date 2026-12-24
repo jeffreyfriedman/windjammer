@@ -174,14 +174,14 @@ struct Builder {
 }
 
 impl Builder {
-    fn fill_at(grid: Grid, x: i32, val: i32) {
+    fn fill_at(edit grid: Grid, x: i32, val: i32) {
         grid.set(x, val)
     }
 
-    fn build(self, grid: Grid) {
+    fn build(self, edit grid: Grid) {
         let mut i = 0
         while i < self.count {
-            Builder::fill_at(grid, i, i * 2)
+            Builder::fill_at(edit grid, i, i * 2)
             i = i + 1
         }
     }

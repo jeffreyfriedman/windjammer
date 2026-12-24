@@ -1,7 +1,7 @@
-// Value position: a new reference assigned to a variable holding one (`r = &mut b`) rebinds the
-// variable, as compiled Rust does; the old referent keeps its value. Vectors, scalars behind shared
-// references, structs, a reference chosen in a function, a rebinding inside a loop (which may run in
-// machine code), and a reborrow.
+// Value position: a new reference assigned to a variable holding one (`s = &y`) rebinds the variable, as compiled
+// Rust does; the old referent keeps its value. Scalars, vectors, structs, a reference chosen in a function, and a
+// rebinding inside a loop (which may run in machine code) while the loop writes the vectors by name. Last, two `edit`
+// parameters whose vectors are swapped inside such a loop: the loop must look both up again after the swap.
 struct P {
     n: int,
 }
@@ -14,15 +14,23 @@ fn pick(a: Vec<int>, b: Vec<int>, first: bool) -> int {
     r[0]
 }
 
-fn main() {
-    let mut a = [1, 2]
-    let mut b = [10, 20]
-    let mut r = &mut a
-    r[0] += 100
-    r = &mut b
-    r[1] += 5
-    println("mut: ${a[0]} ${a[1]} ${b[0]} ${b[1]}")
+fn swap_midway(edit a: Vec<int>, edit b: Vec<int>) -> int {
+    let mut i = 0
+    let mut sum = 0
+    while i < 6 {
+        a[i % 3] += 1
+        sum += a[i % 3] * 10 + b[i % 3]
+        if i == 2 {
+            let t = a.clone()
+            a = b.clone()
+            b = t
+        }
+        i += 1
+    }
+    sum
+}
 
+fn main() {
     let x = 1
     let y = 2
     let mut s = &x
@@ -30,13 +38,19 @@ fn main() {
     s = &y
     println("shared: ${*s} ${x} ${y}")
 
-    let mut p = P { n: 1 }
-    let mut q = P { n: 2 }
-    let mut rp = &mut p
-    rp.n += 10
-    rp = &mut q
-    rp.n += 20
-    println("struct: ${p.n} ${q.n}")
+    let a = [1, 2]
+    let b = [10, 20]
+    let mut r = &a
+    let first = r[0] + r[1]
+    r = &b
+    println("vec: ${first} ${r[0] + r[1]} ${a[0]} ${b[1]}")
+
+    let p = P { n: 1 }
+    let q = P { n: 2 }
+    let mut rp = &p
+    let before = rp.n
+    rp = &q
+    println("struct: ${before} ${rp.n}")
 
     let e = [7]
     let f = [8]
@@ -45,24 +59,24 @@ fn main() {
     let mut g = [0, 0, 0]
     let mut h = [0, 0, 0]
     let mut i = 0
-    let mut w = &mut g
+    let mut sum = 0
+    let mut w = &g
     while i < 6 {
-        w[i % 3] += 1
+        sum += w[i % 3]
+        if i < 3 {
+            g[i % 3] += 1
+        } else {
+            h[i % 3] += 1
+        }
         if i == 2 {
-            w = &mut h
+            w = &h
         }
         i += 1
     }
-    println("loop: ${g[0]} ${g[1]} ${g[2]} ${h[0]} ${h[1]} ${h[2]}")
+    println("loop: ${sum} ${g[0]} ${g[1]} ${g[2]} ${h[0]} ${h[1]} ${h[2]}")
 
-    let mut m = [5]
-    let mut n = [6]
-    let mut outer = &mut m
-    {
-        let inner = &mut *outer
-        inner[0] += 1
-    }
-    outer = &mut n
-    outer[0] += 1
-    println("reborrow: ${m[0]} ${n[0]}")
+    let mut c = [1, 2, 3]
+    let mut d = [10, 20, 30]
+    let total = swap_midway(edit c, edit d)
+    println("swap: ${total} ${c[0]} ${c[1]} ${c[2]} ${d[0]} ${d[1]} ${d[2]}")
 }

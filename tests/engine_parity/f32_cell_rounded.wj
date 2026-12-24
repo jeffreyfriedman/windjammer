@@ -20,7 +20,7 @@ fn show(tag: string, v: f32) {
 }
 
 // a whole function body: loads feed f32 operations, a parameter is stored into a cell
-fn advance(ps: Vec<P>, dt: f32) {
+fn advance(edit ps: Vec<P>, dt: f32) {
     let mut i = 0
     while i < ps.len() {
         ps[i].v = ps[i].v - 9.8 * ps[i].w * dt
@@ -36,7 +36,7 @@ fn advance(ps: Vec<P>, dt: f32) {
 }
 
 // cells moved, cast and coerced: no arithmetic between the load and the store
-fn shuffle(ps: Vec<P>, k: f32) {
+fn shuffle(edit ps: Vec<P>, k: f32) {
     let mut i = 0
     while i + 1 < ps.len() {
         let a: f32 = ps[i].x
@@ -61,7 +61,7 @@ fn main() {
     }
     let mut s = 0
     while s < 300 {
-        advance(ps, 0.016)
+        advance(edit ps, 0.016)
         s += 1
     }
     show("x0", ps[0].x)
@@ -72,7 +72,7 @@ fn main() {
 
     let mut r = 0
     while r < 40 {
-        shuffle(ps, 0.1)
+        shuffle(edit ps, 0.1)
         r += 1
     }
     show("sx0", ps[0].x)

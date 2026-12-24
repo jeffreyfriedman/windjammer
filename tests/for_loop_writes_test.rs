@@ -44,7 +44,7 @@ impl World {
     }
 }
 
-fn integrate(v: Vec<E>, dt: f32) {
+fn integrate(edit v: Vec<E>, dt: f32) {
     for p in mut v {
         p.pos.x += p.vel.x * dt
         p.pos.y = p.pos.y + p.vel.y * dt
@@ -52,7 +52,7 @@ fn integrate(v: Vec<E>, dt: f32) {
     }
 }
 
-fn reset(v: Vec<E>) {
+fn reset(edit v: Vec<E>) {
     for p in mut v {
         if p.hits > 10 {
             p = E { pos: V2 { x: 9.0, y: 9.0 }, vel: p.vel, hits: p.hits }
@@ -60,7 +60,7 @@ fn reset(v: Vec<E>) {
     }
 }
 
-fn double(xs: Vec<int>) {
+fn double(edit xs: Vec<int>) {
     for x in mut xs {
         x *= 2
     }
@@ -68,12 +68,12 @@ fn double(xs: Vec<int>) {
 
 fn main() {
     let mut es = [E { pos: V2 { x: 0.0, y: 0.0 }, vel: V2 { x: 1.0, y: 2.0 }, hits: 0 }, E { pos: V2 { x: 1.0, y: 1.0 }, vel: V2 { x: -1.0, y: 0.5 }, hits: 3 }]
-    integrate(es, 0.5)
+    integrate(edit es, 0.5)
     for e in es {
         println("${e.pos.x} ${e.pos.y} ${e.hits}")
     }
     let mut ns = [1, 2, 3, 4]
-    double(ns)
+    double(edit ns)
     let mut total = 0
     for x in mut ns {
         if x == 4 {
@@ -92,7 +92,7 @@ fn main() {
     println("${ns[0]}")
     let mut w = World { es: es }
     w.step()
-    reset(w.es)
+    reset(edit w.es)
     println("${w.es[0].pos.x} ${w.es[0].hits} ${w.es[1].pos.x} ${w.es[1].hits}")
 }
 "#;
@@ -231,7 +231,7 @@ fn a_writing_loop_needs_a_mut_list_even_untyped() {
     assert!(!ok && text.contains("WJ0051"), "`mut v` on a non-`mut` local was accepted:\n{text}");
 }
 
-/// A writing loop over a parameter the function changes (inferred `&mut` from the loop) reborrows it: `&mut v` there would be
+/// A writing loop over an `edit` parameter reborrows it: `&mut v` there would be
 /// `&mut &mut Vec`, which rustc refuses (E0277).
 #[test]
 fn a_writing_loop_over_a_mut_parameter_compiles() {
@@ -239,7 +239,7 @@ fn a_writing_loop_over_a_mut_parameter_compiles() {
         return;
     }
     let tmp = tempfile::TempDir::new().unwrap();
-    let src = "struct C {\n    n: int,\n}\n\nimpl C {\n    fn bump(self) {\n        self.n += 1\n    }\n}\n\nfn inferred(cs: Vec<C>) {\n    for c in mut cs {\n        c.bump()\n    }\n}\n\nfn main() {\n    let mut cs = [C { n: 1 }, C { n: 5 }]\n    inferred(cs)\n    println(\"${cs[0].n} ${cs[1].n}\")\n}\n";
+    let src = "struct C {\n    n: int,\n}\n\nimpl C {\n    fn bump(self) {\n        self.n += 1\n    }\n}\n\nfn inferred(edit cs: Vec<C>) {\n    for c in mut cs {\n        c.bump()\n    }\n}\n\nfn main() {\n    let mut cs = [C { n: 1 }, C { n: 5 }]\n    inferred(edit cs)\n    println(\"${cs[0].n} ${cs[1].n}\")\n}\n";
     let (ok, text) = run(tmp.path(), &["build", "--no-cargo", "-o", "out"], src);
     assert!(ok, "build failed:\n{text}");
     let rust = std::fs::read_to_string(tmp.path().join("out/prog.rs")).unwrap();

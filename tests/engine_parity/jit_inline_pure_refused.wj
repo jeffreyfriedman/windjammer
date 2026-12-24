@@ -6,7 +6,7 @@ struct P {
     y: int,
 }
 
-fn grow(v: Vec<int>, k: int) -> int {
+fn grow(edit v: Vec<int>, k: int) -> int {
     v.push(k)
     v.len() as int
 }
@@ -15,7 +15,8 @@ fn down(n: int) -> bool {
     n <= 0 || down(n - 1)
 }
 
-fn bump(mut x: int) -> int {
+fn bump(x: int) -> int {
+    let mut x = x
     x += 1
     x
 }
@@ -29,7 +30,7 @@ fn main() {
     let mut s = 0
     let mut c = 0
     while c < 1000 {
-        s += grow(v, c)
+        s += grow(edit v, c)
         c += 1
     }
     let mut b = 0

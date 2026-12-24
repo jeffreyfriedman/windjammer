@@ -1,15 +1,15 @@
 struct P { n: int, v: Vec<int> }
 impl P {
-    fn m(self, d: int) { d = d + self.n }
+    fn m(self, edit d: int) { d = d + self.n }
 }
-fn g(x: int, y: f32, b: bool) {
+fn g(edit x: int, edit y: f32, edit b: bool) {
     x = x + 1
     if x > 1 { y = y * 2.0 }
     b = !b
     println("${x} ${y} ${b}")
 }
-fn inc(x: int) { x = x + 1 }
-fn loc(x: int) {
+fn inc(edit x: int) { x = x + 1 }
+fn loc(edit x: int) {
     x = x + 1
     let x = 100
     println("${x}")
@@ -18,15 +18,18 @@ fn main() {
     let mut a = 1
     let mut f: f32 = 1.5
     let mut b = true
-    g(a, f, b)
-    g(5, 2.5, false)
+    g(edit a, edit f, edit b)
+    let mut arg1 = 5
+    let mut arg2 = 2.5
+    let mut arg3 = false
+    g(edit arg1, edit arg2, edit arg3)
     let mut p = P { n: 3, v: [1, 2] }
     let mut q = P { n: 4, v: [7] }
-    q.m(p.n)
-    q.m(p.v[1])
+    q.m(edit p.n)
+    q.m(edit p.v[1])
     let copy = a
-    inc(a)
-    for i in 0..2 { inc(a) }
-    loc(a)
+    inc(edit a)
+    for i in 0..2 { inc(edit a) }
+    loc(edit a)
     println("${a} ${copy} ${f} ${b} ${p.n} ${p.v[1]} ${q.n}")
 }

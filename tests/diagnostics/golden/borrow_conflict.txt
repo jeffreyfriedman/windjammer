@@ -1,0 +1,19 @@
+error[WJ0220]: `&mut` is not written in Windjammer: use `v` itself
+  --> borrow_conflict.wj:5:13
+  |
+5 |     let a = &mut v
+  |             ^^^^^^ written `&mut`
+  = help: write `v` where the reference was used; to let a function change it, pass `edit v`
+  = note: a place is changed by naming it; only a call's `edit` argument lends it
+  = fix (auto-fixable): use `v` instead of the reference
+  = explain: wj explain WJ0220
+
+error[WJ0220]: `&mut` is not written in Windjammer: use `v` itself
+  --> borrow_conflict.wj:7:13
+  |
+7 |     let b = &mut v
+  |             ^^^^^^ written `&mut`
+  = help: write `v` where the reference was used; to let a function change it, pass `edit v`
+  = note: a place is changed by naming it; only a call's `edit` argument lends it
+  = fix (auto-fixable): use `v` instead of the reference
+  = explain: wj explain WJ0220

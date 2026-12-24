@@ -375,14 +375,12 @@ fn every_machine_code_check_is_load_bearing() {
 /// Mutation gate (debug builds) on the corpus programs written for checks the generator does not reach:
 /// the box the first write after a struct `let` makes for its closures (`box`), and the closure engine's
 /// in-place `match m.get(&k)` lookup (`mapget`: on map_get_wild.wj, whose string-keyed maps the machine-code loops decline;
-/// map_get_match.wj's integer-keyed loops run in machine code, which has its own lookup) and `m.insert(k, x)` into a shared map (`mapins`), the rebinding of a
-/// reference variable by `r = &mut x` (`refwrite`: written through instead), and the machine-code loop's fresh
-/// resolution of a vector after closure code rebinds the reference to it (`vecstale`), and its in-place stores into
-/// a packed vector (`viewidx`: every element written at index 0), and the write-through of a number parameter
-/// that is reassigned whole (`paramassign`: the callee's copy), and the receiver's place for a method without `self` that
+/// map_get_match.wj's integer-keyed loops run in machine code, which has its own lookup) and `m.insert(k, x)` into a shared map (`mapins`), and the machine-code loop's in-place stores into
+/// a packed vector (`viewidx`: every element written at index 0),
+/// and the receiver's place for a method without `self` that
 /// assigns `self.field` (`implicitself`: by value again), and the lean map helpers (`mapleanfound`: an absent key reported present) and the resolved-cell hit table
-/// (`cellhitstale`: kept after closure code rebinds a reference), and the read views of packed vectors (`readviewshared`: built on a
-/// body someone else shares; `viewreadidx`: every inline read at index 0).
+/// (`cellhitstale`: kept after closure code replaces a vector), and the read views of packed vectors
+/// (`viewreadidx`: every inline read at index 0).
 #[test]
 #[cfg(debug_assertions)]
 fn every_corpus_check_is_load_bearing() {
@@ -392,14 +390,14 @@ fn every_corpus_check_is_load_bearing() {
         ("box", "jit_loop_inline.wj", "inline"),
         ("mapget", "map_get_wild.wj", "mapget"),
         ("mapins", "map_get_match.wj", "mapins"),
-        ("refwrite", "vp_ref_rebind.wj", "vecresolve"),
-        ("vecstale", "vp_ref_rebind.wj", "vecresolve"),
+        // (`refwrite`, `r = &mut x` written through instead of rebinding `r`, and `vecstale`, a loop's resolved vector
+        // kept after such a rebinding, have no program left: `&mut x` is WJ0220)
         ("viewidx", "packed_vecs.wj", "packedstore"),
         ("implicitself", "vp_implicit_self.wj", "walkercall"),
-        ("paramassign", "vp_param_reassign.wj", "placeargs"),
         ("mapleanfound", "jit_map_lean.wj", "mapleanget"),
         ("cellhitstale", "vp_ref_rebind.wj", "vecresolve"),
-        ("readviewshared", "jit_vec_view.wj", "packedread"),
+        // (`readviewshared`, a read view built on a body someone else shares, needs two names for one vector in a loop, one
+        // of them written: also gone with `&mut x`)
         ("viewreadidx", "jit_vec_view.wj", "packedread"),
     ] {
         let p = root.join(file);

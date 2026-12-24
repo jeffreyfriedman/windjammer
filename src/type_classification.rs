@@ -290,6 +290,20 @@ pub fn type_name_leaf(name: &str) -> &str {
     base.rsplit("::").next().unwrap_or(base)
 }
 
+/// The trait a bound names, by its declaration: a bare name the file imports under an alias
+/// (`use crate::net::Port as NetPort`, then `P: NetPort`) names the imported trait (`Port`), not the alias.
+/// `imports` maps each bare name the `use` items in scope bring in to its path (`parser::use_imports::imported_paths`).
+pub fn declared_trait_name(
+    written: &str,
+    imports: &std::collections::HashMap<String, String>,
+) -> String {
+    let leaf = type_name_leaf(written.trim());
+    let imported = (!written.contains("::"))
+        .then(|| imports.get(leaf))
+        .flatten();
+    type_name_leaf(imported.map_or(leaf, String::as_str)).to_string()
+}
+
 /// A path into Rust's own `std::sync::mpsc` (`mpsc::Sender<T>`, `std.sync.mpsc.Receiver<T>`): those ends are not the
 /// ADR-0004 channel ends of the core surface (their `send` returns a `Result`).
 pub fn is_rust_channel_path(name: &str) -> bool {

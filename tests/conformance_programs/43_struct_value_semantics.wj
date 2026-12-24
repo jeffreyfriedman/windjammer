@@ -18,12 +18,12 @@ struct Body {
     hist: Vec<i64>,
 }
 
-fn bump(p: P, d: i64) {
+fn bump(edit p: P, d: i64) {
     p.x += d
     p.y -= d
 }
 
-fn bump_body(b: Body, d: i64) {
+fn bump_body(edit b: Body, d: i64) {
     b.pos.x += d
     b.hist.push(d)
 }
@@ -40,13 +40,13 @@ fn main() {
         s = next(s)
         let d = (s % 1000) as i64
         if d % 3 == 0 {
-            bump(a, d)
+            bump(edit a, d)
         } else if d % 3 == 1 {
             b.x += d
             let c = b
             b.y += c.x
         } else {
-            bump_body(body, d)
+            bump_body(edit body, d)
             let copy = body.pos
             body.pos.y = copy.y + 1
         }

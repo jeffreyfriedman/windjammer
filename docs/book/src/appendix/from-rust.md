@@ -13,7 +13,8 @@ ordinary cases, integer widths.
 | `vec![1, 2, 3]`, `vec![0; n]` | `[1, 2, 3]`, `[0; n]` |
 | `#[derive(Debug, Clone)]` | nothing; derives are inferred |
 | `fn f(&self)`, `fn f(&mut self)` | `fn f(self)`; the compiler infers the borrow |
-| `f(&x)`, `f(&mut x)` | `f(x)` |
+| `fn f(x: &mut T)` | `fn f(edit x: T)` |
+| `f(&x)`, `f(&mut x)` | `f(x)`, `f(edit x)` |
 | `v.iter().map(..).collect()` | `v.map(..).collect()` |
 | `x.unwrap()`, `x.expect("m")` | `match`, `?`, `unwrap_or(default)` |
 | `"lit".to_string()`, `String::from("lit")` | `"lit"` |
@@ -36,20 +37,20 @@ fn total(xs: Vec<int>) -> int {
     xs.sum::<int>()
 }
 
-fn push_nine(xs: Vec<int>) {
+fn push_nine(edit xs: Vec<int>) {
     xs.push(9)
 }
 
 fn main() {
     let mut v = [1, 2, 3]
     println("${total(v)}")
-    push_nine(v)
+    push_nine(edit v)
     println("${v.len()} ${v:?}")
 }
 ```
 
 In Rust that is `fn total(xs: &[i64]) -> i64`, `fn push_nine(xs: &mut Vec<i64>)`, and `total(&v)`, `push_nine(&mut v)`
-at the call sites. In Windjammer the compiler works out `&` for `total` and `&mut` for `push_nine`, and `wj build
+at the call sites. In Windjammer the compiler works out `&` for `total`, and `edit` on `push_nine` and its call gives `&mut`, and `wj build
 --no-cargo` writes out exactly that Rust if you want to compare.
 
 ## What carries over unchanged

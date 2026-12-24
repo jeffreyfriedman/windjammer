@@ -7,7 +7,7 @@ struct P {
     v: f64,
 }
 
-fn drift(ps: Vec<P>, dt: f64) {
+fn drift(edit ps: Vec<P>, dt: f64) {
     let n = ps.len()
     let mut i = 0
     while i < n {
@@ -21,7 +21,7 @@ fn drift(ps: Vec<P>, dt: f64) {
     }
 }
 
-fn sumsq(xs: Vec<f64>, acc: Vec<f64>) {
+fn sumsq(xs: Vec<f64>, edit acc: Vec<f64>) {
     let mut i = 0
     while i < xs.len() {
         acc[0] += xs[i] * xs[i]
@@ -29,7 +29,7 @@ fn sumsq(xs: Vec<f64>, acc: Vec<f64>) {
     }
 }
 
-fn bump(xs: Vec<int>, k: int) {
+fn bump(edit xs: Vec<int>, k: int) {
     for i in 0..xs.len() {
         xs[i] = xs[i] + k
     }
@@ -57,7 +57,7 @@ fn main() {
     ps.push(shared)
     let mut k = 0
     while k < 700 {
-        drift(ps, 0.001)
+        drift(edit ps, 0.001)
         k += 1
     }
     show(ps)
@@ -65,7 +65,7 @@ fn main() {
     let mut empty: Vec<P> = Vec::new()
     let mut e = 0
     while e < 700 {
-        drift(empty, 0.5)
+        drift(edit empty, 0.5)
         e += 1
     }
     println("${empty.len()}")
@@ -74,7 +74,7 @@ fn main() {
     let mut acc: Vec<f64> = [0.0]
     let mut s = 0
     while s < 700 {
-        sumsq(xs, acc)
+        sumsq(xs, edit acc)
         s += 1
     }
     println("${acc[0]}")
@@ -82,7 +82,7 @@ fn main() {
     let mut ns: Vec<int> = [1, 2, 3, 4]
     let mut b = 0
     while b < 700 {
-        bump(ns, 3)
+        bump(edit ns, 3)
         b += 1
     }
     println("${ns[0]} ${ns[1]} ${ns[2]} ${ns[3]}")

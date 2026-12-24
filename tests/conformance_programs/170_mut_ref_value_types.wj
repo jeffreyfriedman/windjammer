@@ -49,50 +49,50 @@ impl St {
     }
 }
 
-fn add_s(s: &mut string) {
+fn add_s(edit s: string) {
     *s += "!"
 }
 
-fn set_s(s: &mut string) {
+fn set_s(edit s: string) {
     *s = "new".to_string()
 }
 
-fn set_o(o: &mut Option<int>) {
+fn set_o(edit o: Option<int>) {
     *o = Some(3)
 }
 
-fn set_e(e: &mut St) {
+fn set_e(edit e: St) {
     *e = St::B(9)
 }
 
-fn set_p(p: &mut P) {
+fn set_p(edit p: P) {
     *p = P { x: 5, y: 6 }
 }
 
-fn inc_f(f: &mut f64) {
+fn inc_f(edit f: f64) {
     *f += 0.5
 }
 
-fn flip(b: &mut bool) {
+fn flip(edit b: bool) {
     *b = !*b
 }
 
-fn inc(c: &mut int) {
+fn inc(edit c: int) {
     *c += 1
 }
 
-fn inc2(c: &mut int) {
-    inc(c)
-    inc(c)
+fn inc2(edit c: int) {
+    inc(edit c)
+    inc(edit c)
 }
 
-fn swap_ints(a: &mut int, b: &mut int) {
+fn swap_ints(edit a: int, edit b: int) {
     let t = *a
     *a = *b
     *b = t
 }
 
-fn bump_ret(c: &mut i32) -> i32 {
+fn bump_ret(edit c: i32) -> i32 {
     *c = *c * 2 + 1
     let out = *c
     out
@@ -100,52 +100,49 @@ fn bump_ret(c: &mut i32) -> i32 {
 
 fn main() {
     let mut s = "a".to_string()
-    add_s(&mut s)
+    add_s(edit s)
     println("${s}")
-    set_s(&mut s)
+    set_s(edit s)
     println("${s}")
     let mut o: Option<int> = None
-    set_o(&mut o)
+    set_o(edit o)
     println("{:?}", o)
     let mut e = St::A
-    set_e(&mut e)
+    set_e(edit e)
     match e {
         St::A => println("A"),
         St::B(n) => println("B{}", n),
     }
     let mut p = P { x: 1, y: 2 }
-    set_p(&mut p)
+    set_p(edit p)
     println("{} {}", p.x, p.y)
     let mut f = 1.0
-    inc_f(&mut f)
+    inc_f(edit f)
     println("{}", f)
     let mut b = false
-    flip(&mut b)
+    flip(edit b)
     println("{}", b)
     let mut v = vec![1, 2, 3]
-    inc(&mut v[1])
+    inc(edit v[1])
     println("{:?}", v)
     let mut q = P { x: 1, y: 2 }
-    inc(&mut q.y)
+    inc(edit q.y)
     println("{}", q.y)
     let mut n = 0
-    inc2(&mut n)
+    inc2(edit n)
     println("{}", n)
     let mut t = (1, 2)
-    inc(&mut t.0)
+    inc(edit t.0)
     println("{}", t.0)
 
     let mut z = 7
-    let r = &mut z
-    *r += 1
+    z += 1
     println("{}", z)
     let mut p2 = P { x: 1, y: 2 }
-    let rp = &mut p2
-    rp.x = 10
+    p2.x = 10
     println("{}", p2.x)
     let mut w = vec![1]
-    let rw = &mut w
-    rw.push(2)
+    w.push(2)
     println("{:?}", w)
     p2.reset()
     println("{} {}", p2.x, p2.y)
@@ -171,15 +168,15 @@ fn main() {
     let mut a = 107
     let mut c = 7
     let before = a
-    swap_ints(&mut a, &mut c)
+    swap_ints(edit a, edit c)
     println("{} {}", a, before + c - 107)
     let mut h: i32 = 20
-    let got = bump_ret(&mut h)
+    let got = bump_ret(edit h)
     println("{}", got)
     // The index of `&mut v[i]` is evaluated when the borrow is taken.
     let mut i = 0
     let mut ys = vec![2, 5]
-    inc(&mut ys[i])
+    inc(edit ys[i])
     i += 1
     println("{}", ys[0])
     ys[i] = ys[i] + 7

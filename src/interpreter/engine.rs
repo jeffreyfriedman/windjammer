@@ -316,8 +316,6 @@ pub struct Interpreter {
     pub(crate) mut_scc: super::analysis::MutScc,
     /// Each module's parsed file, for the compiler's facts about it (`compiled_facts.rs`).
     pub(crate) programs: HashMap<usize, &'static crate::parser::Program<'static>>,
-    /// The compiler's `&mut` parameters per module, computed on first use (`None`: analysis failed).
-    pub(crate) compiled_facts: HashMap<usize, Option<Rc<super::compiled_facts::MutRefParams>>>,
     /// The numeric solver's widths of each module's unsuffixed integer literals (`compiled_facts.rs`), by module.
     pub(crate) lit_widths: Vec<super::compiled_facts::LitWidths>,
     /// The same, by program (modules sharing a file share them).
@@ -464,7 +462,6 @@ impl Interpreter {
             closure_counter: 0,
             mut_scc: Default::default(),
             programs: HashMap::new(),
-            compiled_facts: HashMap::new(),
             lit_widths: Vec::new(),
             lit_widths_by_program: HashMap::new(),
             width_share: None,

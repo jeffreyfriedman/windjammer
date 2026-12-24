@@ -305,7 +305,7 @@ fn report(
     values: Vec<int>,
     bar: f64,
     spread: int,
-    failures: Vec<string>,
+    edit failures: Vec<string>,
 ) {
     let mut row = cell + "\t" + metric
     for v in values {
@@ -360,7 +360,7 @@ fn compare(old_path: string, new_path: string) {
                     key[2],
                     spread,
                 ) } else { time_cell_bar(spread) }
-                report(key[0] + "\t" + key[1] + "\t" + key[2], key[3], values, bar, 0, failures)
+                report(key[0] + "\t" + key[1] + "\t" + key[2], key[3], values, bar, 0, edit failures)
             }
         }
         if (key[3] == "time_ns" && spread_over_cap(must_int(c[1], "base of ${c[0]}"), spread))
@@ -833,7 +833,7 @@ fn main() {
                         ir,
                         ir_cell_bar(kernel, switch, size, spread),
                         spread,
-                        failures,
+                        edit failures,
                     )
                 }
                 let mut samples: Vec<int> = Vec::new()
@@ -874,7 +874,7 @@ fn main() {
                         ) + ": no time spread in ${base_file}")
                     }
                 }
-                report(cell, "time_ns", times, time_cell_bar(tspread), tspread, failures)
+                report(cell, "time_ns", times, time_cell_bar(tspread), tspread, edit failures)
                 if size == "10x" {
                     time10 = times[n - 1]
                 }

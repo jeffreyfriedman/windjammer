@@ -7,12 +7,12 @@ struct Acc {
 }
 
 impl Acc {
-    fn add(self, slot: int, amount: int) {
+    fn add(self, edit slot: int, amount: int) {
         slot += amount
         self.total += amount
     }
 
-    fn apply(self, slot: int, f: fn(int) -> int) {
+    fn apply(self, edit slot: int, f: fn(int) -> int) {
         slot += 1
         self.total += f(slot)
     }
@@ -33,14 +33,14 @@ fn main() {
     let p = P { x: 5 }
     let mut i = 0
     while i < 4 {
-        acc.add(slot, c + i)
-        acc.add(slot, p.x)
+        acc.add(edit slot, c + i)
+        acc.add(edit slot, p.x)
         c += 1
         i += 1
     }
     println("${acc.total} ${slot} ${c}")
     let mut seen = 0
-    acc.apply(slot, |v| {
+    acc.apply(edit slot, |v| {
         seen += 1
         v * 2 + c
     })

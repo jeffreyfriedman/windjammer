@@ -11,7 +11,7 @@ struct Body {
     m: f64,
 }
 
-fn advance(bodies: Vec<Body>, dt: f64) {
+fn advance(edit bodies: Vec<Body>, dt: f64) {
     let n = bodies.len()
     let mut i = 0
     while i < n {
@@ -74,7 +74,7 @@ fn main() {
     let before = energy(bodies)
     let mut step = 0
     while step < 1200000 {
-        advance(bodies, 0.01)
+        advance(edit bodies, 0.01)
         step += 1
     }
     let after = energy(bodies)

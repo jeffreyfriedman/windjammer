@@ -113,7 +113,7 @@ prog_bit_counting.wj	0f989f7900226b59
 prog_csv_parse.wj	e6fa8999a0fbc585
 prog_event_handlers.wj	05de9c2b964036c3
 prog_game_of_life.wj	783bb8f8ab2d5e6d
-prog_lru_cache.wj	8a4cb217a4c05046
+prog_lru_cache.wj	3b66657acc3da2c8
 prog_matrix_transpose.wj	6f9ce57ea40e347b
 prog_priority_scheduler.wj	3949ab6e90654d6d
 prog_queue_simulation.wj	8c70463263bb0976

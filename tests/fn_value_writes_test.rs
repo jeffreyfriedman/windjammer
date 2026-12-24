@@ -47,7 +47,7 @@ fn compiled(p: &Path, scratch: &Scratch) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&Command::new(&bin).output().unwrap().stdout).trim_end().to_string())
 }
 
-const HEAD: &str = "@derive(Clone)\nstruct P { n: int }\nstruct Sys { run: fn(P), name: string }\nenum Job { Run(fn(P)), Idle }\nimpl P {\n    fn inc(self) { self.n += 1 }\n    fn two(p: P) { p.n += 2 }\n}\nfn add(p: P) { p.n = p.n + 1 }\nfn bump(n: int) { n += 1 }\nfn put(v: Vec<int>) { v.push(1) }\nfn fwd(p: P) { add(p) }\nfn apply(f: fn(P), p: P) { f(p) }\nfn run_impl(f: impl Fn(P), p: P) { f(p) }\nfn run_dyn(f: dyn Fn(P), p: P) { f(p) }\n";
+const HEAD: &str = "@derive(Clone)\nstruct P { n: int }\nstruct Sys { run: fn(P), name: string }\nenum Job { Run(fn(P)), Idle }\nimpl P {\n    fn inc(self) { self.n += 1 }\n    fn two(edit p: P) { p.n += 2 }\n}\nfn add(edit p: P) { p.n = p.n + 1 }\nfn bump(edit n: int) { n += 1 }\nfn put(edit v: Vec<int>) { v.push(1) }\nfn fwd(edit p: P) { add(edit p) }\nfn apply(f: fn(P), p: P) { f(p) }\nfn run_impl(f: impl Fn(P), p: P) { f(p) }\nfn run_dyn(f: dyn Fn(P), p: P) { f(p) }\n";
 
 fn program(items: &str, body: &str) -> String {
     format!("{HEAD}{items}\nfn main() {{\n    let mut p = P {{ n: 1 }}\n    let mut ps: Vec<P> = [P {{ n: 1 }}]\n    {body}\n    println(\"${{p.n}} ${{ps[0].n}}\")\n}}\n")
@@ -77,32 +77,32 @@ const REFUSED: &[(&str, &str, &str, &str)] = &[
     ("method", "", "let f = P::^inc\n    f(p)", "`inc` changes its receiver"),
     ("method_dotted", "", "let f = P.^inc", "`inc` changes its receiver"),
     ("associated", "", "let f = P::^two\n    f(p)", "`two` changes its parameter `p`"),
-    ("self_path", "impl Sys {\n    fn w(p: P) { p.n = 3 }\n    fn get(self) -> fn(P) { Self::^w }\n}", "", "`w` changes its parameter `p`"),
-    ("declared_reference", "fn addm(p: &mut P) { p.n += 1 }", "let f = ^addm\n    f(p)", "`addm` changes its parameter `p`"),
-    ("closure_bound", "", "let f = |x| add(^x)\n    f(p)", "changes its parameter `x`"),
-    ("closure_annotated", "", "let f = |x: P| add(^x)\n    f(p)", "changes its parameter `x`"),
-    ("closure_reference", "", "let f = |x: &mut P| add(^x)\n    f(p)", "changes its parameter `x`"),
-    ("closure_formal_reference", "fn go(f: fn(&mut P), q: P) { f(q) }", "go(|x| add(^x), p)", "changes its parameter `x`"),
-    ("closure_argument", "", "apply(|x| add(^x), p)", "changes its parameter `x`"),
-    ("closure_argument_impl", "", "run_impl(|x| add(^x), p)", "changes its parameter `x`"),
-    ("closure_argument_dyn", "", "run_dyn(|x| add(^x), p)", "changes its parameter `x`"),
-    ("closure_method_argument", "impl Sys {\n    fn go(self, f: fn(P), q: P) { f(q) }\n}", "let s = Sys { run: |q| println(q.n), name: \"s\" }\n    s.go(|x| add(^x), p)", "changes its parameter `x`"),
-    ("closure_of_block", "", "let f = |x| {\n        let k = 1\n        add(^x)\n    }\n    f(p)", "changes its parameter `x`"),
+    ("self_path", "impl Sys {\n    fn w(edit p: P) { p.n = 3 }\n    fn get(self) -> fn(P) { Self::^w }\n}", "", "`w` changes its parameter `p`"),
+    ("declared_edit", "fn addm(edit p: P) { p.n += 1 }", "let f = ^addm\n    f(edit p)", "`addm` changes its parameter `p`"),
+    ("formal_without_edit", "fn go(f: fn(P), edit q: P) { f(q) }", "go(^add, edit p)", "`add` changes its parameter `p`"),
+    ("closure_bound", "", "let f = |x| add(edit ^x)\n    f(p)", "changes its parameter `x`"),
+    ("closure_annotated", "", "let f = |x: P| add(edit ^x)\n    f(p)", "changes its parameter `x`"),
+    ("closure_formal_without_edit", "fn go(f: fn(P), q: P) { f(q) }", "go(|x| add(edit ^x), p)", "changes its parameter `x`"),
+    ("closure_argument", "", "apply(|x| add(edit ^x), p)", "changes its parameter `x`"),
+    ("closure_argument_impl", "", "run_impl(|x| add(edit ^x), p)", "changes its parameter `x`"),
+    ("closure_argument_dyn", "", "run_dyn(|x| add(edit ^x), p)", "changes its parameter `x`"),
+    ("closure_method_argument", "impl Sys {\n    fn go(self, f: fn(P), q: P) { f(q) }\n}", "let s = Sys { run: |q| println(q.n), name: \"s\" }\n    s.go(|x| add(edit ^x), p)", "changes its parameter `x`"),
+    ("closure_of_block", "", "let f = |x| {\n        let k = 1\n        add(edit ^x)\n    }\n    f(p)", "changes its parameter `x`"),
     ("closure_assigns", "", "let f = |x: P| { ^x.n = 9 }\n    f(p)", "changes its parameter `x`"),
     ("closure_assigns_number", "", "let mut n = 1\n    let f = |x: int| { ^x = x + 1 }\n    f(n)", "changes its parameter `x`"),
-    ("closure_pushes", "", "let mut v = [1]\n    let f = |x: Vec<int>| put(^x)\n    f(v)", "changes its parameter `x`"),
+    ("closure_pushes", "", "let mut v = [1]\n    let f = |x: Vec<int>| put(edit ^x)\n    f(v)", "changes its parameter `x`"),
     ("closure_calls_method", "", "let f = |x: P| ^x.inc()\n    f(p)", "changes its parameter `x`"),
-    ("closure_field", "", "let s = Sys { run: |x| add(^x), name: \"s\" }\n    (s.run)(p)", "changes its parameter `x`"),
+    ("closure_field", "", "let s = Sys { run: |x| add(edit ^x), name: \"s\" }\n    (s.run)(p)", "changes its parameter `x`"),
     ("closure_field_method", "", "let s = Sys { run: |x| ^x.inc(), name: \"s\" }\n    (s.run)(p)", "changes its parameter `x`"),
-    ("closure_some", "", "let o = Some(|x| add(^x))", "changes its parameter `x`"),
-    ("closure_payload", "", "let j = Job::Run(|x| add(^x))", "changes its parameter `x`"),
-    ("closure_pushed", "", "let mut fs: Vec<fn(P)> = []\n    fs.push(|x| add(^x))", "changes its parameter `x`"),
-    ("closure_returned", "fn mk() -> fn(P) { |x| add(^x) }", "let f = mk()\n    f(p)", "changes its parameter `x`"),
-    ("closure_in_place", "", "(|x| add(^x))(p)", "changes its parameter `x`"),
-    ("closure_second_parameter", "", "let f = |k: int, x: P| add(^x)\n    f(1, p)", "changes its parameter `x`"),
-    ("closure_shared_item", "", "ps.iter().for_each(|x| add(^x))", "changes its parameter `x`"),
-    ("closure_retain", "", "ps.retain(|x| {\n        add(^x)\n        true\n    })", "changes its parameter `x`"),
-    ("closure_later_for_each", "", "let f = |x| add(^x)\n    ps.iter_mut().for_each(f)", "changes its parameter `x`"),
+    ("closure_some", "", "let o = Some(|x| add(edit ^x))", "changes its parameter `x`"),
+    ("closure_payload", "", "let j = Job::Run(|x| add(edit ^x))", "changes its parameter `x`"),
+    ("closure_pushed", "", "let mut fs: Vec<fn(P)> = []\n    fs.push(|x| add(edit ^x))", "changes its parameter `x`"),
+    ("closure_returned", "fn mk() -> fn(P) { |x| add(edit ^x) }", "let f = mk()\n    f(p)", "changes its parameter `x`"),
+    ("closure_in_place", "", "(|x| add(edit ^x))(p)", "changes its parameter `x`"),
+    ("closure_second_parameter", "", "let f = |k: int, x: P| add(edit ^x)\n    f(1, p)", "changes its parameter `x`"),
+    ("closure_shared_item", "", "ps.iter().for_each(|x| add(edit ^x))", "changes its parameter `x`"),
+    ("closure_retain", "", "ps.retain(|x| {\n        add(edit ^x)\n        true\n    })", "changes its parameter `x`"),
+    ("closure_later_for_each", "", "let f = |x| add(edit ^x)\n    ps.iter_mut().for_each(f)", "changes its parameter `x`"),
 ];
 
 #[test]
@@ -138,11 +138,12 @@ const ACCEPTED: &[(&str, &str, &str, &str)] = &[
     ("reader", "fn show(q: P) -> int { q.n + 1 }\nfn use_it(f: fn(P) -> int, q: P) -> int { f(q) }", "println(\"${use_it(show, p)}\")", "2\n1 1"),
     ("reader_bound", "fn twice(n: int) -> int { n * 2 }", "let f = twice\n    println(\"${f(4)}\")", "8\n1 1"),
     ("returns_the_new_value", "fn next(n: int) -> int { n + 1 }", "let f = next\n    let mut n: int = 1\n    n = f(n)\n    println(\"${n}\")", "2\n1 1"),
-    ("private_copy", "fn count(mut n: int) -> int {\n    n += 1\n    n\n}", "let f = count\n    println(\"${f(4)}\")", "5\n1 1"),
-    ("private_copy_list", "fn count(mut v: Vec<int>) -> int {\n    v.push(1)\n    v.len() as int\n}", "let f = count\n    let v: Vec<int> = [4]\n    println(\"${f(v)}\")", "2\n1 1"),
+    ("local_copy_list", "fn count(v: Vec<int>) -> int {\n    let mut v = v\n    v.push(1)\n    v.len() as int\n}", "let f = count\n    let v: Vec<int> = [4]\n    println(\"${f(v)}\")", "2\n1 1"),
+    ("typed_edit_bound", "", "let f: fn(edit P) = add\n    f(edit p)", "2 1"),
+    ("typed_edit_formal", "fn go(f: fn(edit P), edit q: P) { f(edit q) }", "go(add, edit p)\n    go(|x| add(edit x), edit p)", "3 1"),
+    ("edit_closure", "", "let f = |edit x: P| add(edit x)\n    f(edit p)", "2 1"),
     ("local_copy", "fn count(n: int) -> int {\n    let mut n = n\n    n += 1\n    n\n}", "let f = count\n    println(\"${f(4)}\")", "5\n1 1"),
-    ("direct", "", "add(p)\n    fwd(p)\n    p.inc()\n    P::two(p)", "6 1"),
-    ("pipe", "", "p |> add", "2 1"),
+    ("direct", "", "add(edit p)\n    fwd(edit p)\n    p.inc()\n    P::two(edit p)", "6 1"),
     ("for_each_item_assigned", "", "ps.iter_mut().for_each(|x| { x.n = 9 })", "1 9"),
     ("closure_copy", "", "let f = |x: P| {\n        let mut c = x.clone()\n        c.n += 1\n        c.n\n    }\n    println(\"${f(p)}\")", "2\n1 1"),
     ("closure_reads", "", "let f = |x: P| x.n + 1\n    println(\"${f(p)}\")", "2\n1 1"),
@@ -180,7 +181,7 @@ fn a_value_that_loses_nothing_runs_the_same_on_every_engine() {
 fn an_item_lent_by_iter_mut_may_be_passed_on() {
     let scratch = Scratch::new("fn_value_lent");
     let p = scratch.join("main.wj");
-    std::fs::write(&p, program("", "ps.iter_mut().for_each(|x| add(x))")).unwrap();
+    std::fs::write(&p, program("", "ps.iter_mut().for_each(|x| add(edit x))")).unwrap();
     for (engine, o) in engines(&p, &scratch) {
         let all = text(&o);
         assert!(!all.contains("WJ0212"), "{engine}: {all}");
@@ -196,12 +197,18 @@ fn an_item_lent_by_iter_mut_may_be_passed_on() {
 fn the_help_names_the_copy_that_works() {
     let scratch = Scratch::new("fn_value_copy");
     let p = scratch.join("main.wj");
-    let items = |param: &str| program(&format!("fn close({param}: P) {{\n    close_all({param_name})\n}}\nfn close_all(q: P) {{\n    q.n = 0\n}}\nfn run(f: fn(P), q: P) {{\n    f(q)\n}}", param_name = "db"), "run(close, p.clone())");
-    std::fs::write(&p, items("db")).unwrap();
+    let items = |param: &str, copy: &str| {
+        program(&format!("fn close({param}: P) {{\n{copy}    close_all(edit db)\n}}\nfn close_all(edit q: P) {{\n    q.n = 0\n}}\nfn run(f: fn(P), q: P) {{\n    f(q)\n}}"), "run(close, p.clone())")
+    };
+    std::fs::write(&p, items("edit db", "")).unwrap();
     for (engine, out) in engines(&p, &scratch) {
-        assert!(text(&out).contains("(`mut db` works on a copy)"), "{engine}: {}", text(&out));
+        assert!(
+            text(&out).contains("(`let mut db = db` works on a copy"),
+            "{engine}: {}",
+            text(&out)
+        );
     }
-    std::fs::write(&p, items("mut db")).unwrap();
+    std::fs::write(&p, items("db", "    let mut db = db\n")).unwrap();
     let walked = wj(&["run", "--interpret", "--engine", "walker"], &p);
     assert_eq!(String::from_utf8_lossy(&walked.stdout).trim(), "1 1", "{}", text(&walked));
     assert_eq!(compiled(&p, &scratch).as_deref().map(str::trim), Ok("1 1"));
@@ -213,8 +220,16 @@ fn a_function_of_another_file_is_judged_by_its_own_declaration() {
     for (import, refused) in [("use crate::writes::step", true), ("use crate::reads::step", false)] {
         let scratch = Scratch::new("fn_value_files");
         std::fs::write(scratch.join("types.wj"), "pub struct P { pub n: int }\n").unwrap();
-        std::fs::write(scratch.join("writes.wj"), "use crate::types::P\npub fn step(p: P) { p.n += 1 }\n").unwrap();
-        std::fs::write(scratch.join("reads.wj"), "use crate::types::P\npub fn step(p: P) { println(\"${p.n}\") }\n").unwrap();
+        std::fs::write(
+            scratch.join("writes.wj"),
+            "use crate::types::P\npub fn step(edit p: P) { p.n += 1 }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            scratch.join("reads.wj"),
+            "use crate::types::P\npub fn step(p: P) { println(\"${p.n}\") }\n",
+        )
+        .unwrap();
         let p = scratch.join("main.wj");
         std::fs::write(&p, format!("mod types\nmod writes\nmod reads\nuse crate::types::P\n{import}\nfn main() {{\n    let p = P {{ n: 1 }}\n    let f = step\n    f(p)\n}}\n")).unwrap();
         for (engine, o) in engines(&p, &scratch) {
@@ -228,9 +243,9 @@ fn a_function_of_another_file_is_judged_by_its_own_declaration() {
 #[test]
 fn a_recursive_write_reaches_a_caller_in_another_file() {
     let scratch = Scratch::new("fn_value_recursion");
-    std::fs::write(scratch.join("tree.wj"), "pub struct T { pub v: Vec<int>, pub n: int }\npub fn inner(t: T, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.n += 1\n    inner(t, k - 1)\n}\n").unwrap();
+    std::fs::write(scratch.join("tree.wj"), "pub struct T { pub v: Vec<int>, pub n: int }\npub fn inner(edit t: T, k: int) {\n    if k <= 0 {\n        return\n    }\n    t.n += 1\n    inner(edit t, k - 1)\n}\n").unwrap();
     let p = scratch.join("main.wj");
-    std::fs::write(&p, "mod tree\nuse crate::tree::{T, inner}\nfn merge(t: T, k: int) {\n    inner(t, k)\n}\nfn main() {\n    let mut a = T { v: [], n: 0 }\n    merge(a, 3)\n    println(\"${a.n}\")\n}\n").unwrap();
+    std::fs::write(&p, "mod tree\nuse crate::tree::{T, inner}\nfn merge(edit t: T, k: int) {\n    inner(edit t, k)\n}\nfn main() {\n    let mut a = T { v: [], n: 0 }\n    merge(edit a, 3)\n    println(\"${a.n}\")\n}\n").unwrap();
     for (engine, o) in engines(&p, &scratch) {
         assert!(o.status.success(), "{engine}: {}", text(&o));
         if matches!(engine, "walker" | "resolved") {

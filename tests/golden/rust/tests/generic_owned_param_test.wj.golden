@@ -28,7 +28,8 @@ extern "C" {
 }
 
 #[inline]
-pub fn run_game<G: GameState>(mut game: G) {
+pub fn run_game<G: GameState>(game: G) {
+    let mut game = game;
     (unsafe { process_state(&mut game) });
 }
 

@@ -1,6 +1,6 @@
 // Row views hoisted out of loops (versioned loops): the `i` row of a pair loop, a store into the row that is
 // also read (j == i), the empty and the one-element vec, an index that is not loop-invariant, a nest three
-// deep, an out-of-range hoisted index that never runs a statement, and the same vec in two roles.
+// deep, an out-of-range hoisted index that never runs a statement, and two vecs in the two roles of one call.
 struct Body {
     x: f64,
     y: f64,
@@ -21,7 +21,7 @@ fn mk(n: int) -> Vec<Body> {
     v
 }
 
-fn pairs(bs: Vec<Body>, dt: f64) {
+fn pairs(edit bs: Vec<Body>, dt: f64) {
     let n = bs.len()
     let mut i = 0
     while i < n {
@@ -49,7 +49,7 @@ fn pairs(bs: Vec<Body>, dt: f64) {
 }
 
 // j runs over every element including i: the stores to row j alias the hoisted row i
-fn selfpairs(bs: Vec<Body>) {
+fn selfpairs(edit bs: Vec<Body>) {
     let n = bs.len()
     let mut i = 0
     while i < n {
@@ -65,7 +65,7 @@ fn selfpairs(bs: Vec<Body>) {
 }
 
 // the index changes inside the loop: nothing about it may be hoisted
-fn shifted(bs: Vec<Body>) {
+fn shifted(edit bs: Vec<Body>) {
     let n = bs.len()
     let mut i = 0
     while i < n {
@@ -80,7 +80,7 @@ fn shifted(bs: Vec<Body>) {
     }
 }
 
-fn deep(bs: Vec<Body>) {
+fn deep(edit bs: Vec<Body>) {
     let n = bs.len()
     let mut a = 0
     while a < n {
@@ -100,7 +100,7 @@ fn deep(bs: Vec<Body>) {
 }
 
 // the hoisted index is out of range, but the loop runs no iteration: no error
-fn touch(bs: Vec<Body>, i: int, cnt: int) {
+fn touch(edit bs: Vec<Body>, i: int, cnt: int) {
     let mut j = 0
     while j < cnt {
         bs[i].x += 1.0
@@ -118,7 +118,7 @@ fn sum(bs: Vec<Body>) -> f64 {
     s
 }
 
-fn two_roles(a: Vec<Body>, b: Vec<Body>) {
+fn two_roles(edit a: Vec<Body>, edit b: Vec<Body>) {
     let mut i = 0
     while i < a.len() {
         let mut j = 0
@@ -133,7 +133,7 @@ fn two_roles(a: Vec<Body>, b: Vec<Body>) {
 
 // three vecs: the first and third parameter share a view table entry (their slots differ by 2): both cannot be
 // viewed at once, so the versioned loops take their slow copy
-fn collide(a: Vec<Body>, b: Vec<Body>, c: Vec<Body>) {
+fn collide(edit a: Vec<Body>, b: Vec<Body>, edit c: Vec<Body>) {
     let mut i = 0
     while i < a.len() {
         let mut j = 0
@@ -150,28 +150,28 @@ fn main() {
     let mut r = 0
     let mut bs = mk(5)
     while r < 300 {
-        pairs(bs, 0.001)
+        pairs(edit bs, 0.001)
         r += 1
     }
     println("${sum(bs)} ${bs[0].k} ${bs[4].k} ${bs[2].vx}")
     let mut ss = mk(4)
     r = 0
     while r < 60 {
-        selfpairs(ss)
+        selfpairs(edit ss)
         r += 1
     }
     println("${sum(ss)} ${ss[1].k} ${ss[3].k}")
     let mut sh = mk(6)
     r = 0
     while r < 60 {
-        shifted(sh)
+        shifted(edit sh)
         r += 1
     }
     println("${sum(sh)}")
     let mut dp = mk(4)
     r = 0
     while r < 40 {
-        deep(dp)
+        deep(edit dp)
         r += 1
     }
     println("${sum(dp)} ${dp[3].k}")
@@ -179,35 +179,36 @@ fn main() {
     let mut one = mk(1)
     r = 0
     while r < 300 {
-        pairs(none, 0.1)
-        pairs(one, 0.1)
-        selfpairs(one)
-        shifted(one)
-        deep(one)
+        pairs(edit none, 0.1)
+        pairs(edit one, 0.1)
+        selfpairs(edit one)
+        shifted(edit one)
+        deep(edit one)
         r += 1
     }
     println("${none.len()} ${sum(one)} ${one[0].k}")
     let mut t = mk(3)
     r = 0
     while r < 300 {
-        touch(t, 1, 5)
-        touch(t, 99, 0)
+        touch(edit t, 1, 5)
+        touch(edit t, 99, 0)
         r += 1
     }
     println("${t[1].x}")
     let mut w = mk(3)
+    let mut w2 = mk(2)
     r = 0
     while r < 100 {
-        two_roles(w, w)
+        two_roles(edit w, edit w2)
         r += 1
     }
-    println("${sum(w)}")
+    println("${sum(w)} ${sum(w2)}")
     let mut ca = mk(4)
     let mut cb = mk(4)
     let mut cc = mk(4)
     r = 0
     while r < 100 {
-        collide(ca, cb, cc)
+        collide(edit ca, cb, edit cc)
         r += 1
     }
     println("${sum(ca)} ${sum(cb)} ${sum(cc)}")

@@ -47,7 +47,7 @@ fn total(xs: Vec<int>) -> int {
     xs.sum::<int>()
 }
 
-fn add_one_more(xs: Vec<int>) {
+fn add_one_more(edit xs: Vec<int>) {
     xs.push(9)
 }
 
@@ -55,7 +55,7 @@ fn main() {
     let mut v = [1, 2]
     v.push(3)
     println("${v.len()} ${total(v) - 3}")
-    add_one_more(v)
+    add_one_more(edit v)
     println("${v[3]} ${v:?}")
 }
 ```

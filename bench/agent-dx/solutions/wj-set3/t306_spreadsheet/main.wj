@@ -243,7 +243,7 @@ impl W {
         out
     }
 
-    fn collect(self, n: int, out: Vec<int>) {
+    fn collect(self, n: int, edit out: Vec<int>) {
         let k = self.nodes[n].kind
         if k == "ref" {
             out.push(self.nodes[n].n)
@@ -252,20 +252,20 @@ impl W {
                 out.push(m)
             }
         } else if k == "neg" {
-            self.collect(self.nodes[n].a, out)
+            self.collect(self.nodes[n].a, edit out)
         } else if k == "+" || k == "-" || k == "*" || k == "/" {
-            self.collect(self.nodes[n].a, out)
-            self.collect(self.nodes[n].b, out)
+            self.collect(self.nodes[n].a, edit out)
+            self.collect(self.nodes[n].b, edit out)
         } else if k != "num" {
             for x in self.nodes[n].args {
-                self.collect(x, out)
+                self.collect(x, edit out)
             }
         }
     }
 
     fn sorted_deps(self, n: int) -> Vec<int> {
         let mut raw: Vec<int> = []
-        self.collect(n, raw)
+        self.collect(n, edit raw)
         raw.sort()
         let mut out: Vec<int> = []
         for x in raw {
@@ -355,7 +355,7 @@ impl W {
         "${v.n}"
     }
 
-    fn dfs(self, x: int, cur: int, newroot: int, seen: Vec<bool>, path: Vec<int>) -> bool {
+    fn dfs(self, x: int, cur: int, newroot: int, edit seen: Vec<bool>, edit path: Vec<int>) -> bool {
         let mut ds: Vec<int> = []
         if cur == x {
             ds = self.sorted_deps(newroot)
@@ -370,7 +370,7 @@ impl W {
             if seen[d] { continue }
             seen[d] = true
             path.push(d)
-            if self.dfs(x, d, newroot, seen, path) { return true }
+            if self.dfs(x, d, newroot, edit seen, edit path) { return true }
             path.remove(path.len() - 1)
         }
         false
@@ -415,7 +415,7 @@ fn main() {
                         k += 1
                     }
                     let mut path: Vec<int> = [id]
-                    if w.dfs(id, id, root, seen, path) {
+                    if w.dfs(id, id, root, edit seen, edit path) {
                         let mut names: Vec<string> = []
                         for c in path {
                             names.push(cell_name(c))

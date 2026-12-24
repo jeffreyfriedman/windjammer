@@ -199,7 +199,8 @@ const F32_MUTANTS: &[(&str, &str, &[&str])] = &[
     // the loop starts), the length read once, a reference iterated by reference, and a held vector iterated as it was
     ("wbskip", "tests/f32_parity/forin_struct.wj", &["forwb"]),
     // (forin_struct.wj takes the reference path too, but no loop there changes what the reference reaches mid-loop)
-    ("forrefsnap", "tests/engine_parity/forin_struct_alias.wj", &["forref"]),
+    // (`forrefsnap`, a reference iterated as the collection it reached, has no program left: changing an `edit`
+    // parameter while a loop over it runs is WJ0202, so the snapshot and the reference agree)
     ("forsnapref", "tests/engine_parity/forin_struct_alias.wj", &["forref"]),
     // loads of f32 cells marked known rounded (`docs/design/interp-soundness/f32-cell-rounded.md`): a view over an
     // unrounded cell, the helper's value trusted, an unrounded value stored through a view, an f64 cell marked too
@@ -211,8 +212,8 @@ const F32_MUTANTS: &[(&str, &str, &[&str])] = &[
     ("nestcellfill", "tests/engine_parity/jit_f32_cell_nested_unrounded.wj", &["nestview", "f32cellround"]),
     // a compound `let` declares a slot for a value-pattern name (`docs/design/interp-soundness/declared-type-guards.md`)
     ("letvalpat", "tests/engine_parity/let_value_pattern_shadow.wj", &[]),
-    // a reference reaching an unboxed parameter deopts the call to the walker (guard 3)
-    ("refparamdeopt", "tests/engine_parity/param_ref_deopt.wj", &["deopt"]),
+    // (`refparamdeopt`, a reference reaching an unboxed parameter, has no program left: `&mut w` is WJ0218, and `edit w`
+    // for a parameter the callee leaves alone is WJ0218 too, so no checked program hands one over)
 ];
 
 /// Loads of f32 cells are used as f32 operands without a second rounding

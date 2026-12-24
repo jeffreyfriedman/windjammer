@@ -14,8 +14,8 @@ that true: a move, a shared borrow, a mutable borrow, or a clone.
 
 ## Reading, changing, consuming
 
-Here is a playlist with one function that changes it and two that only read it. Nothing in the source says which is
-which:
+Here is a playlist with one function that changes it and two that only read it. The one that changes it says so with
+`edit`, at its parameter and at each call; everything else is inferred:
 
 ```wj
 // expect: Road trip: Africa, Hey Jude
@@ -25,7 +25,7 @@ struct Playlist {
     songs: Vec<string>,
 }
 
-fn add_song(list: Playlist, song: string) {
+fn add_song(edit list: Playlist, song: string) {
     list.songs.push(song)
 }
 
@@ -39,17 +39,17 @@ fn describe(list: Playlist) -> string {
 
 fn main() {
     let mut list = Playlist { name: "Road trip", songs: [] }
-    add_song(list, "Africa")
-    add_song(list, "Hey Jude")
+    add_song(edit list, "Africa")
+    add_song(edit list, "Hey Jude")
     println(describe(list))
     println("${count(list)} songs")
 }
 ```
 
-[Run this in the playground](../playground/index.html#lang=wj&code=Ly8gZXhwZWN0OiBSb2FkIHRyaXA6IEFmcmljYSwgSGV5IEp1ZGUKLy8gZXhwZWN0OiAyIHNvbmdzCnN0cnVjdCBQbGF5bGlzdCB7CiAgICBuYW1lOiBzdHJpbmcsCiAgICBzb25nczogVmVjPHN0cmluZz4sCn0KCmZuIGFkZF9zb25nKGxpc3Q6IFBsYXlsaXN0LCBzb25nOiBzdHJpbmcpIHsKICAgIGxpc3Quc29uZ3MucHVzaChzb25nKQp9CgpmbiBjb3VudChsaXN0OiBQbGF5bGlzdCkgLT4gaW50IHsKICAgIGxpc3Quc29uZ3MubGVuKCkKfQoKZm4gZGVzY3JpYmUobGlzdDogUGxheWxpc3QpIC0-IHN0cmluZyB7CiAgICAiJHtsaXN0Lm5hbWV9OiAke2xpc3Quc29uZ3Muam9pbigiLCAiKX0iCn0KCmZuIG1haW4oKSB7CiAgICBsZXQgbXV0IGxpc3QgPSBQbGF5bGlzdCB7IG5hbWU6ICJSb2FkIHRyaXAiLCBzb25nczogW10gfQogICAgYWRkX3NvbmcobGlzdCwgIkFmcmljYSIpCiAgICBhZGRfc29uZyhsaXN0LCAiSGV5IEp1ZGUiKQogICAgcHJpbnRsbihkZXNjcmliZShsaXN0KSkKICAgIHByaW50bG4oIiR7Y291bnQobGlzdCl9IHNvbmdzIikKfQo)
+[Run this in the playground](../playground/index.html#lang=wj&code=Ly8gZXhwZWN0OiBSb2FkIHRyaXA6IEFmcmljYSwgSGV5IEp1ZGUKLy8gZXhwZWN0OiAyIHNvbmdzCnN0cnVjdCBQbGF5bGlzdCB7CiAgICBuYW1lOiBzdHJpbmcsCiAgICBzb25nczogVmVjPHN0cmluZz4sCn0KCmZuIGFkZF9zb25nKGVkaXQgbGlzdDogUGxheWxpc3QsIHNvbmc6IHN0cmluZykgewogICAgbGlzdC5zb25ncy5wdXNoKHNvbmcpCn0KCmZuIGNvdW50KGxpc3Q6IFBsYXlsaXN0KSAtPiBpbnQgewogICAgbGlzdC5zb25ncy5sZW4oKQp9CgpmbiBkZXNjcmliZShsaXN0OiBQbGF5bGlzdCkgLT4gc3RyaW5nIHsKICAgICIke2xpc3QubmFtZX06ICR7bGlzdC5zb25ncy5qb2luKCIsICIpfSIKfQoKZm4gbWFpbigpIHsKICAgIGxldCBtdXQgbGlzdCA9IFBsYXlsaXN0IHsgbmFtZTogIlJvYWQgdHJpcCIsIHNvbmdzOiBbXSB9CiAgICBhZGRfc29uZyhlZGl0IGxpc3QsICJBZnJpY2EiKQogICAgYWRkX3NvbmcoZWRpdCBsaXN0LCAiSGV5IEp1ZGUiKQogICAgcHJpbnRsbihkZXNjcmliZShsaXN0KSkKICAgIHByaW50bG4oIiR7Y291bnQobGlzdCl9IHNvbmdzIikKfQo)
 
-The compiler reads each function body. `add_song` pushes onto a field of `list`, so `list` is borrowed mutably.
-`count` and `describe` only read, so they borrow it shared. Neither read-only function takes the playlist away from
+`add_song` says `edit`, so `list` is lent to it for change. `count` and `describe` only read, so the compiler lends
+it shared. Neither read-only function takes the playlist away from
 `main`, which is why `main` can keep using `list` afterwards.
 
 ## Ask the compiler what it chose
@@ -63,7 +63,7 @@ struct Playlist {
     songs: Vec<string>,
 }
 
-fn add_song(list: Playlist, song: string) {
+fn add_song(edit list: Playlist, song: string) {
     list.songs.push(song)
 }
 
@@ -73,7 +73,7 @@ fn count(list: Playlist) -> int {
 
 fn main() {
     let mut list = Playlist { name: "Road trip", songs: [] }
-    add_song(list, "Africa")
+    add_song(edit list, "Africa")
     println("${count(list)}")
 }
 EOF
@@ -96,7 +96,7 @@ struct Playlist {
     songs: Vec<string>,
 }
 
-fn add_song(list: Playlist, song: string) {
+fn add_song(edit list: Playlist, song: string) {
     list.songs.push(song)
 }
 
@@ -106,7 +106,7 @@ fn count(list: Playlist) -> int {
 
 fn main() {
     let mut list = Playlist { name: "Road trip", songs: [] }
-    add_song(list, "Africa")
+    add_song(edit list, "Africa")
     println("${count(list)}")
 }
 EOF
@@ -236,12 +236,13 @@ fn main() {
 
 ## Mutating through a parameter
 
-A function that changes a parameter changes the caller's value; there is no `&mut` at the call site or in the
-signature:
+A function that changes a parameter declares it `edit`, and every call marks the argument `edit` too, so the change is
+visible where it happens. Forgetting either side is `WJ0218`, and the
+error carries the fix:
 
 ```wj
 // expect: 4 2
-fn fill(v: Vec<int>, n: int) {
+fn fill(edit v: Vec<int>, n: int) {
     let mut i = 0
     while i < n {
         v.push(i)
@@ -251,7 +252,7 @@ fn fill(v: Vec<int>, n: int) {
 
 fn main() {
     let mut v = [100]
-    fill(v, 3)
+    fill(edit v, 3)
     println("${v.len()} ${v[3]}")
 }
 ```

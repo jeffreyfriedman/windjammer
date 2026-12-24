@@ -70,11 +70,6 @@ reason = "rust-std-runtime-crate-needed-by-rustc: see docs/known-issues/rust-std
 
 # `&mut int` parameters: the Rust backend infers the parameter as an owned i64 (E0614 on `*c`).
 [[unsupported]]
-program = "159_deref_assign_ref_params"
-backend = "rust"
-reason = "mut-ref-to-int-parameters: Rust backend emits an owned i64 parameter so `*c = ..` fails with E0614"
-
-[[unsupported]]
 program = "170_mut_ref_value_types"
 backend = "rust"
 reason = "mut-ref-to-int-parameters: Rust backend emits owned i64/f64/bool parameters for `&mut` scalars so `*c = ..` fails with E0614"

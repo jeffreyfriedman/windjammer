@@ -219,8 +219,8 @@
    "suite": "dx",
    "wj_src": {
     "lines": 160,
-    "chars": 2950,
-    "tokens": 1229,
+    "chars": 2966,
+    "tokens": 1233,
     "ceremony": 34
    },
    "rust_src": {
@@ -1273,8 +1273,8 @@
    "suite": "interp",
    "wj_src": {
     "lines": 75,
-    "chars": 1418,
-    "tokens": 816,
+    "chars": 1426,
+    "tokens": 818,
     "ceremony": 2
    },
    "rust_src": {

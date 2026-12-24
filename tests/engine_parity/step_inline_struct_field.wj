@@ -4,7 +4,7 @@ struct Acc {
     sum: float,
 }
 
-fn feed(acc: Acc, xs: Vec<float>, w: float) {
+fn feed(edit acc: Acc, edit xs: Vec<float>, w: float) {
     let mut i = 0
     while i < xs.len() {
         acc.sum += xs[i] * w
@@ -22,7 +22,7 @@ fn main() {
     }
     let mut s = 0
     while s < 60 {
-        feed(acc, xs, 0.25)
+        feed(edit acc, edit xs, 0.25)
         s += 1
     }
     println("${acc.n} ${acc.sum} ${xs[0]} ${xs[4]}")

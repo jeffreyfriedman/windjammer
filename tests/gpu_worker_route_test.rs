@@ -169,10 +169,11 @@ fn a_guard_the_worker_cannot_show_keeps_the_loop_on_the_cpu() {
 
 #[test]
 fn a_shared_written_vector_is_never_launched() {
-    // a closure's capture and a second local reaching the vector are refused
-    for name in ["shared_capture_f32.wj", "shared_alias_f32.wj"] {
-        guarded(name, &["not launched: a vector's slot is shared"]);
-    }
+    // a closure's capture reaching the vector is refused (a second local can no longer name it: `&mut` is WJ0220)
+    guarded(
+        "shared_capture_f32.wj",
+        &["not launched: a vector's slot is shared"],
+    );
     // a clone is a copy in this interpreter: the launch may go ahead, and the clone must read what it always read
     same_output("shared_clone_f32.wj", FakeDevice::new(BOTH, Fault::None), Caps::default(), &[]);
 }

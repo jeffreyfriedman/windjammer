@@ -1965,12 +1965,12 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // TDD FIX (Bug #3): Extract format!() / write!-block macros in method arguments too
-        let needs_format_temp = |arg_str: &str| -> bool {
-            arg_str.contains("format!(") || arg_str.contains("write!(&mut __s,")
-        };
-        let has_format_arg = processed_args.iter().any(|arg_str| needs_format_temp(arg_str));
+        let needs_format_temp =
+            |arg_str: &str| arg_str.contains("format!(") || arg_str.contains("write!(&mut __s,");
         self.convert_slice_args_to_vec_formals(arguments, resolved_signature.as_ref().or(method_signature.as_ref()), &mut processed_args);
         self.widen_index_option_for_signed_default(arguments, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); self.lower_option_default_and_cmp(object, method, inferred_receiver_ty.as_ref(), &mut obj_str, &mut processed_args); processed_args = self.unborrow_ref_closure_args(arguments, processed_args);
+        self.evaluate_method_reads_first(&resolved_signature, arguments, &mut processed_args);
+        let has_format_arg = processed_args.iter().any(|a| needs_format_temp(a));
         let base_expr = if has_format_arg {
             // Extract format!() macros to temp variables
             let mut temp_decls = String::new();

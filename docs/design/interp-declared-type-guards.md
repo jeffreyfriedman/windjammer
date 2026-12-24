@@ -146,8 +146,7 @@ stores each element's turn-start copy back, which costs a store (and a copy-on-w
 shared) but prints the same unless a callee changes the current element during the same turn. I did not construct
 such a program. The question that remains is interpreter against compiled build, not fast path against walker.
 
-**Proposal.** Decide by the compiler's decision, as `compiled_mut_ref` already does for parameters
-(`analysis.rs:109`). Codegen chooses per loop between iterating `&mut` and a copy. Export that as a fact keyed by the
+**Proposal.** Decide by the compiler's decision, the way the literal widths do (`compiled_facts.rs`). Codegen chooses per loop between iterating `&mut` and a copy. Export that as a fact keyed by the
 loop's location, and have `loop_var_mutated` return it when present, with the syntactic scan as the fallback for
 programs without facts. The parser already records `for mut` bindings (`loop_mut_bindings`,
 `src/parser/statement_parser.rs:318`), and ADR-0002 makes `mut` a requirement (WJ0051), so the declaration is

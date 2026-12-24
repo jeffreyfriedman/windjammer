@@ -18,7 +18,7 @@ fn path_of(e: &Expression<'_>) -> Option<String> {
 }
 
 /// The identifier/field path an assignment target writes into (`v[i].x` -> `v`).
-fn written_path(e: &Expression<'_>) -> Option<String> {
+pub(super) fn written_path(e: &Expression<'_>) -> Option<String> {
     match e {
         Expression::Index { object, .. } => written_path(object),
         Expression::FieldAccess { object, .. } => path_of(e).or_else(|| written_path(object)),
@@ -26,7 +26,7 @@ fn written_path(e: &Expression<'_>) -> Option<String> {
     }
 }
 
-fn overlaps(a: &str, b: &str) -> bool {
+pub(super) fn overlaps(a: &str, b: &str) -> bool {
     a == b || a.starts_with(&format!("{b}.")) || b.starts_with(&format!("{a}."))
 }
 

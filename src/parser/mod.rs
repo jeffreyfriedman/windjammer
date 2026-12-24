@@ -26,6 +26,7 @@ pub mod pattern_parser;
 mod binary_expression_parser;
 mod call_expression_parser;
 mod compound_primary_expression_parser;
+pub mod edit_marker;
 pub mod expression_parser;
 mod interpolated_string_expression_parser;
 mod intrinsic_lowering;

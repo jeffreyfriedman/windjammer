@@ -1,3 +1,4 @@
+// oracle: check
 // Vec<f64>.to_f32s() rounds to nearest-even like `as f32`; a NaN becomes a quiet NaN that keeps its sign and the top
 // 22 payload bits of its f64 mantissa (bits 50..29), computed with bit operations on both engines.
 // Each line is the f32 bit pattern (decimal) of one element, in order; the expected values come from Python's struct module.
@@ -21,7 +22,6 @@
 // expect: 4290775322
 // expect: 2147483647
 // expect: 0
-// oracle: check
 fn main() {
     let mut xs: Vec<f64> = Vec::new()
     xs.push(0.1)
@@ -46,9 +46,9 @@ fn main() {
     let ys: Vec<f32> = xs.to_f32s()
     for y in ys {
         println("{}", y.to_bits())
-//~@9 WARN W0008 `println` with a `{}` format string: use `${..}` i
+//~@9+26 WARN W0008 `println` with a `{}`
     }
     let none: Vec<f64> = Vec::new()
     println("{}", none.to_f32s().len())
-//~@5 WARN W0008 `println` with a `{}` format string: use `${..}` i
+//~@5+35 WARN W0008 `println` with a `{}`
 }

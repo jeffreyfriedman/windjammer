@@ -38,7 +38,7 @@
 //! loud internal error (`Exit::poison`), since resuming inside the callee is stage 3. A `return` creates no exit and
 //! commits nothing. Mutants: `deferinl`, `inlshadow` (`osr.rs`), `inlparam`, `inlret`, `inlretfall`, `inlretval`,
 //! `inldirty` (here and `lower.rs`); for the argument bindings `inlargscope`, `inlparamalias`, `inlnocopyout`,
-//! `inlaliasok`, `inlfieldplace`. Counters `inlargexpr`, `inlmutparam`, `inlreturn`.
+//! `inlfieldplace`. Counters `inlargexpr`, `inlmutparam`, `inlreturn`.
 
 use super::kinds::{Class, Ty};
 use super::lower::{Bind, Exit, Lo, ParamCell, ParamEntry, ParamKind, Val, E, S};
@@ -113,6 +113,8 @@ impl Lo<'_, '_> {
         let (mut argexpr, mut mutparam) = (false, false);
         for (i, (p, (_, a))) in f.params.iter().zip(arguments.iter()).enumerate() {
             let m = mutated.get(i).copied().unwrap_or(false);
+            // `edit place` lends the place, as the registered call binds it (`expr.rs::call`)
+            let a: &'static Expression<'static> = Interpreter::edit_arg(a);
             let arg = match a {
                 Expression::Identifier { name, .. } => match self.lookup(name) {
                     Some(Bind::Handle(slot, c @ (Class::Vec(_) | Class::Map(_) | Class::Struct(_)))) if m || vec_retag(&p.type_).is_none() => Arg::Handle(*slot, c.clone()),
@@ -145,9 +147,10 @@ impl Lo<'_, '_> {
             mutparam |= m && matches!(arg, Arg::Scalar(..) | Arg::Place(_));
             args.push((p.name.as_str(), &p.type_, arg));
         }
-        // two references to one local: a copy each would lose a write (mutant `inlaliasok`)
+        // two references to one local: a copy each would lose a write. `wj check` refuses such a call (WJ0219), so this
+        // is a second line, not reachable from a checked program
         let places: Vec<usize> = args.iter().filter_map(|(_, _, a)| if let Arg::Place(id) = a { Some(*id) } else { None }).collect();
-        if places.iter().enumerate().any(|(k, id)| places[..k].contains(id)) && !self.it.mutant("inlaliasok") {
+        if places.iter().enumerate().any(|(k, id)| places[..k].contains(id)) {
             return self.not_inlined(s, "one local is passed to two parameters the callee mutates");
         }
         let list: &'static [S] = f.body;

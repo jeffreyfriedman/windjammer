@@ -6,13 +6,13 @@ struct P {
     x: f64,
 }
 
-fn walk(ps: Vec<P>, d: int) {
+fn walk(edit ps: Vec<P>, d: int) {
     let mut i = 0
     while i < ps.len() {
         ps[i].x += 1.0
         i += 1
     }
-    walk(ps, d + 1)
+    walk(edit ps, d + 1)
 }
 
 fn main() {
@@ -20,7 +20,7 @@ fn main() {
     ps.push(P { x: 0.0 })
     let mut r = 0
     while r < 100 {
-        walk(ps, 0)
+        walk(edit ps, 0)
         r += 1
     }
     println("unreachable")

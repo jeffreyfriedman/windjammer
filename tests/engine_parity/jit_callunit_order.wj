@@ -10,7 +10,7 @@ fn scale(s: int) -> int {
     s + 1
 }
 
-fn add_at(v: Vec<int>, at: int, k: int) {
+fn add_at(edit v: Vec<int>, at: int, k: int) {
     let mut i = 0
     while i < 2 {
         v[at] += k
@@ -25,7 +25,7 @@ fn main() {
     v.push(0)
     let mut s = 0
     while s < 9 {
-        add_at(v, idx(s), scale(s))
+        add_at(edit v, idx(s), scale(s))
         s += 1
     }
     println("${v[0]} ${v[1]} ${v[2]}")

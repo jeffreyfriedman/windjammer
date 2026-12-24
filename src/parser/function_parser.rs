@@ -178,6 +178,8 @@ impl Parser {
                     });
                 } else {
                     // Simple identifier parameter
+                    // `edit x: T`: the caller's variable is changed (parser/edit_marker.rs)
+                    let is_edit = self.take_edit_parameter_marker()?;
                     // Check for 'mut' keyword and preserve it
                     let is_mutable = if self.current_token() == &Token::Mut {
                         self.advance();
@@ -201,6 +203,13 @@ impl Parser {
                     let type_ = self.parse_type()?;
                     // ADR-0018: `name: Type = default` (parser/named_args.rs)
                     let mut decorators = decorators.clone();
+                    let has_default = self.current_token() == &Token::Assign;
+                    if is_edit && has_default {
+                        return Err(format!(
+                            "an `edit` parameter has no default: the caller always names the variable it changes (at {})",
+                            self.pos_desc()
+                        ));
+                    }
                     self.parse_parameter_default(&params, &mut decorators)?;
 
                     // CRITICAL FIX: Determine ownership from the type annotation
@@ -208,10 +217,17 @@ impl Parser {
                     // Otherwise, let the analyzer infer based on usage.
                     // This allows the analyzer to automatically add &mut when parameters are mutated.
                     let ownership = match &type_ {
+                        _ if is_edit => OwnershipHint::Mut,
                         Type::Reference(_) => OwnershipHint::Ref,
                         Type::MutableReference(_) => OwnershipHint::Mut,
                         _ => OwnershipHint::Inferred, // Let analyzer infer ownership based on usage
                     };
+                    if is_edit && matches!(type_, Type::Reference(_) | Type::MutableReference(_)) {
+                        return Err(format!(
+                            "an `edit` parameter takes the value type: write `edit {name}: T`, not a reference type (at {})",
+                            self.pos_desc()
+                        ));
+                    }
 
                     params.push(Parameter {
                         name,

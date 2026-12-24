@@ -8,7 +8,7 @@ struct Body {
     m: f64,
 }
 
-fn advance(bodies: Vec<Body>, dt: f64) {
+fn advance(edit bodies: Vec<Body>, dt: f64) {
     let n = bodies.len()
     let mut i = 0
     while i < n {
@@ -43,7 +43,7 @@ fn main() {
     bodies.push(Body { x: 8.34, y: 4.12, vx: -1.01, vy: 1.82, m: 0.011 })
     let mut step = 0
     while step < 300 {
-        advance(bodies, 0.01)
+        advance(edit bodies, 0.01)
         step += 1
     }
     for b in bodies {

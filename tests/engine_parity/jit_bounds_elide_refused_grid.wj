@@ -1,8 +1,8 @@
+// oracle: check
 // Bounds check elision: `g[r][j]` indexes a row that is no row view of the versioned loop (the length bounds `v`, not `g[r]`): its checks stay. The machine code does not index a `Vec` of `Vec`s, so the unit refuses it.
 // The out-of-range index is reached where `bad` holds: in iteration `at` of the versioned loop `while r < n`, in the
 // last run of the unit's loop (by then it runs in machine code; the test also runs the program with `at` the middle
 // and the last iteration). The check stays and fires: the walker's error.
-// oracle: check
 struct P {
     x: f64,
     y: f64,
@@ -27,7 +27,7 @@ fn main() {
     let mut q = 0
     while q < 5 {
         g.push(vec![0.5, 1.5, 2.5])
-//~@16 WARN W0007 `vec!` is deprecated: use the list literal `[..]` 
+//~@16+19 WARN W0007 `vec!` is deprecated: use
         q += 1
     }
     let mut s = 0.0

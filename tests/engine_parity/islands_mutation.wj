@@ -5,7 +5,7 @@ struct P {
     y: int,
 }
 
-fn bump(v: Vec<int>, by: int) {
+fn bump(edit v: Vec<int>, by: int) {
     let n = v.len()
     let mut i = 0
     while i < n {
@@ -14,7 +14,7 @@ fn bump(v: Vec<int>, by: int) {
     }
 }
 
-fn shift(p: P, d: int) {
+fn shift(edit p: P, d: int) {
     p.x += d
     p.y -= d
 }
@@ -29,12 +29,12 @@ fn sum(v: Vec<int>) -> int {
 
 fn main() {
     let mut v = [1, 2, 3]
-    bump(v, 10)
-    bump(v, 1)
+    bump(edit v, 10)
+    bump(edit v, 1)
     let mut p = P { x: 1, y: 1 }
     let mut k = 0
     while k < 3 {
-        shift(p, k)
+        shift(edit p, k)
         k += 1
     }
     println("${sum(v)} ${p.x} ${p.y}")

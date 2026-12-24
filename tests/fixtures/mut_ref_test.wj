@@ -1,6 +1,6 @@
 // Test for &mut reference handling
 
-fn modify(data: Vec<i32>) {
+fn modify(edit data: Vec<i32>) {
     data.push(42)
 }
 
@@ -10,7 +10,7 @@ fn read(data: Vec<i32>) -> i32 {
 
 fn main() {
     let mut vec = Vec::new()
-    modify(&mut vec)
+    modify(edit vec)
     let len = read(&vec)
     println("Vector length: ${len}")
 }

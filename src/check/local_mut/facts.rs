@@ -23,6 +23,9 @@ pub struct Callable {
     pub has_self: bool,
     /// Per value parameter (receiver excluded): lent for change (`&mut`).
     pub lends_param: Vec<bool>,
+    /// Per value parameter (receiver excluded): declared `edit` (or the old `&mut T`), so every call marks it
+    /// (WJ0218, `edit_marker.rs`). Read from the declaration alone.
+    pub marked: Vec<bool>,
     /// The declared result type (`Self` replaced by the impl type).
     pub ret: Option<Type>,
 }
@@ -36,10 +39,10 @@ pub struct Facts {
     fns: HashMap<String, Option<Callable>>,
     /// Per function, `(owner, name)`: the value parameters the solver makes the callee's own.
     /// `None`: two declarations disagree.
-    pub(super) kept: HashMap<(Option<String>, String), Option<Vec<bool>>>,
-    /// The same for number and bool parameters, by what their bodies do (`param_moved.rs`): `true` when any
-    /// declaration of the name gives the parameter away.
-    kept_scalars: HashMap<(Option<String>, String), Vec<bool>>,
+    kept: HashMap<(Option<String>, String), Option<Vec<bool>>>,
+    /// The value parameters the function's body gives away (`param_moved.rs`): `true` when any declaration of the name
+    /// does.
+    given_away: HashMap<(Option<String>, String), Vec<bool>>,
     /// Every function with a body, as each file declares it (two files may declare one name): `fn_value.rs`.
     pub(super) declared: super::fn_value::Declarations,
     /// Declared value parameters of `owner::name`. `None`: two declarations disagree.
@@ -57,6 +60,13 @@ pub struct Facts {
     /// Trait name -> the types that implement it: a method whose receiver the trait leaves to inference changes it
     /// when an implementation does.
     trait_impls: HashMap<String, Vec<String>>,
+    /// Every declaration of the program, analyzed or not, by name (last path segment): the value-parameter
+    /// positions any of them marks `edit`. A call the facts above do not decide (an unknown, ambiguous or std callee)
+    /// may mark only these; `false` for functions without a receiver, `true` for methods with one.
+    marks_by_name: HashMap<(bool, String), Vec<bool>>,
+    /// `use a::b::show as show_sink`: the alias -> the names it may stand for (last path segments), so a call
+    /// through the alias is judged by the declarations of the original.
+    aliases: HashMap<String, Vec<String>>,
 }
 
 fn strip_generics(name: &str) -> &str {
@@ -203,6 +213,18 @@ impl Facts {
     fn declarations(&mut self, items: &[Item<'static>]) {
         for item in items {
             match item {
+                Item::Use {
+                    path,
+                    alias: Some(alias),
+                    ..
+                } => {
+                    if let Some(original) = path.last() {
+                        let targets = self.aliases.entry(alias.clone()).or_default();
+                        if !targets.contains(original) {
+                            targets.push(original.clone());
+                        }
+                    }
+                }
                 Item::Struct { decl, .. } => {
                     let name = strip_generics(&decl.name).to_string();
                     self.types.insert(name.clone());
@@ -241,15 +263,75 @@ impl Facts {
                     }
                 }
                 Item::Mod { items, .. } => self.declarations(items),
-                Item::Trait { decl, .. } => self.trait_methods(decl),
+                Item::Trait { decl, .. } => {
+                    decl.methods
+                        .iter()
+                        .for_each(|m| self.marks_of(&m.name, &m.parameters));
+                    self.trait_methods(decl)
+                }
                 Item::Impl { block, .. } => {
+                    block
+                        .functions
+                        .iter()
+                        .for_each(|f| self.marks_of(&f.name, &f.parameters));
                     if let Some(t) = &block.trait_name {
                         self.trait_impls.entry(strip_generics(t).to_string()).or_default().push(strip_generics(&block.type_name).to_string());
                     }
                 }
+                Item::Function { decl, .. } => self.marks_of(&decl.name, &decl.parameters),
                 _ => {}
             }
         }
+    }
+
+    /// Add one declaration's `edit` positions to [`Facts::marks_by_name`].
+    fn marks_of(&mut self, name: &str, parameters: &[crate::parser::ast::core::Parameter<'_>]) {
+        let has_self = parameters.iter().any(|p| p.name == "self");
+        let marked = marked_params(parameters);
+        let known = self
+            .marks_by_name
+            .entry((has_self, name.to_string()))
+            .or_default();
+        known.resize(known.len().max(marked.len()), false);
+        marked.iter().enumerate().for_each(|(i, m)| known[i] |= m);
+    }
+
+    /// The value-parameter positions some declaration named `name` marks `edit` (`has_self`: a method called on a
+    /// value). Empty when no declaration of the program has that name, as for a std function or method.
+    pub fn marks_by_name(&self, has_self: bool, name: &str) -> Vec<bool> {
+        let leaf = type_name_leaf(name);
+        let mut known: Vec<bool> = Vec::new();
+        let originals = self.aliases.get(leaf).map(Vec::as_slice).unwrap_or(&[]);
+        for n in std::iter::once(leaf).chain(originals.iter().map(String::as_str)) {
+            let marks = self
+                .marks_by_name
+                .get(&(has_self, n.to_string()))
+                .map_or(&[][..], Vec::as_slice);
+            known.resize(known.len().max(marks.len()), false);
+            marks.iter().enumerate().for_each(|(i, m)| known[i] |= m);
+        }
+        known
+    }
+
+    /// Some declaration of the program (a function or a method, with or without a receiver) is named `name`.
+    pub fn declares_name(&self, name: &str) -> bool {
+        let leaf = type_name_leaf(name);
+        let originals = self.aliases.get(leaf).map(Vec::as_slice).unwrap_or(&[]);
+        std::iter::once(leaf)
+            .chain(originals.iter().map(String::as_str))
+            .any(|n| {
+                self.marks_by_name.contains_key(&(false, n.to_string()))
+                    || self.marks_by_name.contains_key(&(true, n.to_string()))
+            })
+    }
+
+    /// Some declaration of the program is a method named `name` (with a `self` receiver).
+    pub fn has_method_named(&self, name: &str) -> bool {
+        let leaf = type_name_leaf(name);
+        let originals = self.aliases.get(leaf).map(Vec::as_slice).unwrap_or(&[]);
+        std::iter::once(leaf)
+            .chain(originals.iter().map(String::as_str))
+            .any(|n| self.marks_by_name.contains_key(&(true, n.to_string())))
     }
 
     /// A trait's methods, by their declared receivers: a call through `dyn Trait` (or `Box<dyn Trait>`) of a `&mut self`
@@ -266,6 +348,7 @@ impl Facts {
                 changes_receiver: receiver.is_some_and(lends),
                 has_self: receiver.is_some(),
                 lends_param: m.parameters.iter().filter(|p| p.name != "self").map(|p| lends(p) && !is_copy_scalar(&p.type_)).collect(),
+                marked: marked_params(&m.parameters),
                 ret: m.return_type.as_ref().map(|t| self_to(t, &name)),
             };
             insert(&mut self.methods, (name.clone(), m.name.clone()), c);
@@ -323,8 +406,19 @@ impl Facts {
             Some(o) => self_to(t, o),
             None => t.clone(),
         });
-        let c = Callable { changes_receiver, has_self, lends_param, ret };
-        let kept: Vec<bool> = decl.parameters.iter().filter(|p| p.name != "self").map(|p| matches!(modes.get(&p.name), Some(OwnedType::Owned))).collect();
+        let c = Callable {
+            changes_receiver,
+            has_self,
+            lends_param,
+            marked: marked_params(&decl.parameters),
+            ret,
+        };
+        let kept: Vec<bool> = decl
+            .parameters
+            .iter()
+            .filter(|p| p.name != "self")
+            .map(|p| matches!(modes.get(&p.name), Some(OwnedType::Owned)))
+            .collect();
         self.kept
             .entry((owner.clone(), decl.name.clone()))
             .and_modify(|k| {
@@ -351,8 +445,11 @@ impl Facts {
         self.kept.get(&(owner.map(|o| strip_generics(o).to_string()), type_name_leaf(name).to_string()))?.as_ref()
     }
 
-    pub fn kept_scalars(&self, owner: Option<&str>, name: &str) -> Option<&Vec<bool>> {
-        self.kept_scalars.get(&(owner.map(|o| strip_generics(o).to_string()), type_name_leaf(name).to_string()))
+    pub fn given_away(&self, owner: Option<&str>, name: &str) -> Option<&Vec<bool>> {
+        self.given_away.get(&(
+            owner.map(|o| strip_generics(o).to_string()),
+            type_name_leaf(name).to_string(),
+        ))
     }
 
     /// The value parameter `index` of `owner::name` is not lent.
@@ -366,17 +463,15 @@ impl Facts {
         }
     }
 
-    /// The value parameters marked in `lent` are not `owner::name`'s own. Whether this changes one.
-    pub fn clear_kept(&mut self, owner: Option<&str>, name: &str, lent: &[bool]) -> bool {
-        let Some(Some(kept)) = self.kept.get_mut(&(owner.map(|o| strip_generics(o).to_string()), name.to_string())) else { return false };
-        let before = kept.clone();
-        kept.iter_mut().zip(lent).for_each(|(k, l)| *k &= !l);
-        *kept != before
-    }
-
     /// Whether this adds one.
-    pub fn add_kept_scalars(&mut self, owner: Option<&str>, name: &str, gives: &[bool]) -> bool {
-        let known = self.kept_scalars.entry((owner.map(|o| strip_generics(o).to_string()), name.to_string())).or_default();
+    pub fn add_given_away(&mut self, owner: Option<&str>, name: &str, gives: &[bool]) -> bool {
+        let known = self
+            .given_away
+            .entry((
+                owner.map(|o| strip_generics(o).to_string()),
+                name.to_string(),
+            ))
+            .or_default();
         known.resize(known.len().max(gives.len()), false);
         let before = known.clone();
         gives.iter().enumerate().for_each(|(i, g)| known[i] |= g);
@@ -392,6 +487,18 @@ impl Facts {
     pub fn function(&self, name: &str) -> Option<&Callable> {
         self.fns.get(type_name_leaf(name))?.as_ref()
     }
+}
+
+/// Per value parameter (receiver excluded): declared `edit`, or the old spelling `&mut T`.
+pub fn marked_params(parameters: &[crate::parser::ast::core::Parameter<'_>]) -> Vec<bool> {
+    parameters
+        .iter()
+        .filter(|p| p.name != "self")
+        .map(|p| {
+            crate::parser::edit_marker::is_edit_parameter(p)
+                || matches!(p.type_, Type::MutableReference(_))
+        })
+        .collect()
 }
 
 /// A scalar passed by value (`int`, `f32`, `bool`, ...): the callee changes its own copy.

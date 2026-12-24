@@ -1,9 +1,9 @@
 
-fn increment(x: int) {
+fn increment(edit x: int) {
     x += 1
 }
 
 fn main() {
     let mut counter = 0
-    increment(counter)
+    increment(edit counter)
 }

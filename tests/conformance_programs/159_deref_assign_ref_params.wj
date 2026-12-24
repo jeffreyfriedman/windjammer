@@ -5,7 +5,7 @@ fn id(a: int) -> int {
     a
 }
 
-fn bump(c: &mut int) {
+fn bump(edit c: int) {
     let x = id(1)
     *c = *c + 1
     let y = id(2)
@@ -20,14 +20,13 @@ fn mul(w: int, h: int) -> int {
 
 fn main() {
     let mut n = 1
-    bump(&mut n)
+    bump(edit n)
     println("${n}")
     println("${mul(3, 4)}")
     let mut z = 7
-    let r = &mut z
     id(0)
-    *r *= 2
+    z *= 2
     id(0)
-    *r -= 4
+    z -= 4
     println("${z}")
 }

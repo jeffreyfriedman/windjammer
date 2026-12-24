@@ -1,11 +1,11 @@
 // Test mutable borrowing inference
-fn increment(x: int) {
+fn increment(edit x: int) {
     x = x + 1
 }
 
 fn main() {
     let mut counter = 0
-    increment(counter)
+    increment(edit counter)
     println("Counter: ${counter}")
 }
 

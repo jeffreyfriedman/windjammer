@@ -17,7 +17,7 @@ src/domain/b.wj:
 ```windjammer
 use crate::domain::a::User
 
-pub fn show(user: User, sink: Vec<User>) -> int {
+pub fn show(user: User, edit sink: Vec<User>) -> int {
     sink.push(user)
     sink.len()
 }

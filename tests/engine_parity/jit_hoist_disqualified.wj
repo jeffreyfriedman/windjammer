@@ -17,7 +17,7 @@ fn mk(n: int) -> Vec<P> {
     v
 }
 
-fn pushing(ps: Vec<P>, cnt: int) {
+fn pushing(edit ps: Vec<P>, cnt: int) {
     let mut i = 0
     while i < cnt {
         let mut j = 0
@@ -33,7 +33,7 @@ fn pushing(ps: Vec<P>, cnt: int) {
     }
 }
 
-fn cloning(ps: Vec<P>) -> f64 {
+fn cloning(edit ps: Vec<P>) -> f64 {
     let mut s = 0.0
     let mut i = 0
     while i < ps.len() {
@@ -50,7 +50,7 @@ fn cloning(ps: Vec<P>) -> f64 {
     s
 }
 
-fn midstmt(ps: Vec<P>) {
+fn midstmt(edit ps: Vec<P>) {
     let mut i = 0
     while i < ps.len() {
         let mut j = 0
@@ -67,7 +67,7 @@ fn midstmt(ps: Vec<P>) {
     }
 }
 
-fn replacing(ps: Vec<P>) {
+fn replacing(edit ps: Vec<P>) {
     let mut i = 0
     while i < ps.len() {
         let mut j = 0
@@ -83,7 +83,7 @@ fn replacing(ps: Vec<P>) {
     }
 }
 
-fn plain(ps: Vec<P>) {
+fn plain(edit ps: Vec<P>) {
     let mut i = 0
     while i < ps.len() {
         let mut j = 0
@@ -110,7 +110,7 @@ fn main() {
     let mut r = 0
     let mut p1 = mk(4)
     while r < 40 {
-        pushing(p1, 3)
+        pushing(edit p1, 3)
         r += 1
     }
     println("${p1.len()} ${total(p1)}")
@@ -118,21 +118,21 @@ fn main() {
     r = 0
     let mut s = 0.0
     while r < 40 {
-        s += cloning(p2)
+        s += cloning(edit p2)
         r += 1
     }
     println("${s} ${total(p2)}")
     let mut p3 = mk(4)
     r = 0
     while r < 100 {
-        midstmt(p3)
+        midstmt(edit p3)
         r += 1
     }
     println("${total(p3)} ${p3[1].n}")
     let mut p4 = mk(4)
     r = 0
     while r < 100 {
-        replacing(p4)
+        replacing(edit p4)
         r += 1
     }
     println("${total(p4)} ${p4[1].n}")
@@ -141,14 +141,14 @@ fn main() {
     let keep = p5[0]
     r = 0
     while r < 100 {
-        plain(p5)
+        plain(edit p5)
         r += 1
     }
     println("${total(p5)} ${keep.a} ${keep.n}")
     let mut p6 = mk(4)
     r = 0
     while r < 100 {
-        plain(p6)
+        plain(edit p6)
         if r == 50 {
             let k2 = p6[1]
             p6[1].a = k2.a - 1000.0

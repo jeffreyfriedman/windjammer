@@ -174,7 +174,8 @@ impl ItemStack {
     }
 }
 
-pub fn remove_items(mut slots: Vec<Option<ItemStack>>, quantity: u32) -> u32 {
+pub fn remove_items(slots: Vec<Option<ItemStack>>, quantity: u32) -> u32 {
+    let mut slots = slots
     let mut removed: u32 = 0
     let mut remaining: u32 = quantity
 
@@ -448,7 +449,7 @@ impl ResourcePool {
 /// THE WINDJAMMER WAY: User writes `pool: ResourcePool` without `mut`,
 /// compiler infers `mut` because .add() requires self
 /// NOTE: string literals auto-convert to string (no .to_string() needed!)
-pub fn fill_pool(pool: ResourcePool) {
+pub fn fill_pool(edit pool: ResourcePool) {
     pool.add("water")
     pool.add("food")
     pool.add("ammo")

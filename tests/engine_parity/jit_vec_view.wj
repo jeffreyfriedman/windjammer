@@ -27,8 +27,7 @@ fn sieve(n: int) -> int {
     count
 }
 
-fn touch(v: &mut Vec<int>, i: int) {
-//~@13+5 ERROR W0001 explicit ownership annotation
+fn touch(edit v: Vec<int>, i: int) {
     v[i] = v[i] + 100
 }
 
@@ -82,8 +81,7 @@ fn main() {
     let mut r = 0
     while r < 50 {
         sum += shared[r]
-        touch(&mut shared, r)
-//~@15+1 ERROR W0004 explicit borrow in function
+        touch(edit shared, r)
         sum += shared[r]
         r += 1
     }
@@ -97,14 +95,13 @@ fn main() {
         u += 1
     }
     let snap = a.clone()
-    let ra = &mut a
     let mut seen = 0
     let mut w = 0
     while w < 100 {
         if a[w] {
             seen += 1
         }
-        ra[w] = true
+        a[w] = true
         if a[w] {
             seen += 1000
         }

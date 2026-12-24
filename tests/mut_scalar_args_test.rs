@@ -1,6 +1,6 @@
-//! Arguments of a scalar or string parameter the callee writes (SPEC-OWN-004): a place argument (local, struct field,
-//! vec element) is the caller's and is written through; a literal, constant or expression argument is a value whose
-//! writes stay in the callee. Every case is built, compiled by rustc, run, and compared with the tree walker.
+//! Scalar and string `edit` parameters (SPEC-OWN-004): a place argument (local, struct field, vec element) is the
+//! caller's and is written through; a literal, constant or expression is first named by a `let mut` local, whose
+//! writes stay with that local. Every case is built, compiled by rustc, run, and compared with the tree walker.
 
 #[path = "common/scratch.rs"]
 mod scratch;
@@ -51,7 +51,7 @@ const CASES: &[(&str, &str, &str)] = &[
         "int: literal, negative literal, expression, call, field, element, loop",
         r#"
 struct P { x: int, v: Vec<int> }
-fn g(x: int) {
+fn g(edit x: int) {
     x += 10
     println("${x}")
 }
@@ -60,18 +60,23 @@ fn main() {
     let mut p = P { x: 1, v: [1, 2, 3] }
     let mut v = [1, 2, 3]
     let mut a = 5
-    g(a)
-    g(7)
-    g(-7)
-    g(a + 1)
-    g(seven())
-    g(p.x)
-    g(p.v[1])
-    g(v[0])
+    g(edit a)
+    let mut t1 = 7
+    g(edit t1)
+    let mut t2 = -7
+    g(edit t2)
+    let mut t3 = a + 1
+    g(edit t3)
+    let mut t4 = seven()
+    g(edit t4)
+    g(edit p.x)
+    g(edit p.v[1])
+    g(edit v[0])
     for i in 0..2 {
-        g(3)
-        g(v[i])
-        g(a)
+        let mut t5 = 3
+        g(edit t5)
+        g(edit v[i])
+        g(edit a)
     }
     println("${a} ${p.x} ${p.v[1]} ${v[0]} ${v[1]}")
 }
@@ -83,17 +88,19 @@ fn main() {
         r#"
 const K: int = 4
 const F: f32 = 0.5
-fn g(x: int) {
+fn g(edit x: int) {
     x += 10
     println("${x}")
 }
-fn h(x: f32) {
+fn h(edit x: f32) {
     x = x * 3.0
     println("${x}")
 }
 fn main() {
-    g(K)
-    h(F)
+    let mut k = K
+    g(edit k)
+    let mut f = F
+    h(edit f)
 }
 "#,
         "14\n1.5",
@@ -101,7 +108,7 @@ fn main() {
     (
         "f32, bool, string and i32 formals",
         r#"
-fn f(x: f32, b: bool, s: string, n: i32) {
+fn f(edit x: f32, edit b: bool, edit s: string, edit n: i32) {
     x = x * 2.0 + x
     b = !b
     s.push_str("!")
@@ -113,10 +120,13 @@ fn main() {
     let mut b = true
     let mut s = "a"
     let mut n: i32 = 2
-    f(x, b, s, n)
-    f(1.5, true, "lit", 3)
-    f(-1.5, false, "lit", -3)
-    f(x + 1.0, !b, s + "z", n + 1)
+    f(edit x, edit b, edit s, edit n)
+    let (mut x1, mut b1, mut s1, mut n1): (f32, bool, string, i32) = (1.5, true, "lit", 3)
+    f(edit x1, edit b1, edit s1, edit n1)
+    let (mut x2, mut b2, mut s2, mut n2): (f32, bool, string, i32) = (-1.5, false, "lit", -3)
+    f(edit x2, edit b2, edit s2, edit n2)
+    let (mut x3, mut b3, mut s3, mut n3) = (x + 1.0, !b, s + "z", n + 1)
+    f(edit x3, edit b3, edit s3, edit n3)
     println("${x} ${b} ${s} ${n}")
 }
 "#,
@@ -127,18 +137,18 @@ fn main() {
         r#"
 struct P { x: int }
 impl P {
-    fn m(self, d: int) {
+    fn m(self, edit d: int) {
         d += self.x
         let total = d
         self.x = total
     }
-    fn s(self, t: string, d: f32, b: bool) {
+    fn s(self, edit t: string, edit d: f32, edit b: bool) {
         t.push_str("!")
         d += 1.0
         b = !b
         println("${t} ${d} ${b} ${self.x}")
     }
-    fn make(n: int) -> P {
+    fn make(edit n: int) -> P {
         n += 1
         let x = n
         P { x: x }
@@ -148,19 +158,28 @@ fn main() {
     let mut p = P { x: 1 }
     let mut v = [1, 2, 3]
     let mut d = 2
-    p.m(d)
-    p.m(3)
-    p.m(-3)
-    p.m(d + 1)
-    p.m(v[2])
-    for i in 0..2 { p.m(1) }
-    let q = P.make(4)
+    p.m(edit d)
+    let mut d1 = 3
+    p.m(edit d1)
+    let mut d2 = -3
+    p.m(edit d2)
+    let mut d3 = d + 1
+    p.m(edit d3)
+    p.m(edit v[2])
+    for i in 0..2 {
+        let mut d4 = 1
+        p.m(edit d4)
+    }
+    let mut n = 4
+    let q = P.make(edit n)
     let mut t = "s"
     let mut e: f32 = 1.0
     let mut b = true
-    p.s(t, e, b)
-    p.s("lit", 2.0, false)
-    p.s("lit" + "z", -2.0, !b)
+    p.s(edit t, edit e, edit b)
+    let (mut t1, mut e1, mut b1): (string, f32, bool) = ("lit", 2.0, false)
+    p.s(edit t1, edit e1, edit b1)
+    let (mut t2, mut e2, mut b2): (string, f32, bool) = ("lit" + "z", -2.0, !b)
+    p.s(edit t2, edit e2, edit b2)
     println("${p.x} ${v[2]} ${d} ${q.x} ${t} ${e} ${b}")
 }
 "#,
@@ -169,17 +188,19 @@ fn main() {
     (
         "reads of the written parameter in the callee, and passing it on",
         r#"
-fn g(x: int) { x += 10 }
+fn g(edit x: int) { x += 10 }
 fn h(x: int) -> int { x * 2 }
-fn f(x: int, y: int) {
+fn f(edit x: int, edit y: int) {
     x += y
     y *= 2
     let mut arr = [0, 0, 0, 0, 0, 0, 0, 0]
     let last = y
     arr[x] = last
-    g(x)
-    g(y + 1)
-    g(2)
+    g(edit x)
+    let mut y1 = y + 1
+    g(edit y1)
+    let mut two = 2
+    g(edit two)
     x = h(x + 1)
     if x > 10 && y != 3 { println("big") }
     println("${x} ${-x} ${arr[3]} ${x.min(y)} ${y.max(x)} ${x as f64} ${(x + 1).abs()}")
@@ -187,8 +208,10 @@ fn f(x: int, y: int) {
 fn main() {
     let mut a = 1
     let mut b = 2
-    f(a, b)
-    f(1, 2)
+    f(edit a, edit b)
+    let mut c = 1
+    let mut e = 2
+    f(edit c, edit e)
     println("${a} ${b}")
 }
 "#,
@@ -197,7 +220,7 @@ fn main() {
     (
         "a binding of the parameter's name is another variable",
         r#"
-fn g(x: int, v: Vec<int>) {
+fn g(edit x: int, v: Vec<int>) {
     x += 1
     let by = x
     let r: int = v.map(|k| k + by).sum()
@@ -211,7 +234,7 @@ fn g(x: int, v: Vec<int>) {
     if let Some(x) = Some(9) { println("${x}") }
     println("${x}")
 }
-fn f(x: int) {
+fn f(edit x: int) {
     x += 1
     let x = 100
     println("${x}")
@@ -219,10 +242,12 @@ fn f(x: int) {
 fn main() {
     let mut a = 1
     let mut v = [1, 2, 3]
-    g(a, v)
-    g(5, v)
-    f(a)
-    f(3)
+    g(edit a, v)
+    let mut five = 5
+    g(edit five, v)
+    f(edit a)
+    let mut three = 3
+    f(edit three)
     println("${a}")
 }
 "#,

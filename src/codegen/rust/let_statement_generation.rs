@@ -1070,11 +1070,11 @@ impl<'ast> CodeGenerator<'ast> {
                     &value_str,
                 );
                 self.own_mut_alias_of_borrowed_text(mutable, value, &mut value_str); self.note_owned_local_after_ref_clone(var_name, value, &value_str);
-
                 if let Some(vn) = var_name {
                     self.reconcile_ambiguous_int_local_after_let(vn, value, &value_str);
                     self.sync_i32_coord_binding_after_let(vn, value, &value_str);
                 }
+                self.move_into_private_copy(pattern, value, mutable, &mut value_str);
                 Self::push_let_value(&mut output, ascription_start, needs_collection_ascription_sv && !needs_mut_ref, value, &value_str);
 
                 // Restore expression context
@@ -1255,7 +1255,7 @@ impl<'ast> CodeGenerator<'ast> {
                     &value_str,
                 );
                 self.note_owned_local_after_ref_clone(var_name, value, &value_str);
-
+                self.move_into_private_copy(pattern, value, mutable, &mut value_str);
                 Self::push_let_value(&mut output, ascription_start, needs_collection_ascription && !needs_mut_ref, value, &value_str);
 
                 // Restore expression context
@@ -1509,6 +1509,28 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// `let mut x = x` (or `let mut x = x` with MutBinding) must move, not auto-clone.
+    /// `let mut n = n` over an owned binding (the private copy of a parameter): the old `n` is unreachable after the
+    /// statement, so the value moves into the copy instead of being cloned.
+    fn move_into_private_copy(
+        &self,
+        pattern: &Pattern,
+        value: &Expression,
+        mutable: bool,
+        value_str: &mut String,
+    ) {
+        if !Self::is_mut_local_self_rebind(pattern, value, mutable) {
+            return;
+        }
+        let Expression::Identifier { name, .. } = value else {
+            return;
+        };
+        if *value_str == format!("{name}.clone()")
+            && !self.identifier_binding_already_rust_ref(name)
+        {
+            *value_str = name.to_string();
+        }
+    }
+
     fn is_mut_local_self_rebind(
         pattern: &Pattern,
         value: &Expression,

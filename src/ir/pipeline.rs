@@ -260,9 +260,26 @@ impl IrPipeline {
                 // Ensure mutated parameters retain MutRef after solver write-back.
                 // Returned params (e.g. `mut clip: T` consumed at return) stay owned, and so do params declared
                 // `mut`: the callee's own copy (SPEC-OWN-008, OWN-MUT-PARAM-COPY).
-                for param_name in &ir_fn.mutated_params.clone() {
-                    let declared_mut = af.decl.parameters.iter().any(|p| p.name == *param_name && p.is_mutable);
-                    if af.returned_parameters.contains(param_name) || declared_mut {
+                // A parameter declared `edit` is the caller's place (SPEC-OWN-004), whatever its value is also passed to.
+                let edits = af
+                    .decl
+                    .parameters
+                    .iter()
+                    .filter(|p| crate::parser::edit_marker::is_edit_parameter(p))
+                    .map(|p| p.name.clone());
+                for param_name in &ir_fn
+                    .mutated_params
+                    .iter()
+                    .cloned()
+                    .chain(edits)
+                    .collect::<Vec<_>>()
+                {
+                    let declared = af.decl.parameters.iter().find(|p| p.name == *param_name);
+                    let edit = declared.is_some_and(crate::parser::edit_marker::is_edit_parameter);
+                    if !edit
+                        && (af.returned_parameters.contains(param_name)
+                            || declared.is_some_and(|p| p.is_mutable))
+                    {
                         continue;
                     }
                     if let Some(st) = ir_fn.param_types.get_mut(param_name) {

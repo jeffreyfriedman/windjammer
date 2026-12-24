@@ -1,23 +1,28 @@
-// A function whose unit is refused at every entry (the same vector bound to two parameters, `osr::params_alias`) hands a
+// A function whose unit is refused at every entry (five `edit` vectors, more than `osr::params_alias` inspects) hands a
 // loop's compilation over once: the loop is compiled as a loop afterwards, so the function still runs in machine code.
 // The firing gate asserts `loopdefer` is 1 here and that the loop is compiled.
-fn both(a: Vec<int>, b: Vec<int>) {
+fn five(edit a: Vec<int>, edit b: Vec<int>, edit c: Vec<int>, edit d: Vec<int>, edit e: Vec<int>) {
     let mut i = 0
     while i < a.len() {
         if i < 1 {
-            b[0] = (b[0] + 1) % 1000003
+            b[0] = (b[0] + c[0] + 1) % 1000003
+            d[0] = (d[0] + e[0]) % 1000003
         }
-        a[i] = (a[i] + b[0]) % 1000003
+        a[i] = (a[i] + b[0] + d[0]) % 1000003
         i += 1
     }
 }
 
 fn main() {
     let mut v: Vec<int> = [1, 2, 3]
+    let mut w: Vec<int> = [4]
+    let mut x: Vec<int> = [5]
+    let mut y: Vec<int> = [6]
+    let mut z: Vec<int> = [7]
     let mut k = 0
     while k < 3000 {
-        both(v, v)
+        five(edit v, edit w, edit x, edit y, edit z)
         k += 1
     }
-    println("${v[0]} ${v[1]} ${v[2]}")
+    println("${v[0]} ${v[1]} ${v[2]} ${w[0]} ${y[0]}")
 }

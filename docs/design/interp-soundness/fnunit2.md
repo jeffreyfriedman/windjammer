@@ -107,8 +107,9 @@ Mutation testing left three survivors; each is now either killed by a test or pr
   one vec read and write the same memory; every operation that moves or resizes the body (`push`, `index_set`,
   `field_set`, any closure-run statement) calls `clear_rows`/drops views of the whole `Ctx`, not of one slot; a view
   is built only on a unique `Rc` (`fill`: `Rc::get_mut`), which two aliases of one cell satisfy together. The refusal stays
-  and is PINNED by `function_units_refuse_aliased_parameters` (fnunit must be 0 on `jit_fnunit_alias.wj`), which fails on
-  the mutant (fnunit 96). Comment at `params_alias`.
+  as a second line. Since 0.50.0 no checked program reaches it: two `edit` arguments that reach one place are WJ0219
+  (`function_units_never_see_aliased_parameters`; the program moved to `diagnostics_oracle/check/edit_args_alias_vec.wj`).
+  Comment at `params_alias`.
 * M1 (end exit drops the parameter spills; also the struct variant M1s): equivalent, proof. At the end exit the frame dies
   (`leave_compiled`). A spill of a parameter reaches (a) the callee's own plain slot, dead, or (b) a boxed cell. A cell
   is observable after the end only if something else holds it: a caller place (a `Value::Ref` chain: such a parameter

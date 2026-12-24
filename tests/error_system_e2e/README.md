@@ -30,11 +30,11 @@ Tests undefined symbol errors:
 **Expected**: "Variable not found", "Function not found" messages
 
 ### `test_borrow_errors.wj`
-Tests borrow checker errors:
-- Immutable borrow after mutable borrow
-- Multiple mutable borrows
+Two names for one vector, written with `&mut`:
+- a shared borrow beside a `&mut` one
+- two `&mut` borrows of one place
 
-**Expected**: "Cannot modify" or borrow-related messages
+**Expected**: WJ0220 at each `&mut`: Windjammer writes the place itself, so the aliases never exist
 
 ### `test_mutability_errors.wj`
 Tests mutability errors:

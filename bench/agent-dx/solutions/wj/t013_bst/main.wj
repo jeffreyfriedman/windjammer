@@ -107,11 +107,11 @@ impl Tree {
         true
     }
 
-    fn gather(self, node: i64, out: Vec<i64>) {
+    fn gather(self, node: i64, edit out: Vec<i64>) {
         if node < 0 { return }
-        self.gather(self.left[node as usize], out)
+        self.gather(self.left[node as usize], edit out)
         out.push(self.keys[node as usize])
-        self.gather(self.right[node as usize], out)
+        self.gather(self.right[node as usize], edit out)
     }
 
     fn height_of(self, node: i64) -> i64 {
@@ -153,7 +153,7 @@ fn main() {
             println("${t.height_of(t.root)}")
         } else {
             let mut items: Vec<i64> = Vec::new()
-            t.gather(t.root, items)
+            t.gather(t.root, edit items)
             if cmd == "inorder" {
                 if items.len() == 0 {
                     println("<empty>")

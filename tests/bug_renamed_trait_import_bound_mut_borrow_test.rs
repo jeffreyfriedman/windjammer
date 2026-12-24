@@ -10,7 +10,8 @@
 //! A trait bound written with a renamed import (`use crate::net::Bump as NetPort`, then `P: NetPort`,
 //! `where Q: NetPort` or `impl NetPort`) names the imported trait. A parameter whose bound method writes its
 //! receiver is a mutable borrow at the call site, exactly as with the trait's own name: the compiled program
-//! prints what the interpreter prints.
+//! prints what the interpreter prints. A parameter changed through such a bound is declared `edit` (WJ0218), and an
+//! unmarked one is refused whichever way the bound is written.
 
 use std::path::Path;
 use std::process::Command;
@@ -35,16 +36,16 @@ impl Bump for Port {
 const CONN: &str = r#"
 use crate::net::Bump as NetPort
 
-pub fn connect<P: NetPort>(p: P) {
+pub fn connect<P: NetPort>(edit p: P) {
     p.bump(10)
     p.bump(10)
 }
 
-pub fn link<Q>(q: Q) where Q: NetPort {
+pub fn link<Q>(edit q: Q) where Q: NetPort {
     q.bump(1)
 }
 
-pub fn plug(r: impl NetPort) {
+pub fn plug(edit r: impl NetPort) {
     r.bump(100)
 }
 "#;
@@ -55,11 +56,11 @@ mod conn
 
 fn main() {
     let mut port = net::Port { count: 0 }
-    conn::connect(port)
+    conn::connect(edit port)
     let a = port.count
-    conn::link(port)
+    conn::link(edit port)
     let b = port.count
-    conn::plug(port)
+    conn::plug(edit port)
     println("${a} ${b} ${port.count}")
 }
 "#;
@@ -81,14 +82,14 @@ mod net {
 
 use net::Bump as NetPort
 
-fn connect<P: NetPort>(p: P) {
+fn connect<P: NetPort>(edit p: P) {
     p.bump(10)
     p.bump(10)
 }
 
 fn main() {
     let mut port = net::Port { count: 0 }
-    connect(port)
+    connect(edit port)
     println("${port.count}")
 }
 "#;
@@ -174,4 +175,71 @@ fn renamed_trait_bound_in_one_file_borrows_mutably() {
 
     assert_eq!(interpreted(&main_wj), "20");
     assert_eq!(compiled(&main_wj, tmp.path()), "20");
+}
+
+/// `wj check` on `main_wj`: its exit status and its output.
+fn check(main_wj: &Path) -> (bool, String) {
+    let o = Command::new(wj())
+        .arg("check")
+        .arg(main_wj)
+        .output()
+        .expect("wj check");
+    (
+        o.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
+}
+
+/// Must fail without the bound resolution: a parameter changed through a method of a trait bound written with a
+/// renamed import (`P: NetPort`, `where Q: NetPort`, `impl NetPort`) is a change of the caller's value, so a
+/// parameter without `edit` is refused (WJ0218), as it is under the trait's own name. Without it the change was
+/// silently lost in both engines (the programs printed 0).
+#[test]
+fn an_unmarked_parameter_changed_through_a_renamed_bound_is_refused() {
+    let tmp = TempDir::new().expect("tempdir");
+    let src = tmp.path().join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("net.wj"), NET).unwrap();
+    std::fs::write(src.join("conn.wj"), CONN.replace("edit ", "")).unwrap();
+    std::fs::write(src.join("main.wj"), MAIN.replace("edit ", "")).unwrap();
+    let (ok, out) = check(&src.join("main.wj"));
+    assert!(!ok, "{out}");
+    for p in ["p", "q", "r"] {
+        assert!(
+            out.contains(&format!(
+                "error[WJ0218]: parameter `{p}` is changed but is not declared `edit`"
+            )),
+            "`{p}`:\n{out}"
+        );
+    }
+
+    let single = tmp.path().join("single.wj");
+    std::fs::write(&single, SINGLE_FILE.replace("edit ", "")).unwrap();
+    let (ok, out) = check(&single);
+    assert!(
+        !ok && out.contains("error[WJ0218]: parameter `p` is changed but is not declared `edit`"),
+        "{out}"
+    );
+}
+
+/// The bound is read in a nested module from that module's own `use`, not the file's.
+#[test]
+fn a_renamed_bound_in_a_nested_module_reads_that_modules_import() {
+    let tmp = TempDir::new().expect("tempdir");
+    let main_wj = tmp.path().join("main.wj");
+    let nested = SINGLE_FILE.replace("edit ", "").replace(
+        "use net::Bump as NetPort\n\nfn connect<P: NetPort>(p: P) {\n    p.bump(10)\n    p.bump(10)\n}\n",
+        "mod wire {\n    use super::net::Bump as NetPort\n\n    pub fn connect<P: NetPort>(p: P) {\n        p.bump(10)\n    }\n}\n",
+    ).replace("    connect(port)\n", "    wire::connect(port)\n");
+    assert!(nested.contains("mod wire"), "{nested}");
+    std::fs::write(&main_wj, nested).unwrap();
+    let (ok, out) = check(&main_wj);
+    assert!(
+        !ok && out.contains("error[WJ0218]: parameter `p` is changed but is not declared `edit`"),
+        "{out}"
+    );
 }

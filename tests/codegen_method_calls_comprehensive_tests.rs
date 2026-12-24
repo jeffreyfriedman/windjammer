@@ -95,7 +95,8 @@ impl Counter {
     }
 }
 
-pub fn use_counter(mut c: Counter) {
+pub fn use_counter(c: Counter) {
+    let mut c = c
     c.increment()
 }
 "#;

@@ -147,6 +147,9 @@ impl<'ast> Analyzer<'ast> {
         registry: Option<&super::SignatureRegistry>,
         visited: &mut HashSet<String>,
     ) -> bool {
+        if self.passes_self_field_as_edit(expr) {
+            return true;
+        }
         match expr {
             Expression::MethodCall { object, method, .. } => {
                 // Signature lookup only when the receiver is `self` or traces to `self`.
@@ -222,6 +225,20 @@ impl<'ast> Analyzer<'ast> {
             }
             _ => false,
         }
+    }
+
+    /// A call or method call with an `edit self.<place>` argument writes a field of `self` (the marker is the
+    /// contract: no signature lookup needed, the same in every module).
+    fn passes_self_field_as_edit(&self, expr: &Expression) -> bool {
+        let arguments = match expr {
+            Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => {
+                arguments
+            }
+            _ => return false,
+        };
+        arguments.iter().any(|(_, a)| {
+            matches!(a, Expression::Unary { op: crate::parser::UnaryOp::MutRef, operand, .. } if self.expression_is_self_field_access(operand))
+        })
     }
 
     fn function_call_argument_expects_mut_borrow(

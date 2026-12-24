@@ -185,14 +185,14 @@ fn test_vec_remove_no_ref() {
     compile_and_check(
         "vec_remove_no_ref",
         r#"
-fn remove_at(items: Vec<string>, idx: usize) {
+fn remove_at(edit items: Vec<string>, idx: usize) {
     items.remove(idx)
 }
 
 fn main() {
     let mut items = Vec::new()
     items.push("hello".to_string())
-    remove_at(items, 0)
+    remove_at(edit items, 0)
 }
 "#,
         &["items.remove(idx)"],

@@ -24,7 +24,7 @@ sketch in interp-struct-vec-loops.md section 6 in three places, each of which re
    when it starts, as `run_stmt` does. The only views that cross the call are *moved* through an explicit `Handoff`
    value that lives on the Rust stack (never in `Interpreter`), and each moved view is re-validated by O(1) checks
    when the callee adopts it. "Reload after call" is therefore not a lowering-time proof. It is the run-time rule
-   "a call clears", which already holds for `run_stmt` and is tested by the `fnviews` and `vecstale` mutants.
+   "a call clears", which already holds for `run_stmt` and is tested by the `fnviews` and `cellhitstale` mutants.
 3. **One code path for the call.** The native call runs the closure engine's own call-site object
    (`expr.rs` `Site`, shared through an `Rc`) with its own argument codes. Native code does not evaluate arguments,
    does not resolve the callee by name, and does not build `Value`s. Evaluation order, shadowing, `place::arg`

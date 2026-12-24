@@ -366,7 +366,7 @@ fn by_value_scalar_forwarded_through_indexed_receiver_across_modules() {
     project_compiles(&[
         (
             "src/channel.wj",
-            "pub struct Channel {\n    pub volume: f32,\n}\n\nimpl Channel {\n    pub fn set_volume(self, mut volume: f32) {\n        volume = volume * 0.5\n        self.volume = volume\n    }\n}\n",
+            "pub struct Channel {\n    pub volume: f32,\n}\n\nimpl Channel {\n    pub fn set_volume(self, volume: f32) {\n        let mut volume = volume\n        volume = volume * 0.5\n        self.volume = volume\n    }\n}\n",
         ),
         (
             "src/mixer.wj",
@@ -406,7 +406,8 @@ fn mutated_by_value_param_moved_into_field_stays_owned() {
 }
 
 impl Bus {
-    pub fn set_levels(self, mut volume: Vec<f32>) {
+    pub fn set_levels(self, volume: Vec<f32>) {
+        let mut volume = volume
         volume.push(1.0)
         self.levels = volume
     }

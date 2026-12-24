@@ -1,7 +1,10 @@
-// expect: rustc:WJ0016
+// expect: WJ0220
+// oracle: check
 fn main() {
     let mut v = [1, 2, 3]
     let a = &mut v
+//~@13+6 ERROR WJ0220 `&mut` is not written
     let b = &mut v
+//~@13+6 ERROR WJ0220 `&mut` is not written
     println("${a.len()} ${b.len()}")
 }

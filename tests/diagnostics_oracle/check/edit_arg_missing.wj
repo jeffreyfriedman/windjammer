@@ -1,0 +1,11 @@
+// expect: WJ0218
+fn bump(edit n: int) {
+    n += 1
+}
+
+fn main() {
+    let mut a = 1
+    bump(a)
+//~      ^ ERROR WJ0218 `bump` changes `a`, so the call says `edit`
+    println("${a}")
+}

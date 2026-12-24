@@ -3,6 +3,6 @@ use reg_cpu::register_cpu
 
 fn main() {
     let mut reg = Registry::new()
-    register_cpu(reg)
+    register_cpu(edit reg)
     println("registered=${reg.len()}")
 }

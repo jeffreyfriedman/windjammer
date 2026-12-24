@@ -35,6 +35,13 @@ impl<'ast> CodeGenerator<'ast> {
                     "{}: windjammer_runtime::ffi::FfiString",
                     param.name
                 ));
+            } else if crate::parser::edit_marker::is_edit_parameter(param) {
+                // `edit state: S` lends the caller's value: the foreign side receives `&mut S`
+                params.push(format!(
+                    "{}: &mut {}",
+                    param.name,
+                    self.type_to_rust(&param.type_)
+                ));
             } else {
                 params.push(format!(
                     "{}: {}",

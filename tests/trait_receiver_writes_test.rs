@@ -1,6 +1,7 @@
 //! A parameter whose type is a trait bound (`impl Meter`, `<D: Meter>`, `where D: Meter`, `dyn Meter`) is written when the
-//! body calls a method of the trait that some implementation writes through (SPEC-OWN-004): the caller's value changes
-//! in the walker, the resolved interpreter and compiled Rust, and the caller's variable needs `mut` (WJ0051).
+//! body calls a method of the trait that some implementation writes through (SPEC-OWN-004). Declared `edit` and passed
+//! with `edit`, the caller's value changes in the walker, the resolved interpreter and compiled Rust, and the caller's
+//! variable needs `mut` (WJ0051).
 
 #[path = "common/scratch.rs"]
 mod scratch;
@@ -70,33 +71,37 @@ const DECLARED: &[(&str, &str)] = &[
 
 /// `(name, functions, body of main, printed)`; `@` is a `Pump` literal. The variable the program changes is `p`.
 const PROGRAMS: &[(&str, &str, &str, &str)] = &[
-    ("impl", "fn go(d: impl Meter) { d.tick() }", "let mut p = @\n    go(p)", "6"),
-    ("generic", "fn go<Dev: Meter>(d: Dev) { d.tick() }", "let mut p = @\n    go(p)", "6"),
-    ("where", "fn go<Dev>(d: Dev) where Dev: Meter { d.tick() }", "let mut p = @\n    go(p)", "6"),
-    ("dyn", "fn go(d: dyn Meter) { d.tick() }", "let mut p = @\n    go(p)", "6"),
-    ("ref_dyn", "fn go(d: &mut dyn Meter) { d.tick() }", "let mut p = @\n    go(p)", "6"),
-    ("forwarded", "fn go(d: impl Meter) { d.tick() }\nfn on(d: impl Meter) { go(d) }", "let mut p = @\n    on(p)", "6"),
-    ("forwarded_first", "fn on(d: impl Meter) { go(d) }\nfn go(d: impl Meter) { d.tick() }", "let mut p = @\n    on(p)", "6"),
-    ("forwarded_generic", "fn on<Dev: Meter>(d: Dev) { go(d) }\nfn go<Dev: Meter>(d: Dev) { d.tick() }", "let mut p = @\n    on(p)", "6"),
-    ("forwarded_dyn", "fn on(d: dyn Meter) { go(d) }\nfn go(d: dyn Meter) { d.tick() }", "let mut p = @\n    on(p)", "6"),
-    ("recursive", "fn go(d: impl Meter, k: int) {\n    if k > 0 {\n        d.tick()\n        go(d, k - 1)\n    }\n}", "let mut p = @\n    go(p, 2)", "11"),
-    ("twice", "fn go(d: impl Meter) { d.tick() }", "let mut p = @\n    go(p)\n    go(p)", "11"),
-    ("element", "fn go(d: impl Meter) { d.tick() }", "let mut p = [@]\n    go(p[0])", "[0]6"),
-    ("field", "struct Rig { pump: Pump }\nfn go<Dev: Meter>(d: Dev) { d.tick() }", "let mut p = Rig { pump: @ }\n    go(p.pump)", ".pump6"),
-    ("field_of_parameter", "struct Rig { pump: Pump }\nfn go(d: impl Meter) { d.tick() }\nfn on(r: Rig) { go(r.pump) }", "let mut p = Rig { pump: @ }\n    on(p)", ".pump6"),
-    ("element_of_parameter", "fn go(d: impl Meter) { d.tick() }\nfn on(v: Vec<Pump>) { go(v[0]) }", "let mut p = [@]\n    on(p)", "[0]6"),
-    ("own_field", "struct Rig { pump: Pump }\nimpl Rig {\n    fn on(self) { go(self.pump) }\n}\nfn go(d: impl Meter) { d.tick() }", "let mut p = Rig { pump: @ }\n    p.on()", ".pump6"),
-    ("method_argument", "struct Hand { k: int }\nimpl Hand {\n    fn turn(self, d: impl Meter) { d.tick() }\n}", "let mut p = @\n    let h = Hand { k: 1 }\n    h.turn(p)", "6"),
-    ("associated_argument", "struct Hand { k: int }\nimpl Hand {\n    fn turn(d: impl Meter) { d.tick() }\n}", "let mut p = @\n    Hand::turn(p)", "6"),
-    ("in_a_loop", "fn go(d: impl Meter) { d.tick() }", "let mut p = @\n    for i in 0..3 {\n        go(p)\n    }", "16"),
+    ("impl", "fn go(edit d: impl Meter) { d.tick() }", "let mut p = @\n    go(edit p)", "6"),
+    ("generic", "fn go<Dev: Meter>(edit d: Dev) { d.tick() }", "let mut p = @\n    go(edit p)", "6"),
+    ("where", "fn go<Dev>(edit d: Dev) where Dev: Meter { d.tick() }", "let mut p = @\n    go(edit p)", "6"),
+    ("dyn", "fn go(edit d: dyn Meter) { d.tick() }", "let mut p = @\n    go(edit p)", "6"),
+    ("forwarded", "fn go(edit d: impl Meter) { d.tick() }\nfn on(edit d: impl Meter) { go(edit d) }", "let mut p = @\n    on(edit p)", "6"),
+    ("forwarded_first", "fn on(edit d: impl Meter) { go(edit d) }\nfn go(edit d: impl Meter) { d.tick() }", "let mut p = @\n    on(edit p)", "6"),
+    ("forwarded_generic", "fn on<Dev: Meter>(edit d: Dev) { go(edit d) }\nfn go<Dev: Meter>(edit d: Dev) { d.tick() }", "let mut p = @\n    on(edit p)", "6"),
+    ("forwarded_dyn", "fn on(edit d: dyn Meter) { go(edit d) }\nfn go(edit d: dyn Meter) { d.tick() }", "let mut p = @\n    on(edit p)", "6"),
+    ("recursive", "fn go(edit d: impl Meter, k: int) {\n    if k > 0 {\n        d.tick()\n        go(edit d, k - 1)\n    }\n}", "let mut p = @\n    go(edit p, 2)", "11"),
+    ("twice", "fn go(edit d: impl Meter) { d.tick() }", "let mut p = @\n    go(edit p)\n    go(edit p)", "11"),
+    ("element", "fn go(edit d: impl Meter) { d.tick() }", "let mut p = [@]\n    go(edit p[0])", "[0]6"),
+    ("field", "struct Rig { pump: Pump }\nfn go<Dev: Meter>(edit d: Dev) { d.tick() }", "let mut p = Rig { pump: @ }\n    go(edit p.pump)", ".pump6"),
+    ("field_of_parameter", "struct Rig { pump: Pump }\nfn go(edit d: impl Meter) { d.tick() }\nfn on(edit r: Rig) { go(edit r.pump) }", "let mut p = Rig { pump: @ }\n    on(edit p)", ".pump6"),
+    ("element_of_parameter", "fn go(edit d: impl Meter) { d.tick() }\nfn on(edit v: Vec<Pump>) { go(edit v[0]) }", "let mut p = [@]\n    on(edit p)", "[0]6"),
+    ("own_field", "struct Rig { pump: Pump }\nimpl Rig {\n    fn on(self) { go(edit self.pump) }\n}\nfn go(edit d: impl Meter) { d.tick() }", "let mut p = Rig { pump: @ }\n    p.on()", ".pump6"),
+    ("method_argument", "struct Hand { k: int }\nimpl Hand {\n    fn turn(self, edit d: impl Meter) { d.tick() }\n}", "let mut p = @\n    let h = Hand { k: 1 }\n    h.turn(edit p)", "6"),
+    ("associated_argument", "struct Hand { k: int }\nimpl Hand {\n    fn turn(edit d: impl Meter) { d.tick() }\n}", "let mut p = @\n    Hand::turn(edit p)", "6"),
+    ("in_a_loop", "fn go(edit d: impl Meter) { d.tick() }", "let mut p = @\n    for i in 0..3 {\n        go(edit p)\n    }", "16"),
     ("generic_struct", "struct Case<Dev> { dev: Dev }\nimpl<Dev: Meter> Case<Dev> {\n    fn run(self) { self.dev.tick() }\n}", "let mut p = Case { dev: @ }\n    p.run()", ".dev6"),
-    ("generic_impl", "struct Hand<Dev> { k: int, at: Option<Dev> }\nimpl<Dev: Meter> Hand<Dev> {\n    fn turn(self, d: Dev) { d.tick() }\n}", "let mut p = @\n    let h: Hand<Pump> = Hand { k: 1, at: None }\n    h.turn(p)", "6"),
-    ("two_bounds", "trait Seen {\n    fn seen(self) -> int\n}\nimpl Seen for Pump {\n    fn seen(self) -> int { self.n }\n}\nfn go<Dev: Seen + Meter>(d: Dev) { d.tick() }", "let mut p = @\n    go(p)", "6"),
-    ("supertrait", "trait Gauge: Meter {\n    fn gauge(self) -> int\n}\nimpl Gauge for Pump {\n    fn gauge(self) -> int { self.n }\n}\nfn go(d: impl Gauge) { d.tick() }", "let mut p = @\n    go(p)", "6"),
-    ("in_text", "trait Shown {\n    fn shown(self) -> int\n}\nimpl Shown for Pump {\n    fn shown(self) -> int {\n        self.n += 5\n        self.n\n    }\n}\nfn go(d: impl Shown) { println(\"${d.shown()}\") }", "let mut p = @\n    go(p)", "6|6"),
-    ("path_call", "fn go<Dev: Meter>(d: Dev) { Meter::tick(d) }", "let mut p = @\n    go(p)", "6"),
-    ("mut_is_a_copy", "fn go(mut d: impl Meter) { d.tick() }", "let mut p = @\n    go(p)", "1"),
+    ("generic_impl", "struct Hand<Dev> { k: int, at: Option<Dev> }\nimpl<Dev: Meter> Hand<Dev> {\n    fn turn(self, edit d: Dev) { d.tick() }\n}", "let mut p = @\n    let h: Hand<Pump> = Hand { k: 1, at: None }\n    h.turn(edit p)", "6"),
+    ("two_bounds", "trait Seen {\n    fn seen(self) -> int\n}\nimpl Seen for Pump {\n    fn seen(self) -> int { self.n }\n}\nfn go<Dev: Seen + Meter>(edit d: Dev) { d.tick() }", "let mut p = @\n    go(edit p)", "6"),
+    ("supertrait", "trait Gauge: Meter {\n    fn gauge(self) -> int\n}\nimpl Gauge for Pump {\n    fn gauge(self) -> int { self.n }\n}\nfn go(edit d: impl Gauge) { d.tick() }", "let mut p = @\n    go(edit p)", "6"),
+    ("in_text", "trait Shown {\n    fn shown(self) -> int\n}\nimpl Shown for Pump {\n    fn shown(self) -> int {\n        self.n += 5\n        self.n\n    }\n}\nfn go(edit d: impl Shown) { println(\"${d.shown()}\") }", "let mut p = @\n    go(edit p)", "6|6"),
+    ("path_call", "fn go<Dev: Meter>(edit d: Dev) { Meter::tick(edit d) }", "let mut p = @\n    go(edit p)", "6"),
+    ("private_copy", "fn go(d: impl Meter) {\n    let mut d = d\n    d.tick()\n}", "let mut p = @\n    go(p)", "1"),
 ];
+
+/// A program of `PROGRAMS` with every `edit` taken out: the shape a function takes when nothing is changed.
+fn unmarked(s: &str) -> String {
+    s.replace("edit ", "")
+}
 
 fn main_of(body: &str, want: &str, copy: bool) -> (String, String) {
     let (place, want) = match want.find(|c: char| c.is_ascii_digit()) {
@@ -129,7 +134,7 @@ fn a_write_through_a_trait_method_is_the_callers_on_every_engine() {
     for copy in [true, false] {
         for (name, items, body, want) in PROGRAMS {
             // a moved value passed to `mut d` is a move: the copy is the Copy struct's
-            if !copy && (*name == "mut_is_a_copy" || *name == "in_text") {
+            if !copy && (*name == "private_copy" || *name == "in_text") {
                 continue;
             }
             let (main, want) = main_of(body, want, copy);
@@ -158,10 +163,24 @@ fn any_implementation_that_writes_makes_the_method_a_write() {
     let two = "struct Idle { n: int }\nimpl Meter for Idle {\n    fn tick(self) { println(\"${self.n}\") }\n}\n";
     let mut programs = Vec::new();
     for (name, items, body, _) in &PROGRAMS[..4] {
-        let body = body.replace("go(p)", "go(p)\n    let mut i = Idle { n: 9 }\n    go(i)");
+        let body = body.replace(
+            "go(edit p)",
+            "go(edit p)\n    let mut i = Idle { n: 9 }\n    go(edit i)",
+        );
         let (main, _) = main_of(&body, "6", true);
-        programs.push((format!("two {name}"), format!("{}{two}{items}\n{main}", head("fn tick(self)", WRITES, true)), "9|6".to_string()));
-        let (main, _) = main_of(&body.replace("\n    let mut i = Idle { n: 9 }\n    go(i)", ""), "6", true);
+        programs.push((
+            format!("two {name}"),
+            format!(
+                "{}{two}{items}\n{main}",
+                head("fn tick(self)", WRITES, true)
+            ),
+            "9|6".to_string(),
+        ));
+        let (main, _) = main_of(
+            &body.replace("\n    let mut i = Idle { n: 9 }\n    go(edit i)", ""),
+            "6",
+            true,
+        );
         programs.push((
             format!("default {name}"),
             format!("{}{items}\n{main}", head("fn add(self, k: int)\n    fn tick(self) { self.add(5) }", "fn add(self, k: int) { self.n += k }", true)),
@@ -181,13 +200,21 @@ fn any_implementation_that_writes_makes_the_method_a_write() {
 #[test]
 fn a_trait_whose_implementations_only_read_asks_for_nothing() {
     let reads = "fn tick(self) { println(\"${self.n}\") }";
-    let other = "trait Other {\n    fn tick(self)\n}\nstruct Busy { n: int }\nimpl Other for Busy {\n    fn tick(self) { self.n += 5 }\n}\nfn busy(d: impl Other) { d.tick() }\n";
+    let other = "trait Other {\n    fn tick(self)\n}\nstruct Busy { n: int }\nimpl Other for Busy {\n    fn tick(self) { self.n += 5 }\n}\nfn busy(edit d: impl Other) { d.tick() }\n";
     let mut programs = Vec::new();
     for (name, items, _, _) in &PROGRAMS[..4] {
         for (kind, other) in [("alone", ""), ("homonym", other)] {
             for copy in [true, false] {
                 let (main, _) = main_of("let p = @\n    go(p)\n    go(p)", "1", copy);
-                programs.push((format!("{name} {kind} copy={copy}"), format!("{}{other}{items}\n{main}", head("fn tick(self)", reads, copy)), "1|1|1".to_string()));
+                programs.push((
+                    format!("{name} {kind} copy={copy}"),
+                    format!(
+                        "{}{other}{}\n{main}",
+                        head("fn tick(self)", reads, copy),
+                        unmarked(items)
+                    ),
+                    "1|1|1".to_string(),
+                ));
             }
         }
     }
@@ -202,7 +229,7 @@ const BOUNDS: &[&str] = &["impl", "generic", "where", "dyn", "generic_impl", "tw
 fn a_method_of_the_same_name_elsewhere_says_nothing() {
     let others = |body: &str| {
         let of_trait = |decl: &str| {
-            format!("trait Other {{\n    {decl}\n}}\nstruct Busy {{ n: int }}\nimpl Other for Busy {{\n    fn tick(self) {{ {body} }}\n}}\nfn busy(d: impl Other) {{ d.tick() }}\n")
+            format!("trait Other {{\n    {decl}\n}}\nstruct Busy {{ n: int }}\nimpl Other for Busy {{\n    fn tick(self) {{ {body} }}\n}}\nfn busy(edit d: impl Other) {{ d.tick() }}\n")
         };
         [of_trait("fn tick(self)"), of_trait("fn tick(&mut self)"), format!("struct Busy {{ n: int }}\nimpl Busy {{\n    fn tick(self) {{ {body} }}\n}}\n")]
     };
@@ -212,9 +239,21 @@ fn a_method_of_the_same_name_elsewhere_says_nothing() {
         for before in [true, false] {
             let place = |other: &str, own: String| if before { format!("{other}{own}") } else { format!("{own}{other}") };
             for (k, other) in others("self.n += 5").iter().enumerate() {
-                let (main, _) = main_of(&body.replace("let mut p", "let p"), "1", true);
-                let own = format!("{}{items}\n", head("fn tick(self)", &format!("fn tick(self) {{ {reads} }}"), true));
-                programs.push((format!("{name} reads {k} {before}"), place(other, own) + &main, "1|1".to_string()));
+                let (main, _) = main_of(&unmarked(&body.replace("let mut p", "let p")), "1", true);
+                let own = format!(
+                    "{}{}\n",
+                    head(
+                        "fn tick(self)",
+                        &format!("fn tick(self) {{ {reads} }}"),
+                        true
+                    ),
+                    unmarked(items)
+                );
+                programs.push((
+                    format!("{name} reads {k} {before}"),
+                    place(other, own) + &main,
+                    "1|1".to_string(),
+                ));
             }
             for (k, other) in others(reads).iter().enumerate().filter(|(k, _)| *k != 1) {
                 for decl in ["fn tick(self)", "fn tick(&mut self)"] {
@@ -272,7 +311,7 @@ fn refused(p: &Path, scratch: &Scratch, code: &str, what: &str) -> Vec<String> {
 #[test]
 fn an_immutable_local_is_refused_by_every_engine() {
     let mut bad = Vec::new();
-    for (name, items, body, want) in PROGRAMS.iter().filter(|p| p.0 != "mut_is_a_copy") {
+    for (name, items, body, want) in PROGRAMS.iter().filter(|p| p.0 != "private_copy") {
         let scratch = Scratch::new("trait_receivers_immut");
         let p = scratch.join("main.wj");
         let (main, want) = main_of(&body.replace("let mut p", "let p"), want, true);
@@ -287,8 +326,8 @@ fn an_immutable_local_is_refused_by_every_engine() {
     assert!(bad.is_empty(), "{} wrong:\n{}", bad.len(), bad.join("\n"));
 }
 
-/// A trait that declares `&self` refuses the writing implementation (WJ0203); a written bound parameter that is also
-/// given away is WJ0211.
+/// A trait that declares `&self` refuses the writing implementation (WJ0203); a bound parameter without `edit` that is
+/// written and also given away is WJ0211.
 #[test]
 fn what_cannot_be_the_callers_is_one_error_on_every_engine() {
     let mut bad = Vec::new();
@@ -317,7 +356,7 @@ fn package(scratch: &Scratch, function: &str, forwarder: &str, imp: &str) -> Pat
         ("pump.wj", format!("use crate::meter::Meter\npub struct Pump {{ pub n: int }}\nimpl Meter for Pump {{\n    {imp}\n}}\n")),
         ("drive.wj", format!("use crate::meter::Meter\npub {function}\n")),
         ("ahead.wj", format!("use crate::meter::Meter\nuse crate::drive::go\npub {forwarder}\n")),
-        ("main.wj", "mod meter\nmod pump\nmod drive\nmod ahead\nuse crate::pump::Pump\nuse crate::ahead::on\nfn main() {\n    let mut p = Pump { n: 1 }\n    on(p)\n    println(\"${p.n}\")\n}\n".to_string()),
+        ("main.wj", "mod meter\nmod pump\nmod drive\nmod ahead\nuse crate::pump::Pump\nuse crate::ahead::on\nfn main() {\n    let mut p = Pump { n: 1 }\n    on(edit p)\n    println(\"${p.n}\")\n}\n".to_string()),
     ] {
         std::fs::write(src.join(file), body).unwrap();
     }
@@ -340,9 +379,21 @@ fn package_compiled(src: &Path, scratch: &Scratch) -> Result<String, String> {
 fn a_write_in_another_file_is_the_callers_whatever_the_file_order() {
     let mut bad = Vec::new();
     for (name, function, forwarder) in [
-        ("impl", "fn go(d: impl Meter) { d.tick() }", "fn on(d: impl Meter) { go(d) }"),
-        ("generic", "fn go<Dev: Meter>(d: Dev) { d.tick() }", "fn on<Dev: Meter>(d: Dev) { go(d) }"),
-        ("dyn", "fn go(d: dyn Meter) { d.tick() }", "fn on(d: dyn Meter) { go(d) }"),
+        (
+            "impl",
+            "fn go(edit d: impl Meter) { d.tick() }",
+            "fn on(edit d: impl Meter) { go(edit d) }",
+        ),
+        (
+            "generic",
+            "fn go<Dev: Meter>(edit d: Dev) { d.tick() }",
+            "fn on<Dev: Meter>(edit d: Dev) { go(edit d) }",
+        ),
+        (
+            "dyn",
+            "fn go(edit d: dyn Meter) { d.tick() }",
+            "fn on(edit d: dyn Meter) { go(edit d) }",
+        ),
     ] {
         let scratch = Scratch::new("trait_receivers_files");
         let src = package(&scratch, function, forwarder, WRITES);

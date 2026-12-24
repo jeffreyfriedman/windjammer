@@ -694,7 +694,7 @@ impl<'ast> CodeGenerator<'ast> {
 
 impl<'ast> CodeGenerator<'ast> {
     /// A trait impl's non-`self` formal is the trait's (E0053): the trait method's mode for the parameter at the
-    /// same position, raised to `&mut` when an impl body mutates it (SPEC-OWN-004). `None` when the trait has no
+    /// same position (`&mut` when the trait says `edit`). `None` when the trait has no
     /// analysis for the method.
     pub(super) fn trait_formal_mode(&self, method: &str, param_idx: usize) -> Option<OwnershipMode> {
         let trait_name = self.current_trait_impl_name.as_deref()?;

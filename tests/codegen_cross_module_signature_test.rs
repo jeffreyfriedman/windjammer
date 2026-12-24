@@ -67,7 +67,8 @@ impl Stack {
     let inventory_source = r#"
 use crate::item::Stack
 
-pub fn remove_from_stack(mut stack: Stack, quantity: i32) {
+pub fn remove_from_stack(stack: Stack, quantity: i32) {
+    let mut stack = stack
     stack.remove(quantity);
 }
 "#;
@@ -289,8 +290,9 @@ impl ItemStack {
     let inventory_source = r#"
 use crate::item::ItemStack
 
-pub fn process(mut slots: Vec<Option<ItemStack>>, index: i32, quantity: i32) {
-    if let Some(stack) = &mut slots[index as usize] {
+pub fn process(slots: Vec<Option<ItemStack>>, index: i32, quantity: i32) {
+    let mut slots = slots
+    if let Some(stack) = slots[index as usize] {
         stack.remove(quantity);
     }
 }

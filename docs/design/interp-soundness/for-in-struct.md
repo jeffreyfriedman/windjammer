@@ -105,5 +105,6 @@ coverage of it.
   closure holding the variable.
 - Counters `forwb` and `forref` (`tests/interpreter_fast_paths_test.rs`); `struct_for_loops_are_not_walker_islands`
   bounds the islands of the parity program and of the ECS kernel.
-- Mutants (debug builds, `F32_MUTANTS`): `wbskip` (no store back), `forrefsnap` (a reference iterated as a copy), `forsnapref` (a held vector
-  iterated by reference).
+- Mutants (debug builds, `F32_MUTANTS`): `wbskip` (no store back), `forsnapref` (a held vector iterated by reference). `forrefsnap` (a
+  reference iterated as a copy) has no observable program since `edit`: changing an `edit` parameter while a loop over
+  it runs is WJ0202, so the copy and the reference agree.

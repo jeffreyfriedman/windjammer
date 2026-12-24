@@ -1,5 +1,5 @@
 // A step call whose callee returns early after changing state: inlined, the `return` jumps to the end of the call.
-fn tick(v: Vec<int>, k: int) {
+fn tick(edit v: Vec<int>, k: int) {
     let mut i = 0
     while i < v.len() {
         v[i] += k
@@ -18,7 +18,7 @@ fn main() {
     }
     let mut s = 0
     while s < 30 {
-        tick(v, s)
+        tick(edit v, s)
         s += 1
     }
     println("${v[0]} ${v[1]} ${v[2]}")

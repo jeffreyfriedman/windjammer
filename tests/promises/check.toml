@@ -422,9 +422,47 @@ exit = 1
 stdout_has = ["\"code\": \"WJ0211\"", "is changed and also returned", "let mut n = n"]
 
 [[case]]
+name = "check rejects an edit string that is changed and returned (WJ0211)"
+polarity = "negative"
+files = { "m.wj" = "fn exclaim(edit s: string) -> string {\n    s.push_str(\"!\")\n    s\n}\n\nfn main() {\n    let mut a = \"hi\"\n    println(exclaim(edit a))\n    println(a)\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0211\"", "is changed and also returned", "drop `edit` and make `let mut s = s`"]
+
+[[case]]
+name = "check rejects an edit struct that is changed and stored in a field (WJ0211)"
+polarity = "negative"
+files = { "m.wj" = "struct P { n: int }\nstruct Box2 { p: P }\n\nfn wrap(edit p: P) -> Box2 {\n    p.n += 1\n    Box2 { p: p }\n}\n\nfn main() {\n    let mut a = P { n: 1 }\n    let b = wrap(edit a)\n    println(\"${a.n} ${b.p.n}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0211\"", "is changed and also stored", "drop `edit` and make `let mut p = p`"]
+
+[[case]]
+name = "check rejects an edit number that is changed and captured by a closure (WJ0211)"
+polarity = "negative"
+files = { "m.wj" = "fn next(edit n: int) -> int {\n    n += 1\n    let g = |k: int| k + n\n    g(1)\n}\n\nfn main() {\n    let mut a = 1\n    println(\"${next(edit a)}\")\n    println(\"${a}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0211\"", "is changed and also captured by a closure", "drop `edit` and make `let mut n = n`"]
+
+[[case]]
+name = "check accepts an edit parameter passed on as edit (WJ0211)"
+polarity = "positive"
+files = { "m.wj" = "fn add(edit s: string) {\n    s.push_str(\"!\")\n}\n\nfn twice(edit s: string) {\n    add(edit s)\n    s.push_str(\"?\")\n    add(edit s)\n}\n\nfn main() {\n    let mut a = \"hi\"\n    twice(edit a)\n    println(a)\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
+name = "check accepts a changed edit struct given to a function that only reads it (WJ0211)"
+polarity = "positive"
+files = { "m.wj" = "struct P { n: int, name: string }\n\nfn count(p: P) -> int {\n    p.n\n}\n\nfn bump(edit p: P) -> int {\n    p.n += 1\n    count(p)\n}\n\nfn main() {\n    let mut a = P { n: 1, name: \"a\" }\n    println(\"${bump(edit a)}\")\n    println(\"${a.n}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
 name = "check accepts a result computed from a changed number (WJ0211)"
 polarity = "positive"
-files = { "m.wj" = "fn next(n: int) -> int {\n    n += 1\n    n * 2\n}\n\nfn main() {\n    let mut a = 1\n    println(\"${next(a)}\")\n    println(\"${a}\")\n}\n" }
+files = { "m.wj" = "fn next(edit n: int) -> int {\n    n += 1\n    n * 2\n}\n\nfn main() {\n    let mut a = 1\n    println(\"${next(edit a)}\")\n    println(\"${a}\")\n}\n" }
 args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
 
@@ -454,9 +492,55 @@ stdout_has = ["\"code\": \"WJ0212\"", "the closure changes its parameter `x`", "
 [[case]]
 name = "check accepts a function that changes nothing of its caller's as a value (WJ0212)"
 polarity = "positive"
-files = { "m.wj" = "struct P { n: int }\n\nfn add(n: int) -> int {\n    n + 1\n}\n\nfn copy(mut n: int) -> int {\n    n += 1\n    n\n}\n\nfn main() {\n    let f = add\n    let g = copy\n    println(\"${f(1)} ${g(1)}\")\n}\n" }
+files = { "m.wj" = "struct P { n: int }\n\nfn add(n: int) -> int {\n    n + 1\n}\n\nfn copy(n: int) -> int {\n    let mut n = n\n    n += 1\n    n\n}\n\nfn main() {\n    let f = add\n    let g = copy\n    println(\"${f(1)} ${g(1)}\")\n}\n" }
 args = ["check", "{w}/m.wj"]
 output_has = ["0 error(s)"]
+
+[[case]]
+name = "check rejects a parameter changed without `edit` (WJ0218)"
+polarity = "negative"
+files = { "m.wj" = "fn bump(n: int) {\n    n += 1\n}\n\nfn main() {\n    let mut a = 1\n    bump(a)\n    println(\"${a}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0218\"", "is changed but is not declared `edit`", "let mut n = n"]
+
+[[case]]
+name = "check rejects a call that leaves out `edit` (WJ0218)"
+polarity = "negative"
+files = { "m.wj" = "fn bump(edit n: int) {\n    n += 1\n}\n\nfn main() {\n    let mut a = 1\n    bump(a)\n    println(\"${a}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0218\"", "so the call says `edit`"]
+
+[[case]]
+name = "check accepts an `edit` parameter and its marked call (WJ0218)"
+polarity = "positive"
+files = { "m.wj" = "fn bump(edit n: int) {\n    n += 1\n}\n\nfn main() {\n    let mut a = 1\n    bump(edit a)\n    println(\"${a}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
+name = "check rejects two `edit` arguments that reach the same place (WJ0219)"
+polarity = "negative"
+files = { "m.wj" = "fn swap(edit a: int, edit b: int) {\n    let t = a\n    a = b\n    b = t\n}\n\nfn main() {\n    let mut x = 1\n    swap(edit x, edit x)\n    println(\"${x}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0219\"", "two `edit` arguments reach the same place"]
+
+[[case]]
+name = "check accepts `edit` arguments at two literal indices (WJ0219)"
+polarity = "positive"
+files = { "m.wj" = "fn swap(edit a: int, edit b: int) {\n    let t = a\n    a = b\n    b = t\n}\n\nfn main() {\n    let mut v = [1, 2]\n    swap(edit v[0], edit v[1])\n    println(\"${v[0]}\")\n}\n" }
+args = ["check", "{w}/m.wj"]
+output_has = ["0 error(s)"]
+
+[[case]]
+name = "check rejects a local `&mut` reference (WJ0220)"
+polarity = "negative"
+files = { "m.wj" = "fn main() {\n    let mut z = 7\n    let r = &mut z\n    *r += 1\n    println(\"${z}\")\n}\n" }
+args = ["check", "--json", "{w}/m.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0220\"", "use `z` itself"]
 
 [[case]]
 name = "check leaves out generated directories and says so"

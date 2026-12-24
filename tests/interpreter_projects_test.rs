@@ -209,7 +209,7 @@ fn hot_reload_swaps_a_body_and_keeps_state() {
     std::fs::write(d.path().join("src/step.wj"), "pub fn step(n: int) -> int {\n    n + 1\n}\n").unwrap();
     std::fs::write(
         d.path().join("src/main.wj"),
-        "use std::io\nuse step\n\nfn main() {\n    let mut state = 0\n    loop {\n        let mut line = String::new()\n        let n = io::stdin().read_line(&mut line).unwrap_or(0)\n        if n == 0 {\n            break\n        }\n        state = step::step(state)\n        println(\"${state}\")\n    }\n}\n",
+        "use std::io\nuse step\n\nfn main() {\n    let mut state = 0\n    loop {\n        let mut line = String::new()\n        let n = io::stdin().read_line(edit line).unwrap_or(0)\n        if n == 0 {\n            break\n        }\n        state = step::step(state)\n        println(\"${state}\")\n    }\n}\n",
     )
     .unwrap();
     let mut child = Command::new(WJ)

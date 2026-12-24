@@ -118,6 +118,23 @@ impl Parser {
         self.span_for(s as *const Statement as usize)
     }
 
+    /// Span of the node at address `addr` (an `&Expression` / `&Statement` cast to `usize`), for passes that keep
+    /// node addresses past the borrow of the AST walk (`check/local_mut/edit_marker.rs`).
+    pub fn span_at_address(&self, addr: usize) -> Option<NodeSpan> {
+        self.span_for(addr)
+    }
+
+    /// Span of parameter `index` of the function whose `parameters` buffer starts at `params_addr`.
+    pub fn param_span_at_address(&self, params_addr: usize, index: usize) -> Option<NodeSpan> {
+        self.span_log
+            .borrow()
+            .as_ref()?
+            .params
+            .get(&params_addr)?
+            .get(index)
+            .copied()
+    }
+
     fn span_for(&self, addr: usize) -> Option<NodeSpan> {
         self.span_log.borrow().as_ref()?.spans.get(&addr).copied()
     }

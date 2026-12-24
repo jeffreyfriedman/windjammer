@@ -1,22 +1,12 @@
-// Step calls whose arguments do not bind as copies: one local passed to two parameters the callee writes, a field
-// and an element passed to a parameter the callee writes (the walker writes through to them), and a struct value.
+// Step calls whose arguments do not bind as copies: a field and an element passed to a parameter the callee writes
+// (the walker writes through to them), and a struct value. (One local passed to two `edit` parameters is WJ0219.)
 // Each loop keeps its native call and prints what the walker prints.
 struct Acc {
     n: int,
     total: int,
 }
 
-fn twice(v: Vec<int>, a: int, b: int) {
-    let mut i = 0
-    while i < v.len() {
-        a += v[i]
-        b += 10
-        v[i] += 1
-        i += 1
-    }
-}
-
-fn into(v: Vec<int>, slot: int) {
+fn into(edit v: Vec<int>, edit slot: int) {
     let mut i = 0
     while i < v.len() {
         slot += v[i]
@@ -25,7 +15,7 @@ fn into(v: Vec<int>, slot: int) {
     }
 }
 
-fn weigh(v: Vec<int>, p: Acc) {
+fn weigh(edit v: Vec<int>, p: Acc) {
     let mut i = 0
     while i < v.len() {
         v[i] += p.n
@@ -41,27 +31,21 @@ fn main() {
     let mut w: Vec<int> = Vec::new()
     w.push(0)
     w.push(0)
-    let mut c: int = 0
     let mut acc = Acc { n: 1, total: 0 }
-    let mut s: int = 0
-    while s < 20 {
-        twice(v, c, c)
-        s += 1
-    }
     let mut t: int = 0
     while t < 20 {
-        into(v, acc.total)
+        into(edit v, edit acc.total)
         t += 1
     }
     let mut u: int = 0
     while u < 20 {
-        into(v, w[1])
+        into(edit v, edit w[1])
         u += 1
     }
     let mut r: int = 0
     while r < 20 {
-        weigh(v, Acc { n: r, total: 0 })
+        weigh(edit v, Acc { n: r, total: 0 })
         r += 1
     }
-    println("${c} ${acc.total} ${acc.n} ${w[1]} ${v[0]} ${v[2]}")
+    println("${acc.total} ${acc.n} ${w[1]} ${v[0]} ${v[2]}")
 }

@@ -220,8 +220,8 @@ fn a_key_names_the_text_of_the_file() {
 /// The second pass reads the signatures of every file: it is keyed by the files merged, not only by the file.
 #[test]
 fn the_second_pass_is_keyed_by_the_files_whose_signatures_it_read() {
-    let dep = "pub fn fill(items: Vec<int>) {\n    items.push(1)\n}\n";
-    let main = "use crate::dep\n\nfn relay(items: Vec<int>) {\n    dep::fill(items)\n}\n";
+    let dep = "pub struct Bag {\n    pub items: Vec<int>,\n}\npub fn keep(items: Vec<int>) -> Bag {\n    Bag { items: items }\n}\n";
+    let main = "use crate::dep\n\nfn relay(items: Vec<int>) -> int {\n    dep::keep(items).items.len() as int\n}\n";
     let (dep_key, main_key) = (FileKey::new("dep.wj", dep), FileKey::new("main.wj", main));
     let (dep_p, main_p) = (parse("dep.wj", dep), parse("main.wj", main));
     let session = ProgramAnalysis::new(Mode::Shared);

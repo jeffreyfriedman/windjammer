@@ -1029,8 +1029,31 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
         }
-
+        self.lend_edit_args(arguments, &mut args_vec);
         (self.unborrow_ref_closure_args(arguments, self.box_callables_stored_through_field(object, arguments, args_vec)), prev_float_target)
+    }
+
+    /// `edit x` with `x` already `&mut` (an `edit` parameter) passes the binding itself, never `*x` or `&x`; `edit v[i]`
+    /// lends the element itself, never a clone of it.
+    fn lend_edit_args(
+        &self,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        args_vec: &mut [String],
+    ) {
+        for (i, (_, arg)) in arguments.iter().enumerate() {
+            if let (Some(name), Some(slot)) = (self.edit_passed_on_name(arg), args_vec.get_mut(i)) {
+                *slot = name;
+            } else if let (
+                Expression::Unary {
+                    op: crate::parser::UnaryOp::MutRef,
+                    ..
+                },
+                Some(slot),
+            ) = (arg, args_vec.get_mut(i))
+            {
+                crate::codegen::rust::expression_utilities::sanitize_mut_borrow_clone_temp(slot);
+            }
+        }
     }
 }
 

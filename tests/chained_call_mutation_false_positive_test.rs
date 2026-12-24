@@ -136,7 +136,7 @@ impl Items {
     }
 }
 
-pub fn add_items(items: Items) {
+pub fn add_items(edit items: Items) {
     items.add(42)
 }
 "#,

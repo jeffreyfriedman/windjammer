@@ -92,13 +92,13 @@ pub struct VoxelGrid {
 pub struct StationBuilder {}
 
 impl StationBuilder {
-    pub fn place_marker(grid: VoxelGrid, x: i32, y: i32) {
+    pub fn place_marker(edit grid: VoxelGrid, x: i32, y: i32) {
         grid.data.push(x + y)
     }
 }
 
-pub fn drop_loot(grid: VoxelGrid) {
-    StationBuilder::place_marker(grid, 10, 20)
+pub fn drop_loot(edit grid: VoxelGrid) {
+    StationBuilder::place_marker(edit grid, 10, 20)
 }
 "#;
     let output = compile_wj_to_rust(source);
@@ -120,12 +120,12 @@ pub struct Grid {
     pub cells: Vec<i32>,
 }
 
-pub fn fill(grid: Grid, value: i32) {
+pub fn fill(edit grid: Grid, value: i32) {
     grid.cells.push(value)
 }
 
-pub fn wrapper(grid: Grid) {
-    fill(grid, 42)
+pub fn wrapper(edit grid: Grid) {
+    fill(edit grid, 42)
 }
 "#;
     let output = compile_wj_to_rust(source);

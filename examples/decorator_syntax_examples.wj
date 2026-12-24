@@ -142,7 +142,7 @@ fn setup_db() -> Database {
     Database::connect_test()
 }
 
-fn teardown_db(db: Database) {
+fn teardown_db(edit db: Database) {
     db.disconnect();
 }
 

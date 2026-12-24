@@ -1,8 +1,9 @@
 const K: int = 4
-fn g(x: int) { x += 10 }
+fn g(edit x: int) { x += 10 }
 fn main() {
-    g(K)
+    let mut arg1 = K
+    g(edit arg1)
     let mut a = K
-    g(a)
+    g(edit a)
     println("${K} ${a}")
 }

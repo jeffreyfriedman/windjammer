@@ -574,6 +574,16 @@ impl<'ast> Analyzer<'ast> {
                     )
                 })
             }
+            // `edit world` lends the binding (or a place inside it) to an `edit` parameter: a write.
+            Expression::Unary {
+                op: UnaryOp::MutRef,
+                operand,
+                ..
+            } if super::arena_escape::place_root(operand)
+                .is_some_and(|r| var_names.iter().any(|v| v == r)) =>
+            {
+                true
+            }
             Expression::Unary { operand, .. } => self.body_calls_mutating_method_on_vars(
                 operand,
                 var_names,

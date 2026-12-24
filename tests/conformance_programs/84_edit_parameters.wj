@@ -1,0 +1,67 @@
+// expect: 3
+// expect: 11 2
+// expect: 1 5 3
+// expect: 7
+// expect: 10 20
+struct P {
+    x: i32,
+    y: i32,
+}
+
+impl P {
+    fn up(self) {
+        self.y += 1
+    }
+}
+
+fn bump(edit n: i32) {
+    n += 1
+}
+
+fn shift(edit p: P, by: i32) {
+    p.x += by
+    p.up()
+}
+
+fn twice(edit p: P) {
+    shift(edit p, 5)
+}
+
+fn put(edit xs: Vec<i32>, i: usize, v: i32) {
+    xs[i] = v
+}
+
+fn reset(edit p: P) {
+    p = P { x: 10, y: 20 }
+}
+
+fn main() {
+    let mut a = 1
+    bump(edit a)
+    bump(edit a)
+    println("{}", a)
+//~@5+16 WARN W0008 `println` with a `{}`
+
+    let mut p = P { x: 1, y: 0 }
+    twice(edit p)
+    shift(edit p, 5)
+    println("{} {}", p.x, p.y)
+//~@5+26 WARN W0008 `println` with a `{}`
+
+    let mut xs = vec![1, 2, 3]
+//~@18+13 WARN W0007 `vec!` is deprecated: use
+    put(edit xs, 1, 5)
+    println("{} {} {}", xs[0], xs[1], xs[2])
+//~@5+40 WARN W0008 `println` with a `{}`
+
+    let mut ps = vec![P { x: 0, y: 0 }]
+//~@18+22 WARN W0007 `vec!` is deprecated: use
+    bump(edit ps[0].x)
+    shift(edit ps[0], 6)
+    println("{}", ps[0].x)
+//~@5+22 WARN W0008 `println` with a `{}`
+
+    reset(edit p)
+    println("{} {}", p.x, p.y)
+//~@5+26 WARN W0008 `println` with a `{}`
+}

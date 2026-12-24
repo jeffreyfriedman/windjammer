@@ -220,9 +220,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_fn_mixed_forwarder_params: std::collections::HashSet<String>,
     /// Params that borrow at self/sibling calls inside if conditions (forward-ref guard).
     pub(crate) current_fn_forward_ref_if_params: std::collections::HashSet<String>,
-    /// Memo + reentrancy guard for borrow-delegation formal decisions.
-    /// Breaks cycles with `param_keeps_owned_engine_key_facade` and avoids stack blowups when
-    /// formal emission re-queries borrow delegation many times per param (dogfood BT executor).
+    /// Memo + reentrancy guard for borrow-delegation formal decisions: breaks cycles with
+    /// `param_keeps_owned_engine_key_facade` and stack blowups from repeated re-queries (dogfood BT executor).
     pub(crate) borrow_delegation_formal_cache:
         std::cell::RefCell<std::collections::HashMap<(String, String), bool>>,
     pub(crate) borrow_delegation_formal_in_progress:
@@ -233,10 +232,10 @@ pub struct CodeGenerator<'ast> {
     pub(crate) current_func_is_pure_forwarding_delegate: bool,
     // USER-WRITTEN CLOSURE: When true, suppress auto-borrowing transformations (preserve user intent)
     pub(crate) in_user_written_closure: bool,
-    // USER CLOSURE PARAMS: Track parameters of current user-written closure
+    /// The parameters of the current user-written closure, and those declared `edit` (`w: &mut T`, passed on as is).
     pub(crate) user_closure_params: std::collections::HashSet<String>,
-    /// Outer captures passed to Owned formals inside `Fn`/`FnMut`/`fn(...)` must `.clone()`
-    /// (P3.580). Cleared for `FnOnce` (spawn) where a single move is valid.
+    pub(crate) closure_edit_params: std::collections::HashSet<String>,
+    /// Outer captures passed to Owned formals inside `Fn`/`FnMut`/`fn(...)` must `.clone()` (P3.580); cleared for `FnOnce`.
     pub(crate) closure_multi_invoke_captures: bool,
     /// Iterator predicate methods (`filter`, `find`, …): typed closure params become `&T` in Rust.
     pub(crate) closure_predicate_typed_params: bool,
@@ -564,6 +563,7 @@ impl<'ast> CodeGenerator<'ast> {
             current_func_is_pure_forwarding_delegate: false,
             in_user_written_closure: false,
             user_closure_params: std::collections::HashSet::new(),
+            closure_edit_params: std::collections::HashSet::new(),
             closure_multi_invoke_captures: false,
             closure_predicate_typed_params: false,
             generating_assignment_target: false,

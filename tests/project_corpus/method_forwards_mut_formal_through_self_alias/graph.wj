@@ -3,7 +3,7 @@ pub struct Csr {
     pub visits: u64,
 }
 
-pub fn walk(csr: Csr) -> u64 {
+pub fn walk(edit csr: Csr) -> u64 {
     csr.visits = csr.visits + 1
     csr.ids.len() as u64
 }
@@ -13,22 +13,22 @@ pub struct Host {
 }
 
 impl Host {
-    pub fn execute(self, kind: string, csr: Csr) -> u64 {
+    pub fn execute(self, kind: string, edit csr: Csr) -> u64 {
         if kind == "walk" {
-            return walk(csr)
+            return walk(edit csr)
         }
         0
     }
 
-    pub fn run_joined(self, kind: string, csr: Csr, extra: i64) -> Host {
+    pub fn run_joined(self, kind: string, edit csr: Csr, extra: i64) -> Host {
         let mut host = self
         if extra > 0 {
             let mut copy = Csr { ids: [extra], visits: 0 }
-            let n = host.execute(kind, copy)
+            let n = host.execute(kind, edit copy)
             host.runs = host.runs + n
             return host
         }
-        let n = host.execute(kind, csr)
+        let n = host.execute(kind, edit csr)
         host.runs = host.runs + n
         host
     }

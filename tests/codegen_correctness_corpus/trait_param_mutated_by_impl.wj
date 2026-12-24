@@ -9,7 +9,7 @@ struct Bag {
 }
 
 trait Op {
-    fn apply(&self, bag: Bag) -> int
+    fn apply(&self, edit bag: Bag) -> int
 }
 
 struct AddOp {
@@ -17,7 +17,7 @@ struct AddOp {
 }
 
 impl Op for AddOp {
-    fn apply(&self, bag: Bag) -> int {
+    fn apply(&self, edit bag: Bag) -> int {
         bag.items.push(self.n)
         bag.total += self.n
         self.n
@@ -29,11 +29,11 @@ fn main() {
     let ops: Vec<Box<dyn Op>> = [Box::new(AddOp { n: 5 }), Box::new(AddOp { n: 2 })]
     let mut i = 0
     while i < ops.len() {
-        let r = ops[i].apply(bag)
+        let r = ops[i].apply(edit bag)
         println("r=${r}")
         i += 1
     }
     let direct = AddOp { n: 1 }
-    direct.apply(bag)
+    direct.apply(edit bag)
     println("total=${bag.total} items=${bag.items.len()}")
 }

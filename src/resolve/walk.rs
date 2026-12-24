@@ -741,7 +741,7 @@ fn literal_string_args(e: &Expression<'_>) -> Vec<Option<String>> {
         .collect()
 }
 
-/// Plain identifier arguments of a call expression.
+/// Plain identifier arguments of a call expression (`x` or `edit x`).
 fn ident_args(e: &Expression<'_>) -> Vec<Option<String>> {
     let args = match e {
         Expression::Call { arguments, .. } | Expression::MethodCall { arguments, .. } => arguments,
@@ -749,6 +749,11 @@ fn ident_args(e: &Expression<'_>) -> Vec<Option<String>> {
     };
     args.iter()
         .map(|(_, a)| match a {
+            Expression::Unary {
+                op: UnaryOp::MutRef,
+                operand: Expression::Identifier { name, .. },
+                ..
+            } => Some(name.clone()),
             Expression::Identifier { name, .. } => Some(name.clone()),
             _ => None,
         })

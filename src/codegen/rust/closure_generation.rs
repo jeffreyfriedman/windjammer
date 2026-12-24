@@ -84,10 +84,36 @@ impl<'ast> CodeGenerator<'ast> {
                 }
                 None => captures_outer,
             };
-            prev_closure_params = Some(std::mem::take(&mut self.user_closure_params));
-            for param in parameters {
-                self.user_closure_params
-                    .insert(Self::closure_param_binding_name(param));
+            prev_closure_params = Some((
+                std::mem::take(&mut self.user_closure_params),
+                self.closure_edit_params.clone(),
+            ));
+            // an untyped parameter in an `edit` slot of the formal it is passed to (`go(|x| add(edit x), ..)` with
+            // `f: fn(edit P)`) is `&mut P` too
+            let slot_edit: Vec<bool> = match self.call_arg_expected_type.as_ref() {
+                Some(
+                    crate::parser::Type::FunctionPointer { params, .. }
+                    | crate::parser::Type::ClosureTrait { params, .. },
+                ) => params
+                    .iter()
+                    .map(|t| matches!(t, crate::parser::Type::MutableReference(_)))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for (i, param) in parameters.iter().enumerate() {
+                let name = Self::closure_param_binding_name(param);
+                let untyped_edit_slot =
+                    !param.contains(':') && slot_edit.get(i).copied().unwrap_or(false);
+                if untyped_edit_slot
+                    || param
+                        .split_once(": ")
+                        .is_some_and(|(_, t)| t.trim_start().starts_with("&mut "))
+                {
+                    self.closure_edit_params.insert(name.clone());
+                } else {
+                    self.closure_edit_params.remove(&name);
+                }
+                self.user_closure_params.insert(name);
             }
         }
 
@@ -142,8 +168,9 @@ impl<'ast> CodeGenerator<'ast> {
         if !is_compiler_generated {
             self.in_user_written_closure = prev_in_user_closure;
             self.closure_multi_invoke_captures = prev_multi_invoke;
-            if let Some(prev_params) = prev_closure_params {
+            if let Some((prev_params, prev_edit)) = prev_closure_params {
                 self.user_closure_params = prev_params;
+                self.closure_edit_params = prev_edit;
             }
         }
 

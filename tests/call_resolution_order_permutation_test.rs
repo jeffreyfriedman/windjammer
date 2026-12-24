@@ -103,7 +103,7 @@ fn extension_method_vs_static_homonym_is_order_independent() {
 #[test]
 fn literal_into_owned_formal_is_order_independent() {
     let out = assert_order_independent(&[
-        ("{M0}.wj", "pub struct Greeter {\n    volume: f32,\n}\n\nimpl Greeter {\n    pub fn announce(self, ctx: Host) {\n        ctx.note_item(\"ready\")\n    }\n}\n"),
+        ("{M0}.wj", "pub struct Greeter {\n    volume: f32,\n}\n\nimpl Greeter {\n    pub fn announce(self, edit ctx: Host) {\n        ctx.note_item(\"ready\")\n    }\n}\n"),
         ("{M1}.wj", "pub struct Host {\n    registry: Vec<string>,\n}\n\nimpl Host {\n    pub fn note_item(self, name: string) {\n        self.registry.push(name)\n    }\n}\n"),
         ("{M2}.wj", "pub struct CallStack {\n    frames: Vec<string>,\n}\n\nimpl CallStack {\n    pub fn push(self, frame: string) {\n        self.frames.push(frame)\n    }\n}\n"),
     ]);
@@ -125,7 +125,7 @@ fn homonym_matrix_each_call_resolves_to_its_receiver() {
         // Static fn of the same name: owned, stored in the result.
         ("{M2}.wj", "pub struct Counter {\n    pub label: string,\n}\n\nimpl Counter {\n    pub fn record(key: string) -> Counter {\n        Counter { label: key }\n    }\n}\n"),
         // Caller: every homonym once, plus the builtin `Vec::contains` / `Vec::push` on a late-inferred local.
-        ("{M3}.wj", "pub fn drive(ledger: Ledger, probe: Probe, ids: Vec<i64>) -> Counter {\n    ledger.record(\"owned\")\n    let seen_probe = probe.record(\"shared\")\n    let pushed = probe.push(\"frame\") && probe.tag(\"x\", \"y\")\n    let mut seen = Vec::new()\n    let mut j = 0\n    while j < ids.len() {\n        let id = ids[j]\n        if !seen.contains(id) && ledger.contains(id) {\n            seen.push(id)\n        }\n        j = j + 1\n    }\n    let mut names = Vec::new()\n    names.push(\"n\")\n    if seen_probe && pushed && seen.len() > names.len() {\n        return Counter::record(\"static\")\n    }\n    Counter::record(\"other\")\n}\n"),
+        ("{M3}.wj", "pub fn drive(edit ledger: Ledger, probe: Probe, ids: Vec<i64>) -> Counter {\n    ledger.record(\"owned\")\n    let seen_probe = probe.record(\"shared\")\n    let pushed = probe.push(\"frame\") && probe.tag(\"x\", \"y\")\n    let mut seen = Vec::new()\n    let mut j = 0\n    while j < ids.len() {\n        let id = ids[j]\n        if !seen.contains(id) && ledger.contains(id) {\n            seen.push(id)\n        }\n        j = j + 1\n    }\n    let mut names = Vec::new()\n    names.push(\"n\")\n    if seen_probe && pushed && seen.len() > names.len() {\n        return Counter::record(\"static\")\n    }\n    Counter::record(\"other\")\n}\n"),
     ]);
     assert_has(&out, "{M3}.rs", "ledger.record(\"owned\".to_string())");
     assert_has(&out, "{M3}.rs", "probe.record(\"shared\")");
@@ -150,7 +150,7 @@ fn literal_into_free_fn_owned_formal_spelling_is_order_independent() {
         // Static fn of the same name: owned, stored in the result.
         ("{M2}.wj", "pub struct Counter {\n    pub label: string,\n}\n\nimpl Counter {\n    pub fn record(key: string) -> Counter {\n        Counter { label: key }\n    }\n}\n"),
         // Caller: every homonym once, plus the builtin `Vec::contains` / `Vec::push` on a late-inferred local.
-        ("{M3}.wj", "pub fn drive(ledger: Ledger, probe: Probe, ids: Vec<i64>) -> Counter {\n    ledger.record(\"owned\")\n    let seen_probe = probe.record(\"shared\")\n    let pushed = probe.push(\"frame\") && probe.tag(\"x\", \"y\") && tag(\"p\", \"q\").len() > 1\n    let mut seen = Vec::new()\n    let mut j = 0\n    while j < ids.len() {\n        let id = ids[j]\n        if !seen.contains(id) && ledger.contains(id) {\n            seen.push(id)\n        }\n        j = j + 1\n    }\n    let mut names = Vec::new()\n    names.push(\"n\")\n    if seen_probe && pushed && seen.len() > names.len() {\n        return Counter::record(\"static\")\n    }\n    Counter::record(\"other\")\n}\n"),
+        ("{M3}.wj", "pub fn drive(edit ledger: Ledger, probe: Probe, ids: Vec<i64>) -> Counter {\n    ledger.record(\"owned\")\n    let seen_probe = probe.record(\"shared\")\n    let pushed = probe.push(\"frame\") && probe.tag(\"x\", \"y\") && tag(\"p\", \"q\").len() > 1\n    let mut seen = Vec::new()\n    let mut j = 0\n    while j < ids.len() {\n        let id = ids[j]\n        if !seen.contains(id) && ledger.contains(id) {\n            seen.push(id)\n        }\n        j = j + 1\n    }\n    let mut names = Vec::new()\n    names.push(\"n\")\n    if seen_probe && pushed && seen.len() > names.len() {\n        return Counter::record(\"static\")\n    }\n    Counter::record(\"other\")\n}\n"),
     ]);
     assert_has(&out, "{M3}.rs", "tag(\"p\".to_string(), \"q\".to_string())");
 }

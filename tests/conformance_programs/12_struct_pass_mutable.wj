@@ -1,5 +1,5 @@
 // expect: 10
-fn bump(p: Acc) {
+fn bump(edit p: Acc) {
     p.total += 10
 }
 
@@ -9,6 +9,6 @@ struct Acc {
 
 fn main() {
     let mut a = Acc { total: 0 }
-    bump(a)
+    bump(edit a)
     println("{}", a.total)
 }

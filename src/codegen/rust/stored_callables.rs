@@ -162,6 +162,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.in_owned_value_context = prev_owned;
             args.push(text);
         }
+        self.evaluate_lent_reads_first(arguments, &mut args, |_, _| false);
         format!("({obj}.{field})({})", args.join(", "))
     }
 

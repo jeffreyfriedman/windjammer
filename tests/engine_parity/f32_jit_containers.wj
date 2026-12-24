@@ -23,7 +23,7 @@ fn show(tag: string, v: f32) {
     println("${tag} ${v.to_bits():08x} ${(v as f64).to_bits():016x}")
 }
 
-fn step(cs: Vec<Cell>, dt: f32, rounds: i64) {
+fn step(edit cs: Vec<Cell>, dt: f32, rounds: i64) {
     let mut t = 0
     while t < rounds {
         let mut i = 0
@@ -40,7 +40,7 @@ fn step(cs: Vec<Cell>, dt: f32, rounds: i64) {
     }
 }
 
-fn kick(p: P, n: i64) {
+fn kick(edit p: P, n: i64) {
     let mut i = 0
     while i < n {
         p.v = p.v - p.x * 0.01
@@ -131,7 +131,7 @@ fn main() {
     cs.push(Cell { a: 0.5, b: 0.75, n: 2 })
     cs.push(Cell { a: 1.75, b: 0.125, n: 7 })
     cs.push(Cell { a: 2.75, b: -0.375, n: 11 })
-    step(cs, 0.003, 400)
+    step(edit cs, 0.003, 400)
     show("c0a", cs[0].a)
     show("c0b", cs[0].b)
     show("c3a", cs[3].a)
@@ -140,7 +140,7 @@ fn main() {
 
     // a struct behind a parameter
     let mut body = P { x: 0.25, v: -1.5 }
-    kick(body, 1500)
+    kick(edit body, 1500)
     show("kx", body.x)
     show("kv", body.v)
 

@@ -216,16 +216,23 @@ fn the_scalar_pipeline_takes_and_declines_exactly_these_chains() {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
-/// A function unit refuses a call whose parameters name the same cell (`osr::enter_body`, `params_alias`): a program that
-/// only makes aliased calls never counts `fnunit`. The refusal is defensive (the unit would be correct: both names reach the
-/// same memory and every view is dropped by a write helper), so the output cannot show it; this count does.
+/// A call whose `edit` parameters name the same place never reaches a function unit: `wj check` refuses it (WJ0219), so the
+/// program does not run. The unit's own alias guard (`osr::enter_body`, `params_alias`) stays as a second line.
 #[test]
-fn function_units_refuse_aliased_parameters() {
-    let program = "tests/engine_parity/jit_fnunit_alias.wj";
-    let r = run(program, "resolved", Arm::NONE);
-    assert_eq!(count(&r, "fnunit").unwrap_or(u64::MAX), 0, "{program}: an aliased call entered a function unit: {:?}", r.counts);
-    let w = run(program, "walker", Arm::NONE);
-    assert_eq!((&r.stdout, r.code), (&w.stdout, w.code), "{program} differs from the walker");
+fn function_units_never_see_aliased_parameters() {
+    let program = "tests/diagnostics_oracle/check/edit_args_alias_vec.wj";
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join(program);
+    let o = Command::new(WJ)
+        .arg("check")
+        .arg(&p)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).to_string() + &String::from_utf8_lossy(&o.stdout);
+    assert!(
+        !o.status.success() && err.contains("WJ0219"),
+        "{program}: the aliased calls are not refused:\n{err}"
+    );
 }
 
 /// A `for` loop over a vector of structs is compiled code in every form (`resolved/forloop.rs`,

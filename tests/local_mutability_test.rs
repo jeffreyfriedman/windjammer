@@ -68,7 +68,7 @@ fn core_methods_declared_mut_self_change_the_binding() {
 /// `r#x` is the name `x`: the report marks it as it is written, and the fix goes before the prefix, not into the name.
 #[test]
 fn a_binding_written_with_a_raw_name_is_marked_and_fixed_as_written() {
-    let src = "fn grow(v: Vec<int>) {\n    v.push(1)\n}\nfn main() {\n    let r#x = 1\n    r#x = 2\n    let r#w = [1]\n    grow(r#w)\n    println(\"${x} ${w.len()}\")\n}\n";
+    let src = "fn grow(edit v: Vec<int>) {\n    v.push(1)\n}\nfn main() {\n    let r#x = 1\n    r#x = 2\n    let r#w = [1]\n    grow(edit r#w)\n    println(\"${x} ${w.len()}\")\n}\n";
     let marked: Vec<_> = found(src).into_iter().map(|f| (f.0, f.1)).collect();
     assert_eq!(marked, [("r#x".to_string(), "r#x".to_string()), ("r#w".to_string(), "r#w".to_string())]);
     let out = fixed(src);
@@ -94,7 +94,7 @@ fn pattern_bindings_loop_variables_and_closures() {
 
 #[test]
 fn an_argument_the_callee_changes_and_a_transitive_receiver() {
-    let src = "struct Gen {\n    state: int,\n}\nimpl Gen {\n    fn step(self) -> int {\n        self.state = self.state + 1\n        self.state\n    }\n    fn plus_one(self) -> int {\n        1 + self.step()\n    }\n}\nfn fill(v: Vec<int>) {\n    v.push(7)\n}\nfn main() {\n    let g = Gen { state: 0 }\n    let r = g.plus_one()\n    let xs = Vec::new()\n    fill(xs)\n    println(\"${r} ${xs.len()}\")\n}\n";
+    let src = "struct Gen {\n    state: int,\n}\nimpl Gen {\n    fn step(self) -> int {\n        self.state = self.state + 1\n        self.state\n    }\n    fn plus_one(self) -> int {\n        1 + self.step()\n    }\n}\nfn fill(edit v: Vec<int>) {\n    v.push(7)\n}\nfn main() {\n    let g = Gen { state: 0 }\n    let r = g.plus_one()\n    let xs = Vec::new()\n    fill(edit xs)\n    println(\"${r} ${xs.len()}\")\n}\n";
     assert_eq!(names(src), ["g", "xs"]);
     fixed(src);
 }
@@ -102,12 +102,10 @@ fn an_argument_the_callee_changes_and_a_transitive_receiver() {
 #[test]
 fn unchanged_explicit_shadowed_and_undecided_bindings_are_not_reported() {
     // read only; already `mut`; a changed inner shadow declared `mut`; a builder that consumes its receiver;
-    // a scalar passed to a parameter the callee owns (`mut x`) and changes; a loop variable changed through a field;
-    // a match binding; a reference taken from `get_mut`; a parameter
-    // Without `mut` that function is refused (owner, 2026-12-02: "An unmarked scalar parameter that is written AND
-    // returned, stored or captured is the same compile error on every engine"), so `twice` says `mut x`.
+    // a scalar passed to a function that changes its own copy (`let mut x = x`); a loop variable changed through a
+    // field; a match binding; a reference taken from `get_mut`; an `edit` parameter.
     let src = with_counter(
-        "struct P {\n    x: int,\n}\nfn twice(mut x: int) -> int {\n    x += x\n    x\n}\nfn touch(c: Counter) {\n    c.bump()\n}\nfn main() {\n    let a = Counter { n: 1 }\n    println(\"${a.get()}\")\n    let mut b = Counter { n: 2 }\n    b.bump()\n    let x = 1\n    if x > 0 {\n        let mut x = 5\n        x += 1\n        println(\"${x}\")\n    }\n    let c = Counter { n: 0 }\n    let d = c.with(4)\n    let k = 3\n    let t = twice(k)\n    let ps = [P { x: 1 }]\n    for p in ps {\n        println(\"${p.x}\")\n    }\n    let o = Some(Counter { n: 0 })\n    match o {\n        Some(q) => println(\"${q.get()}\"),\n        None => println(\"none\"),\n    }\n    let mut v = [P { x: 1 }]\n    let e = v.get_mut(0).unwrap()\n    e.x = 2\n    touch(b)\n    println(\"${x} ${d.get()} ${t} ${k}\")\n}\n",
+        "struct P {\n    x: int,\n}\nfn twice(x: int) -> int {\n    let mut x = x\n    x += x\n    x\n}\nfn touch(edit c: Counter) {\n    c.bump()\n}\nfn main() {\n    let a = Counter { n: 1 }\n    println(\"${a.get()}\")\n    let mut b = Counter { n: 2 }\n    b.bump()\n    let x = 1\n    if x > 0 {\n        let mut x = 5\n        x += 1\n        println(\"${x}\")\n    }\n    let c = Counter { n: 0 }\n    let d = c.with(4)\n    let k = 3\n    let t = twice(k)\n    let ps = [P { x: 1 }]\n    for p in ps {\n        println(\"${p.x}\")\n    }\n    let o = Some(Counter { n: 0 })\n    match o {\n        Some(q) => println(\"${q.get()}\"),\n        None => println(\"none\"),\n    }\n    let mut v = [P { x: 1 }]\n    let e = v.get_mut(0).unwrap()\n    e.x = 2\n    touch(edit b)\n    println(\"${x} ${d.get()} ${t} ${k}\")\n}\n",
     );
     assert_eq!(names(&src), Vec::<String>::new());
 }

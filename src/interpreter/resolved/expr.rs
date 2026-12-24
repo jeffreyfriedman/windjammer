@@ -429,7 +429,17 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         if cx.is_boxed(slot) {
             return None;
         }
-        let cs: Vec<Code> = arg_exprs().map(|e| Some(expr_arg(cx, e)?.code())).collect::<Option<_>>()?;
+        // `edit place` through a closure or function value: the callee gets the place, as a named call does
+        let cs: Vec<Code> = arg_exprs()
+            .map(|e| match e {
+                Expression::Unary {
+                    op: UnaryOp::MutRef,
+                    operand,
+                    ..
+                } if Interpreter::is_place_expr(operand) => super::place::arg(cx, operand),
+                _ => Some(expr_arg(cx, e)?.code()),
+            })
+            .collect::<Option<_>>()?;
         return Some(X::V(Box::new(move |it, b| {
             it.mark(loc);
             let f = it.rstack[b + slot].clone();
@@ -445,11 +455,23 @@ fn call(cx: &mut Cx, e: E, function: E, arguments: &'static [(Option<String>, E)
         if (places && cx.it.fast_off("placeargs")) || !f.type_params.is_empty() || f.params.first().is_some_and(|p| p.name == "self") {
             return None;
         }
-        // arguments are plain values in the walker (`eval_raw_for_arg`), except an explicit `&mut x`
-        if arg_exprs().any(|e| matches!(e, Expression::Unary { op: UnaryOp::MutRef, .. })) {
+        // `edit place` lends the place to an `edit` parameter (one the callee changes); any other `edit` argument, or
+        // one given to a parameter the callee leaves alone, runs in the walker (`eval_args`)
+        let lends = |i: usize, e: &'static Expression<'static>| {
+            !matches!(
+                e,
+                Expression::Unary {
+                    op: UnaryOp::MutRef,
+                    ..
+                }
+            ) || (mutated.get(i).copied().unwrap_or(false)
+                && !std::ptr::eq(Interpreter::edit_arg(e), e))
+        };
+        if !arg_exprs().enumerate().all(|(i, e)| lends(i, e)) {
             return None;
         }
         let args: Vec<X> = arg_exprs()
+            .map(Interpreter::edit_arg)
             .enumerate()
             .map(|(i, e)| match mutated.get(i) {
                 Some(true) if Interpreter::is_place_expr(e) && !cx.it.is_const_rooted(cx.module, e, &|n| cx.local(n).is_some()) => Some(X::V(super::place::arg(cx, e)?)),

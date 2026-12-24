@@ -1,13 +1,13 @@
-//! The mode of a scalar or string parameter the body writes: one decision for the signature, the IR, code generation,
-//! the interpreter and the mutability check.
+//! Parameter modes the declaration decides: an `edit` parameter is the caller's place, any other is read-only. One
+//! decision for the signature, the IR, code generation, the interpreter and the mutability check.
 
 use super::{AnalyzedFunction, Analyzer, OwnershipMode, SignatureRegistry};
 use crate::parser::{FunctionDecl, Parameter, Type};
 use crate::type_classification::is_copy_pass_by_value_formal;
 use std::collections::{HashMap, HashSet};
 
-/// Declared by value with a scalar type and not `mut` (`mut` is the callee's own copy, SPEC-OWN-008): a write is the
-/// caller's (SPEC-OWN-004), whatever else the body does with the value. Those uses read a copy.
+/// Declared with a scalar type and not `mut`: when it is `edit`, a write is the caller's, whatever else the body does
+/// with the value. Those uses read a copy.
 pub fn is_shared_scalar_formal(param: &Parameter<'_>) -> bool {
     !param.is_mutable
         && param.name != "self"
@@ -33,23 +33,41 @@ pub(super) fn writes_through(func: &AnalyzedFunction<'_>, param: &Parameter<'_>)
 }
 
 impl<'ast> Analyzer<'ast> {
-    /// The last word on written parameters. An earlier pass makes any `name + ..` an owned use, whatever the type;
-    /// reading an operand asks nothing of the mode.
+    /// The last word on parameter modes: a parameter is changed by its caller only when it says `edit` (or is a game
+    /// lifecycle's state, or a `@render3d` camera). The body's writes never upgrade an unmarked one; writing it is WJ0218.
     pub(super) fn settle_written_params(
         &self,
         func: &FunctionDecl<'ast>,
-        registry: &SignatureRegistry,
         modes: &mut HashMap<String, OwnershipMode>,
-        returned: &HashSet<String>,
     ) {
-        for param in &func.parameters {
-            // a changed string that is also returned is refused (WJ0211); its mode stays the solver's
-            if !is_written_through_formal(param) || is_text_formal(param) && returned.contains(&param.name) {
-                continue;
-            }
-            let live = Self::param_live_body(&param.name, &func.body);
-            if self.is_mutated(&param.name, &live, registry, Some(&param.type_)) {
+        use crate::parser::DecoratorKind;
+        let lifecycle = func
+            .decorators
+            .iter()
+            .any(|d| d.kind().is_some_and(DecoratorKind::is_game_lifecycle));
+        let render3d = func
+            .decorators
+            .iter()
+            .any(|d| d.is(DecoratorKind::Render3d));
+        for (i, param) in func
+            .parameters
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.name != "self")
+        {
+            let given = (lifecycle && i == 0) || (render3d && i == 2);
+            if crate::parser::edit_marker::is_edit_parameter(param) {
                 modes.insert(param.name.clone(), OwnershipMode::MutBorrowed);
+            } else if !given
+                && modes.get(&param.name) == Some(&OwnershipMode::MutBorrowed)
+                && !matches!(param.type_, Type::MutableReference(_))
+            {
+                let read = if self.is_copy_type(&param.type_) {
+                    OwnershipMode::Owned
+                } else {
+                    OwnershipMode::Borrowed
+                };
+                modes.insert(param.name.clone(), read);
             }
         }
     }

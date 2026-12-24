@@ -22,12 +22,12 @@ fn total(v: Vec<float>) -> float {
     s
 }
 
-fn pushed(v: Vec<float>) -> float {
+fn pushed(edit v: Vec<float>) -> float {
     v.push(9.5)
     v[v.len() - 1]
 }
 
-fn stored(v: Vec<float>) -> float {
+fn stored(edit v: Vec<float>) -> float {
     v[0] = 100.25
     v[0]
 }
@@ -101,8 +101,8 @@ fn main() {
         w.push(0.5)
         i_w += 1
     }
-    println("push ${pushed(w)} ${w.len()}")
-    println("store ${stored(w)} ${w[0]} ${total(w)}")
+    println("push ${pushed(edit w)} ${w.len()}")
+    println("store ${stored(edit w)} ${w[0]} ${total(w)}")
     // returned, stored in a struct, passed twice, recursion
     let mut x: Vec<float> = []
     let mut i_x = 0

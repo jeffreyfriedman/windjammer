@@ -280,6 +280,40 @@ fn code_counts(ds: &[Diagnostic]) -> BTreeMap<String, usize> {
     m
 }
 
+/// The diagnostics left once a fix's follow-ups are applied the way `wj check --fix` applies them: a fix may leave a
+/// new diagnostic only when that diagnostic's own machine-applicable fix settles it (declaring `edit x` leaves each
+/// call in the file to say `edit`, which its own fix writes). A follow-up that does not settle stays and fails.
+fn settle(fname: &str, mut src: String, before: &BTreeMap<String, usize>) -> Vec<Diagnostic> {
+    let mut ds = check_one(fname, &src);
+    for _ in 0..8 {
+        let counts = code_counts(&ds);
+        let follow: Vec<Diagnostic> = ds
+            .iter()
+            .filter(|d| {
+                counts.get(&d.code).copied().unwrap_or(0)
+                    > before.get(&d.code).copied().unwrap_or(0)
+            })
+            .cloned()
+            .collect();
+        let edits: Vec<_> = apply::collect_edits(&follow)
+            .into_values()
+            .flatten()
+            .collect();
+        let Some(next) = (!edits.is_empty())
+            .then(|| apply::apply_edits(&src, &edits))
+            .flatten()
+        else {
+            break;
+        };
+        if next == src {
+            break;
+        }
+        src = next;
+        ds = check_one(fname, &src);
+    }
+    ds
+}
+
 #[test]
 fn applying_any_corpus_fix_never_produces_a_new_diagnostic() {
     let mut bad = BTreeSet::new();
@@ -297,7 +331,7 @@ fn applying_any_corpus_fix_never_produces_a_new_diagnostic() {
                     bad.insert(format!("{name}: {} fix edits do not apply", d.code));
                     continue;
                 };
-                let after = code_counts(&check_one(&fname, &fixed));
+                let after = code_counts(&settle(&fname, fixed, &before_counts));
                 for (code, n) in &after {
                     if *n > before_counts.get(code).copied().unwrap_or(0) {
                         bad.insert(format!("{name}: fix for {} introduces {code}", d.code));

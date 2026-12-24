@@ -290,7 +290,7 @@ impl Mgr {
 "#),
         ("src/user.wj", r#"use crate::mgr::Mgr
 
-pub fn read_it(m: Mgr, t: usize, key: Vec<u8>) -> u64 {
+pub fn read_it(edit m: Mgr, t: usize, key: Vec<u8>) -> u64 {
     m.get(t, key)
 }
 "#),

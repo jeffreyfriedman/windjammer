@@ -1,6 +1,6 @@
 // A step call that fails before changing anything: the closure engine runs the call again and reports the
 // walker's error, location and backtrace.
-fn scale(v: Vec<int>, k: int) {
+fn scale(edit v: Vec<int>, k: int) {
     let q = 120 / k
     let mut i = 0
     while i < v.len() {
@@ -18,7 +18,7 @@ fn main() {
     while s < 8 {
         println("${v[0]} ${v[1]}")
         let k = 4 - s
-        scale(v, k)
+        scale(edit v, k)
         s += 1
     }
 }

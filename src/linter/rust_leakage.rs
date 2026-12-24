@@ -230,6 +230,9 @@ impl<'ast> RustLeakageLinter<'ast> {
 
     /// W0001: Explicit ownership annotations (&self, &mut self, &T in params)
     fn check_explicit_ownership(&mut self, param: &Parameter<'ast>, location: SourceLocation) {
+        if crate::parser::edit_marker::is_edit_parameter(param) {
+            return; // `edit x: T` is the 0.50.0 marker, not a Rust reference
+        }
         let (hint, param_name) = match &param.ownership {
             OwnershipHint::Ref => ("&", param.name.as_str()),
             OwnershipHint::Mut => ("&mut", param.name.as_str()),
@@ -528,6 +531,35 @@ impl<'ast> RustLeakageLinter<'ast> {
         }
     }
 
+    /// The node at `location` is written `edit` (a marked argument lowers to the same node as `&mut a`).
+    /// Read at the node's true span when there is one: an argument inside a string interpolation (`"${f(edit a)}"`)
+    /// carries a location relative to the interpolation.
+    fn is_edit_marker(
+        &self,
+        arg: &Expression<'ast>,
+        location: &Option<crate::source_map::Location>,
+    ) -> bool {
+        let Some(source) = &self.source else {
+            return false;
+        };
+        let (line, column) = match self.spans.as_ref().and_then(|s| s.expr(arg)) {
+            Some(sp) => (sp.line, sp.column),
+            None => match location {
+                Some(l) => (l.line, l.column),
+                None => return false,
+            },
+        };
+        // inside `${..}` the column is an interpolation key (`source_map::INTERP_COLUMN_BASE`): read the one in the line
+        let column = crate::source_map::display_column(column);
+        let Some(text) = source.lines().nth(line.saturating_sub(1)) else {
+            return false;
+        };
+        text.chars()
+            .skip(column.saturating_sub(1))
+            .collect::<String>()
+            .starts_with("edit")
+    }
+
     /// W0004: Check if a function call argument is an explicit borrow (&expr)
     fn check_call_argument(&mut self, arg: &Expression<'ast>, file: &str) {
         if let Expression::Unary {
@@ -537,6 +569,9 @@ impl<'ast> RustLeakageLinter<'ast> {
             ..
         } = arg
         {
+            if self.is_edit_marker(arg, location) {
+                return; // `f(edit a)`: the 0.50.0 marker, checked by WJ0218
+            }
             let loc = self.loc_for_expr(arg, location);
             self.collector.add(LintDiagnostic {
                 lint_name: "W0004".to_string(),

@@ -21,9 +21,14 @@ fn param<'a>(r: &'a Report, f: &str, p: &str) -> &'a ParamReport {
 
 #[test]
 fn mutated_param_is_mut_ref_with_a_mutation_reason_and_site() {
-    let r = explain("struct P { x: int }\nfn bump(p: P) { p.x = p.x + 1 }\n");
+    let r = explain("struct P { x: int }\nfn bump(edit p: P) { p.x = p.x + 1 }\n");
     let p = param(&r, "bump", "p");
     assert_eq!(p.effective, "&mut");
+    assert_eq!(
+        p.pinned.as_deref(),
+        Some("&mut"),
+        "an `edit` parameter is pinned by its declaration"
+    );
     assert!(
         p.reasons.iter().any(|x| x.rule == "OWN-MUT-ASSIGN" && x.line.is_some() && x.binding),
         "reasons: {:?}",

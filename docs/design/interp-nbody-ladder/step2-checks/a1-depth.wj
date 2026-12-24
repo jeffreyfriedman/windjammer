@@ -7,18 +7,18 @@ struct P {
     x: f64,
 }
 
-fn walk(ps: Vec<P>, d: int) {
+fn walk(edit ps: Vec<P>, d: int) {
     let mut i = 0
     while i < ps.len() {
         ps[i].x += 1.0
         i += 1
     }
     if d > 0 {
-        walk(ps, d - 1)
+        walk(edit ps, d - 1)
     }
 }
 
-fn bump(ps: Vec<P>) {
+fn bump(edit ps: Vec<P>) {
     let mut i = 0
     while i < ps.len() {
         ps[i].x += 1.0
@@ -31,7 +31,7 @@ fn main() {
     ps.push(P { x: 0.0 })
     let mut r = 0
     while r < 3 {
-        walk(ps, 50000)
+        walk(edit ps, 50000)
         r += 1
     }
     println("${ps[0].x as i64}")
@@ -40,7 +40,7 @@ fn main() {
     qs.push(P { x: 0.0 })
     let mut s = 0
     while s < 2000 {
-        bump(qs)
+        bump(edit qs)
         s += 1
     }
     println("${qs[0].x as i64}")

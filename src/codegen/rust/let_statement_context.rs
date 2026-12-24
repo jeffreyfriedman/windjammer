@@ -34,9 +34,17 @@ impl<'ast> CodeGenerator<'ast> {
         // `let rows: Vec<(string, int)> = [("a", 1)]`: the annotation gives each tuple its slot types
         let slots = type_.as_ref().filter(|_| matches!(value, Expression::Array { .. })).and_then(Self::list_element_tuple_slots);
         let outer_slots = std::mem::replace(&mut self.idiom.list_elem_tuple_slots, slots);
+        // `let (a, b): (string, int) = ("x", 1)`: the annotation gives the tuple literal its slot types
+        let tuple_slots = match (type_.as_ref(), value) {
+            (Some(Type::Tuple(types)), Expression::Tuple { .. }) => Some(types.clone()),
+            _ => None,
+        };
+        let outer_tuple_slots =
+            std::mem::replace(&mut self.idiom.expected_tuple_slots, tuple_slots);
         self.idiom.binding_value_depth += 1;
         let out = self.generate_let_statement(pattern, mutable, type_, value, location);
         self.idiom.binding_value_depth -= 1;
+        self.idiom.expected_tuple_slots = outer_tuple_slots;
         self.idiom.list_elem_tuple_slots = outer_slots;
         self.idiom.next_closure_borrows_captures = false;
         out

@@ -1,10 +1,10 @@
 struct P { n: int }
 impl P {
-    fn m(self, d: int) -> int {
+    fn m(self, edit d: int) -> int {
         d += self.n
         d * 10
     }
-    fn make(n: int) -> P {
+    fn make(edit n: int) -> P {
         n += 1
         P { n: n * 10 }
     }
@@ -12,12 +12,13 @@ impl P {
 fn main() {
     let p = P { n: 2 }
     let mut d = 1
-    let r = p.m(d)
+    let r = p.m(edit d)
     let mut k = 5
-    let q = P.make(k)
+    let q = P.make(edit k)
     let mut v = [1, 2]
-    let e = p.m(v[1])
+    let e = p.m(edit v[1])
     let mut o = P { n: 7 }
-    let u = p.m(o.n)
-    println("${d} ${r} ${k} ${q.n} ${v[1]} ${e} ${o.n} ${u} ${p.m(3)}")
+    let u = p.m(edit o.n)
+    let mut arg1 = 3
+    println("${d} ${r} ${k} ${q.n} ${v[1]} ${e} ${o.n} ${u} ${p.m(edit arg1)}")
 }

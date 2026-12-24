@@ -87,17 +87,17 @@ pub struct ReadOnlyCache {
 }
 
 impl ReadOnlyCache {
-    pub fn clear(self, grid: VoxelGrid, x: i32, y: i32) {
+    pub fn clear(self, edit grid: VoxelGrid, x: i32, y: i32) {
         grid.set(x, y, 0, 0u8)
     }
-    pub fn place(self, grid: VoxelGrid, x: i32, y: i32, mat: u8) {
+    pub fn place(self, edit grid: VoxelGrid, x: i32, y: i32, mat: u8) {
         grid.set(x, y, 0, mat)
     }
 }
 
-pub fn update_voxels(grid: VoxelGrid, cache: ReadOnlyCache) {
-    cache.clear(grid, 1, 2)
-    cache.place(grid, 3, 4, 5u8)
+pub fn update_voxels(edit grid: VoxelGrid, cache: ReadOnlyCache) {
+    cache.clear(edit grid, 1, 2)
+    cache.place(edit grid, 3, 4, 5u8)
 }
 "#;
 
@@ -140,17 +140,17 @@ pub struct Cache {
 }
 
 impl Cache {
-    pub fn clear(self, grid: VoxelGrid, x: i32, y: i32) {
+    pub fn clear(self, edit grid: VoxelGrid, x: i32, y: i32) {
         grid.set(x, y, 0, 0u8)
     }
 }
 
-pub fn do_clear(grid: VoxelGrid, cache: Cache) {
-    cache.clear(grid, 1, 2)
+pub fn do_clear(edit grid: VoxelGrid, cache: Cache) {
+    cache.clear(edit grid, 1, 2)
 }
 
-pub fn wrapper(grid: VoxelGrid, cache: Cache) {
-    do_clear(grid, cache)
+pub fn wrapper(edit grid: VoxelGrid, cache: Cache) {
+    do_clear(edit grid, cache)
 }
 "#;
 

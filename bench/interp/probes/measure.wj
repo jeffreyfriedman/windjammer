@@ -210,7 +210,7 @@ struct Row {
 }
 
 // The ratchet: each recorded bar that is higher than base.tsv's.
-fn raised_bars(rows: Vec<Row>, old: string, failures: Vec<string>) {
+fn raised_bars(rows: Vec<Row>, old: string, edit failures: Vec<string>) {
     for row in rows {
         let before = bar_of(old, row.probe, row.switch)
         let after = row.per_step * 103 / 100
@@ -231,7 +231,7 @@ fn measure_all(
     bars: string,
     source_sha: string,
     sha256: string,
-    failures: Vec<string>,
+    edit failures: Vec<string>,
 ) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new()
     for probe in strings.split(probes, ",") {
@@ -293,7 +293,7 @@ fn measure_all(
 }
 
 // Method point 3: fails when `second` is more than 0.5% from `first`.
-fn agree(what: string, first: int, second: int, failures: Vec<string>) {
+fn agree(what: string, first: int, second: int, edit failures: Vec<string>) {
     let d = if second > first { second - first } else { first - second }
     if d * 200 > first {
         failures.push("${what} differs between the two passes: ${first}, ${second}")
@@ -358,19 +358,19 @@ fn main() {
     sh("cd " + quote(tmp) + " && XDG_CACHE_HOME=" + quote(tmp + "/cache") + " WJ_NO_STALE_WARN=1 " + quote(wj) + " run --no-lint " + quote(root + "/bench/interp/startup/hello.wj") + " >/dev/null 2>&1")
 
     let mut failures: Vec<string> = Vec::new()
-    let first = measure_all(tmp, wj, here, probes, bars, source_sha, sha256, failures)
+    let first = measure_all(tmp, wj, here, probes, bars, source_sha, sha256, edit failures)
     if record {
-        let second = measure_all(tmp, wj, here, probes, bars, source_sha, sha256, failures)
+        let second = measure_all(tmp, wj, here, probes, bars, source_sha, sha256, edit failures)
         let mut r = 0
         while r < first.len() {
             let name = "${first[r].probe} switch=${first[r].switch}:"
-            agree(name + " ir_1x", first[r].ir_1x, second[r].ir_1x, failures)
-            agree(name + " ir_10x", first[r].ir_10x, second[r].ir_10x, failures)
-            agree(name + " ir_per_step", first[r].per_step, second[r].per_step, failures)
+            agree(name + " ir_1x", first[r].ir_1x, second[r].ir_1x, edit failures)
+            agree(name + " ir_10x", first[r].ir_10x, second[r].ir_10x, edit failures)
+            agree(name + " ir_per_step", first[r].per_step, second[r].per_step, edit failures)
             r += 1
         }
         if raise_reason == "" {
-            raised_bars(first, old_bars, failures)
+            raised_bars(first, old_bars, edit failures)
         }
     }
     sh("rm -rf " + quote(tmp))

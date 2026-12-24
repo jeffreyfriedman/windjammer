@@ -125,8 +125,8 @@ tests/check_negative/mutants/strings_unicode__string_annotated_int.wj	7eabb242d1
 tests/check_negative/mutants/strings_unicode__unknown_method.wj	f6886daab416d59c	ok	fail
 tests/check_negative/mutants/struct_basics__unknown_field.wj	1681c5817faf50d3	ok	fail
 tests/check_negative/mutants/struct_default_builder__unknown_field.wj	b808f3ba19295db9	ok	fail
-tests/check_negative/mutants/struct_method_chain_mut__return_wrong_type.wj	c1b2cd4ded12a43e	ok	fail
-tests/check_negative/mutants/struct_method_chain_mut__unknown_field.wj	4e27bf2e2929ae7d	ok	fail
+tests/check_negative/mutants/struct_method_chain_mut__return_wrong_type.wj	f4b3bd70790e14c2	fail	skip
+tests/check_negative/mutants/struct_method_chain_mut__unknown_field.wj	c7c8f1cd35f021b3	fail	skip
 tests/check_negative/mutants/trait_default_and_override__unknown_field.wj	f7a2d4a079d254d1	ok	fail
 tests/check_negative/mutants/trait_display_to_string__unknown_field.wj	24e5f0b55cbc8150	ok	fail
 tests/check_negative/mutants/vec_basics__unknown_method.wj	9e966730ec6dff2c	ok	fail
@@ -135,7 +135,7 @@ tests/diagnostics/cases/arity_too_few.wj	5aaaa427e3538cc9	ok	fail
 tests/diagnostics/cases/arity_too_many.wj	172f17e047e8a6dc	ok	fail
 tests/diagnostics/cases/bad_import.wj	7088ca50724bf042	ok	fail
 tests/diagnostics/cases/bad_operand.wj	88d86f2105473804	ok	fail
-tests/diagnostics/cases/borrow_conflict.wj	b91e7b6bfe885281	ok	fail
+tests/diagnostics/cases/borrow_conflict.wj	9a8eab3c2030e673	fail	skip
 tests/diagnostics/cases/char_eq_string_literal.wj	c6c3ce2a81f48fbc	ok	fail
 tests/diagnostics/cases/char_eq_string_ok.wj	ece29b2b6b5729fb	ok	ok
 tests/diagnostics/cases/char_ne_string_method.wj	c58b2b5d3ea71e8f	ok	fail
@@ -204,7 +204,7 @@ tests/error_system/test_mutability.wj	dd4c7dae46377b9d	ok	ok
 tests/error_system/test_ownership.wj	9f203590699f4c14	ok	ok
 tests/error_system/test_type_mismatch.wj	c107d2a5da15728e	ok	fail
 tests/error_system/test_variable_not_found.wj	a7c6aea24a0bcdec	ok	fail
-tests/error_system_e2e/test_borrow_errors.wj	677c80987c997338	ok	fail
+tests/error_system_e2e/test_borrow_errors.wj	f567185cde6a882f	fail	skip
 tests/error_system_e2e/test_mutability_errors.wj	cc3b98169e50818f	ok	ok
 tests/error_system_e2e/test_struct_errors.wj	1c5a04fa69a68436	ok	fail
 tests/error_system_e2e/test_type_errors.wj	6d6db88651b81f78	ok	fail

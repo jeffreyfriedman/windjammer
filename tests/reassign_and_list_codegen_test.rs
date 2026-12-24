@@ -9,7 +9,7 @@
     )),
     feature = "codegen_tests",
 ))]
-//! Whole-value reassignment of `&mut` formals, return-position list literals, owned-text bindings of
+//! Whole-value reassignment of `edit` formals, return-position list literals, owned-text bindings of
 //! borrowed pieces, and `unwrap_or` on map lookups: each program's generated Rust must type-check
 //! (the independent oracle is `rustc --emit metadata`) and, where the output is observable, keep its meaning.
 
@@ -49,7 +49,7 @@ fn typechecks(src: &str) -> String {
 #[test]
 fn reassigned_vec_formal_is_written_through() {
     let g = typechecks(
-        "fn reset(v: Vec<int>) {\n    v = Vec::new()\n    v.push(1)\n}\nfn main() {\n    let mut v = Vec::new()\n    reset(v)\n    println(\"${v.len()}\")\n}\n",
+        "fn reset(edit v: Vec<int>) {\n    v = Vec::new()\n    v.push(1)\n}\nfn main() {\n    let mut v = Vec::new()\n    reset(edit v)\n    println(\"${v.len()}\")\n}\n",
     );
     assert!(g.contains("*v = "), "{g}");
 }
@@ -57,22 +57,30 @@ fn reassigned_vec_formal_is_written_through() {
 #[test]
 fn reassigned_int_formal_inside_if_is_written_through() {
     let g = typechecks(
-        "fn zero(slot: int, flag: bool) {\n    if flag {\n        slot = 0\n    }\n}\nfn main() {\n    let mut n = 5\n    zero(n, true)\n    println(\"${n}\")\n}\n",
+        "fn zero(edit slot: int, flag: bool) {\n    if flag {\n        slot = 0\n    }\n}\nfn main() {\n    let mut n = 5\n    zero(edit n, true)\n    println(\"${n}\")\n}\n",
     );
     assert!(g.contains("*slot = "), "{g}");
 }
 
 #[test]
+fn explicit_deref_of_an_int_formal_is_written_through() {
+    let g = typechecks(
+        "fn bump(edit c: int) {\n    *c = *c + 1\n    *c += 3\n}\nfn main() {\n    let mut n = 1\n    bump(edit n)\n    println(\"${n}\")\n}\n",
+    );
+    assert!(g.contains("*c = ") && g.contains("*c += 3"), "{g}");
+}
+
+#[test]
 fn reassigned_struct_formal_is_written_through() {
     typechecks(
-        "struct P { x: int }\nfn replace(p: P) {\n    p = P { x: 9 }\n}\nfn main() {\n    let mut p = P { x: 1 }\n    replace(p)\n    println(\"${p.x}\")\n}\n",
+        "struct P { x: int }\nfn replace(edit p: P) {\n    p = P { x: 9 }\n}\nfn main() {\n    let mut p = P { x: 1 }\n    replace(edit p)\n    println(\"${p.x}\")\n}\n",
     );
 }
 
 #[test]
 fn reassigned_string_formal_is_a_mut_borrow_not_a_str() {
     let g = typechecks(
-        "fn rs(s: string) {\n    s = \"x\"\n}\nfn main() {\n    let mut s = \"a\"\n    rs(s)\n    println(\"${s}\")\n}\n",
+        "fn rs(edit s: string) {\n    s = \"x\"\n}\nfn main() {\n    let mut s = \"a\"\n    rs(edit s)\n    println(\"${s}\")\n}\n",
     );
     assert!(g.contains("s: &mut String"), "{g}");
 }

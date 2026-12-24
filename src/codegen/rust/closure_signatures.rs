@@ -43,7 +43,15 @@ impl ClosureSignatures {
         let types = types?;
         Some(crate::analyzer::FunctionSignature {
             name: name.to_string(),
-            param_ownership: vec![crate::analyzer::OwnershipMode::Owned; types.len()],
+            param_ownership: types
+                .iter()
+                .map(|t| match t {
+                    // `|edit w: T|`: the caller's place is lent for change
+                    Type::MutableReference(_) => crate::analyzer::OwnershipMode::MutBorrowed,
+                    Type::Reference(_) => crate::analyzer::OwnershipMode::Borrowed,
+                    _ => crate::analyzer::OwnershipMode::Owned,
+                })
+                .collect(),
             formal_param_types: types.clone(),
             param_types: types,
             ..Default::default()

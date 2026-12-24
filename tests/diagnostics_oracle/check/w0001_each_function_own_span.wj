@@ -1,23 +1,28 @@
 // Every function's W0001 lands on that function's own parameter. A lookup that misses falls back to the first `&mut `
 // in the file, which put the second function's finding on the first and merged a later one into an earlier one.
+// With the edit marker (t-6bb754) each `&mut` parameter is also WJ0218, the old spelling of `edit`.
 
 fn first(v: &mut Vec<int>, n: int) {
+//~@10+16 ERROR WJ0218 is the old spelling of a changed parameter
 //~@13+5 ERROR W0001 explicit ownership annotation
     v.push(n)
 }
 
 fn second(v: &mut Vec<int>) {
+//~@11+16 ERROR WJ0218 is the old spelling of a changed parameter
 //~@14+5 ERROR W0001 explicit ownership annotation
     v.push(1)
 }
 
 fn third(v: &mut Vec<int>) -> int {
+//~@10+16 ERROR WJ0218 is the old spelling of a changed parameter
 //~@13+5 ERROR W0001 explicit ownership annotation
     v.push(2)
     v.len() as int
 }
 
 fn fourth(v: &mut Vec<int>) -> int {
+//~@11+16 ERROR WJ0218 is the old spelling of a changed parameter
 //~@14+5 ERROR W0001 explicit ownership annotation
     v.push(3)
     v.len() as int

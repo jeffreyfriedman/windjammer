@@ -82,13 +82,13 @@ struct Node { next: RefCell<Option<Rc<Node>>>, tag: int }
 fn main() {
     let mut a = Rc::new(5)
     let b = Rc::clone(&a)
-    let m = Rc::make_mut(&mut a)
+    let m = Rc::make_mut(edit a)
     *m += 1
     println("${a} ${b} ${Rc::ptr_eq(&a, &b)}")
     let mut c = Rc::new(10)
-    match Rc::get_mut(&mut c) { Some(x) => { *x += 1 } None => {} }
+    match Rc::get_mut(edit c) { Some(x) => { *x += 1 } None => {} }
     let c2 = Rc::clone(&c)
-    let none = Rc::get_mut(&mut c).is_none()
+    let none = Rc::get_mut(edit c).is_none()
     println("${c} ${none}")
     let mut w: Weak<Node> = Weak::new()
     {

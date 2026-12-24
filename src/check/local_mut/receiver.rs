@@ -103,6 +103,7 @@ pub fn run(parsed: &[&Parsed], facts: &Facts, root: Option<&Path>, out: &mut Vec
         trait_impls(&p.program.items, &mut found);
         blocks.extend(found.into_iter().map(|b| (*p, b)));
     }
+    edit_agreement(&blocks, parsed, out);
     // plain `self` and `&self` are judged by the body; `&mut self` is itself the declaration of a change
     let judged = |f: &FunctionDecl<'_>| matches!(receiver(&f.parameters), Some(OwnershipHint::Inferred | OwnershipHint::Ref | OwnershipHint::Mut));
     if !blocks.iter().any(|(_, b)| b.functions.iter().any(judged)) {
@@ -152,6 +153,82 @@ pub fn run(parsed: &[&Parsed], facts: &Facts, root: Option<&Path>, out: &mut Vec
                 d.with_help(format!("declare `fn {}(&mut self, ..)` in trait `{leaf}` when an implementation may change `self`; every implementation and caller then follows it", f.name))
                     .with_note("a trait method's declared receiver is the contract of every implementation: `wj run` would apply this change, and a compiled build rejects it (`self` is behind `&`)"),
             );
+        }
+    }
+}
+
+/// WJ0218: an implementation's parameter is `edit` where its trait's is not, or the other way. The trait's
+/// declaration is what a call through `dyn Trait` or a generic reads, so the two agree parameter by parameter.
+/// Judged only against the program's own trait declarations, when every declaration of the name agrees.
+fn edit_agreement(
+    blocks: &[(&Parsed, &ImplBlock<'static>)],
+    parsed: &[&Parsed],
+    out: &mut Vec<Diagnostic>,
+) {
+    use crate::parser::edit_marker::is_edit_parameter;
+    if blocks.is_empty() {
+        return;
+    }
+    let mut table: HashMap<String, Vec<Home<'_, '_>>> = HashMap::new();
+    for p in parsed {
+        traits(&p.program.items, &p.file, &mut table);
+    }
+    let edits = |ps: &[crate::parser::ast::core::Parameter<'_>]| -> Vec<(String, bool)> {
+        ps.iter()
+            .filter(|p| p.name != "self")
+            .map(|p| (p.name.clone(), is_edit_parameter(p)))
+            .collect()
+    };
+    for (p, block) in blocks {
+        let leaf = type_name_leaf(block.trait_name.as_deref().unwrap_or_default());
+        let Some(homes) = table.get(leaf) else {
+            continue;
+        };
+        for f in &block.functions {
+            let declared: Vec<Vec<(String, bool)>> = homes
+                .iter()
+                .filter_map(|h| h.decl.methods.iter().find(|m| m.name == f.name))
+                .map(|m| edits(&m.parameters))
+                .collect();
+            let Some(want) = declared.first() else {
+                continue;
+            };
+            if declared.len() != homes.len()
+                || declared
+                    .iter()
+                    .any(|d| d.iter().map(|x| x.1).ne(want.iter().map(|x| x.1)))
+            {
+                continue;
+            }
+            let have = edits(&f.parameters);
+            let offset = usize::from(f.parameters.first().is_some_and(|x| x.name == "self"));
+            for (i, ((name, edit), (_, trait_edit))) in have.iter().zip(want.iter()).enumerate() {
+                if edit == trait_edit {
+                    continue;
+                }
+                let Some(sp) = p.parser.span_snapshot().param(&f.parameters, i + offset) else {
+                    continue;
+                };
+                let ix = SourceIndex::new(p.file.clone(), &p.text);
+                let owner = type_name_leaf(&block.type_name);
+                let (msg, help) = if *edit {
+                    (
+                        format!("`{owner}::{}` declares `edit {name}`, but trait `{leaf}` declares `{name}` without `edit`", f.name),
+                        format!("declare `edit {name}` in trait `{leaf}` when an implementation may change it; every implementation and caller then follows it"),
+                    )
+                } else {
+                    (
+                        format!("trait `{leaf}` declares `edit {name}`, but `{owner}::{}` declares `{name}` without `edit`", f.name),
+                        format!("write `edit {name}` here: an implementation follows its trait's parameters"),
+                    )
+                };
+                out.push(
+                    Diagnostic::error(super::edit_marker::CODE, msg)
+                        .at(ix.span(sp.byte_start, sp.byte_end).with_label("an implementation follows the parameters its trait declares"))
+                        .with_help(help)
+                        .with_note("a call through the trait (`dyn` or a generic) reads the trait's declaration, so the two say the same `edit`"),
+                );
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
 // The counter is passed to a parameter the callee writes (an inferred `&mut`): the top-level increment overflows.
 // The overflow check stays (`jit/ovf_elide.rs`) and fires: the walker's panic, location and locals.
-fn bump(c: i64) {
+fn bump(edit c: i64) {
     c += 1
 }
 
@@ -13,7 +13,7 @@ fn run() -> i64 {
         if n > 5 {
             break
         }
-        bump(j)
+        bump(edit j)
         j += 1
     }
     j

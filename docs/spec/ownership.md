@@ -69,11 +69,11 @@ Output:
 
 ## Mutation through parameters
 
-**SPEC-OWN-004** A function that mutates a parameter in its body mutates the caller's value (the compiler infers `&mut`); no `&`/`&mut` is written at the call site or in the parameter type. This holds for a number, `bool` or `char` too. A parameter known by a trait (`impl T`, `<D: T>`, `where D: T`, `dyn T`) is mutated when the body calls a method of `T`, or of a supertrait, that the trait declares `&mut self` or that some implementation in the program mutates its receiver in (a method declared `-> Self` hands its receiver back and is not such a call), unless the trait declares `&self` (then the implementation is the compile error WJ0203); `T::method(d)` is the same call as `d.method()`. A parameter that is changed and whose value also leaves the body (returned, stored, given to a function that keeps it; for a number, `bool` or `char` also captured by a closure) is the compile error WJ0211; `let mut s = s` as the first statement makes a local copy and leaves the caller's variable alone. A value computed from a changed number (`n * 2`), a local copy of it (`let t = n`) and passing it to a function that only reads it are allowed. A function that changes a parameter or its receiver is called, never held: using it as a value (bound, passed, stored, returned), or using as a value a closure that changes its own parameter, is the compile error WJ0212, because a call through a value has no variable of the caller to change. Call it directly, or return the new value; a `mut` parameter is a private copy, so such a function is a value, and a closure may change the items a declared `&mut` iteration lends it (`iter_mut().for_each`).
+**SPEC-OWN-004** A function that mutates a parameter declares it `edit` (`fn f(edit x: T)`) and mutates the caller's value; every call marks that argument `edit` (`f(edit a)`). A parameter written without `edit`, a call that omits or adds the marker, and a parameter pointed at another reference are the compile error WJ0218 (language-guide/edit-parameters.md). This holds for a number, `bool` or `char` too. A parameter known by a trait (`impl T`, `<D: T>`, `where D: T`, `dyn T`) is mutated when the body calls a method of `T`, or of a supertrait, that the trait declares `&mut self` or that some implementation in the program mutates its receiver in (a method declared `-> Self` hands its receiver back and is not such a call), unless the trait declares `&self` (then the implementation is the compile error WJ0203); `T::method(d)` is the same call as `d.method()`. A parameter that is changed and whose value also leaves the body (returned, stored, given to a function that keeps it; for a number, `bool` or `char` also captured by a closure) is the compile error WJ0211; `let mut s = s` as the first statement makes a local copy and leaves the caller's variable alone. A value computed from a changed number (`n * 2`), a local copy of it (`let t = n`) and passing it to a function that only reads it are allowed. An `edit` parameter is part of the function's type: `fn fill(edit v: Vec<int>)` has the type `fn(edit Vec<int>)`, and a closure that changes its parameter declares it `|edit v: Vec<int>|`. A call through a function value matches the value's type as a direct call matches the declaration (`f(edit a)`; a missing or extra marker is WJ0218). Such a function or closure used where the type it is given does not say `edit` at that place (a `fn(T)` formal, a field, a core method such as `for_each`), and a method that changes its receiver used as a value at all, is the compile error WJ0212, because the call through the value would change a copy. A method's receiver and an `edit` argument of the same call may not reach the same place (`b.take_from(edit b)`), nor may two `edit` arguments (`f(edit a, edit a)`): both are the compile error WJ0219. `&mut` is not written in source: `let r = &mut x` is the compile error WJ0220, and the program names `x` itself. A body that wants a private copy starts with `let mut n = n`; the items of a list are changed in a loop that says so (`for x in mut v`).
 
 <!-- example: tests/spec/ownership/SPEC-OWN-004.wj -->
 ```windjammer
-fn fill(v: Vec<int>, n: int) {
+fn fill(edit v: Vec<int>, n: int) {
     let mut i = 0
     while i < n {
         v.push(i)
@@ -82,7 +82,7 @@ fn fill(v: Vec<int>, n: int) {
 }
 fn main() {
     let mut v = [100]
-    fill(v, 3)
+    fill(edit v, 3)
     println("${v.len()} ${v[3]}")
 }
 ```
@@ -158,11 +158,12 @@ ann 3
 
 ## Immutable parameters
 
-**SPEC-OWN-008** Parameters are immutable inside the callee unless the body mutates them (which makes the parameter a mutable borrow, OWN-004); `mut` on a parameter makes the callee's own copy mutable without affecting the caller.
+**SPEC-OWN-008** Parameters are immutable inside the callee unless declared `edit` (a mutable borrow, OWN-004); `let mut s = s` as the first statement makes the callee's own mutable copy without affecting the caller.
 
 <!-- example: tests/spec/ownership/SPEC-OWN-008.wj -->
 ```windjammer
-fn f(mut n: int) -> int {
+fn f(n: int) -> int {
+    let mut n = n
     n += 10
     n
 }
@@ -175,7 +176,7 @@ Output:
 ```text
 11 1
 ```
-The same holds for a struct: `fn bump(mut s: S)` changes its own copy and the caller's `s` is unchanged (compiled and interpreted: tests/drift_corpus/moves/mut_param_is_own_copy.wj).
+The same holds for a struct: `let mut s = s` in `fn bump(s: S)` changes its own copy and the caller's `s` is unchanged (compiled and interpreted: tests/drift_corpus/moves/mut_param_is_own_copy.wj).
 
 ## Inference specification
 

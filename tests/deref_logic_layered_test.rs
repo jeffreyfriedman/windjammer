@@ -457,7 +457,8 @@ pub fn dup(s: string) -> string {
 #[cfg_attr(tarpaulin, ignore)]
 fn test_mut_ref_param() {
     let src = r#"
-pub fn read_mut(mut n: i32) -> i32 {
+pub fn read_mut(n: i32) -> i32 {
+    let mut n = n
     let x = n
     x
 }

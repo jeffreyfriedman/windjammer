@@ -17,7 +17,7 @@ use crate::domain::store::TaskStore
 
 const TENANT: string = "taskflow"
 
-pub fn register_user(store: TaskStore, body: string) -> Reply {
+pub fn register_user(edit store: TaskStore, body: string) -> Reply {
     let input: RegisterInput = match json.parse_string(body) {
         Ok(value) => value,
         Err(_) => return error_reply(400, "invalid json"),

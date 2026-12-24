@@ -53,7 +53,7 @@ invokes cargo or rustc and never writes generated code. Exit status is 1 when an
 | WJ0208 | the variable of a by-value `for` loop over a place is changed: write `for p in mut v` or loop over `v.clone()` (ADR-0049) |
 | WJ0209 | a Go or JavaScript build reaches a construct the portable backend does not lower (an enumerable method on a set or map, `async`, `scope`, ...) |
 | WJ0210 | a `for` loop runs over a value whose declared type has no iteration protocol (`for x in Instant::now()`) |
-| WJ0211 | a parameter is changed and its value also leaves the body: `wj fix` adds a local copy (`let mut s = s`) |
+| WJ0211 | a parameter is changed and its value also leaves the body: `wj fix` adds a local copy (`let mut s = s`); for a parameter marked `edit` the copy is suggested, not applied |
 | WJ0214 | a method call `x.m()` that two traits in scope both answer, with no inherent method of the name (E0034): call `Trait::m(x)` |
 | WJ0223 | a method call `x.m()` that two imported packages both add to another package's type (an inherent `impl` on a dependency's type), which declares no `m` itself: import only one of them in that module |
 | WJ0195 | a WJSL shader calls a function that is no WGSL builtin, constructor, struct or `fn` in the shader |

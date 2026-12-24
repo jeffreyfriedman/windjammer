@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::auto_clone::AutoCloneAnalysis;
+use crate::parser::edit_marker::is_edit_parameter;
 use crate::parser::*;
 
 use super::{written_params::writes_through,
@@ -332,7 +333,7 @@ impl<'ast> Analyzer<'ast> {
                     }
                 }
                 OwnershipHint::Mut => {
-                    if Self::is_generic_type_param(&param.type_) {
+                    if Self::is_generic_type_param(&param.type_) && !is_edit_parameter(param) {
                         OwnershipMode::Owned
                     } else {
                         OwnershipMode::MutBorrowed
@@ -790,7 +791,7 @@ impl<'ast> Analyzer<'ast> {
             }
         }
 
-        self.settle_written_params(func, registry, &mut inferred_ownership, &returned_parameters);
+        self.settle_written_params(func, &mut inferred_ownership);
         let inferred_param_types: Vec<Type> = func
             .parameters
             .iter()

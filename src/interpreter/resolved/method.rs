@@ -63,8 +63,19 @@ fn method_call_generic(
     if !cx.it.extensions.keys.is_empty() && cx.it.extensions.keys.iter().any(|(_, m)| m == method) {
         return None;
     }
-    // `x.parse::<T>()` parser quirk, legacy `Type.f()` / `module.f()` spellings, `&mut` arguments
-    if method.is_empty() || arguments.iter().any(|(_, a)| matches!(a, Expression::Unary { op: UnaryOp::MutRef, .. })) {
+    // `x.parse::<T>()` parser quirk, legacy `Type.f()` / `module.f()` spellings, an `edit` argument that is not a
+    // place (`edit place` is a place argument, below)
+    if method.is_empty()
+        || arguments.iter().any(|(_, a)| {
+            matches!(
+                a,
+                Expression::Unary {
+                    op: UnaryOp::MutRef,
+                    ..
+                }
+            ) && std::ptr::eq(Interpreter::edit_arg(a), *a)
+        })
+    {
         return None;
     }
     let recv = match object {
@@ -77,7 +88,9 @@ fn method_call_generic(
         e if Interpreter::is_place_expr(e) => return None,
         e => Recv::Value(expr(cx, e)?.code()),
     };
-    let place_args = arguments.iter().any(|(_, a)| Interpreter::is_place_expr(a));
+    let place_args = arguments
+        .iter()
+        .any(|(_, a)| Interpreter::is_place_expr(Interpreter::edit_arg(a)));
     // the walker's whole-expression path, for a user method taking a place argument by `&mut`
     let fallback = match (&recv, place_args) {
         (_, false) => None,
@@ -86,7 +99,10 @@ fn method_call_generic(
         (Recv::Local(_), true) => {
             // the receiver and place arguments may be taken by `&mut`: boxed. Other arguments the walker
             // only reads when none holds a closure or a call: they keep their slots
-            let (places, reads): (Vec<E>, Vec<E>) = arguments.iter().map(|(_, a)| *a).partition(|a| Interpreter::is_place_expr(a));
+            let (places, reads): (Vec<E>, Vec<E>) = arguments
+                .iter()
+                .map(|(_, a)| Interpreter::edit_arg(a))
+                .partition(|a| Interpreter::is_place_expr(a));
             if !cx.it.fast_off("argcopy") && reads.iter().all(|a| super::mapfast::simple(a)) {
                 Some(Island::with_copies(cx, &super::island::ast_text(&(object, &places)), &super::island::ast_text(&reads)))
             } else {
@@ -95,7 +111,10 @@ fn method_call_generic(
         }
         (Recv::Value(_), true) => return None,
     };
-    let args: Vec<X> = arguments.iter().map(|(_, a)| expr_arg(cx, a)).collect::<Option<_>>()?;
+    let args: Vec<X> = arguments
+        .iter()
+        .map(|(_, a)| expr_arg(cx, Interpreter::edit_arg(a)))
+        .collect::<Option<_>>()?;
     let hint: Option<Type> = type_args.and_then(|t| t.first().cloned());
     let cache = SiteCache::default();
     Some(X::R(Box::new(move |it, b| {

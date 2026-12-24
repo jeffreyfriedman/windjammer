@@ -541,6 +541,7 @@ impl Interpreter {
     fn call_trait_path(&mut self, trait_key: &str, segs: &[&str], arguments: &'static [(Option<String>, &'static Expression<'static>)]) -> Option<R> {
         let [.., method] = segs else { return None };
         let ((_, object), rest) = arguments.split_first()?;
+        let object = Self::edit_arg(object);
         if !Self::is_place_expr(object) {
             return None;
         }

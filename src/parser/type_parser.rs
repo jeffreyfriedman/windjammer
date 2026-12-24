@@ -195,7 +195,7 @@ impl Parser {
         self.expect(Token::LParen)?;
         let mut params = Vec::new();
         while self.current_token() != &Token::RParen {
-            params.push(self.parse_type()?);
+            params.push(self.parse_function_type_param()?);
             if self.current_token() == &Token::Comma {
                 self.advance();
             } else {
@@ -394,7 +394,7 @@ impl Parser {
 
                 let mut params = Vec::new();
                 while self.current_token() != &Token::RParen {
-                    params.push(self.parse_type()?);
+                    params.push(self.parse_function_type_param()?);
 
                     if self.current_token() == &Token::Comma {
                         self.advance();

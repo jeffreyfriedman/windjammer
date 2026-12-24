@@ -413,6 +413,17 @@ impl IntInference {
 
     /// Parse a type from a string representation (e.g., "u32" → Type::Custom("u32"))
     fn parse_type_from_string(&self, s: &str) -> Type {
+        // a closure parameter's written generic type (`|w: Vec<int>|`): one argument carries the width
+        if let (Some(open), true) = (s.find('<'), s.ends_with('>')) {
+            let inner = &s[open + 1..s.len() - 1];
+            if !inner.contains(',') {
+                let arg = match inner.trim() {
+                    "int" => Type::Int,
+                    t => self.parse_type_from_string(t),
+                };
+                return Type::Parameterized(s[..open].trim().to_string(), vec![arg]);
+            }
+        }
         match s {
             "i32" => Type::Int32,
             "i64" => Type::Int,

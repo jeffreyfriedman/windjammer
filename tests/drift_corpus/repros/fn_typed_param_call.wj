@@ -17,7 +17,7 @@ fn within(lo: int, hi: int, accept: fn(int) -> bool) -> bool {
     accept(lo) && accept(hi)
 }
 
-fn drain_while(q: Queue, limit: int, keep: fn(string) -> bool) -> int {
+fn drain_while(edit q: Queue, limit: int, keep: fn(string) -> bool) -> int {
     let mut n = 0
     while n < limit {
         if !keep(q.take()) {
@@ -31,5 +31,5 @@ fn drain_while(q: Queue, limit: int, keep: fn(string) -> bool) -> int {
 fn main() {
     println("${within(1, 9, |n| n > 0)}")
     let mut q = Queue { items: ["a", "b", "stop"] }
-    println("${drain_while(q, 10, |s| s != "stop")}")
+    println("${drain_while(edit q, 10, |s| s != "stop")}")
 }

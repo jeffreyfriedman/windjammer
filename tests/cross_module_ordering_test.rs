@@ -35,7 +35,7 @@ pub struct Game {
 
 impl Game {
     pub fn update(self) {
-        zeta::fill(self.grid)
+        zeta::fill(edit self.grid)
     }
 }
 "#,
@@ -52,7 +52,7 @@ impl Grid {
     pub fn set(self, val: i32) { self.data.push(val) }
 }
 
-pub fn fill(grid: Grid) {
+pub fn fill(edit grid: Grid) {
     grid.set(42)
 }
 "#,
@@ -89,7 +89,7 @@ pub struct Game {
 
 impl Game {
     pub fn update(self) {
-        module_b::process(self.state)
+        module_b::process(edit self.state)
     }
 }
 "#,
@@ -100,8 +100,8 @@ impl Game {
 use crate::State
 use crate::module_c
 
-pub fn process(state: State) {
-    module_c::mutate(state)
+pub fn process(edit state: State) {
+    module_c::mutate(edit state)
 }
 "#,
         ),
@@ -112,7 +112,7 @@ pub struct State {
     pub items: Vec<i32>,
 }
 
-pub fn mutate(state: State) {
+pub fn mutate(edit state: State) {
     state.items.push(1)
 }
 "#,

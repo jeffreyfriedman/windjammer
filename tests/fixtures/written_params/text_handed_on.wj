@@ -1,30 +1,30 @@
 struct C { n: int }
 impl C {
-    fn mark(self, s: string) { s.push_str("#") }
-    fn f(self, s: string) { s.push_str("!")
-        self.mark(s)
+    fn mark(self, edit s: string) { s.push_str("#") }
+    fn f(self, edit s: string) { s.push_str("!")
+        self.mark(edit s)
         keep(s.clone())
-        other(s) }
+        other(edit s) }
 }
 fn keep(s: string) -> Vec<string> { [s] }
-fn other(s: string) { s = s + "o" }
-fn h(s: string) { s.push_str("h")
-    other(s)
-    other(s) }
-fn l(s: string) { for i in 0..2 { other(s) } }
-fn only(s: string) { other(s) }
-fn v1(v: Vec<int>) { v.push(1) }
-fn v2(v: Vec<int>) { v.push(2)
-    v1(v)
-    v1(v) }
+fn other(edit s: string) { s = s + "o" }
+fn h(edit s: string) { s.push_str("h")
+    other(edit s)
+    other(edit s) }
+fn l(edit s: string) { for i in 0..2 { other(edit s) } }
+fn only(edit s: string) { other(edit s) }
+fn v1(edit v: Vec<int>) { v.push(1) }
+fn v2(edit v: Vec<int>) { v.push(2)
+    v1(edit v)
+    v1(edit v) }
 fn main() {
     let mut s = "a"
     let c = C { n: 1 }
-    c.f(s)
-    h(s)
-    l(s)
-    only(s)
+    c.f(edit s)
+    h(edit s)
+    l(edit s)
+    only(edit s)
     let mut v = [1]
-    v2(v)
+    v2(edit v)
     println("${s} ${v.len()}")
 }

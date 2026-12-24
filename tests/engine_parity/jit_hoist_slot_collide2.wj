@@ -20,7 +20,7 @@ fn mk(n: int) -> Vec<Body> {
     v
 }
 
-fn pairs(bs: Vec<Body>, dt: f64) {
+fn pairs(edit bs: Vec<Body>, dt: f64) {
     let n = bs.len()
     let mut i = 0
     while i < n {
@@ -48,7 +48,7 @@ fn pairs(bs: Vec<Body>, dt: f64) {
 }
 
 // j runs over every element including i: the stores to row j alias the hoisted row i
-fn selfpairs(bs: Vec<Body>) {
+fn selfpairs(edit bs: Vec<Body>) {
     let n = bs.len()
     let mut i = 0
     while i < n {
@@ -64,7 +64,7 @@ fn selfpairs(bs: Vec<Body>) {
 }
 
 // the index changes inside the loop: nothing about it may be hoisted
-fn shifted(bs: Vec<Body>) {
+fn shifted(edit bs: Vec<Body>) {
     let n = bs.len()
     let mut i = 0
     while i < n {
@@ -79,7 +79,7 @@ fn shifted(bs: Vec<Body>) {
     }
 }
 
-fn deep(bs: Vec<Body>) {
+fn deep(edit bs: Vec<Body>) {
     let n = bs.len()
     let mut a = 0
     while a < n {
@@ -99,7 +99,7 @@ fn deep(bs: Vec<Body>) {
 }
 
 // the hoisted index is out of range, but the loop runs no iteration: no error
-fn touch(bs: Vec<Body>, i: int, cnt: int) {
+fn touch(edit bs: Vec<Body>, i: int, cnt: int) {
     let mut j = 0
     while j < cnt {
         bs[i].x += 1.0
@@ -117,7 +117,7 @@ fn sum(bs: Vec<Body>) -> f64 {
     s
 }
 
-fn two_roles(a: Vec<Body>, b: Vec<Body>) {
+fn two_roles(edit a: Vec<Body>, edit b: Vec<Body>) {
     let mut i = 0
     while i < a.len() {
         let mut j = 0
@@ -132,7 +132,7 @@ fn two_roles(a: Vec<Body>, b: Vec<Body>) {
 
 // three vecs: the first and third parameter share a view table entry (their slots differ by 2): both cannot be
 // viewed at once, so the versioned loops take their slow copy
-fn collide(a: Vec<Body>, b: Vec<Body>, c: Vec<Body>, n: int) {
+fn collide(edit a: Vec<Body>, b: Vec<Body>, edit c: Vec<Body>, n: int) {
     let mut i = 0
     while i < n {
         let mut j = 0
@@ -157,7 +157,7 @@ fn main() {
     }
     let mut r = 0
     while r < 100 {
-        collide(ca, cb, cc, 4)
+        collide(edit ca, cb, edit cc, 4)
         r += 1
     }
     println("${sum(ca)} ${sum(cb)} ${sum(cc)}")

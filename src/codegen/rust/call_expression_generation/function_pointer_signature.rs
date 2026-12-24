@@ -25,7 +25,9 @@ pub(super) fn function_pointer_param_signature<'ast>(
                     .map(|ty| match ty {
                         Type::String => OwnershipMode::Borrowed,
                         Type::Custom(name) if name == "string" => OwnershipMode::Borrowed,
-                        Type::Reference(_) | Type::MutableReference(_) => OwnershipMode::Borrowed,
+                        Type::Reference(_) => OwnershipMode::Borrowed,
+                        // `fn(edit T)`: the caller's place is lent for change
+                        Type::MutableReference(_) => OwnershipMode::MutBorrowed,
                         Type::Int | Type::Int32 | Type::Uint | Type::Float | Type::Bool => {
                             OwnershipMode::Owned
                         }

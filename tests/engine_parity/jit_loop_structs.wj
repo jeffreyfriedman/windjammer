@@ -5,7 +5,7 @@ struct P {
     v: f64,
     n: int,
 }
-fn step(ps: Vec<P>, dt: f64) {
+fn step(edit ps: Vec<P>, dt: f64) {
     let mut i = 0
     while i < ps.len() {
         ps[i].x += ps[i].v * dt
@@ -21,7 +21,7 @@ fn main() {
     let before = ps
     let mut k = 0
     while k < 2000 {
-        step(ps, 0.01)
+        step(edit ps, 0.01)
         k += 1
     }
     let mut q = P { x: 1.0, v: 2.0, n: 3 }

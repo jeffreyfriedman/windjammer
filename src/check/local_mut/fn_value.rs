@@ -3,10 +3,13 @@
 //! A direct call hands the function the caller's variable. A call through a value (a function held in a local, a
 //! field or a collection, or given to a parameter of a function type) hands over a value of its own, on every
 //! engine, so the caller would never see the change. The same is true of a closure's parameter: a change of it
-//! reaches the caller's variable only where a core method hands it over (`iter_mut().for_each`).
+//! reaches the caller's variable only where the closure declares it `edit` (`|edit v: T|`) or a loop hands the item
+//! over (`for x in mut v`).
 //!
-//! What a function changes is the fact a direct call uses: the parameters the solver lends and its receiver. A parameter
-//! declared `mut` is a private copy and is not lent.
+//! An `edit` parameter is in the function's type (design 2.4): a function that has one is a value only where the
+//! type it is given says `edit` at that place (`fn apply(f: fn(edit Vec<int>), ..)`), so the call through it says
+//! `edit` too. Anywhere else (a local of no declared type, a `fn(P)` formal, a field, a core method) the change would
+//! be lost, and it is the same error as an inferred receiver change.
 
 use super::facts::{Callable, Facts};
 use super::types::{self, strip_refs};
@@ -16,7 +19,7 @@ use crate::diagnostics::{Diagnostic, SourceIndex, Span};
 use crate::parser::ast::core::{Expression, FunctionDecl, Item};
 use crate::parser::{SourceLocation, Type};
 use crate::type_classification::type_name_leaf;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The registry code.
 pub const CODE: &str = "WJ0212";
@@ -25,16 +28,35 @@ pub const CODE: &str = "WJ0212";
 #[derive(Debug, Clone)]
 pub struct Declared {
     pub file: String,
-    /// What it changes: parameter names, `self` for the receiver.
+    /// What it changes whatever the value's type: `self` for an inferred receiver change.
     pub changes: Vec<String>,
+    /// Its `edit` parameters: name and place among the parameters after `self`.
+    pub edits: Vec<(String, usize)>,
 }
 
 impl Declared {
+    /// An `edit` parameter is part of the function's type (`fn(edit Vec<int>)`), so a value of that type changes it
+    /// through `f(edit v)`; an inferred receiver change is lost through any value.
     pub fn new(file: &str, decl: &FunctionDecl<'_>, c: &Callable) -> Self {
         let values = decl.parameters.iter().filter(|p| p.name != "self");
-        let lent = values.zip(&c.lends_param).filter(|(_, lends)| **lends).map(|(p, _)| p.name.clone());
+        let lent = values
+            .zip(&c.lends_param)
+            .filter(|(p, lends)| **lends && !crate::parser::edit_marker::is_edit_parameter(p))
+            .map(|(p, _)| p.name.clone());
+        let edits = decl
+            .parameters
+            .iter()
+            .filter(|p| p.name != "self")
+            .enumerate()
+            .filter(|(_, p)| crate::parser::edit_marker::is_edit_parameter(p))
+            .map(|(i, p)| (p.name.clone(), i))
+            .collect();
         let receiver = c.changes_receiver.then(|| "self".to_string());
-        Declared { file: file.to_string(), changes: receiver.into_iter().chain(lent).collect() }
+        Declared {
+            file: file.to_string(),
+            changes: receiver.into_iter().chain(lent).collect(),
+            edits,
+        }
     }
 }
 
@@ -65,6 +87,8 @@ pub struct Values<'f> {
     contracts: HashMap<usize, Contract>,
     functions: Vec<(String, String, SourceLocation)>,
     closures: Vec<Found>,
+    /// Every function and method name read as a value, by its last path segment ([`used_as_values`]).
+    named: Option<HashSet<String>>,
 }
 
 fn key(e: &Expression<'_>) -> usize {
@@ -83,7 +107,13 @@ fn closure_params(t: &Type) -> Option<&Vec<Type>> {
 
 impl Values<'_> {
     fn expect(&mut self, e: &Expression<'_>, contract: Contract) {
-        if self.scope.is_some() && matches!(e, Expression::Closure { .. }) {
+        // a closure, or a name that may be a function
+        if self.scope.is_some()
+            && matches!(
+                e,
+                Expression::Closure { .. } | Expression::Identifier { .. }
+            )
+        {
             self.contracts.entry(key(e)).or_insert(contract);
         }
     }
@@ -158,7 +188,11 @@ impl<'f> Walker<'f> {
             Some(Contract::Formal(ts) | Contract::Core(ts)) => ts.get(i),
             _ => None,
         };
-        let watched = match contract {
+        // `|edit x: P|` (written `x: &mut P` in the closure's text): its changes are the caller's, as a function's are
+        // and so are those of one given to a function type that says `edit` there (`fn(edit P)`)
+        let edit = annotation.is_some_and(|t| t.trim_start().starts_with("&mut"))
+            || matches!((contract, formal), (Some(Contract::Formal(_)), Some(Type::MutableReference(_))));
+        let watched = !edit && match contract {
             Some(Contract::ByValue | Contract::Formal(_)) => true,
             // the item of `iter_mut` is the caller's own, an owned one (`fold`, `into_iter().map`) the closure's; a
             // shared one can take no change
@@ -172,21 +206,47 @@ impl<'f> Walker<'f> {
             let written = annotation.map(str::trim).filter(|t| self.facts.types.contains(type_name_leaf(t))).map(|t| Type::Custom(t.to_string()));
             let ty = if whole { written.or_else(|| formal.map(|t| strip_refs(t).clone())) } else { None };
             let kind = if named { Kind::Closure } else { Kind::Other };
-            self.bind(Binding { name: w.to_string(), kind, declared_mut: false, ty, stmt_end: None });
+            self.bind(Binding {
+                name: w.to_string(),
+                kind,
+                declared_mut: false,
+                ty,
+                stmt_end: None,
+                param: None,
+            });
         }
     }
 
     /// The argument `a` is changed by `callee`: whatever its type, a closure's own parameter is changed with it.
     pub(super) fn closure_parameter_lent(&mut self, a: &Expression<'_>, callee: &str) {
+        let a = match a {
+            Expression::Unary {
+                op: crate::parser::UnaryOp::MutRef,
+                operand,
+                ..
+            } => *operand,
+            other => other,
+        };
         let Some((root, at)) = place_root(a) else { return };
         if self.lookup(root).is_some_and(|i| self.bindings[i].kind == Kind::Closure) {
             self.change(root, Change::Argument(callee.to_string()), at, true);
         }
     }
 
-    /// `name` is read as a value: a function, when it is not a binding.
-    pub(super) fn function_value(&mut self, name: &str, location: &SourceLocation) {
-        if self.values.scope.is_none() || self.lookup(name).is_some() {
+    /// `name` (the expression `e`) is read as a value: a function, when it is not a binding.
+    pub(super) fn function_value(
+        &mut self,
+        e: &Expression<'_>,
+        name: &str,
+        location: &SourceLocation,
+    ) {
+        if self.lookup(name).is_some() {
+            return;
+        }
+        if let Some(named) = &mut self.values.named {
+            named.insert(type_name_leaf(name).to_string());
+        }
+        if self.values.scope.is_none() {
             return;
         }
         let (owner, f) = types::path_call(self.facts, name);
@@ -194,27 +254,58 @@ impl<'f> Walker<'f> {
             (None, Some("Self")) => self.self_type_name(),
             _ => owner.map(|o| type_name_leaf(o).to_string()),
         };
-        if let Some(changes) = self.changed_by(owner.as_deref(), f, name) {
+        let contract = self.values.contract_of(e);
+        if let Some(changes) = self.changed_by(owner.as_deref(), f, name, contract.as_ref()) {
             let at = self.written_at(location);
             self.values.functions.push((f.to_string(), changes, at));
         }
     }
 
     /// `Type.method` written as a field of the type name.
-    pub(super) fn method_value(&mut self, object: &Expression<'_>, field: &str, location: &SourceLocation) -> bool {
-        let Expression::Identifier { name, .. } = object else { return false };
-        if self.values.scope.is_none() || self.lookup(name).is_some() {
+    pub(super) fn method_value(
+        &mut self,
+        object: &Expression<'_>,
+        field: &str,
+        location: &SourceLocation,
+    ) -> bool {
+        let Expression::Identifier { name, .. } = object else {
+            return false;
+        };
+        if self.lookup(name).is_some() {
             return false;
         }
-        let owner = if name == "Self" { self.self_type_name() } else { Some(type_name_leaf(name).to_string()) };
-        let Some(changes) = owner.filter(|o| self.facts.types.contains(o)).and_then(|o| self.changed_by(Some(&o), field, field)) else { return false };
+        if let Some(named) = &mut self.values.named {
+            named.insert(field.to_string());
+        }
+        if self.values.scope.is_none() {
+            return false;
+        }
+        let owner = if name == "Self" {
+            self.self_type_name()
+        } else {
+            Some(type_name_leaf(name).to_string())
+        };
+        let Some(changes) = owner
+            .filter(|o| self.facts.types.contains(o))
+            .and_then(|o| self.changed_by(Some(&o), field, field, None))
+        else {
+            return false;
+        };
         let at = self.written_at(location);
         self.values.functions.push((field.to_string(), changes, at));
         true
     }
 
-    /// The parameter the function `path` names here changes, when its declaration decides it.
-    fn changed_by(&self, owner: Option<&str>, name: &str, path: &str) -> Option<String> {
+    /// The parameter the function `path` names here changes through a value given `contract`, when its declaration
+    /// decides it: an inferred receiver change always, an `edit` parameter unless the value's declared function type
+    /// says `edit` at its place.
+    fn changed_by(
+        &self,
+        owner: Option<&str>,
+        name: &str,
+        path: &str,
+        contract: Option<&Contract>,
+    ) -> Option<String> {
         let scope = self.values.scope?;
         let all = self.facts.declared.get(&(owner.map(str::to_string), name.to_string()))?;
         let here: Vec<&Declared> = all.iter().filter(|d| d.file == scope.file).collect();
@@ -228,8 +319,24 @@ impl<'f> Walker<'f> {
             (false, true) => here,
             (true, true) => all.iter().collect(),
         };
-        let first = candidates.first()?.changes.first()?;
-        candidates.iter().all(|d| !d.changes.is_empty()).then(|| first.clone())
+        if let Some(first) = candidates
+            .first()?
+            .changes
+            .first()
+            .filter(|_| candidates.iter().all(|d| !d.changes.is_empty()))
+        {
+            return Some(first.clone());
+        }
+        let typed_edit = |i: usize| matches!(contract, Some(Contract::Formal(ts)) if matches!(ts.get(i), Some(Type::MutableReference(_))));
+        let (first, _) = candidates
+            .first()?
+            .edits
+            .iter()
+            .find(|(_, i)| !typed_edit(*i))?;
+        candidates
+            .iter()
+            .all(|d| d.edits.iter().any(|(_, i)| !typed_edit(*i)))
+            .then(|| first.clone())
     }
 
     fn self_type_name(&self) -> Option<String> {
@@ -272,6 +379,25 @@ fn walk(items: &[Item<'static>], w: &mut Walker<'_>) {
     }
 }
 
+/// The names of the functions and methods the program reads as values, by their last path segment (an import's alias
+/// counts as the name it stands for). A function of such a name may not lose its `edit`: the type it is given says it.
+pub(super) fn used_as_values(parsed: &[&Parsed], facts: &Facts) -> HashSet<String> {
+    let mut named = HashSet::new();
+    for p in parsed {
+        let mut w = Walker::new(facts);
+        w.values.named = Some(HashSet::new());
+        walk(&p.program.items, &mut w);
+        let imports = crate::parser::use_imports::imported_paths(&p.program.items);
+        for n in w.values.named.into_iter().flatten() {
+            if let Some(path) = imports.get(&n) {
+                named.insert(type_name_leaf(path).to_string());
+            }
+            named.insert(n);
+        }
+    }
+    named
+}
+
 /// `WJ0212` diagnostics of every file.
 pub fn run(parsed: &[&Parsed], facts: &Facts, out: &mut Vec<Diagnostic>) {
     for p in parsed.iter().filter(|p| !facts.unanalyzed.contains(&p.file)) {
@@ -290,11 +416,19 @@ fn span(ix: &SourceIndex<'_>, loc: &crate::check::locate::Locator<'_>, at: &Sour
     loc.word(at, word).or_else(|| at.as_ref().map(|l| ix.span_at(l.line, l.column, 1)))
 }
 
-const NOTE: &str = "changing a parameter changes the caller's variable (SPEC-OWN-004), and a call through a value has no variable of the caller to change";
+const NOTE: &str = "an `edit` parameter is the caller's variable (SPEC-OWN-004): a function value carries it only where its type says `edit` (`fn(edit T)`, `|edit v: T|`), and the call through it says `edit` too";
 
 fn function_diagnostic(function: &str, changed: &str, at: Span) -> Diagnostic {
-    let what = if changed == "self" { "its receiver".to_string() } else { format!("its parameter `{changed}`") };
-    let copy = if changed == "self" { String::new() } else { format!(" (`mut {changed}` works on a copy)") };
+    let what = if changed == "self" {
+        "its receiver".to_string()
+    } else {
+        format!("its parameter `{changed}`")
+    };
+    let copy = if changed == "self" {
+        String::new()
+    } else {
+        format!(" (`let mut {changed} = {changed}` works on a copy; a value of a function type that says `edit` passes the caller's)")
+    };
     let d = Diagnostic::error(CODE, format!("`{function}` changes {what}, so it cannot be used as a value"))
         .at(at.with_label("used as a value here: the change would be lost"))
         .with_help(format!("call `{function}` directly with the caller's variable, or make it return the new value{copy}"));

@@ -168,7 +168,7 @@ fn test_literal_into_owned_string_formal_caller_file_first() {
 }
 
 impl Greeter {
-    pub fn announce(self, ctx: Host) {
+    pub fn announce(self, edit ctx: Host) {
         ctx.note_item("ready")
     }
 }

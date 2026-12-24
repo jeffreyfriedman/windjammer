@@ -172,11 +172,11 @@ fn a_call_that_fails_after_changing_state_fails_loudly_with_the_switch_on() {
 }
 
 /// A cycle of two functions recursing until the interpreter refuses a call. `touch` inlines into `dive`'s loop with
-/// the switch on; both calls are statements of one block, `touch(xs)` at 14:14 and `dive(xs)` at 15:13. Line 1 and
+/// the switch on; both calls are statements of one block, `touch(edit xs)` at 14:14 and `dive(edit xs)` at 15:13. Line 1 and
 /// the rest of `main` are each program's own (`depth_limit`, `frame_limit`).
 const CYCLE: &str = "
 
-fn touch(xs: Vec<int>) {
+fn touch(edit xs: Vec<int>) {
     let mut j = 0
     while j < 1 {
         xs[0] = 1
@@ -184,11 +184,11 @@ fn touch(xs: Vec<int>) {
     }
 }
 
-fn dive(xs: Vec<int>) -> int {
+fn dive(edit xs: Vec<int>) -> int {
     let mut i = 0
     while i < 2 {
-        touch(xs)
-        dive(xs)
+        touch(edit xs)
+        dive(edit xs)
         i += 1
     }
     i
@@ -201,20 +201,20 @@ fn main() {
 ";
 
 /// The two call sites of the cycle (`line:col`, the source excerpt's line): the only places the recursion may stop.
-const TOUCH: (&str, &str) = ("14:14", " 14 |         touch(xs)");
-const DIVE: (&str, &str) = ("15:13", " 15 |         dive(xs)");
+const TOUCH: (&str, &str) = ("14:14", " 14 |         touch(edit xs)");
+const DIVE: (&str, &str) = ("15:13", " 15 |         dive(edit xs)");
 
 const OVERFLOW: &str = "stack overflow: recursion too deep for the interpreter stack";
 
 /// The cycle at the byte limit: the recursion runs in a task (a 256 MiB stack, so the run is short).
 fn depth_limit() -> String {
-    format!("use std::thread{CYCLE}    let h = thread::spawn(move || dive(xs))\n    h.join()\n    println(\"done\")\n}}\n")
+    format!("use std::thread{CYCLE}    let h = thread::spawn(move || dive(edit xs))\n    h.join()\n    println(\"done\")\n}}\n")
 }
 
 /// The cycle on the main thread, for a run under `WJ_DEBUG_FRAME_LIMIT` (tasks keep the byte limit).
 #[cfg(debug_assertions)]
 fn frame_limit() -> String {
-    format!("// recursion on the main thread{CYCLE}    let n = dive(xs)\n    println(\"done ${{n}}\")\n}}\n")
+    format!("// recursion on the main thread{CYCLE}    let n = dive(edit xs)\n    println(\"done ${{n}}\")\n}}\n")
 }
 
 /// stderr without its backtrace frame lines (`  <n>: `<fn>` at <file>:<line>:<col>`), for failure messages: each
@@ -256,7 +256,7 @@ fn the_recursion_limit_stops_a_cycle_at_one_of_its_calls() {
         assert!(r.err.contains(OVERFLOW), "{what}: not the depth error:\n{shown}");
         let site = failing_site(&r.err, "step_inline_depth_limit.wj");
         let call = [TOUCH, DIVE].into_iter().find(|(at, _)| site == Some(*at));
-        assert!(call.is_some_and(|(_, line)| r.err.contains(line)), "{what}: the failing call {site:?} is not `touch(xs)` at 14:14 or `dive(xs)` at 15:13:\n{shown}");
+        assert!(call.is_some_and(|(_, line)| r.err.contains(line)), "{what}: the failing call {site:?} is not `touch(edit xs)` at 14:14 or `dive(edit xs)` at 15:13:\n{shown}");
         assert_eq!(r.out, out, "{what}: stdout differs from the walker's");
         assert_eq!(r.code, code, "{what}: exit status differs from the walker's");
         for crash in ["has overflowed its stack", "interpreter thread crashed", "RUST_BACKTRACE", "internal:"] {
@@ -433,8 +433,6 @@ const STEP_MUTANTS: &[(&str, &str, &str, fn(&str) -> bool)] = &[
         "a mutated scalar parameter is bound and a `return` inlined",
         |e| counter(e, "inlmutparam") > 0 && counter(e, "inlreturn") > 0,
     ),
-    // one local passed to two mutated parameters, each bound as its own copy: one write is lost
-    ("inlaliasok", "step_inline_args_refused.wj", "the aliased call is refused", |e| e.contains("one local is passed to two parameters the callee mutates")),
     // a field place passed to a mutated parameter bound as a copy: the write never reaches the field
     (
         "inlfieldplace",
@@ -550,7 +548,8 @@ fn the_shadow_check_switch_checks_every_exit_inside_an_inlined_call() {
         ("jit_fnunit_trap_loop2.wj", 0),
         ("jit_fnunit_trap_oob.wj", 0),
         ("jit_loop_defer_trap.wj", 0),
-        ("jit_fnunit_alias.wj", 0),
+        // (jit_fnunit_alias.wj is gone: one place passed as two `edit` arguments is refused at check time, WJ0219;
+        // it lives on as tests/diagnostics_oracle/check/edit_args_alias_vec.wj)
         ("jit_hoist_scalar_store.wj", 0),
     ] {
         let on = run_env(&prog(name), "resolved", true, HOT0, Arm::NONE, true, &check);
@@ -598,7 +597,6 @@ fn the_argument_counters_fire_exactly_where_the_wider_bindings_inline() {
     // each refusal reason fires on the program built for it (one loop per call)
     let r = run(&prog("step_inline_args_refused.wj"), "resolved", true, HOT0, Arm::NONE, true);
     for why in [
-        "one local is passed to two parameters the callee mutates",
         "argument 2 is a field or index place of a parameter the callee mutates",
         "argument 2 is a struct value (a copy)",
     ] {

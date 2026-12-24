@@ -1,6 +1,7 @@
 // spec: SPEC-OWN-008
 // expect: 11 1
-fn f(mut n: int) -> int {
+fn f(n: int) -> int {
+    let mut n = n
     n += 10
     n
 }

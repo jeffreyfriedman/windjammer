@@ -55,7 +55,7 @@ impl EnemyAI {
         EnemyAI { cooldown: 0.0 }
     }
 
-    pub fn update(self, enemy: Enemy, dt: f32) {
+    pub fn update(self, edit enemy: Enemy, dt: f32) {
         self.cooldown = self.cooldown - dt
         enemy.x = enemy.x + dt
     }
@@ -75,7 +75,7 @@ impl Game {
     pub fn tick(self, dt: f32) {
         let mut i: usize = 0
         while i < self.enemies.len() {
-            self.enemy_ais[i].update(self.enemies[i], dt)
+            self.enemy_ais[i].update(edit self.enemies[i], dt)
             i = i + 1
         }
     }

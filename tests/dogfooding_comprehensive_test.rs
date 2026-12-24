@@ -39,7 +39,7 @@ struct Enemy {
     health: i32,
 }
 
-fn update_enemies(enemies: Vec<Enemy>, dt: f32) {
+fn update_enemies(edit enemies: Vec<Enemy>, dt: f32) {
     for enemy in mut enemies {
         enemy.x += dt * 10.0;
         if enemy.health <= 0 {
@@ -51,7 +51,7 @@ fn update_enemies(enemies: Vec<Enemy>, dt: f32) {
 fn main() {
     let mut enemies = Vec::new();
     enemies.push(Enemy { x: 0.0, y: 0.0, health: 100 });
-    update_enemies(enemies, 0.016);
+    update_enemies(edit enemies, 0.016);
 }
 "#;
 
@@ -245,7 +245,7 @@ struct Entity {
     health: i32,
 }
 
-fn update(entity: Entity, dx: f32) {
+fn update(edit entity: Entity, dx: f32) {
     entity.transform.x += dx;
     entity.transform.y += dx * 0.5;
 }
@@ -255,7 +255,7 @@ fn main() {
         transform: Transform { x: 0.0, y: 0.0 },
         health: 100,
     };
-    update(e, 5.0);
+    update(edit e, 5.0);
     println("Position: {}, {}", e.transform.x, e.transform.y);
 }
 "#;

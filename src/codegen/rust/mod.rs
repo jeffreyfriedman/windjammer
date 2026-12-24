@@ -97,6 +97,7 @@ mod unused_runtime_imports;
 mod match_arm_tuple_slots;
 mod match_binding_type_inference;
 pub mod match_statement_generation;
+mod edit_arg_conflict;
 mod element_borrow_conflict;
 mod text_alias_let;
 mod text_comparison_operands;

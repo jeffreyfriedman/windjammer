@@ -30,7 +30,13 @@ const CASES: &[Case] = &[
         name: "local changed without mut",
         code: "WJ0051",
         auto_fix: true,
-        src: "struct Cursor {\n    pos: int,\n}\n\nfn advance(c: Cursor) -> int {\n    c.pos += 1\n    c.pos\n}\n\nfn main() {\n    let cur = Cursor { pos: 0 }\n    println(\"${advance(cur)}\")\n}\n",
+        src: "struct Cursor {\n    pos: int,\n}\n\nfn main() {\n    let cur = Cursor { pos: 0 }\n    cur.pos += 1\n    println(\"${cur.pos}\")\n}\n",
+    },
+    Case {
+        name: "parameter changed without edit",
+        code: "WJ0218",
+        auto_fix: true,
+        src: "struct Cursor {\n    pos: int,\n}\n\nfn advance(c: Cursor) -> int {\n    c.pos += 1\n    c.pos\n}\n\nfn main() {\n    let mut cur = Cursor { pos: 0 }\n    println(\"${advance(cur)}\")\n}\n",
     },
     Case {
         name: "string literal to_string",

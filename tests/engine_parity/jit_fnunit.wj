@@ -1,5 +1,5 @@
 // Function units: a unit-returning function with loops runs as one machine-code unit once it is hot. Every guard the
-// unit has to keep: parameters mutated in place, a `&mut` scalar the caller sees, the same Vec passed twice, a recursive
+// unit has to keep: parameters mutated in place, an `edit` scalar the caller sees, two Vecs changed by one call, a recursive
 // callee, an early `return` in the glue and in a loop, a callee reading a const, call arguments with side effects,
 // shadowed names, `let b = bodies[i]` (a physical clone while it lives), a callee called from a loop and from a closure,
 // and a typed-return callee (stays on the boxed path).
@@ -11,7 +11,7 @@ struct B {
     n: int,
 }
 
-fn step(bodies: Vec<B>, dt: f64) {
+fn step(edit bodies: Vec<B>, dt: f64) {
     let n = bodies.len()
     let mut i = 0
     while i < n {
@@ -34,7 +34,7 @@ fn step(bodies: Vec<B>, dt: f64) {
 }
 
 // the clone of an element lives across the second loop: no view may be built while it is shared
-fn step_clone(bodies: Vec<B>, dt: f64) {
+fn step_clone(edit bodies: Vec<B>, dt: f64) {
     let n = bodies.len()
     let mut i = 0
     while i < n {
@@ -54,7 +54,7 @@ fn step_clone(bodies: Vec<B>, dt: f64) {
 }
 
 // a `&mut` scalar parameter: the caller's variable is the place
-fn bump(total: int, xs: Vec<int>) {
+fn bump(edit total: int, xs: Vec<int>) {
     let mut i = 0
     while i < xs.len() {
         total += xs[i]
@@ -67,8 +67,8 @@ fn bump(total: int, xs: Vec<int>) {
     }
 }
 
-// the same vec passed as both parameters
-fn mix(a: Vec<int>, b: Vec<int>) {
+// two vecs, each changed in place (one place for both is refused at check time, WJ0219)
+fn mix(edit a: Vec<int>, edit b: Vec<int>) {
     let mut i = 0
     while i < a.len() {
         a[i] = (a[i] + b[i]) % 1000 + 1
@@ -82,7 +82,7 @@ fn mix(a: Vec<int>, b: Vec<int>) {
 }
 
 // early return in the glue and inside a loop
-fn early(xs: Vec<int>, stop: int) {
+fn early(edit xs: Vec<int>, stop: int) {
     let mut i = 0
     while i < xs.len() {
         xs[i] += 1
@@ -102,14 +102,14 @@ fn early(xs: Vec<int>, stop: int) {
 }
 
 // a recursive callee with loops
-fn rec(depth: int, xs: Vec<int>) {
+fn rec(depth: int, edit xs: Vec<int>) {
     let mut i = 0
     while i < xs.len() {
         xs[i] += depth
         i += 1
     }
     if depth > 0 {
-        rec(depth - 1, xs)
+        rec(depth - 1, edit xs)
     }
     let mut j = 0
     while j < xs.len() {
@@ -119,7 +119,7 @@ fn rec(depth: int, xs: Vec<int>) {
 }
 
 // shadowed names between the loops
-fn shadow(xs: Vec<int>) {
+fn shadow(edit xs: Vec<int>) {
     let t = 1
     let mut i = 0
     while i < xs.len() {
@@ -135,18 +135,18 @@ fn shadow(xs: Vec<int>) {
 }
 
 // a call with a side effect in the argument list, between two loops
-fn tick(log: Vec<int>, v: int) -> int {
+fn tick(edit log: Vec<int>, v: int) -> int {
     log.push(v)
     v
 }
 
-fn glue(xs: Vec<int>, log: Vec<int>) {
+fn glue(edit xs: Vec<int>, edit log: Vec<int>) {
     let mut i = 0
     while i < xs.len() {
         xs[i] += 1
         i += 1
     }
-    xs.push(tick(log, 1) + tick(log, 2))
+    xs.push(tick(edit log, 1) + tick(edit log, 2))
     let mut j = 0
     while j < xs.len() {
         xs[j] += 1
@@ -174,7 +174,7 @@ fn main() {
     }
     let mut s = 0
     while s < 400 {
-        step(bodies, 0.01)
+        step(edit bodies, 0.01)
         s += 1
     }
     let mut c: Vec<B> = Vec::new()
@@ -185,45 +185,46 @@ fn main() {
     }
     let mut s2 = 0
     while s2 < 400 {
-        step_clone(c, 0.001)
+        step_clone(edit c, 0.001)
         s2 += 1
     }
     let mut total = 7
     let xs: Vec<int> = [1, 2, 3, 4]
     let mut s3 = 0
     while s3 < 400 {
-        bump(total, xs)
+        bump(edit total, xs)
         s3 += 1
     }
     let mut same: Vec<int> = [1, 2, 3]
+    let mut other: Vec<int> = [4, 5, 6]
     let mut s4 = 0
     while s4 < 400 {
-        mix(same, same)
+        mix(edit same, edit other)
         s4 += 1
     }
     let mut e: Vec<int> = [0, 0, 0]
     let mut s5 = 0
     while s5 < 400 {
-        early(e, s5 % 2)
+        early(edit e, s5 % 2)
         s5 += 1
     }
     let mut r: Vec<int> = [0, 0]
     let mut s6 = 0
     while s6 < 300 {
-        rec(2, r)
+        rec(2, edit r)
         s6 += 1
     }
     let mut sh: Vec<int> = [0, 0, 0]
     let mut s7 = 0
     while s7 < 400 {
-        shadow(sh)
+        shadow(edit sh)
         s7 += 1
     }
     let mut g: Vec<int> = [0]
     let mut log: Vec<int> = Vec::new()
     let mut s8 = 0
     while s8 < 300 {
-        glue(g, log)
+        glue(edit g, edit log)
         if g.len() > 20 {
             g = [0]
         }
@@ -233,7 +234,7 @@ fn main() {
     let f = |n: int| {
         let mut k = 0
         while k < n {
-            shadow(bs)
+            shadow(edit bs)
             k += 1
         }
     }

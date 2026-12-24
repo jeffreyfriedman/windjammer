@@ -1,63 +1,63 @@
 struct T { n: int }
 struct U { v: Vec<int>, n: int }
-fn at(t: T, k: int) { t.n += 1
-    if k > 0 { at(t, k - 1) } }
-fn fat(t: T) { at(t, 3) }
-fn au(t: U, k: int) { t.n += 1
-    if k > 0 { au(t, k - 1) } }
-fn fau(t: U) { au(t, 3) }
-fn faw(t: U) { fau(t) }
-fn rv(v: Vec<int>, k: int) { v.push(k)
-    if k > 0 { rv(v, k - 1) } }
-fn frv(v: Vec<int>) { rv(v, 3) }
-fn rs(s: string, k: int) { s = s + "x"
-    if k > 0 { rs(s, k - 1) } }
-fn frs(s: string) { rs(s, 3) }
-fn rn(n: int, k: int) { n += 1
-    if k > 0 { rn(n, k - 1) } }
-fn frn(n: int) { rn(n, 3) }
-fn ping(t: U, k: int) { t.n += 1
-    if k > 0 { pong(t, k - 1) } }
-fn pong(t: U, k: int) { if k > 0 { ping(t, k - 1) } }
-fn fping(t: U) { ping(t, 4) }
-fn fpong(t: U) { pong(t, 4) }
+fn at(edit t: T, k: int) { t.n += 1
+    if k > 0 { at(edit t, k - 1) } }
+fn fat(edit t: T) { at(edit t, 3) }
+fn au(edit t: U, k: int) { t.n += 1
+    if k > 0 { au(edit t, k - 1) } }
+fn fau(edit t: U) { au(edit t, 3) }
+fn faw(edit t: U) { fau(edit t) }
+fn rv(edit v: Vec<int>, k: int) { v.push(k)
+    if k > 0 { rv(edit v, k - 1) } }
+fn frv(edit v: Vec<int>) { rv(edit v, 3) }
+fn rs(edit s: string, k: int) { s = s + "x"
+    if k > 0 { rs(edit s, k - 1) } }
+fn frs(edit s: string) { rs(edit s, 3) }
+fn rn(edit n: int, k: int) { n += 1
+    if k > 0 { rn(edit n, k - 1) } }
+fn frn(edit n: int) { rn(edit n, 3) }
+fn ping(edit t: U, k: int) { t.n += 1
+    if k > 0 { pong(edit t, k - 1) } }
+fn pong(edit t: U, k: int) { if k > 0 { ping(edit t, k - 1) } }
+fn fping(edit t: U) { ping(edit t, 4) }
+fn fpong(edit t: U) { pong(edit t, 4) }
 struct W { k: int }
 impl W {
-    fn go(self, t: U, k: int) { t.n += 1
-        if k > 0 { self.go(t, k - 1) } }
-    fn fgo(self, t: U) { self.go(t, 3) }
-    fn st(t: U, k: int) { t.n += 1
-        if k > 0 { W::st(t, k - 1) } }
-    fn fst(t: U) { W::st(t, 3) }
+    fn go(self, edit t: U, k: int) { t.n += 1
+        if k > 0 { self.go(edit t, k - 1) } }
+    fn fgo(self, edit t: U) { self.go(edit t, 3) }
+    fn st(edit t: U, k: int) { t.n += 1
+        if k > 0 { W::st(edit t, k - 1) } }
+    fn fst(edit t: U) { W::st(edit t, 3) }
 }
-fn fm(w: W, t: U) { w.go(t, 3) }
+fn fm(w: W, edit t: U) { w.go(edit t, 3) }
 fn main() {
     let mut x = T { n: 0 }
-    fat(x)
+    fat(edit x)
     println("fat ${x.n}")
     let mut u = U { v: [], n: 0 }
-    fau(u)
+    fau(edit u)
     println("fau ${u.n}")
-    faw(u)
+    faw(edit u)
     println("faw ${u.n}")
     let mut v = [1]
-    frv(v)
+    frv(edit v)
     println("frv ${v.len()}")
     let mut s = ""
-    frs(s)
+    frs(edit s)
     println("frs ${s}")
     let mut n = 0
-    frn(n)
+    frn(edit n)
     println("frn ${n}")
-    fping(u)
+    fping(edit u)
     println("fping ${u.n}")
-    fpong(u)
+    fpong(edit u)
     println("fpong ${u.n}")
     let w = W { k: 1 }
-    w.fgo(u)
+    w.fgo(edit u)
     println("fgo ${u.n}")
-    W::fst(u)
+    W::fst(edit u)
     println("fst ${u.n}")
-    fm(w, u)
+    fm(w, edit u)
     println("fm ${u.n}")
 }

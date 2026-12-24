@@ -9,6 +9,6 @@ impl Plugin for CpuPlugin {
     }
 }
 
-pub fn register_cpu(registry: Registry) {
+pub fn register_cpu(edit registry: Registry) {
     registry.register(Box::new(CpuPlugin {}))
 }

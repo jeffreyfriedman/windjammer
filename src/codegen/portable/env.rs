@@ -418,6 +418,7 @@ fn modes_for(key: &str, decl: &FunctionDecl, reg: Option<&SignatureRegistry>) ->
     let has_self = decl.parameters.first().map(|p| p.name == "self").unwrap_or(false);
     let sig = reg.and_then(|r| r.get_signature(key));
     let ast_mode = |p: &crate::parser::Parameter| match p.type_ {
+        _ if crate::parser::edit_marker::is_edit_parameter(p) => ParamMode::MutRef,
         crate::parser::Type::MutableReference(_) => ParamMode::MutRef,
         crate::parser::Type::Reference(_) => ParamMode::Ref,
         _ => ParamMode::Value,
@@ -606,6 +607,7 @@ fn trait_sig(m: &crate::parser::TraitMethod, trait_name: &str, al: &Aliases) -> 
     let has_self = m.parameters.first().map(|p| p.name == "self").unwrap_or(false);
     let self_ty = Ty::Adt(trait_name.to_string(), vec![]);
     let mode = |p: &crate::parser::Parameter| match p.type_ {
+        _ if crate::parser::edit_marker::is_edit_parameter(p) => ParamMode::MutRef,
         crate::parser::Type::MutableReference(_) => ParamMode::MutRef,
         crate::parser::Type::Reference(_) => ParamMode::Ref,
         _ => ParamMode::Ref,

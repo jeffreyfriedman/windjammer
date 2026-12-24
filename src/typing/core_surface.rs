@@ -232,6 +232,33 @@ impl CoreSurface {
         self.inner.traits.contains_key(type_name)
     }
 
+    /// The argument positions (the receiver not counted) that some core type's method named `method` declares
+    /// `&mut`, or `None` when no core type declares a method of that name. For a call whose receiver's type is
+    /// unknown: every declaration of the name is a candidate, so a position is changed if any of them changes it.
+    pub fn method_marks_by_name(&self, method: &str) -> Option<Vec<bool>> {
+        let declared_in = |text: &str| {
+            [format!("fn {method}("), format!("fn {method}<")]
+                .iter()
+                .any(|h| text.contains(h.as_str()))
+        };
+        let mut found: Option<Vec<bool>> = None;
+        let candidates = self
+            .inner
+            .traits
+            .iter()
+            .filter(|(_, c)| declared_in(&c.text))
+            .filter_map(|(t, c)| c.entries(t).get(method))
+            .chain(self.enumerable().get(method));
+        for e in candidates.filter(|e| !e.is_static) {
+            let marks = found.get_or_insert_with(Vec::new);
+            marks.resize(marks.len().max(e.params.len()), false);
+            for (i, p) in e.params.iter().enumerate() {
+                marks[i] |= matches!(p, Type::MutableReference(_));
+            }
+        }
+        found
+    }
+
     /// Whether `type_name` itself declares `method` (not through the sequence or iterator fall-backs of `declared`).
     pub fn has(&self, type_name: &str, method: &str) -> bool {
         self.get(type_name, method).is_some()

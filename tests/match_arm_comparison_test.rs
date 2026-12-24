@@ -65,7 +65,8 @@ impl Choice {
     // Analyzer infers: pub fn apply_cost(self, mut game_state: GameState)
     // Result: match self.cost gets auto-cloned to match self.cost
     // Bug: amount binding treated as &i32 instead of i32
-    pub fn apply_cost(self, mut player: Player) -> bool {
+    pub fn apply_cost(self, player: Player) -> bool {
+        let mut player = player
         match self.cost {
             Cost::None => true,
             Cost::Gold(amount) => {

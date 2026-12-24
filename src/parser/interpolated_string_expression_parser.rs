@@ -96,6 +96,8 @@ impl Parser {
                         format!("invalid expression in string interpolation `{}`: {e}", trimmed.escape_debug())
                     })?;
                     self.saw_label |= expr_parser.saw_label;
+                    self.edit_markers
+                        .extend(std::mem::take(&mut expr_parser.edit_markers));
                     self.adopt_spans(&expr_parser);
                     args.push(expr);
                 }

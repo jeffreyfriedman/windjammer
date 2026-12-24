@@ -136,11 +136,22 @@ fn run_once(root: &Path, json: bool, fix: bool, format: render::Format, no_ignor
     }
     let mut fixed = None;
     if fix {
-        let outcome = check::apply_fixes(&checked.report.diagnostics, &checked.sources, true)?;
-        if outcome.files_changed > 0 {
+        // a fix may leave a follow-up that its own fix settles (`edit x` declared, then each call marked): apply rounds
+        // until nothing changes, bounded so a pair of fixes that undo each other cannot loop
+        let mut total = check::FixOutcome::default();
+        for _ in 0..8 {
+            let outcome = check::apply_fixes(&checked.report.diagnostics, &checked.sources, true)?;
+            total.edits_applied += outcome.edits_applied;
+            total.files_changed = total.files_changed.max(outcome.files_changed);
+            total.files_skipped.extend(outcome.files_skipped);
+            if outcome.files_changed == 0 {
+                break;
+            }
             checked = check_quietly(root, no_ignore)?;
         }
-        fixed = Some(outcome);
+        total.files_skipped.sort();
+        total.files_skipped.dedup();
+        fixed = Some(total);
     }
     if json {
         crate::nprintln!("{}", checked.report.to_json());

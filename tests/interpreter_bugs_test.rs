@@ -303,7 +303,7 @@ fn call_cycle_mutation_reaches_the_caller_in_every_engine() {
         ),
         // cycle entered from the other side, and through a field of a parameter
         (
-            "struct S { v: Vec<int> }\nstruct W { s: S }\nfn leaf(w: W) { w.s.v.push(1) }\nfn p(w: W, k: int) { if k == 0 { leaf(w)\n return }\n q(w, k - 1) }\nfn q(w: W, k: int) { p(w, k) }\nfn main() { let mut w = W { s: S { v: Vec::new() } }\n q(w, 3)\n p(w, 0)\n println(\"${w.s.v.len()}\") }\n",
+            "struct S { v: Vec<int> }\nstruct W { s: S }\nfn leaf(edit w: W) { w.s.v.push(1) }\nfn p(edit w: W, k: int) { if k == 0 { leaf(edit w)\n return }\n q(edit w, k - 1) }\nfn q(edit w: W, k: int) { p(edit w, k) }\nfn main() { let mut w = W { s: S { v: Vec::new() } }\n q(edit w, 3)\n p(edit w, 0)\n println(\"${w.s.v.len()}\") }\n",
             "2",
         ),
         // a three-member cycle entered at different members

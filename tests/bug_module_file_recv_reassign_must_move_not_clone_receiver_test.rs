@@ -40,7 +40,8 @@ pub fn recv_int(rx: IntReceiver) -> (IntReceiver, int) {
     (rx, out)
 }
 
-pub fn drain(mut rx: IntReceiver) -> int {
+pub fn drain(rx: IntReceiver) -> int {
+    let mut rx = rx
     let mut sum: int = 0
     while true {
         let got = recv_int(rx)

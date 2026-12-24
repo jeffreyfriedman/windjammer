@@ -27,7 +27,7 @@ fn auth_frame(user: string) -> string {
 }
 
 // Connect and authenticate `user`; returns the connection id.
-fn login(h: Hub, user: string) -> int {
+fn login(edit h: Hub, user: string) -> int {
     let conn = h.connect(0)
     h.receive(conn, auth_frame(user), 0)
     conn
@@ -80,7 +80,7 @@ fn test_token_signed_with_another_secret_is_rejected() {
 @test
 fn test_malformed_frames_get_an_error_not_a_crash() {
     let mut h = hub()
-    let c = login(h, "ann")
+    let c = login(edit h, "ann")
     let out = h.receive(c, "not json", 0)
     assert_contains(to_conn(out, c)[0], "invalid frame")
     let unknown = h.receive(c, "{\"kind\":\"dance\"}", 0)
@@ -90,9 +90,9 @@ fn test_malformed_frames_get_an_error_not_a_crash() {
 @test
 fn test_say_reaches_everyone_in_the_room_including_sender() {
     let mut h = hub()
-    let ann = login(h, "ann")
-    let bob = login(h, "bob")
-    let cat = login(h, "cat")
+    let ann = login(edit h, "ann")
+    let bob = login(edit h, "bob")
+    let cat = login(edit h, "cat")
     h.receive(ann, "{\"kind\":\"join\",\"room\":\"general\"}", 1)
     h.receive(bob, "{\"kind\":\"join\",\"room\":\"general\"}", 1)
     h.receive(cat, "{\"kind\":\"join\",\"room\":\"other\"}", 1)
@@ -107,7 +107,7 @@ fn test_say_reaches_everyone_in_the_room_including_sender() {
 @test
 fn test_say_requires_membership_and_nonempty_bounded_text() {
     let mut h = hub()
-    let ann = login(h, "ann")
+    let ann = login(edit h, "ann")
     let outside = h.receive(ann, "{\"kind\":\"say\",\"room\":\"general\",\"text\":\"hi\"}", 1)
     assert_contains(to_conn(outside, ann)[0], "not in room")
     h.receive(ann, "{\"kind\":\"join\",\"room\":\"general\"}", 1)
@@ -121,8 +121,8 @@ fn test_say_requires_membership_and_nonempty_bounded_text() {
 @test
 fn test_join_announces_presence_to_the_room() {
     let mut h = hub()
-    let ann = login(h, "ann")
-    let bob = login(h, "bob")
+    let ann = login(edit h, "ann")
+    let bob = login(edit h, "bob")
     h.receive(ann, "{\"kind\":\"join\",\"room\":\"general\"}", 1)
     let out = h.receive(bob, "{\"kind\":\"join\",\"room\":\"general\"}", 2)
     let to_ann = to_conn(out, ann)
@@ -138,8 +138,8 @@ fn test_join_announces_presence_to_the_room() {
 @test
 fn test_leave_and_disconnect_notify_remaining_members() {
     let mut h = hub()
-    let ann = login(h, "ann")
-    let bob = login(h, "bob")
+    let ann = login(edit h, "ann")
+    let bob = login(edit h, "bob")
     h.receive(ann, "{\"kind\":\"join\",\"room\":\"general\"}", 1)
     h.receive(bob, "{\"kind\":\"join\",\"room\":\"general\"}", 1)
     let left = h.receive(bob, "{\"kind\":\"leave\",\"room\":\"general\"}", 2)
@@ -155,9 +155,9 @@ fn test_leave_and_disconnect_notify_remaining_members() {
 @test
 fn test_direct_messages_reach_only_the_target() {
     let mut h = hub()
-    let ann = login(h, "ann")
-    let bob = login(h, "bob")
-    let cat = login(h, "cat")
+    let ann = login(edit h, "ann")
+    let bob = login(edit h, "bob")
+    let cat = login(edit h, "cat")
     let out = h.receive(ann, "{\"kind\":\"dm\",\"to\":\"bob\",\"text\":\"psst\"}", 1)
     assert_eq(to_conn(out, bob).len(), 1)
     assert_contains(to_conn(out, bob)[0], "\"kind\":\"dm\"")
@@ -169,7 +169,7 @@ fn test_direct_messages_reach_only_the_target() {
 @test
 fn test_direct_message_to_offline_user_is_an_error() {
     let mut h = hub()
-    let ann = login(h, "ann")
+    let ann = login(edit h, "ann")
     let out = h.receive(ann, "{\"kind\":\"dm\",\"to\":\"ghost\",\"text\":\"hi\"}", 1)
     assert_contains(to_conn(out, ann)[0], "offline")
 }
@@ -177,12 +177,12 @@ fn test_direct_message_to_offline_user_is_an_error() {
 @test
 fn test_history_replays_recent_room_messages_in_order() {
     let mut h = hub()
-    let ann = login(h, "ann")
+    let ann = login(edit h, "ann")
     h.receive(ann, "{\"kind\":\"join\",\"room\":\"general\"}", 1)
     h.receive(ann, "{\"kind\":\"say\",\"room\":\"general\",\"text\":\"one\"}", 2)
     h.receive(ann, "{\"kind\":\"say\",\"room\":\"general\",\"text\":\"two\"}", 3)
     h.receive(ann, "{\"kind\":\"say\",\"room\":\"general\",\"text\":\"three\"}", 4)
-    let bob = login(h, "bob")
+    let bob = login(edit h, "bob")
     h.receive(bob, "{\"kind\":\"join\",\"room\":\"general\"}", 5)
     let out = h.receive(bob, "{\"kind\":\"history\",\"room\":\"general\",\"limit\":2}", 6)
     let mine = to_conn(out, bob)
@@ -200,7 +200,7 @@ fn test_history_is_capped() {
     config.jwt_secret = SECRET
     config.history_cap = 3
     let mut h = Hub::new(config)
-    let ann = login(h, "ann")
+    let ann = login(edit h, "ann")
     h.receive(ann, "{\"kind\":\"join\",\"room\":\"r\"}", 1)
     for i in 0..10 {
         h.receive(ann, "{\"kind\":\"say\",\"room\":\"r\",\"text\":\"m${i}\"}", 2)
@@ -219,8 +219,8 @@ fn test_rate_limit_blocks_floods_per_user() {
     config.rate_limit = 3
     config.rate_window_ms = 10000
     let mut h = Hub::new(config)
-    let ann = login(h, "ann")
-    let bob = login(h, "bob")
+    let ann = login(edit h, "ann")
+    let bob = login(edit h, "bob")
     h.receive(ann, "{\"kind\":\"join\",\"room\":\"r\"}", 1)
     h.receive(bob, "{\"kind\":\"join\",\"room\":\"r\"}", 1)
     let say = "{\"kind\":\"say\",\"room\":\"r\",\"text\":\"spam\"}"
@@ -254,12 +254,12 @@ fn test_idle_connections_expire_unless_they_pong() {
 fn test_username_can_only_be_online_once_per_connection_replace() {
     // a second login with the same name takes over: the old connection is told and closed out of rooms
     let mut h = hub()
-    let first = login(h, "ann")
+    let first = login(edit h, "ann")
     h.receive(first, "{\"kind\":\"join\",\"room\":\"r\"}", 1)
     let second = h.connect(2)
     let out = h.receive(second, auth_frame("ann"), 2)
     assert_contains(to_conn(out, first)[0], "signed in elsewhere")
-    let bob = login(h, "bob")
+    let bob = login(edit h, "bob")
     let dm = h.receive(bob, "{\"kind\":\"dm\",\"to\":\"ann\",\"text\":\"hi\"}", 3)
     assert_eq(to_conn(dm, second).len(), 1)
     assert_eq(to_conn(dm, first).len(), 0)

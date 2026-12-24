@@ -1,14 +1,14 @@
 trait T {
-    fn m(&self, d: int) -> int
-    fn w(&self, d: int) -> int
+    fn m(&self, edit d: int) -> int
+    fn w(&self, edit d: int) -> int
 }
 struct P { n: int }
 impl T for P {
-    fn m(self, d: int) -> int {
+    fn m(self, edit d: int) -> int {
         d += self.n
         d * 10
     }
-    fn w(self, d: int) -> int {
+    fn w(self, edit d: int) -> int {
         d = d * self.n
         d + 1
     }
@@ -16,8 +16,8 @@ impl T for P {
 fn main() {
     let p = P { n: 2 }
     let mut d = 1
-    let r = p.m(d)
+    let r = p.m(edit d)
     println("${d} ${r}")
-    let q = p.w(d)
+    let q = p.w(edit d)
     println("${d} ${q}")
 }

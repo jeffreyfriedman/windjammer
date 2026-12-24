@@ -21,7 +21,7 @@ fn mk(n: int) -> Vec<Cell> {
     v
 }
 
-fn run(cs: Vec<Cell>, w: Vec<i32>, bytes: Vec<u8>, fw: Vec<f64>) {
+fn run(edit cs: Vec<Cell>, edit w: Vec<i32>, edit bytes: Vec<u8>, edit fw: Vec<f64>) {
     let mut i = 0
     while i < cs.len() {
         let mut j = 0
@@ -37,7 +37,7 @@ fn run(cs: Vec<Cell>, w: Vec<i32>, bytes: Vec<u8>, fw: Vec<f64>) {
     }
 }
 
-fn overrun(cs: Vec<Cell>, w: Vec<i32>, k: int) {
+fn overrun(edit cs: Vec<Cell>, edit w: Vec<i32>, k: int) {
     let mut j = 0
     while j < k {
         cs[0].a += cs[1].b
@@ -61,7 +61,7 @@ fn main() {
     }
     let mut r = 0
     while r < 200 {
-        run(cs, w, bytes, fw)
+        run(edit cs, edit w, edit bytes, edit fw)
         r += 1
     }
     println("${cs[0].a} ${cs[3].n} ${w[0]} ${w[3]} ${bytes[1]} ${bytes[3]} ${fw[0]} ${fw[3]}")
@@ -71,7 +71,7 @@ fn main() {
     ow.push(0)
     r = 0
     while r < 100 {
-        overrun(o, ow, 2)
+        overrun(edit o, edit ow, 2)
         r += 1
     }
     println("${o[0].a} ${o[1].n} ${ow[1]}")

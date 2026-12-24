@@ -260,11 +260,10 @@ tests/conformance_programs/150_pipe_forms_mixed.wj W0008
 tests/conformance_programs/151_pipe_try.wj W0008
 tests/conformance_programs/155_interp_string_first.wj W0006
 tests/conformance_programs/157_match_turbofish_scrutinee.wj W0003
-tests/conformance_programs/159_deref_assign_ref_params.wj W0001,W0004
 tests/conformance_programs/15_match_guard_or.wj W0008
 tests/conformance_programs/160_bare_return_newline.wj W0009
 tests/conformance_programs/16_closure_basic.wj W0008
-tests/conformance_programs/170_mut_ref_value_types.wj W0001,W0003,W0004,W0006,W0007,W0008
+tests/conformance_programs/170_mut_ref_value_types.wj W0001,W0003,W0006,W0007,W0008
 tests/conformance_programs/171_format_flags_padding.wj W0007,W0008
 tests/conformance_programs/172_pretty_debug_aggregates.wj W0006,W0007,W0008
 tests/conformance_programs/173_type_aliases.wj W0006,W0007,W0008
@@ -603,7 +602,6 @@ tests/fixtures/traits/test_multiple_bounds.wj W0016
 tests/fixtures/traits/test_trait_impl_consistency.wj W0016
 tests/fixtures/traits/test_trait_no_mut.wj W0016
 tests/fixtures/traits/test_ui_pattern.wj W0016
-tests/generic_owned_param_test.wj W0004,W0016
 tests/interpreter_corpus/generic_static_dispatch.wj W0008,W0016
 tests/project_corpus/alias_of_borrowed_text_into_owned_formal/port.wj W0016
 tests/project_corpus/alias_of_borrowed_text_into_owned_formal/reader.wj W0007

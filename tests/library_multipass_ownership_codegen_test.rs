@@ -45,7 +45,8 @@ impl AnimationClip {
 pub struct AnimationTimeline {}
 
 impl AnimationTimeline {
-    pub fn recompute_duration(self, mut clip: AnimationClip) -> AnimationClip {
+    pub fn recompute_duration(self, clip: AnimationClip) -> AnimationClip {
+        let mut clip = clip
         clip.duration = 1.0
         clip
     }
@@ -1068,7 +1069,7 @@ impl World {
 pub struct Choice {}
 
 impl Choice {
-    pub fn apply_consequences(self, world: World) {
+    pub fn apply_consequences(self, edit world: World) {
         world.set_variable("k", "v")
     }
 }
@@ -1080,7 +1081,7 @@ pub struct DialogueSystem {
 impl DialogueSystem {
     pub fn make_choice(self, choice: Choice) {
         if let Some(world) = self.world {
-            choice.apply_consequences(world)
+            choice.apply_consequences(edit world)
         }
     }
 }
@@ -3957,7 +3958,7 @@ impl VoxelGrid {
     }
 }
 
-pub fn touch_grid(grid: VoxelGrid, x: i32) {
+pub fn touch_grid(edit grid: VoxelGrid, x: i32) {
     grid.mark(x)
 }
 "#,
@@ -3969,7 +3970,7 @@ use crate::voxel::grid_ops::{VoxelGrid, touch_grid}
 
 pub fn build_grid() {
     let mut grid = VoxelGrid::new()
-    touch_grid(grid, 1)
+    touch_grid(edit grid, 1)
 }
 "#,
     );

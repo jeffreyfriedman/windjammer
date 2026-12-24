@@ -25,7 +25,7 @@ use std::process::Command;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
 
-const HEAD: &str = "pub trait Backend {\n    fn run(&self, n: int) -> int\n}\n\npub struct Stats {\n    pub calls: int,\n}\n\npub struct Gpu {\n    pub calls: int,\n    pub items: Vec<int>,\n    pub stats: Stats,\n}\n\nimpl Gpu {\n    fn bump(self) {\n        self.calls = self.calls + 1\n    }\n    fn peek(self) -> int {\n        self.calls\n    }\n}\n\nfn fill(v: Vec<int>) {\n    v.push(1)\n}\n\nfn total(v: Vec<int>) -> int {\n    v.len() as int\n}\n";
+const HEAD: &str = "pub trait Backend {\n    fn run(&self, n: int) -> int\n}\n\npub struct Stats {\n    pub calls: int,\n}\n\npub struct Gpu {\n    pub calls: int,\n    pub items: Vec<int>,\n    pub stats: Stats,\n}\n\nimpl Gpu {\n    fn bump(self) {\n        self.calls = self.calls + 1\n    }\n    fn peek(self) -> int {\n        self.calls\n    }\n}\n\nfn fill(edit v: Vec<int>) {\n    v.push(1)\n}\n\nfn total(v: Vec<int>) -> int {\n    v.len() as int\n}\n";
 const TAIL: &str = "\nfn main() {\n    let mut g = Gpu { calls: 0, items: [1], stats: Stats { calls: 0 } }\n    println(\"${g.run(3)} calls=${g.calls}\")\n}\n";
 
 fn program(receiver: &str, body: &str) -> String {
@@ -42,7 +42,7 @@ fn positives() -> Vec<(&'static str, String)> {
         ("clear on a field", program("self", "        self.items.clear()")),
         ("a method of the type that changes self", program("self", "        self.bump()")),
         ("the implementation writes &self itself", program("&self", "        self.calls = n")),
-        ("a field lent to a function that changes it", program("self", "        fill(self.items)")),
+        ("a field lent to a function that changes it", program("self", "        fill(edit self.items)")),
         ("inside an if", program("self", "        if n > 1 {\n            self.calls = n\n        }")),
         ("inside a loop", program("self", "        for i in 0..n {\n            self.items.push(i)\n        }")),
         ("inside a closure", program("self", "        let add = |k: int| self.items.push(k)\n        add(n)")),

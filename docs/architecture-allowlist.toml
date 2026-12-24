@@ -480,7 +480,7 @@
 
 "src/codegen/rust/call_expression_generation/argument_generation/regular_call_arguments.rs::collect_regular_function_arguments" = 889
 
-"src/codegen/rust/call_expression_generation/function_call_generation.rs::generate_plain_function_call" = 670
+"src/codegen/rust/call_expression_generation/function_call_generation.rs::generate_plain_function_call" = 668
 
 "src/codegen/rust/call_expression_generation/trait_call_generation.rs::generate_call_on_field_access" = 642
 

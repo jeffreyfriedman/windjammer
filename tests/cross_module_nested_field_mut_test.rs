@@ -33,7 +33,7 @@ pub struct PlayerState {
     pub max_health: f32,
 }
 
-pub fn update_health_regen(player: PlayerState, delta: f32) {
+pub fn update_health_regen(edit player: PlayerState, delta: f32) {
     if player.health < player.max_health {
         player.health = player.health + delta * 10.0
     }
@@ -45,7 +45,7 @@ pub struct Game {
 
 impl Game {
     pub fn update(self, delta: f32) {
-        update_health_regen(self.player, delta)
+        update_health_regen(edit self.player, delta)
     }
 }
 "#;
@@ -76,7 +76,7 @@ pub struct PlayerState {
     pub max_health: f32,
 }
 
-pub fn update_health_regen(player: PlayerState, delta: f32) {
+pub fn update_health_regen(edit player: PlayerState, delta: f32) {
     if player.health < player.max_health {
         player.health = player.health + delta * 10.0
     }
@@ -95,7 +95,7 @@ pub struct Game {
 
 impl Game {
     pub fn update(self, delta: f32) {
-        game_helpers::update_health_regen(self.player, delta)
+        game_helpers::update_health_regen(edit self.player, delta)
     }
 }
 "#,
@@ -142,7 +142,7 @@ pub struct Enemy {
     pub hp: i32,
 }
 
-pub fn spawn_next_wave(grid: VoxelGrid, enemies: Vec<Enemy>, wave: i32) {
+pub fn spawn_next_wave(edit grid: VoxelGrid, edit enemies: Vec<Enemy>, wave: i32) {
     grid.set(wave, 1)
     enemies.push(Enemy { hp: 100 })
 }
@@ -163,7 +163,7 @@ pub struct MainApp {
 
 impl MainApp {
     pub fn update(self) {
-        spawning::spawn_next_wave(self.grid, self.enemies, self.wave)
+        spawning::spawn_next_wave(edit self.grid, edit self.enemies, self.wave)
     }
 }
 "#,
@@ -200,7 +200,7 @@ impl Grid {
     pub fn add(self, val: i32) { self.data.push(val) }
 }
 
-pub fn spawn(grid: Grid) {
+pub fn spawn(edit grid: Grid) {
     grid.add(1)
 }
 "#,
@@ -223,7 +223,7 @@ impl Game {
     }
 
     fn do_spawn(self) {
-        spawning::spawn(self.grid)
+        spawning::spawn(edit self.grid)
     }
 }
 "#,

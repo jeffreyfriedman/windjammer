@@ -65,7 +65,7 @@ impl Interp {
     }
 
     // collects names of forms; returns false when any is not a fresh non-reserved symbol
-    fn names_of(self, ids: Vec<int>, out: Vec<string>) -> bool {
+    fn names_of(self, ids: Vec<int>, edit out: Vec<string>) -> bool {
         for id in ids {
             if self.forms[id].kind != 2 { return false }
             let s = self.forms[id].s

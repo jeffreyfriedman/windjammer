@@ -10,7 +10,7 @@ impl Counter {
     }
 }
 
-fn run(c: Counter) -> int {
+fn run(edit c: Counter) -> int {
     c.tick()
     c.tick()
     c.value()
@@ -22,5 +22,5 @@ fn main() {
     a.tick()
     println("${a.value()}")
     let mut b = Counter { n: 0, step: 15 }
-    println("${run(b)}")
+    println("${run(edit b)}")
 }

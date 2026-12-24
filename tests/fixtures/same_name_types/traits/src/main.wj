@@ -9,13 +9,13 @@ fn show<T: Describe>(t: T) -> string {
     t.describe()
 }
 
-fn drive<P: Port>(p: P) -> int {
+fn drive<P: Port>(edit p: P) -> int {
     p.play("bell")
     p.play("horn")
     p.played()
 }
 
-fn connect<P: crate::ports::port::Port>(p: P) -> string {
+fn connect<P: crate::ports::port::Port>(edit p: P) -> string {
     p.open()
     p.open()
     p.summary()
@@ -28,7 +28,9 @@ fn main() {
     println("${rope.shout()} | ${lamp.shout()}")
     let mut speaker = Speaker { count: 0 }
     let mut socket = Socket { opens: 0 }
-    println("${drive(speaker)} ${speaker.summary()}")
-    println(connect(socket))
+    let played = drive(edit speaker)
+    println("${played} ${speaker.summary()}")
+    let line = connect(edit socket)
+    println(line)
     println("${NetPort::played(socket)} ${Port::played(speaker)}")
 }

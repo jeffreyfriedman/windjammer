@@ -1,15 +1,5 @@
 //! The compiler's own decisions, read by the interpreter where it would otherwise guess differently.
 //!
-//! Parameter passing: most mutations (`p.x = ..`, `v.push(..)`, `n += 1`) make a parameter `&mut` in both
-//! the interpreter and the generated Rust. A plain reassignment of the whole parameter (`slot = f(slot)`)
-//! of a number or bool does too (`analyzer::written_params`). Of another type it does not always: code generation
-//! takes some such parameters by value (`wj explain-ownership` shows the stages). The decision is the emitted
-//! signature itself, so for such parameters the interpreter reads it: the module's file is generated to
-//! Rust in-process (no cargo) and its signatures parsed (`ir::explain::emitted`, the reader
-//! `explain-ownership` uses).
-//!
-//! Computed once per module, and only for programs that reassign such a parameter.
-//!
 //! Integer widths (ADR-0028, ADR-0038 rung C6b): an unsuffixed integer literal is `int` unless the numeric solver
 //! fixes another width for it (an index counter is `usize`), and the generated Rust prints that width
 //! (`let mut i = 2_usize`). The interpreter gives the literal the same width, so `i - 1` at 0 panics with
@@ -18,10 +8,9 @@
 //! and only when the module evaluates its first unsuffixed integer literal; `int` stays the interpreter's
 //! open literal width (`IntTy::Lit`).
 
-use super::engine::{FuncDef, Interpreter};
+use super::engine::Interpreter;
 use super::int::IntTy;
 use crate::source_map::Location;
-use crate::ir::explain::emitted::{parse_emitted, EmittedMode};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -179,22 +168,6 @@ fn decode_widths(text: &str) -> Option<Option<LiteralWidths>> {
         }
     }
     Some(Some(out))
-}
-
-/// Per function (`name`, or `Type::name` for a method): the parameters compiled code takes by `&mut`.
-pub(crate) type MutRefParams = HashMap<String, HashSet<String>>;
-
-/// Generate `program` to Rust and read each function's `&mut` parameters; `None` when generation fails
-/// (the interpreter then keeps its own answer).
-fn compute(program: &'static crate::parser::Program<'static>) -> Option<MutRefParams> {
-    let rust = crate::quiet_panics::quietly(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::codegen::generate_rust_source(program).ok())));
-    let file = parse_emitted(&rust.ok()??)?;
-    Some(
-        file.fns
-            .into_iter()
-            .map(|(name, f)| (name, f.params.into_iter().filter(|p| p.mode == EmittedMode::MutRef).map(|p| p.name).collect()))
-            .collect(),
-    )
 }
 
 /// Solver widths of a module's unsuffixed integer literals other than `int`, by source position (line, column).
@@ -468,20 +441,5 @@ impl Interpreter {
             }
         };
         state
-    }
-
-    /// Does compiled code take parameter `param` of `f` by `&mut`? `None`: no fact (the module was not
-    /// loaded from a program, the analysis failed, or it does not know the function).
-    pub(crate) fn compiled_mut_ref(&mut self, f: &FuncDef, param: &str) -> Option<bool> {
-        if !self.compiled_facts.contains_key(&f.module) {
-            let facts = self.programs.get(&f.module).and_then(|p| compute(p)).map(Rc::new);
-            self.compiled_facts.insert(f.module, facts);
-        }
-        let facts = self.compiled_facts.get(&f.module)?.as_ref()?;
-        let key = match &f.self_ty {
-            Some(t) => format!("{t}::{}", f.name),
-            None => f.name.clone(),
-        };
-        facts.get(&key).map(|ps| ps.contains(param))
     }
 }
