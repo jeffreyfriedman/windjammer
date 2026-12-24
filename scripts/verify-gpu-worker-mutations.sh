@@ -78,6 +78,24 @@ mutate kill $C/src/worker.rs 's/            self\.dev\.reset\(\);\n/\n/' --test 
 mutate kill $C/src/worker.rs 's/doomed\.extend\(/let _ = (/' --test worker a_failed_run
 # Transport: a poll that finds no result removes the name anyway
 mutate kill $C/src/spool.rs 's/if !matches!\(&opened, Err\(e\) if e\.kind\(\) == io::ErrorKind::NotFound\)/if true/' --lib polling_for_a_result
+# A spool directory its group or others can write is served
+mutate kill $C/src/spool.rs 's/if st\.st_mode & 0o022 != 0 \{/if false {/' --test worker a_spool_folder_others
+mutate kill $C/src/spool.rs 's/st\.st_mode & 0o022/st.st_mode \& 0o002/' --test worker a_spool_folder_others
+mutate kill $C/src/spool.rs 's/st\.st_mode & 0o022/st.st_mode \& 0o020/' --test worker a_spool_folder_others
+mutate kill $C/src/worker.rs 's/\.recursive\(true\)\.mode\(0o700\)/.recursive(true).mode(0o755)/' --test worker a_spool_the_worker_makes
+# Another user's FIFO passes for the client's bell
+mutate kill $C/src/spool.rs 's/ && st\.st_uid == owner;/;/' --lib a_bell_of_another_user
+# A failed look at a bell reads as "the client is gone": in the look, and in what the worker makes of it
+mutate kill $C/src/spool.rs 's/Err\(_\) => Bell::Unknown,\r?\n    \}\r?\n\}/Err(_) => Bell::Gone,\n    }\n}/' --lib a_transient_open_error
+mutate kill $C/src/worker.rs 's/!= Bell::Gone/== Bell::Listening/' --test worker a_bell_that_cannot_be_opened
+# Epoch sync: names survive the slots the device dropped
+mutate kill $C/src/residency.rs 's/if epoch != self\.epoch \{/if false {/' --test worker a_lost_device
+# A written buffer is bound a second time
+mutate kill $C/src/worker.rs 's/if b\.written && k\.bufs\.iter\(\)/if false \&\& k.bufs.iter()/' --test worker a_wrong_declaration
+# A declaration that does not match the held buffer is bound: its kind, its length, a float's width
+mutate kill $C/src/worker.rs 's/\(found\.1, found\.2\) != \(kind, len\)/found.2 != len/' --test worker a_declaration_of_the_other_kind
+mutate kill $C/src/worker.rs 's/\(found\.1, found\.2\) != \(kind, len\)/found.1 != kind/' --test worker a_wrong_declaration
+mutate kill $C/src/worker.rs 's/found\.0 != k\.width/false/' --test worker a_wrong_declaration
 echo "survivors: $survivors  not run: $notrun"
 [ "$survivors" -eq 0 ] || exit 1
 [ "$notrun" -eq 0 ] || exit 3

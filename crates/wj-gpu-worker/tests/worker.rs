@@ -3,7 +3,7 @@
 //! removed; `scripts/verify-gpu-worker-mutations.sh` removes each in turn and checks the test turns red.
 #![cfg(unix)]
 
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -20,7 +20,8 @@ const BOTH: Admitted = Admitted { f32: true, f64: true };
 fn spool(tag: &str) -> PathBuf {
     let base = std::fs::canonicalize(std::env::temp_dir()).expect("temp dir");
     let p = base.join(format!("wjgw-{}-{}-{}", tag, std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos()));
-    std::fs::create_dir_all(&p).expect("spool");
+    // private whatever the umask: the worker refuses a spool others can write
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&p).expect("spool");
     p
 }
 
@@ -121,6 +122,43 @@ fn a_spool_path_through_a_symlink_is_refused() {
     assert!(wj_gpu_worker::worker::serve_with(&root.join("alias"), &mut dev, &Caps::default(), &stop).is_err());
 }
 
+fn chmod(p: &Path, mode: u32) {
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A spool directory its group or others can write is refused, by the worker and by the client.
+#[test]
+fn a_spool_folder_others_can_write_is_refused() {
+    let root = spool("mode");
+    // `stop` is already set: a spool that is accepted returns at once, so this never hangs
+    let serve = || {
+        let mut dev = FakeDevice::new(BOTH, Fault::None);
+        wj_gpu_worker::worker::serve_with(&root, &mut dev, &Caps::default(), &std::sync::atomic::AtomicBool::new(true))
+    };
+    assert!(matches!(serve(), Ok(Stopped::Asked)), "a private spool is served");
+    for dir in [root.clone(), root.join("in"), root.join("out"), root.join("ring")] {
+        for mode in [0o720, 0o702, 0o777] {
+            chmod(&dir, mode);
+            let e = serve().expect_err(&format!("{} at {mode:o} was served", dir.display()));
+            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+            assert!(e.to_string().contains("writable by its group or by others"), "{e}");
+        }
+        chmod(&dir, 0o755);
+        assert!(matches!(serve(), Ok(Stopped::Asked)), "readable by others is fine");
+        chmod(&dir, 0o700);
+    }
+    let _w = start(&root, Fault::None, BOTH, Caps::default());
+    chmod(&root, 0o770);
+    assert_eq!(client::connect(&root).err(), Some(Absent::NoSpool));
+}
+
+#[test]
+fn a_spool_the_worker_makes_is_private() {
+    let root = spool("made").join("new");
+    let _w = start(&root, Fault::None, BOTH, Caps::default());
+    assert_eq!(std::fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700);
+}
+
 /// Plant a file in `in/` and ring the bell; return whether a result for it appeared.
 fn plant(root: &Path, name: &str, make: impl FnOnce(&Path)) -> bool {
     make(&root.join("in").join(name));
@@ -154,7 +192,6 @@ fn s1_symlinked_and_hardlinked_job_files_are_never_read() {
 /// refused and skipped; the worker carries on and answers the next good job.
 #[test]
 fn f3_one_bad_spool_entry_does_not_stop_the_worker() {
-    use std::os::unix::fs::PermissionsExt;
     let root = spool("f3");
     let w = start(&root, Fault::None, BOTH, Caps::default());
     let bytes = proto::encode_job(&saxpy(Width::F32, 4));
@@ -535,6 +572,43 @@ fn a_client_that_left_has_its_buffers_freed() {
         std::thread::sleep(Duration::from_millis(10));
     }
     panic!("a departed client's buffer is still held");
+}
+
+/// A look at a bell that fails for another reason than "nobody there" (here the bell's mode refuses the open) frees
+/// nothing.
+#[test]
+fn a_bell_that_cannot_be_opened_keeps_its_clients_buffers() {
+    let root = spool("shut");
+    let (_w, held) = start_counting(&root, Fault::None, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut c, 1, floats(8)), Reply::Done);
+    let bell = std::fs::read_dir(root.join("ring")).unwrap().next().expect("one bell").unwrap().path();
+    chmod(&bell, 0);
+    // two answered jobs: the second is served by a pass that began, and looked at every bell, after the chmod
+    let mut other = client::connect(&root).expect("connect");
+    for _ in 0..2 {
+        assert_eq!(read(&mut other, 1, 1), Reply::Err(Code::UnknownBuffer));
+    }
+    assert_eq!(held.load(Ordering::SeqCst), 8, "a listening client lost its buffers");
+    chmod(&bell, 0o600);
+    assert_eq!(read(&mut c, 1, 8), got(floats(8)));
+}
+
+/// An integer declaration does not bind a float buffer of the same length. The kernel never loads it, so only the
+/// worker's declaration check can refuse the job.
+#[test]
+fn a_declaration_of_the_other_kind_is_refused() {
+    let root = spool("kind");
+    let _w = start(&root, Fault::None, BOTH, Caps::default());
+    let mut c = client::connect(&root).expect("connect");
+    assert_eq!(upload(&mut c, 1, floats(8)), Reply::Done);
+    let mut j = saxpy(Width::F32, 8);
+    let k = kernel_mut(&mut j);
+    k.ops = vec![Op::ConstF(1.0), Op::Store(1, 0)];
+    k.bufs[0].data = Data::Resident { name: 1, kind: kir::BufKind::Float, len: 8 };
+    assert!(matches!(c.submit(&j), Ok(Reply::Ok { .. })), "the true declaration runs");
+    kernel_mut(&mut j).bufs[0].data = Data::Resident { name: 1, kind: kir::BufKind::Int, len: 8 };
+    assert_eq!(c.submit(&j), Ok(Reply::Err(Code::InvalidIr)));
 }
 
 #[test]

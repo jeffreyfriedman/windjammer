@@ -4,7 +4,7 @@
 
 use crate::kir::Width;
 use crate::proto::{self, Job, Reply};
-use crate::spool::{self, Fd};
+use crate::spool::{self, Bell, Fd};
 use crate::worker::{Admitted, BELL, IN, OUT, RING, STATUS};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -88,7 +88,7 @@ fn client_id() -> String {
 /// Connect to the worker serving `root`.
 pub fn connect(root: &Path) -> Result<Client, Absent> {
     let dir = spool::open_dir(root).map_err(|_| Absent::NoSpool)?;
-    if !spool::alive(&dir, BELL) {
+    if spool::alive(&dir, BELL) != Bell::Listening {
         return Err(Absent::NoWorker);
     }
     let text = std::fs::read_to_string(root.join(STATUS)).map_err(|_| Absent::BadStatus)?;
