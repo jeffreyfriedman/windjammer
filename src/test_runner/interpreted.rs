@@ -92,8 +92,8 @@ pub fn run_interpreted(
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
     crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
     let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json, limits);
-    // a test that ran past `--limits` ended the run: its failure is reported, then the run exits as `wj run --limits` does
-    let limit_hit = results.last().is_some_and(crate::interpreter::runner::is_limit_stop);
+    // a test that ran past `--limits` failed (the others ran too): the run exits as `wj run --limits` does, at the end
+    let limit_hit = results.iter().any(|r| r.limit.is_some());
     // the stopped test is reported as the timeout, not as an ordinary failure
     if let Some(t) = &timed_out {
         if results.last().is_some_and(|r| r.name == t.name && r.file == t.file && !r.passed) {
@@ -104,7 +104,7 @@ pub fn run_interpreted(
         let failed = results.iter().filter(|r| !r.passed).count();
         let tests: Vec<_> = results
             .iter()
-            .map(|r| serde_json::json!({ "file": r.file.display().to_string(), "name": r.name, "passed": r.passed, "message": r.message }))
+            .map(|r| serde_json::json!({ "file": r.file.display().to_string(), "name": r.name, "passed": r.passed, "message": r.message, "limit": r.limit }))
             .collect();
         let mut doc = serde_json::json!({
             "mode": "interpreted",

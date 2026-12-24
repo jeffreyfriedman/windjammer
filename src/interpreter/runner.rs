@@ -580,6 +580,8 @@ pub struct TestResult {
     pub name: String,
     pub passed: bool,
     pub message: String,
+    /// The `--limits` limit the test exceeded (`fuel`, `wall`, `mem`, `calls`, `output`).
+    pub limit: Option<String>,
 }
 
 /// One test to run, as discovered by `wj test`'s shared discovery (`test_runner::test_discovery`).
@@ -674,16 +676,12 @@ fn run_specs_core(
             if share.watch.as_ref().is_some_and(|w| w.fired().is_some()) {
                 break;
             }
-            let result = match &sim {
+            // a test that ran past `--limits` fails; the others still run (each starts its own count) and the caller
+            // exits 124 at the end (`TestResult::limit`)
+            results.push(match &sim {
                 None => run_one_test(&spec, None, crates.as_ref(), share),
                 Some(s) => run_seeds(&spec, s, crates.as_ref(), share),
-            };
-            // a test that ran past `--limits` ends the run, like a `--timeout` (the caller exits 124)
-            let limited = share.limits.is_some() && is_limit_stop(&result);
-            results.push(result);
-            if limited {
-                break;
-            }
+            });
         }
         let fast = *share.fast.borrow();
         (results, fast)
@@ -712,12 +710,7 @@ fn run_seeds(spec: &TestSpec, s: &SimRun, crates: Option<&std::rc::Rc<super::cra
             return TestResult { message, ..r };
         }
     }
-    TestResult { file: spec.file.clone(), name: spec.display_name.clone(), passed: true, message: String::new() }
-}
-
-/// The test failed by exceeding a `--limits` resource limit (`limits.rs` words every such stop `limit exceeded: ...`).
-pub fn is_limit_stop(r: &TestResult) -> bool {
-    !r.passed && r.message.contains("limit exceeded: ")
+    TestResult { file: spec.file.clone(), name: spec.display_name.clone(), passed: true, message: String::new(), limit: None }
 }
 
 fn run_one_test(
@@ -750,6 +743,7 @@ fn run_one_test(
     if let Some(l) = &share.limits {
         // as `wj run --limits`: fuel and wall are ticked by the tree walker, each test starting its own count
         it.set_limits(l.clone());
+        it.limit_mem_from_here();
         it.set_engine_resolved(false);
     }
     // tests are sandboxed like `wj run` (ADR-0021): the project's [capabilities], else the local profile
@@ -762,7 +756,7 @@ fn run_one_test(
                 None => g,
             }
         })),
-        Err(m) => return TestResult { file: spec.file, name: spec.display_name, passed: false, message: m },
+        Err(m) => return TestResult { file: spec.file, name: spec.display_name, passed: false, message: m, limit: None },
     }
     if !spec.durable_sites.is_empty() {
         it.enable_durable(spec.durable_sites.clone(), Default::default());
@@ -786,11 +780,12 @@ fn run_one_test(
         w.end(matches!(&outcome, Err(e) if e.kind == ErrorKind::Limit && e.message == super::limits::STOPPED));
     }
     share.fast.borrow_mut().merge(&it.fast);
+    let limit = outcome.as_ref().err().and_then(super::limits::limit_name).map(str::to_string);
     let (passed, message) = match outcome {
         Ok(()) => (true, String::new()),
         Err(e) => (false, e.render()),
     };
-    TestResult { file: spec.file, name: spec.display_name, passed, message }
+    TestResult { file: spec.file, name: spec.display_name, passed, message, limit }
 }
 
 /// The project root of `file` when the process's working directory is not inside it (a test of a nested project run
