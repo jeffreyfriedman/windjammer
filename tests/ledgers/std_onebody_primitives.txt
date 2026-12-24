@@ -7,6 +7,7 @@ fs::canonicalize | filesystem syscall: the interpreter calls the OS under its fs
 fs::copy | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::create_dir_all | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::create_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::current_dir | process environment syscall behind the env capability
 fs::exists | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::is_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::is_file | filesystem syscall: the interpreter calls the OS under its fs capability check
@@ -31,7 +32,6 @@ Metadata.is_file | filesystem metadata read: one stat field of the OS entry
 Metadata.is_readonly | filesystem metadata read: one stat field of the OS entry
 Metadata.size | filesystem metadata read: one stat field of the OS entry
 env::current_dir | process environment syscall behind the env capability
-fs::current_dir | process environment syscall behind the env capability
 env::get_or | process environment syscall behind the env capability
 env::get | process environment syscall behind the env capability
 env::home_dir | process environment syscall behind the env capability
@@ -69,7 +69,7 @@ Rng.float | entropy source behind the random capability
 Rng.bool | entropy source behind the random capability
 Rng.shuffle | entropy source behind the random capability
 random::range_inclusive | entropy source behind the random capability
-random::seeded | entropy source behind the random capability
+random::seeded | builds the engine's own generator object (a seeded StdRng behind the engine's Rng type); the sequence it gives is deterministic and the same in both engines
 cap::clock | capability grant check: the interpreter's grant table is the host side
 cap::env | capability grant check: the interpreter's grant table is the host side
 cap::fs | capability grant check: the interpreter's grant table is the host side

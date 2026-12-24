@@ -71,5 +71,5 @@ fn array() -> Value { Value {} }
 fn null() -> Value { Value {} }
 fn boolean(b: bool) -> Value { Value {} }
 fn number_i64(n: i64) -> Value { Value {} }
-/// Create JSON string value (runtime: json::string)
+/// Create a JSON string value
 fn json_string(s: string) -> Value { Value {} }

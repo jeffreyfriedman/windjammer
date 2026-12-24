@@ -2,6 +2,7 @@
 // Demonstrates Windjammer's std.fs module
 
 use std::fs
+use std::path
 
 fn main() {
     println("=== File System Demo ===")
@@ -101,10 +102,10 @@ fn main() {
     // 6. Path operations
     println("6. Path Utilities:")
     
-    let path = fs.join("test_di", "file1.txt")
+    let path = path::join("test_di", "file1.txt")
     println("   Joined path: ${path}")
     
-    match fs.file_name("test_dir/file1.txt") {
+    match path::file_name("test_dir/file1.txt") {
         Some(name) => println("   File name: ${name}"),
         None => println("   No file name")
     }
