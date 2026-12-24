@@ -79,7 +79,7 @@ impl<'e> Lowerer<'e> {
             } => {
                 let inner = self.expr(expr, None)?;
                 let is_integer = match self.resolve(&inner.ty) {
-                    Ty::Var(i) => self.int_vars.contains(&i),
+                    Ty::Var(i) => self.int_vars.contains(&i) || self.usize_vars.contains(&i),
                     t => t.int_kind().is_some(),
                 };
                 if *wrapping && !is_integer {

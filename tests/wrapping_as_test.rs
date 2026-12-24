@@ -145,12 +145,12 @@ fn the_target_is_an_integer_type_that_is_written_out() {
 /// Go and JavaScript keep the same bits, for a number with no written type too.
 #[test]
 fn the_portable_backends_keep_the_same_bits() {
-    let program = "fn low(n: int) -> u8 { n.wrapping_as::<u8>() }\nfn main() {\n    let n = 300\n    println(\"${low(511)} ${n.wrapping_as::<i8>()} ${(n * -1000).wrapping_as::<u16>()} ${(-1).wrapping_as::<u64>()}\")\n}\n";
+    let program = "fn low(n: int) -> u8 { n.wrapping_as::<u8>() }\nfn main() {\n    let n = 300\n    println(\"${low(511)} ${n.wrapping_as::<i8>()} ${(n * -1000).wrapping_as::<u16>()} ${(-1).wrapping_as::<u64>()} ${\"abc\".len().wrapping_as::<u8>()}\")\n}\n";
     for (target, runner, version) in [("go", "go", "version"), ("js", "node", "--version")] {
         if Command::new(runner).arg(version).output().is_err() {
             continue;
         }
         let o = wj(&["run", "--no-lint", "--target", target], program);
-        assert!(o.status.success() && text(&o.stdout).contains("255 44 27680 18446744073709551615\n"), "{target}: {}{}", text(&o.stdout), text(&o.stderr));
+        assert!(o.status.success() && text(&o.stdout).contains("255 44 27680 18446744073709551615 3\n"), "{target}: {}{}", text(&o.stdout), text(&o.stderr));
     }
 }
