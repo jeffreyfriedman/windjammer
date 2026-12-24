@@ -326,13 +326,14 @@ fn fs_directory_operations_match_python() {
     let src = format!(
         r##"
 use std::fs
+use std::path
 fn main() {{
     let root = "{root}"
-    fs::create_dir(fs::join(root, "sub")).unwrap_or(())
-    fs::write(fs::join(root, "a.txt"), "hello").unwrap_or(())
-    fs::write_bytes(fs::join(root, "b.bin"), [1, 2, 3, 255]).unwrap_or(())
-    fs::copy(fs::join(root, "a.txt"), fs::join(root, "sub/c.txt")).unwrap_or(())
-    fs::rename(fs::join(root, "b.bin"), fs::join(root, "d.bin")).unwrap_or(())
+    fs::create_dir(path::join(root, "sub")).unwrap_or(())
+    fs::write(path::join(root, "a.txt"), "hello").unwrap_or(())
+    fs::write_bytes(path::join(root, "b.bin"), [1, 2, 3, 255]).unwrap_or(())
+    fs::copy(path::join(root, "a.txt"), path::join(root, "sub/c.txt")).unwrap_or(())
+    fs::rename(path::join(root, "b.bin"), path::join(root, "d.bin")).unwrap_or(())
     let mut names: Vec<string> = Vec::new()
     match fs::read_dir(root) {{
         Ok(entries) => {{
@@ -344,13 +345,13 @@ fn main() {{
     }}
     names.sort()
     println("${{names:?}}")
-    match fs::read(fs::join(root, "d.bin")) {{ Ok(b) => println("${{b:?}}"), Err(e) => println(e) }}
-    match fs::metadata(fs::join(root, "a.txt")) {{ Ok(m) => println("${{m.size()}} ${{m.is_file()}}"), Err(e) => println(e) }}
-    println("${{fs::extension("x/y.tar.gz").unwrap_or("-")}} ${{fs::file_stem("x/y.tar.gz").unwrap_or("-")}} ${{fs::file_name("x/y.tar.gz").unwrap_or("-")}}")
+    match fs::read(path::join(root, "d.bin")) {{ Ok(b) => println("${{b:?}}"), Err(e) => println(e) }}
+    match fs::metadata(path::join(root, "a.txt")) {{ Ok(m) => println("${{m.size()}} ${{m.is_file()}}"), Err(e) => println(e) }}
+    println("${{fs::extension("x/y.tar.gz").unwrap_or("-")}} ${{fs::file_stem("x/y.tar.gz").unwrap_or("-")}} ${{path::file_name("x/y.tar.gz").unwrap_or("-")}}")
     println("${{fs::parent("x/y/z").unwrap_or("-")}} ${{fs::is_absolute("/a")}} ${{fs::is_relative("/a")}}")
     match fs::read("{root}/missing") {{ Ok(_) => println("ok"), Err(e) => println(e) }}
-    fs::remove_dir_all(fs::join(root, "sub")).unwrap_or(())
-    println(fs::exists(fs::join(root, "sub")))
+    fs::remove_dir_all(path::join(root, "sub")).unwrap_or(())
+    println(fs::exists(path::join(root, "sub")))
 }}
 "##
     );

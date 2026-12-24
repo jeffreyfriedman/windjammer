@@ -7,6 +7,7 @@ fs::canonicalize | filesystem syscall: the interpreter calls the OS under its fs
 fs::copy | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::create_dir_all | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::create_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
+fs::current_dir | process environment syscall behind the env capability
 fs::exists | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::is_dir | filesystem syscall: the interpreter calls the OS under its fs capability check
 fs::is_file | filesystem syscall: the interpreter calls the OS under its fs capability check
@@ -31,7 +32,6 @@ Metadata.is_file | filesystem metadata read: one stat field of the OS entry
 Metadata.is_readonly | filesystem metadata read: one stat field of the OS entry
 Metadata.size | filesystem metadata read: one stat field of the OS entry
 env::current_dir | process environment syscall behind the env capability
-fs::current_dir | process environment syscall behind the env capability
 env::get_or | process environment syscall behind the env capability
 env::get | process environment syscall behind the env capability
 env::home_dir | process environment syscall behind the env capability

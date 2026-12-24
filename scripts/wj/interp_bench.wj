@@ -11,6 +11,7 @@
 // Speedups are ratios on the same machine and run, so they are comparable across machines. Run from the repository root.
 use std::env
 use std::fs
+use std::path
 use std::process
 use wj_json_doc::Json
 use wj_json_doc::parse
@@ -71,7 +72,7 @@ fn main() {
     match fs.read_dir(BENCH) {
         Ok(entries) => {
             for e in entries {
-                let name = fs.file_name(e.path()) ?? ""
+                let name = path::file_name(e.path()) ?? ""
                 if name.ends_with(".wj") {
                     progs.push(name)
                 }

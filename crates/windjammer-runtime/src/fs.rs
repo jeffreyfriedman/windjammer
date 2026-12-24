@@ -63,19 +63,9 @@ pub fn current_dir() -> Result<String, String> {
     crate::env::current_dir()
 }
 
-/// Join a path and a component
-pub fn join(base: &str, component: &str) -> String {
-    crate::path_core::join(base, component)
-}
-
 /// Get the file extension
 pub fn extension(path: &str) -> Option<String> {
     crate::path_core::extension(path)
-}
-
-/// Get the file name (last component)
-pub fn file_name(path: &str) -> Option<String> {
-    crate::path_core::file_name(path)
 }
 
 /// Get the file name without its extension

@@ -24,6 +24,7 @@
 // binary (default: target/release/wj-docs when it is built, else wj-docs on PATH). --check does not run it.
 use std::env
 use std::fs
+use std::path
 use std::process
 use std::strings
 use wj_json_doc::Json
@@ -991,7 +992,7 @@ fn collect_git(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
     let mut names = "compiler"
     for s in c.siblings {
         missing = missing + governance_missing(s)
-        names = names + ", " + fs.file_name(s).unwrap_or("repo")
+        names = names + ", " + path::file_name(s).unwrap_or("repo")
     }
     r = set(r, "governance_missing", missing, "checked: ${names}")
     r
