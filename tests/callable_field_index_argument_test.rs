@@ -68,8 +68,11 @@ impl H {{
 }}
 "
     ));
-    assert!(!rs.contains("(&self.items[0])"), "element was borrowed:\n{rs}");
-    assert!(rs.contains("(self.f)(self.items[0].clone())"), "element was not cloned:\n{rs}");
+    assert!(
+        rs.contains("(self.f)((&self.items[0]).clone())"),
+        "element was not passed as an owned clone:\n{rs}"
+    );
+    assert!(!rs.contains("(self.f)(&self.items[0])"), "element was borrowed:\n{rs}");
 }
 
 #[test]
@@ -88,4 +91,45 @@ impl H {
 ",
     );
     assert!(rs.contains("(self.f)(&self.items[0])"), "string borrow changed:\n{rs}");
+}
+
+#[test]
+fn a_stored_callable_over_a_copy_element_passes_it_by_value() {
+    let rs = generated(
+        "pub struct H {
+    pub f: fn(int) -> int,
+    pub xs: Vec<int>,
+}
+
+impl H {
+    pub fn first(self) -> int {
+        (self.f)(self.xs[0])
+    }
+}
+",
+    );
+    assert!(rs.contains("(self.f)(self.xs[0])"), "Copy element changed:\n{rs}");
+    assert!(!rs.contains("(self.f)(&self.xs[0])"), "Copy element was borrowed:\n{rs}");
+}
+
+#[test]
+fn a_boxed_callable_takes_an_indexed_element_as_an_owned_clone() {
+    let rs = generated(&format!(
+        "{ITEM}
+pub struct H {{
+    pub f: Box<dyn Fn(Item) -> int>,
+    pub items: Vec<Item>,
+}}
+
+impl H {{
+    pub fn first(self) -> int {{
+        (self.f)(self.items[0])
+    }}
+}}
+"
+    ));
+    assert!(
+        rs.contains("(self.f)((&self.items[0]).clone())"),
+        "element was not passed as an owned clone:\n{rs}"
+    );
 }
