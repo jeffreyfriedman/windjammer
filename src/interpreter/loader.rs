@@ -101,7 +101,7 @@ impl Interpreter {
     /// Names are bound by the compiler's resolver either way (`project.rs`).
     pub fn load_program_at(&mut self, entry: &Path) -> Result<(), RuntimeError> {
         let files = program_files(entry, None)?;
-        let deps = super::deps::dependency_sources(entry, false, &files, None)?;
+        let deps = super::deps::dependency_sources(entry, crate::package::Entry::Run, &files, None)?;
         self.own_crate = own_crate_of(entry);
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)
     }
@@ -109,7 +109,7 @@ impl Interpreter {
     /// Load the program a test file runs in (see [`test_program_files`]); returns the file's module path.
     pub fn load_test_program(&mut self, file: &Path) -> Result<Vec<String>, RuntimeError> {
         let (files, module_path, entry) = test_program_files(file, self.parse_share.as_deref())?;
-        let deps = super::deps::dependency_sources(&entry, true, &files, self.parse_share.as_deref())?;
+        let deps = super::deps::dependency_sources(&entry, crate::package::Entry::Test, &files, self.parse_share.as_deref())?;
         self.own_crate = own_crate_of(&entry);
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)?;
         Ok(module_path)

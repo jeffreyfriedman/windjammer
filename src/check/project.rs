@@ -80,7 +80,10 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
     crate::debug_env::phase("check-calls-index");
     // ADR-0026: calls into Rust crates checked against `rust/<crate>.wji`
     let manifest_dir = super::effects::manifest_path(root).and_then(|m| m.parent().map(std::path::Path::to_path_buf));
-    let crates = manifest_dir.as_deref().map(crate::package::rust_surface::load).unwrap_or_default();
+    let crates = manifest_dir
+        .as_deref()
+        .map(|d| crate::package::rust_surface::load(d, crate::package::Entry::Test))
+        .unwrap_or_default();
     crate::debug_env::phase("check-calls-crates");
     super::rust_calls::run(&crates, &idx, parsed, out);
     crate::debug_env::phase("check-calls-rust");
