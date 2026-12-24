@@ -1,0 +1,12 @@
+// `m[k] += v` reads the old value like `m[k]` does: a missing key stops the program, it isn't added as zero.
+// expect: 3
+// exit: 101
+// stderr-has: key not found in map
+fn main() {
+    let mut m: HashMap<string, int> = HashMap::new()
+    m["a"] = 1
+    m["a"] += 2
+    println("${m["a"]}")
+    m["b"] += 2
+    println("not reached ${m.len()}")
+}

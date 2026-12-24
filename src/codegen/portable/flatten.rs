@@ -60,6 +60,22 @@ fn is_place_or_trivial(e: &PExpr) -> bool {
     }
 }
 
+/// Can working out `e` run code that changes something, so that when and how often it runs matters?
+fn calls(e: &mut PExpr) -> bool {
+    let here = match &*e.kind {
+        PK::Call { .. } | PK::StaticCall { .. } | PK::CallValue { .. } | PK::StdCall { .. } | PK::Print { .. } => true,
+        PK::Method { res: Resolution::Builtin, name, .. } => !matches!(name.as_str(), "len" | "clone" | "to_string" | "is_empty"),
+        PK::Method { .. } => true,
+        _ => false,
+    };
+    here || children_mut(&mut e.kind).into_iter().any(calls)
+}
+
+/// Is `name` used in `e`, or can a function value called in `e` reach it?
+fn mentions(e: &mut PExpr, name: &str) -> bool {
+    matches!(&*e.kind, PK::Local(n) if n == name) || matches!(&*e.kind, PK::CallValue { .. }) || children_mut(&mut e.kind).into_iter().any(|c| mentions(c, name))
+}
+
 impl Flatten {
     fn fresh(&mut self, base: &str) -> String {
         self.n += 1;
@@ -111,10 +127,7 @@ impl Flatten {
         let main = match s {
             PStmt::Let { name, ty, mutable, init } => PStmt::Let { name, ty, mutable, init: init.map(|e| self.expr(e, &mut pre)) },
             PStmt::LetPat { pat, init, els } => PStmt::LetPat { pat, init: self.expr(init, &mut pre), els: els.map(|b| self.stmts(b)) },
-            PStmt::Assign { target, op, value } => {
-                let value = self.expr(value, &mut pre);
-                PStmt::Assign { target: self.expr(target, &mut pre), op, value }
-            }
+            PStmt::Assign { target, op, value } => self.assign(target, op, value, &mut pre),
             PStmt::Expr(e) => {
                 let e = self.expr(e, &mut pre);
                 if matches!(&*e.kind, PK::Unit) {
@@ -151,6 +164,54 @@ impl Flatten {
         };
         pre.push(main);
         pre
+    }
+
+    /// `place = value` and `place op= value`: the value is worked out first, then the place, each once. The emitters
+    /// print a compound target twice (read, then write) and JavaScript and Go work out the place first, so a value or
+    /// a key that calls something goes to a temporary.
+    fn assign(&mut self, target: PExpr, op: Option<BinKind>, value: PExpr, pre: &mut Vec<PStmt>) -> PStmt {
+        let mut value = self.expr(value, pre);
+        let mut place_pre = Vec::new();
+        let mut target = self.expr(target, &mut place_pre);
+        let place_calls = !place_pre.is_empty() || calls(&mut target);
+        let reads_after = match &*target.kind {
+            PK::Local(n) => op.is_some() && mentions(&mut value, n),
+            _ => true,
+        };
+        if place_calls || (reads_after && calls(&mut value)) {
+            self.spill(&mut value, "r", pre);
+        }
+        pre.extend(place_pre);
+        if place_calls {
+            self.keys_once(&mut target, pre);
+        }
+        PStmt::Assign { target, op, value }
+    }
+
+    /// Move the keys of a place that call something to temporaries, outermost object first.
+    fn keys_once(&mut self, place: &mut PExpr, pre: &mut Vec<PStmt>) {
+        match &mut *place.kind {
+            PK::Field(a, _) | PK::TupleIdx(a, _) | PK::Copy(a) => self.keys_once(a, pre),
+            PK::Index(a, k) => {
+                self.keys_once(a, pre);
+                if calls(k) {
+                    self.spill(k, "k", pre);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Replace `e` by a temporary that holds it (a literal, or a value without a type, stays).
+    fn spill(&mut self, e: &mut PExpr, base: &str, pre: &mut Vec<PStmt>) {
+        let literal = matches!(&*e.kind, PK::Int(_) | PK::Float(_) | PK::Bool(_) | PK::Str(_) | PK::Char(_) | PK::Unit | PK::FnRef(_) | PK::Panic(_));
+        if literal || e.ty == Ty::Unit || e.ty.is_unknown() {
+            return;
+        }
+        let t = self.fresh(base);
+        let ty = e.ty.clone();
+        let init = std::mem::replace(e, local(&t, &ty));
+        pre.push(PStmt::Let { name: t, ty, mutable: false, init: Some(init) });
     }
 
     fn while_loop(&mut self, cond: PExpr, body: Vec<PStmt>) -> Vec<PStmt> {

@@ -211,7 +211,12 @@ impl<'m> Go<'m> {
         let t = self.place(target)?;
         let rhs = match op {
             None => v,
-            Some(op) => self.compound(op, target, &t, &v, value)?,
+            Some(op) => {
+                // the old value of a map entry is read like any other (`wjMapIndex` stops on a missing key); Go's own
+                // `m[k]` gives a zero there
+                let old = if matches!(&*target.kind, PK::Index(a, _) if matches!(a.ty, Ty::Map(..))) { self.expr(target)? } else { t.clone() };
+                self.compound(op, target, &old, &v)?
+            }
         };
         if t == rhs {
             return Ok(()); // `x = x` (go vet rejects self-assignment; it is a no-op)
@@ -220,8 +225,7 @@ impl<'m> Go<'m> {
         Ok(())
     }
 
-    fn compound(&mut self, op: BinKind, target: &PExpr, t: &str, v: &str, value: &PExpr) -> PResult<String> {
-        let _ = value;
+    fn compound(&mut self, op: BinKind, target: &PExpr, t: &str, v: &str) -> PResult<String> {
         match &target.ty {
             Ty::Int(_) => Ok(super::num::int_binary(op, t, v)),
             Ty::F64 | Ty::F32 => Ok(match op {

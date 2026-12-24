@@ -858,7 +858,7 @@ go	spec	execution/SPEC-EXEC-006	pass
 go	spec	execution/SPEC-EXEC-007	pass
 go	spec	execution/SPEC-EXEC-009	pass
 go	spec	execution/SPEC-EXEC-010	pass
-go	spec	execution/SPEC-EXEC-011	fail
+go	spec	execution/SPEC-EXEC-011	pass
 go	spec	execution/SPEC-EXEC-012	pass
 go	spec	expressions/SPEC-EXPR-001	pass
 go	spec	expressions/SPEC-EXPR-002	pass

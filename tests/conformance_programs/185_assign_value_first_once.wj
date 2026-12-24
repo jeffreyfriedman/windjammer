@@ -1,0 +1,93 @@
+// `place = value` and `place op= value`: the value is worked out first, then the place, each once, on every backend.
+// expect: take 5
+// expect: total 105
+// expect: next 1
+// expect: 10 1 30
+// expect: next 2
+// expect: 10 1 32
+// expect: val 7
+// expect: at 1
+// expect: val 8
+// expect: at 2
+// expect: 1 7 11
+// expect: val 5
+// expect: at 1
+// expect: at 0
+// expect: 15
+// expect: val 2
+// expect: 15
+// expect: next 3
+// expect: one! 1
+// expect: 14
+struct Pool {
+    items: Vec<int>,
+    slot: int,
+    total: int,
+}
+
+impl Pool {
+    fn next(self) -> int {
+        self.slot += 1
+        println("next ${self.slot}")
+        self.slot
+    }
+
+    fn take(self, n: int) -> int {
+        self.total += 100
+        println("take ${n}")
+        n
+    }
+
+    fn run(self) {
+        self.total += self.take(5)
+        println("total ${self.total}")
+        self.items[self.slot as usize] = self.next()
+        println("${self.items[0]} ${self.items[1]} ${self.items[2]}")
+        self.items[self.slot as usize] += self.next()
+        println("${self.items[0]} ${self.items[1]} ${self.items[2]}")
+    }
+}
+
+fn val(x: int) -> int {
+    println("val ${x}")
+    x
+}
+
+fn at(x: int) -> usize {
+    println("at ${x}")
+    x as usize
+}
+
+fn grow(x: int) -> int {
+    x += 10
+    3
+}
+
+fn main() {
+    let mut p = Pool { items: [10, 20, 30], slot: 0, total: 0 }
+    p.run()
+
+    let mut v = [1, 2, 3]
+    v[at(1)] = val(7)
+    v[at(2)] += val(8)
+    println("${v[0]} ${v[1]} ${v[2]}")
+
+    let mut grid = [[1, 2], [3, 4]]
+    grid[at(1)][at(0)] *= val(5)
+    println("${grid[1][0]}")
+
+    let mut m: HashMap<string, int> = HashMap::new()
+    m["a"] = 1
+    m["a"] += val(2)
+    m["a"] *= 5
+    println("${m["a"]}")
+
+    let mut names: HashMap<int, string> = HashMap::new()
+    names[1] = "one"
+    names[p.next() - 2] += "!"
+    println("${names[1]} ${names.len()}")
+
+    let mut x = 1
+    x += grow(x)
+    println("${x}")
+}
