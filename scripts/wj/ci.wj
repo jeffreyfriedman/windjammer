@@ -993,12 +993,13 @@ fn full_steps() -> Vec<string> {
     ["linux:1:gatesdocs", "linux:2:gatesexamples", "linux:3:gatespackage", "linux:4:clippyratchet", "windows:0:clippyratchet", "macos:0:clippyratchet"]
 }
 
-fn with_full_steps_for(job: string, matrix: string, repo: string, sha: string) -> string {
-    if job == "full" { with_full_steps(matrix, repo, sha) } else { matrix }
+fn with_full_steps_for(job: string, matrix: string, repo: string, sha: string) -> Result<string, string> {
+    if job == "full" { with_full_steps(matrix, repo, sha) } else { Ok(matrix) }
 }
 
-// the `full` matrix with each full_steps() name on its shard, when the tested tree carries that steps file
-fn with_full_steps(matrix: string, repo: string, sha: string) -> string {
+// the `full` matrix with each full_steps() name on its shard, when the tested tree carries that steps file. Call it on the matrix_for() output,
+// before the --macos label is rewritten (the shard lookup matches os_label). A steps file the tree has whose shard is not in the matrix is an Err, never a silent skip.
+fn with_full_steps(matrix: string, repo: string, sha: string) -> Result<string, string> {
     let mut m = matrix
     for spec in full_steps() {
         let p = strings.split(spec, ":")
@@ -1016,10 +1017,12 @@ fn with_full_steps(matrix: string, repo: string, sha: string) -> string {
                 let named = strings.replace(entry, "\"names\":\"\"", "\"names\":\"#" + name + "\"")
                 m = m[0..i].to_string() + named + rest[end..rest.len()].to_string()
             },
-            None => {},
+            None => {
+                return Err("full preset: no " + p[0] + " suite shard " + p[1] + " for #" + name + " (the matrix and full_steps() disagree)")
+            },
         }
     }
-    m
+    Ok(m)
 }
 
 // ---- the PR's merge base, recorded in the job-spec commit -----------------------------------------------------------------------
@@ -1603,8 +1606,12 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         say(eco_old)
         return 4
     }
-    let matrix = match matrix_for(job) {
-        Ok(m) => with_per_pr_steps(with_full_steps_for(job, strings.replace(m, "\"os\":\"macos-latest\"", "\"os\":\"" + mac + "\""), repo, sha), repo, sha),
+    let stepped = match matrix_for(job) {
+        Ok(m) => with_full_steps_for(job, m, repo, sha),
+        Err(e) => Err(e),
+    }
+    let matrix = match stepped {
+        Ok(m) => with_per_pr_steps(strings.replace(m, "\"os\":\"macos-latest\"", "\"os\":\"" + mac + "\""), repo, sha),
         Err(e) => {
             say("submit: " + e)
             return 4
@@ -3050,6 +3057,14 @@ fn mac_case(real: Cfg, name: string) -> bool {
         let c2 = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:1", "--repo", w.src, "--lane", "1", "--macos", "macos-15-intel"])
         let blob = run("git -C " + quote(w.src) + " show refs/heads/ci/lane-1:.ci/matrix.json").out
         ok = show("k1", "submit --macos macos-15-intel puts that label in the lane matrix", 0, if c2 == 0 && strings.contains(blob, "macos-15-intel") && !strings.contains(blob, "macos-latest") { 0 } else { 1 }, "exit " + c2.to_string()) && ok
+        // a full job through submit with another macOS label: the steps are applied before the label is rewritten, so the macOS clippy ratchet stays
+        let envs = "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(w.src) + "; "
+        run(envs + "git checkout -q --detach " + w.sha + " && mkdir -p scripts/ci/jobs && for n in gatesdocs gatesexamples gatespackage clippyratchet; do echo 'linux:x|true' > scripts/ci/jobs/$n.steps; done && git add -A && git commit -q -m cheap")
+        let sf = out_of("git -C " + quote(w.src) + " rev-parse HEAD")
+        let c3 = cmd_submit(w.cfg, ["--sha", sf, "--job", "full", "--repo", w.src, "--lane", "2", "--macos", "macos-15-intel"])
+        let fb = run("git -C " + quote(w.src) + " show refs/heads/ci/lane-2:.ci/matrix.json").out
+        let q3 = run("printf '%s' " + quote(fb) + " | jq -e '([.include[] | select(.os == \"macos-15-intel\" and .shard == 0 and .names == \"#clippyratchet\")] | length == 1) and ([.include[] | select(.os == \"macos-latest\")] | length == 0) and ([.include[] | select(.names != \"\")] | length == 6)' >/dev/null")
+        ok = show("k1", "submit --job full --macos macos-15-intel: the macOS shard 0 keeps #clippyratchet (6 shards carry steps: the tree has no platform-cfg.steps)", 0, if c3 == 0 { q3.status } else { 1 }, "exit " + c3.to_string() + " " + fb) && ok
     } else if name == "k2" {
         // two open full tickets hold 4 macOS shards; one more shard fits (5), a second does not (6)
         for id in ["full-aaaaaaa", "full-bbbbbbb"] {
@@ -3700,17 +3715,19 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("pb1", "full: the steps ride Linux shard 0 (one entry)", 0, run("printf '%s' " + quote(fm) + " | jq -e '[.include[] | select(.names != \"\")] | length == 1' >/dev/null").status, "") && ok
         // the cheap per-PR jobs ride existing full shards: each full_steps() entry names its steps file on its shard, only when the tree has the file
         let full0 = matrix_for("full") ?? "{}"
-        ok = show("pb1", "full: a tree without the cheap steps files is unchanged", 0, if with_full_steps(full0, w.src, s2) == full0 { 0 } else { 1 }, "") && ok
+        ok = show("pb1", "full: a tree without the cheap steps files is unchanged", 0, if with_full_steps(full0, w.src, s2) == Ok(full0) { 0 } else { 1 }, "") && ok
         run(env + "for n in gatesdocs gatesexamples gatespackage clippyratchet; do echo \"linux:x|true\" > scripts/ci/jobs/$n.steps; done && git add -A && git commit -q -m cheap")
         let s3 = out_of("git -C " + quote(w.src) + " rev-parse HEAD")
-        let cm = with_per_pr_steps(with_full_steps(full0, w.src, s3), w.src, s3)
+        let cm = with_per_pr_steps(with_full_steps(full0, w.src, s3) ?? "{}", w.src, s3)
         let want = [["ubuntu-latest", "1", "gatesdocs"], ["ubuntu-latest", "2", "gatesexamples"], ["ubuntu-latest", "3", "gatespackage"], ["ubuntu-latest", "4", "clippyratchet"], ["windows-latest", "0", "clippyratchet"], ["macos-latest", "0", "clippyratchet"]]
         for x in want {
             let c = run("printf '%s' " + quote(cm) + " | jq -e '[.include[] | select(.os == \"" + x[0] + "\" and .kind == \"suite\" and .shard == " + x[1] + " and .names == \"#" + x[2] + "\")] | length == 1' >/dev/null")
             ok = show("pb1", "full: " + x[0] + " suite shard " + x[1] + " runs #" + x[2], 0, c.status, cm) && ok
         }
         ok = show("pb1", "full: still 10 shards, #platform-cfg still on Linux shard 0, and 7 shards carry steps", 0, run("printf '%s' " + quote(cm) + " | jq -e '(.include | length) == 10 and ([.include[] | select(.names == \"#" + PER_PR_STEPS + "\" and .shard == 0)] | length) == 1 and ([.include[] | select(.names != \"\")] | length) == 7' >/dev/null").status, cm) && ok
-        ok = show("pb1", "a linux job is not given the cheap steps", 0, if with_full_steps_for("linux", lm, w.src, s3) == lm { 0 } else { 1 }, "") && ok
+        let hole = strings.replace(full0, "\"os\":\"macos-latest\",\"kind\":\"suite\",\"shard\":0,", "\"os\":\"macos-latest\",\"kind\":\"suite\",\"shard\":7,")
+        ok = show("pb1", "full: a steps shard missing from the matrix is a hard error, not a silent skip", 1, match with_full_steps(hole, w.src, s3) { Ok(_) => 0, Err(_) => 1 }, "") && ok
+        ok = show("pb1", "a linux job is not given the cheap steps", 0, if with_full_steps_for("linux", lm, w.src, s3) == Ok(lm) { 0 } else { 1 }, "") && ok
         let tm = matrix_for("tests:a_test") ?? "{}"
         ok = show("pb1", "a tests: job is not given suite steps", 0, if with_per_pr_steps(tm, w.src, s2) == tm { 0 } else { 1 }, "") && ok
         drop_world(w)
