@@ -383,6 +383,8 @@ pub enum Expression<'ast> {
     Cast {
         expr: &'ast Expression<'ast>,
         type_: Type,
+        /// Written `x.wrapping_as::<T>()` (SPEC-NUM-028): an integer keeps the low bits that fit `T`, on purpose.
+        wrapping: bool,
         location: SourceLocation,
     },
     Index {

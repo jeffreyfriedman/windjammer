@@ -956,7 +956,12 @@ impl<'ast> CodeGenerator<'ast> {
                     self.generate_macro_invocation(*is_repeat, name, args, delimiter)
                 }
             }
-            Expression::Cast { expr, type_, .. } => self.generate_cast(expr, type_),
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => self.generate_cast(expr, type_, *wrapping),
             Expression::Block {
                 statements: stmts,
                 is_unsafe,

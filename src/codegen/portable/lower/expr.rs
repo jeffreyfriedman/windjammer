@@ -62,10 +62,29 @@ impl<'e> Lowerer<'e> {
             Expression::FieldAccess { object, field, .. } => self.field_access(object, field),
             Expression::StructLiteral { name, fields, .. } => self.struct_literal(name, fields, want),
             Expression::MapLiteral { pairs, .. } => self.map_literal(pairs, want),
-            Expression::Range { start, end, inclusive, .. } => self.range(start, end, *inclusive, want),
-            Expression::Closure { parameters, body, .. } => self.closure(parameters, body, want),
-            Expression::Cast { expr, type_, .. } => {
+            Expression::Range {
+                start,
+                end,
+                inclusive,
+                ..
+            } => self.range(start, end, *inclusive, want),
+            Expression::Closure {
+                parameters, body, ..
+            } => self.closure(parameters, body, want),
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => {
                 let inner = self.expr(expr, None)?;
+                let is_integer = match self.resolve(&inner.ty) {
+                    Ty::Var(i) => self.int_vars.contains(&i) || self.usize_vars.contains(&i),
+                    t => t.int_kind().is_some(),
+                };
+                if *wrapping && !is_integer {
+                    return self.err("`wrapping_as` on a value that is not an integer");
+                }
                 let ty = from_ast(type_, &self.generics, &self.env.aliases);
                 // Constant integer casts are folded with Rust `as` semantics (wrap to the target
                 // width): Go rejects `uint8(-1)` as a constant overflow.

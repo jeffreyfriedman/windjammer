@@ -648,8 +648,16 @@ mod tests {
     /// A cast the user wrote (`nth(r as usize)`) is the program, not a stale suffix: never stripped.
     #[test]
     fn explicit_usize_cast_is_never_stripped() {
-        let r = Expression::Identifier { name: "r".into(), location: Default::default() };
-        let cast = Expression::Cast { expr: Box::leak(Box::new(r)), type_: Type::Custom("usize".into()), location: Default::default() };
+        let r = Expression::Identifier {
+            name: "r".into(),
+            location: Default::default(),
+        };
+        let cast = Expression::Cast {
+            expr: Box::leak(Box::new(r)),
+            type_: Type::Custom("usize".into()),
+            wrapping: false,
+            location: Default::default(),
+        };
         let mut s = "r as usize".to_string();
         strip_erroneous_usize_suffix_for_non_usize_formal(None, &cast, &mut s, &ArgFacts::default(), None);
         assert_eq!(s, "r as usize");

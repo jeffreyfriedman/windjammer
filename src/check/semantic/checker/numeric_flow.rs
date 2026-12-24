@@ -257,6 +257,34 @@ impl Checker<'_, '_, '_> {
         self.cx.out.push(d.with_help(format!("convert explicitly: `{conv}`{cost}, or declare it `{f}`")));
     }
 
+    /// `x.wrapping_as::<T>()` (SPEC-NUM-028) of a value that is known not to be an integer.
+    pub(super) fn wrapping_operand(&mut self, value: &Expression<'_>) {
+        let float = (self.class_of(value) == Some(Class::Float)).then_some(Kind::Float);
+        let Some(kind) = float
+            .or_else(|| self.kind_of(value).map(|k| k.0))
+            .filter(|k| *k != Kind::Int)
+        else {
+            return;
+        };
+        let found = name(kind);
+        let mut d = Diagnostic::error(
+            "WJ0003",
+            format!("mismatched types: `wrapping_as` converts an integer, found `{found}`"),
+        );
+        if let Some(sp) = self
+            .expr_span(value)
+            .or_else(|| self.first_leaf_span(value))
+        {
+            d = d.at(sp.with_label(format!("this is a `{found}`")));
+        }
+        let help = "`wrapping_as` keeps the low bits of an integer on purpose; convert to an integer first, with `as int`";
+        self.cx.out.push(if matches!(kind, Kind::Str) {
+            d
+        } else {
+            d.with_help(help)
+        });
+    }
+
     pub(super) fn numeric_into_type(&mut self, want: &Type, value: &Expression<'_>, what: &str) {
         if let Some(k) = rules::type_kind(want) {
             self.numeric_into(k, value, what, false);
