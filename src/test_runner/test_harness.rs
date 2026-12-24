@@ -58,24 +58,30 @@ fn enter_body(rust_code: String, name: &str, enter: &str) -> String {
     rust_code
 }
 
+/// The attribute of a test function that the program also calls (see codegen's `called_tests`).
+const CALLED_TEST: &str = "#[cfg_attr(test, test)]";
+
 fn mark_free_function(rust_code: String, name: &str) -> String {
     for sig in [format!("pub fn {name}()"), format!("fn {name}()")] {
         if let Some(pos) = rust_code.find(&sig) {
             if preceded_by_test_attribute(&rust_code[..pos]) {
                 return rust_code;
             }
-            return rust_code.replacen(&sig, &format!("#[test]\n{sig}"), 1);
+            // A test that other code calls stays a plain function in the harness crate's own (non-test) build.
+            let called = rust_code.matches(&format!("{name}(")).count() > 1;
+            let attribute = if called { CALLED_TEST } else { "#[test]" };
+            return rust_code.replacen(&sig, &format!("{attribute}\n{sig}"), 1);
         }
     }
     rust_code
 }
 
 /// True when the attribute block directly above an item (attribute lines and blank lines, in
-/// any order) already contains `#[test]`. Codegen may separate it from the `fn` by a blank line.
+/// any order) already makes it a test. Codegen may separate it from the `fn` by a blank line.
 fn preceded_by_test_attribute(before: &str) -> bool {
     for line in before.lines().rev() {
         let t = line.trim();
-        if t == "#[test]" {
+        if t == "#[test]" || t == CALLED_TEST {
             return true;
         }
         if !(t.is_empty() || t.starts_with("#[")) {

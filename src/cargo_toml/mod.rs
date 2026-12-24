@@ -28,7 +28,7 @@ enum RustFileType {
 fn detect_rust_file_type(path: &Path) -> RustFileType {
     if let Ok(contents) = fs::read_to_string(path) {
         let has_main = contents.contains("fn main()") || contents.contains("fn main(");
-        let has_test = contents.contains("#[test]");
+        let has_test = contents.contains("#[test]") || contents.contains("#[cfg_attr(test, test)]");
 
         if has_main {
             RustFileType::Binary

@@ -46,7 +46,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
 
             // Map Windjammer decorator to Rust attribute (same as struct decorator handling)
-            let rust_attr = self.map_decorator(&decorator.name);
+            let rust_attr = if decorator.is(DecoratorKind::Test) { self.test_attribute(&func.name).to_string() } else { self.map_decorator(&decorator.name) };
             if decorator.arguments.is_empty() {
                 output.push_str(&format!("#[{}]\n", rust_attr));
             } else {

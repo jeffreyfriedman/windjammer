@@ -40,6 +40,7 @@ mod program_facts;
 mod self_field_get_call;
 mod same_crate_callee;
 mod callee_identity;
+mod called_tests;
 mod binding_identity;
 mod type_balancing_fixups;
 pub mod closure_generation;

@@ -18,7 +18,7 @@ impl<'ast> CodeGenerator<'ast> {
         let has_property_test = func.decorators.iter().any(|d| d.is(DecoratorKind::PropertyTest));
 
         if is_test_file && is_test_function && !has_test_decorator && !has_property_test {
-            output.push_str("#[test]\n");
+            output.push_str(&format!("#[{}]\n", self.test_attribute(&func.name)));
         }
     }
 
