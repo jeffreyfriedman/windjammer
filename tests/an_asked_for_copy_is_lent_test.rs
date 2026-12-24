@@ -69,3 +69,39 @@ fn main() {
 "#;
     assert_eq!(verified("copy_place", main), ["3 1", "2 1", "15 7", "17 7", "3 2", "4 3", "4 3", "4 hey"]);
 }
+
+#[test]
+fn a_copy_in_a_match_scrutinee_call_leaves_the_original() {
+    let main = r#"struct Counter { n: int, name: string }
+struct Bank { total: int }
+impl Bank {
+    fn take(self, c: Counter) -> int { c.n = c.n + 1  self.total = self.total + c.n  self.total }
+}
+fn main() {
+    let c = Counter { n: 1, name: "c" }
+    let mut b = Bank { total: 0 }
+    match b.take(c.clone()) {
+        2 => println("two ${c.n}"),
+        other => println("other ${other} ${c.n}"),
+    }
+}
+"#;
+    assert_eq!(verified("copy_match", main), ["two 1"]);
+}
+
+#[test]
+fn a_copy_piped_into_a_method_stage_leaves_the_original() {
+    let main = r#"struct Counter { n: int, name: string }
+struct Bank { total: int }
+impl Bank {
+    fn take(self, c: Counter) -> int { c.n = c.n + 1  self.total = self.total + c.n  self.total }
+}
+fn main() {
+    let c = Counter { n: 1, name: "c" }
+    let mut b = Bank { total: 0 }
+    let t = c.clone() |> b.take(_)
+    println("${t} ${c.n}")
+}
+"#;
+    assert_eq!(verified("copy_pipe", main), ["2 1"]);
+}
