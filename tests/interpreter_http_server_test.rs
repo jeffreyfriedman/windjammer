@@ -178,8 +178,16 @@ fn real_socket_only_with_allow_network() {
         .spawn()
         .unwrap();
     let start = Instant::now();
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-        assert!(start.elapsed() < Duration::from_secs(120), "server did not start");
+    let target = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    // a refused loopback connect takes about 2 s on Windows: stop at once if the server has already exited
+    while std::net::TcpStream::connect_timeout(&target, Duration::from_millis(250)).is_err() {
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!("the server exited ({status}) before it listened");
+        }
+        if start.elapsed() > Duration::from_secs(120) {
+            let _ = child.kill();
+            panic!("server did not start");
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
     let hi = exchange(port, "GET /hi?name=ann HTTP/1.1\r\nHost: x\r\nUser-Agent: raw\r\n\r\n");
