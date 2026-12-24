@@ -1,7 +1,7 @@
 # src/stdlib_surface/
 
 ## Purpose
-Declarative tables of the built-in standard-library surface (ADR-0018). Today: the known-method name table (`known_methods.rs`, shared by `wj check` WJ0015 and the interpreter parity gate), the enumerable collection methods
+Declarative tables of the built-in standard-library surface (ADR-0018). Today: the methods of a `json::Value` (`json_receivers.rs`: `wj check` WJ0015 and the interpreter's registrations, held together by a test), the known-method name table (`known_methods.rs`, shared by `wj check` WJ0015 and the interpreter parity gate), the enumerable collection methods
 (`group_by`, `count_by`, `unique`, ...) with argument kinds, result shapes and the Rust runtime name, and the lowering table (`lowering.rs`): one row per std method with a rule per portable target, read from the `@js` /
 `@go` / `@example` decorators on `std/rust_core.wji` and `std/enumerable.wji` (docs/design/table-driven-std-surface.md). The enumerable family and the keyed std methods (`sort_by_key`, `min_by_key`, `max_by_key`, `partition`) are rows of `trait Enumerable` (`CoreType::Enumerable`), which `Vec`, `Iterator`, `HashSet` and `HashMap` adapt to; the Rust backend, the interpreter and the analyzer read `enumerable::METHODS`. The Go and JavaScript emitters print a migrated method (`Float`, `Integer`, `Char`, `String`) by interpreting its row; the portable typer reads the row's declared result type.
 

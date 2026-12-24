@@ -1,0 +1,8 @@
+// `clone` is a method of a json value, and the module functions are called as functions: no diagnostic.
+use std::json
+
+fn main() {
+    let notes = json::array()
+    let copy = notes.clone()
+    println("${json::len(copy)}")
+}
