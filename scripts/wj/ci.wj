@@ -1164,8 +1164,13 @@ fn gate_base(cfg: Cfg, repo: string, local_j: string, mirror_j: string, mirror_s
     if (li != "yes" && li != "no") || xi != li {
         return refuse(10, "GB: " + INTRODUCE_TRAILER + " is '" + li + "' locally and '" + xi + "' in the mirror (want one yes|no, unchanged)")
     }
-    // the batch workflow is byte-equal to the base branch's copy at the verified merge base (its image in the mirror)
-    gate_batch_blobs(batch_blob_of(cfg, image), batch_blob_of(cfg, mirror_j))
+    // the batch workflow is byte-equal to the base branch's copy at the merge base RECOMPUTED here (auto.mb, never the recorded base,
+    // which --base can point at a member or a stacked parent carrying its own edited copy), as its image in the mirror
+    let trunk_image = map_lookup(cfg, auto.mb)
+    if trunk_image == "" {
+        return refuse(10, "batch workflow: the base branch's merge base " + auto.mb + " is not in the commit-map " + cfg.map)
+    }
+    gate_batch_blobs(batch_blob_of(cfg, trunk_image), batch_blob_of(cfg, mirror_j))
 }
 
 fn job_slug(job: string) -> string {
@@ -3267,7 +3272,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         run("rm -rf " + quote(d))
         return show(name, what, want, g.code, g.msg)
     }
-    if name == "bwg" || name == "bwg2" || name == "bwg3" || name == "bwg4" {
+    if name == "bwg" || name == "bwg2" || name == "bwg3" || name == "bwg4" || name == "bwg5" {
         // GB itself must call the byte compare: bwg adds the file in the tested tree only, bwg2 plants it on the base and keeps it
         // (control), bwg3 changes one byte of it in the tested tree, bwg4 deletes it in the tested tree
         let w0 = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
@@ -3283,17 +3288,20 @@ fn run_case(real: Cfg, name: string) -> bool {
                 run(env + "printf ' ' >> .github/workflows/batch-lane.yml && git add -A && git commit -q -m one-byte")
             } else if name == "bwg4" {
                 run(env + "git rm -q .github/workflows/batch-lane.yml && git commit -q -m drop-it")
+            } else if name == "bwg5" {
+                // a member edits the workflow (M), the tested head sits on M, and submit --base names M: the recorded base then holds the edit
+                run(env + "printf ' ' >> .github/workflows/batch-lane.yml && git add -A && git commit -q -m member-edit && printf 'x\\n' > zz.txt && git add -A && git commit -q -m tested-head")
             }
         }
         let sha = out_of("git -C " + quote(s) + " rev-parse work")
         let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
-        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), world_trailers(s, sha), "")
+        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), if name == "bwg5" { job_trailers(job_base(s, sha, w.cfg.base_ref, out_of("git -C " + quote(s) + " rev-parse work~1")) ?? JobBase { mb: "", allow_introduce: false, from: "" }) } else { world_trailers(s, sha) }, "")
         rebuild_mirror(w.cfg)
         let lj = out_of("git -C " + quote(s) + " rev-parse refs/heads/" + w.lane)
         let mj = out_of("git -C " + quote(w.cfg.mirror) + " rev-parse refs/heads/" + w.lane)
         let gb = gate_base(w.cfg, s, lj, mj, sha)
         let want = if name == "bwg2" { 0 } else { 10 }
-        let ok = show(name, if name == "bwg" { "GB refuses a batch workflow added in the tested tree" } else if name == "bwg2" { "control: GB passes the batch workflow unchanged from the base" } else if name == "bwg3" { "GB refuses a one-byte change to the batch workflow" } else { "GB refuses the batch workflow deleted in the tested tree" }, want, gb.code, gb.msg)
+        let ok = show(name, if name == "bwg" { "GB refuses a batch workflow added in the tested tree" } else if name == "bwg2" { "control: GB passes the batch workflow unchanged from the base" } else if name == "bwg3" { "GB refuses a one-byte change to the batch workflow" } else if name == "bwg5" { "GB refuses a member-edited batch workflow when --base names the member (the compare uses the trunk merge base)" } else { "GB refuses the batch workflow deleted in the tested tree" }, want, gb.code, gb.msg)
         drop_world(w)
         return ok
     }
@@ -3845,7 +3853,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
+    ["e1", "b0", "m1a", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "m11", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8a", "g8b", "g8c", "g8d", "g8e", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "c1", "c2", "c3", "c3p", "o1", "o3", "z1", "m12", "m12b", "m12c", "m14", "m13", "a1", "r2", "r3", "w5", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "rw1", "sc1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
