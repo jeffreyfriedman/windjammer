@@ -33,6 +33,9 @@ pub struct Surface {
     pub fns: Vec<&'static FunctionDecl<'static>>,
     /// Opaque crate types (`pub struct Regex {}`: no fields; values live in the crate, ADR-0031 handles).
     pub types: Vec<String>,
+    /// Value structs (`pub struct Pair { a: u32, b: string }`, ADR-0031 "Value structs"): copied across the pipe field
+    /// by field in declaration order; the fields must be the Rust struct's (the crate host's build checks them).
+    pub values: Vec<ValueStruct>,
     /// Methods and associated functions of those types (`impl Regex { pub fn new(..) -> .. }`): `(type, decl)`.
     pub methods: Vec<(String, &'static FunctionDecl<'static>)>,
     pub problems: Vec<SurfaceProblem>,
@@ -50,6 +53,19 @@ impl Surface {
             None => self.fns.iter().copied().find(|f| f.name == name),
         }
     }
+}
+
+/// A value struct of a surface: its name and its fields in declaration order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ValueStruct {
+    pub name: String,
+    pub fields: Vec<(String, crate::parser::Type)>,
+}
+
+/// A surface struct with fields is a value struct; one without is an opaque type (a handle). Tuple structs and
+/// generic structs are neither (reported).
+fn is_value_struct(decl: &crate::parser::ast::core::StructDecl<'_>) -> bool {
+    !decl.fields.is_empty()
 }
 
 /// The project's Rust crate dependencies and the surfaces that exist for them.
@@ -169,6 +185,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
     let mut problems = Vec::new();
     let mut fns = Vec::new();
     let mut types: Vec<String> = Vec::new();
+    let mut values: Vec<ValueStruct> = Vec::new();
     let mut methods = Vec::new();
     let mut lexer = crate::lexer::Lexer::new(&text);
     let tokens = lexer.tokenize_with_locations();
@@ -195,13 +212,15 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                         }
                     }
                     Item::Use { .. } => {}
-                    Item::Struct { decl, location } if decl.fields.is_empty() && decl.tuple_fields.is_none() && decl.type_params.is_empty() => {
-                        let _ = location;
+                    Item::Struct { decl, .. } if decl.tuple_fields.is_none() && decl.type_params.is_empty() && is_value_struct(decl) => {
+                        values.push(ValueStruct { name: decl.name.clone(), fields: decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect() });
+                    }
+                    Item::Struct { decl, .. } if decl.tuple_fields.is_none() && decl.type_params.is_empty() => {
                         types.push(decl.name.clone());
                     }
                     Item::Struct { decl, location } => problems.push(SurfaceProblem {
                         line: location.as_ref().map(|l| l.line).unwrap_or(0),
-                        message: format!("`struct {}` has fields or type parameters: a surface declares an opaque crate type as `pub struct {} {{}}` (ADR-0031)", decl.name, decl.name),
+                        message: format!("`struct {}` is a tuple struct or has type parameters: a surface declares an opaque crate type as `pub struct {} {{}}` and a value struct with named fields (ADR-0031)", decl.name, decl.name),
                     }),
                     Item::Impl { block, location } if block.trait_name.is_none() && block.type_params.is_empty() => {
                         let line = location.as_ref().map(|l| l.line).unwrap_or(0);
@@ -218,7 +237,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                     }
                     _ => problems.push(SurfaceProblem {
                         line: 0,
-                        message: "a surface may only contain `fn` declarations, opaque types (`pub struct T {}`) and their `impl` blocks (ADR-0026, ADR-0031)".to_string(),
+                        message: "a surface may only contain `fn` declarations, opaque types (`pub struct T {}`) and their `impl` blocks, and value structs (ADR-0026, ADR-0031)".to_string(),
                     }),
                 }
             }
@@ -228,11 +247,13 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
     let generated = super::rust_surface_gen::header(&text);
     let skipped = if generated.is_some() { super::rust_surface_gen::skipped_in(&text) } else { Vec::new() };
     for (t, f) in &methods {
-        if !types.contains(t) {
+        if values.iter().any(|v| &v.name == t) {
+            problems.push(SurfaceProblem { line: 0, message: format!("`impl {t}` for `{t}::{}`: `{t}` is a value struct (it has fields); only opaque types (`pub struct {t} {{}}`) have methods on a surface", f.name) });
+        } else if !types.contains(t) {
             problems.push(SurfaceProblem { line: 0, message: format!("`impl {t}` for `{t}::{}`: declare the type first (`pub struct {t} {{}}`)", f.name) });
         }
     }
-    Surface { crate_name: crate_name.to_string(), path, text, fns, types, methods, problems, generated, skipped }
+    Surface { crate_name: crate_name.to_string(), path, text, fns, types, values, methods, problems, generated, skipped }
 }
 
 #[cfg(test)]
@@ -259,8 +280,19 @@ mod tests {
         assert_eq!(s.types, ["Counter"]);
         assert!(s.get("Counter::new").is_some() && s.get("Counter::bump").is_some() && s.get("total").is_some());
         assert!(s.get("Counter::nope").is_none() && s.get("bump").is_none());
-        let bad = surface("pub struct P {\n    x: int,\n}\nimpl Q {\n    pub fn f()\n}\n");
-        assert_eq!(bad.problems.len(), 2, "{:?}", bad.problems);
+        let bad = surface("pub struct P(int)\nimpl Q {\n    pub fn f()\n}\npub struct V {\n    x: int,\n}\nimpl V {\n    pub fn g()\n}\n");
+        assert_eq!(bad.problems.len(), 3, "{:?}", bad.problems);
+        assert!(bad.problems[2].message.contains("`V` is a value struct"), "{:?}", bad.problems);
+    }
+
+    #[test]
+    fn structs_with_fields_are_value_structs_and_empty_ones_stay_opaque() {
+        let s = surface("pub struct Pair {\n    pub a: u32,\n    pub b: string,\n}\npub struct Handle {}\npub fn f(p: Pair) -> Handle\n");
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        assert_eq!(s.types, ["Handle"]);
+        assert_eq!(s.values.len(), 1);
+        assert_eq!(s.values[0].name, "Pair");
+        assert_eq!(s.values[0].fields.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["a", "b"]);
     }
 
     #[test]

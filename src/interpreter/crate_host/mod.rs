@@ -44,6 +44,9 @@ pub struct CrateHost {
     type_names: HashMap<String, &'static str>,
     /// `extern fn` name -> host path, for externs a package's `ffi` code provides.
     externs: HashMap<String, String>,
+    /// The value structs the signatures mention (`crate::Type`, fields in declaration order): the program builds and
+    /// reads them as its own structs (ADR-0031 "Value structs").
+    values: Vec<(String, Vec<(String, WireTy)>)>,
 }
 
 impl CrateHost {
@@ -64,8 +67,10 @@ impl CrateHost {
             .filter(|s| s.call.is_some())
             .filter_map(|s| Some((s.name.strip_prefix("extern::")?.to_string(), s.path())))
             .collect();
+        let values = gen::value_structs(&sigs);
         CrateHost {
             externs,
+            values,
             sigs: sigs.into_iter().map(|s| (s.path(), s)).collect(),
             crates,
             process: RefCell::new(process::HostProcess::new(exe, key)),
@@ -79,6 +84,20 @@ impl CrateHost {
     pub fn with_stubs(mut self, stubs: HashMap<String, Json>) -> CrateHost {
         self.stubs = stubs;
         self
+    }
+
+    /// Two value structs of different crates that share a short name but not their fields: the program names a value
+    /// struct by its short name, so such a pair cannot be told apart (a value of one would be sent as the other).
+    fn value_collision(&self) -> Option<String> {
+        let short = |q: &str| q.rsplit("::").next().unwrap_or(q).to_string();
+        for (i, (qa, fa)) in self.values.iter().enumerate() {
+            for (qb, fb) in &self.values[i + 1..] {
+                if qa != qb && short(qa) == short(qb) && fa != fb {
+                    return Some(format!("the crate surfaces declare two different value structs named `{}`: `{qa}` and `{qb}`; the program names a value struct by its short name, so give one of them another name", short(qa)));
+                }
+            }
+        }
+        None
     }
 
     pub fn serves(&self, path: &str) -> bool {
@@ -116,6 +135,23 @@ impl CrateHost {
     }
 }
 
+/// The program type of a wire type: what a value struct's field is declared as in the program.
+fn wire_type(t: &WireTy) -> crate::parser::Type {
+    use crate::parser::Type;
+    match t {
+        WireTy::Unit => Type::Tuple(Vec::new()),
+        WireTy::Int(n) | WireTy::Float(n) => Type::Custom(n.to_string()),
+        WireTy::Bool => Type::Bool,
+        WireTy::Char => Type::Custom("char".into()),
+        WireTy::Str => Type::String,
+        WireTy::Vec(e) => Type::Vec(Box::new(wire_type(e))),
+        WireTy::Option(e) => Type::Option(Box::new(wire_type(e))),
+        WireTy::Result(a, b) => Type::Result(Box::new(wire_type(a)), Box::new(wire_type(b))),
+        WireTy::Tuple(ts) => Type::Tuple(ts.iter().map(wire_type).collect()),
+        WireTy::Handle(q) | WireTy::Struct { name: q, .. } => Type::Custom(q.rsplit("::").next().unwrap_or(q).to_string()),
+    }
+}
+
 fn fail(kind: ErrorKind, msg: String) -> Ctl {
     Ctl::Err(Box::new(RuntimeError::new(kind, msg)))
 }
@@ -132,12 +168,53 @@ pub(crate) fn gate_requests(sig: &CrateFnSig) -> Vec<(EffectKind, Option<String>
 impl Interpreter {
     /// Attach the crate host before loading the program, so the preflight knows which crate calls run here.
     pub fn attach_crate_host(&mut self, h: CrateHost) {
-        self.crate_host = Some(Rc::new(h));
+        self.attach_shared_crate_host(Rc::new(h));
     }
 
     /// The same host for several interpreters on one thread (one process for a whole `wj test` run).
     pub fn attach_shared_crate_host(&mut self, h: Rc<CrateHost>) {
+        self.register_value_structs(&h.values);
         self.crate_host = Some(h);
+    }
+
+    /// A value struct the program cannot name unambiguously: two crates' structs of one name with different fields, or a
+    /// struct the program declares under a crate's value-struct name with other fields. Checked after the program is
+    /// registered; a collision is an error, never a silent pick of one definition.
+    pub(crate) fn value_struct_conflict(&self) -> Option<String> {
+        let h = self.crate_host.as_ref()?;
+        if let Some(m) = h.value_collision() {
+            return Some(m);
+        }
+        for (q, fields) in &h.values {
+            let short = q.rsplit("::").next().unwrap_or(q);
+            let Some(def) = self.structs.get(short) else { continue };
+            if def.rc_fields.iter().map(|f| &**f).ne(fields.iter().map(|(f, _)| f.as_str())) {
+                return Some(format!("the program declares a struct `{short}` whose fields differ from the crate value struct `{q}`; a value struct is named by its short name, so rename one of them"));
+            }
+        }
+        None
+    }
+
+    /// The crates' value structs as structs of the program (`Pair { a: 1, b: "x" }`, `p.a`), under their type name, with
+    /// the surface's fields and types. A differing collision on a name is reported by `value_struct_conflict` at load.
+    fn register_value_structs(&mut self, values: &[(String, Vec<(String, WireTy)>)]) {
+        use super::engine::StructDef;
+        // The names and field names are leaked once per registration: a host is attached once per run (a REPL attaches
+        // its shared host to each fresh interpreter), so the leak is bounded by the number of surfaced value structs.
+        for (q, fields) in values {
+            let short: &'static str = Box::leak(q.rsplit("::").next().unwrap_or(q).to_string().into_boxed_str());
+            if self.structs.contains_key(short) {
+                continue;
+            }
+            let fields: Vec<(&'static str, crate::parser::Type)> =
+                fields.iter().map(|(f, t)| (&*Box::leak(f.clone().into_boxed_str()), wire_type(t))).collect();
+            let rc_fields = fields.iter().map(|(n, _)| Rc::from(*n)).collect();
+            let wire: Vec<&'static str> = fields.iter().map(|(n, _)| *n).collect();
+            self.structs.insert(
+                short.to_string(),
+                StructDef { module: 0, fields: fields.into(), rc_name: Rc::from(short), rc_fields, tuple: false, copy: false, wire: wire.into(), allow_unknown: false },
+            );
+        }
     }
 
     /// `crate::Type::method` when `recv` is a handle to an opaque crate value whose surface declares `method`.
