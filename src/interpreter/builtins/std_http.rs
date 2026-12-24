@@ -285,9 +285,7 @@ pub fn register(r: &mut Registry) {
     // `http::content_type(v)`: a header map with `Content-Type` set (std/http.wj declares it with this body)
     r.func("http::content_type", |_, a| {
         let v = arg_str(&a, 0, "http::content_type")?;
-        let mut m = std::collections::BTreeMap::new();
-        m.insert(crate::interpreter::value::Key(Value::str("Content-Type")), Value::str(v.to_string()));
-        Ok(Value::hash_map(m))
+        Ok(Value::string_map([("Content-Type".to_string(), v.to_string())]))
     });
     r.native("ClientRequest", "header", |_, v, a| {
         let k = arg_str(&a, 0, "header")?;
@@ -391,14 +389,9 @@ pub fn register(r: &mut Registry) {
                 )))
             }
         };
-        let mut m = std::collections::BTreeMap::new();
-        for (k, v) in url::form_urlencoded::parse(q.as_deref().map_or(&[][..], |t| t.as_bytes())) {
-            m.insert(
-                crate::interpreter::value::Key(Value::str(k.to_string())),
-                Value::str(v.to_string()),
-            );
-        }
-        Ok(Value::hash_map(m))
+        Ok(Value::string_map(
+            url::form_urlencoded::parse(q.as_deref().map_or(&[][..], |t| t.as_bytes())).map(|(k, v)| (k.into_owned(), v.into_owned())),
+        ))
     });
     verb!("http::get", "GET", false);
     verb!("http::post", "POST", true);
