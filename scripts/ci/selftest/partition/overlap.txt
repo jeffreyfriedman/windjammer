@@ -1,0 +1,8 @@
+a_test::x
+a_test::y
+bug_a_test::z
+bug_a_test::w
+c_test::v
+big_bug_a_test::u
+d_test::nested::a_test::t
+e_test::q

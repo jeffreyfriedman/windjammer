@@ -56,6 +56,7 @@ jq -n --slurpfile m "$matrix" --slurpfile s "$tmp/shards.json" --slurpfile k "$t
          | ($o | map(.duplicate_names // []) | add | unique) as $dups
          | (if ($lt | length) != 1 then {c: 12, t: "\($os): shards disagree on listed_total \($lt)"} else empty end),
            (if ($lt | length) == 1 and ($listed_exp | length) != $lt[0] then {c: 12, t: "\($os): union of expected has \($listed_exp | length) names, listed \($lt[0]) (coverage hole)"} else empty end),
+           (if ($o | map((.expected | map(select(startswith("step::") | not)) | length)) | add) != ($listed_exp | length) then {c: 12, t: "\($os): the shards expect \($o | map((.expected | map(select(startswith("step::") | not)) | length)) | add) tests in total, the union holds \($listed_exp | length) (a test is in more than one shard)"} else empty end),
            (if ($dups | length) > 0 then {c: 12, t: "\($os): duplicate test names in the list: \($dups | join(", ")) (each counted once for coverage)"} else empty end),
            (if ($exp - $ran | length) > 0 then {c: 12, t: "\($os): \($exp - $ran | length) expected tests never executed, first \(($exp - $ran)[0])"} else empty end) ]
     ) as $problems

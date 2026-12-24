@@ -5,7 +5,8 @@
 //       [--repeat N] [--nocapture 0|1]
 //
 // suite:   `cargo test --release --test all -- --list` gives the listed set L; a test's module is its first path segment,
-//          bucket = FNV-1a-32(module) mod N (the same on every OS, no plan-time build); this shard runs the filters
+//          bucket = FNV-1a-32(family) mod N, where a family is the modules whose `module::` filter would also select each other's tests
+//          (a_test and bug_a_test: libtest filters are substrings), keyed by its smallest name (the same on every OS, no plan-time build); this shard runs the filters
 //          `module::` of the modules in bucket K and records what it listed, expected and executed. --names may add one
 //          `#NAME` (run scripts/ci/jobs/NAME.steps after the tests: ci.sh submit puts the per-PR steps on Linux shard 0);
 //          any other name is a problem. A step's `step::LABEL` is expected and executed but not counted in the listed set.
@@ -23,6 +24,7 @@
 // Writes the shard record to --out ALWAYS (the aggregate job reads it). Exit status: 0 when the shard ran what it was meant to
 // run (test failures are not an error here: the aggregate subtracts .config/known-test-failures.txt), 1 when it ran 0 tests,
 // did not cover its expected set, or tested 0 mutants (the zero-test rule of scripts/lib/test-count.sh), 2 on usage errors.
+use std::collections::HashMap
 use std::collections::HashSet
 use std::env
 use std::fs
@@ -64,21 +66,93 @@ fn parse_list(text: string) -> Vec<string> {
     out
 }
 
-// the modules that fall into bucket k of n, sorted, each once
+// union-find root of module index i (path halving)
+fn uf_find(parent: Vec<int>, i: int) -> int {
+    let mut x = i
+    while parent[x as usize] != x {
+        x = parent[x as usize]
+    }
+    x
+}
+
+// The modules that fall into bucket k of n, sorted, each once.
+// A shard filters by the substring `module::`, and libtest matches a filter anywhere in a test name, so `a_test::` also selects the tests of
+// `bug_a_test` (its name ends in `a_test`, and so does any path segment of a nested test). Hashing modules apart would run those tests in two
+// shards. Instead every module whose `module::` occurs inside another module's test names is in one family with it, and a family is bucketed as a whole by
+// the FNV hash of its smallest name: the tests a shard's filters select are then exactly the tests of its own modules.
 fn bucket_modules(listed: Vec<string>, k: int, n: int) -> Vec<string> {
-    let mut seen: HashSet<string> = HashSet::new()
+    let mut idx: HashMap<string, int> = HashMap::new()
     let mut mods: Vec<string> = Vec::new()
     for t in listed {
         let m = module_of(t)
-        if !seen.contains(m) {
-            seen.insert(m)
-            if fnv32(m) % n == k {
-                mods.push(m)
-            }
+        if !idx.contains_key(m) {
+            idx.insert(m, mods.len() as int)
+            mods.push(m)
         }
     }
-    mods.sort()
-    mods
+    let mut parent: Vec<int> = Vec::new()
+    let mut i = 0
+    while i < mods.len() as int {
+        parent.push(i)
+        i += 1
+    }
+    // every `::`-closed path segment of a test name, each distinct prefix once: a suffix of it that is a module name ties that module to the test's module
+    let mut seen: HashSet<string> = HashSet::new()
+    for t in listed {
+        let parts = strings.split(t, "::")
+        if parts.len() < 2 {
+            continue
+        }
+        let prefix = t[0..t.len() - parts[parts.len() - 1].len()].to_string()
+        if seen.contains(prefix) {
+            continue
+        }
+        seen.insert(prefix)
+        let own = *idx.get(parts[0]).unwrap()
+        let mut si = 0
+        while si < parts.len() - 1 {
+            let seg = parts[si]
+            let mut p = 0
+            while p < seg.len() {
+                let cand = seg[p..seg.len()].to_string()
+                if idx.contains_key(cand) {
+                    let ra = uf_find(parent, *idx.get(cand).unwrap())
+                    let rb = uf_find(parent, own)
+                    if ra != rb {
+                        parent[ra as usize] = rb
+                    }
+                }
+                p += 1
+            }
+            si += 1
+        }
+    }
+    // a family's key: its smallest module name
+    let mut key: Vec<string> = Vec::new()
+    i = 0
+    while i < mods.len() as int {
+        key.push("")
+        i += 1
+    }
+    i = 0
+    while i < mods.len() as int {
+        let r = uf_find(parent, i) as usize
+        if key[r] == "" || mods[i as usize] < key[r] {
+            key[r] = mods[i as usize]
+        }
+        i += 1
+    }
+    let mut out: Vec<string> = Vec::new()
+    i = 0
+    while i < mods.len() as int {
+        let r = uf_find(parent, i) as usize
+        if fnv32(key[r]) % n == k {
+            out.push(mods[i as usize])
+        }
+        i += 1
+    }
+    out.sort()
+    out
 }
 
 // a libtest filter is a substring: a test is expected when any filter occurs in its name

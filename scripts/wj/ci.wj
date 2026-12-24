@@ -3193,6 +3193,16 @@ fn run_case(real: Cfg, name: string) -> bool {
         }
         return show("sc1", "shard_count_selftest.sh: disagree.log fails the shard, agree.log passes", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
     }
+    if name == "sp1" {
+        // shard.wj's exact partition: modules a_test and bug_a_test (libtest filters are substrings) put each test in exactly one shard,
+        // and aggregate.sh flags a test expected by two shards
+        let o = run("cd " + quote(real.root) + " && WJ=" + quote(getenv_or("WJ", "wj")) + " sh scripts/ci/selftest/shard_partition_selftest.sh 2>&1")
+        let mut ok = true
+        for line in o.out.split("\n") {
+            if line.starts_with("FAIL") { ok = false }
+        }
+        return show("sp1", "shard_partition_selftest.sh: each test is expected by exactly one shard, aggregate.sh flags a doubled one", 0, if ok && o.status == 0 { 0 } else { 1 }, strings.trim(o.out))
+    }
     if name == "e4" {
         // job-spec options: repeat=N and nocapture=1 reach the matrix; anything else is refused (fail closed)
         let mut ok = true
@@ -3539,7 +3549,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "pb3", "l1", "l2", "h1", "sc1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1"]
+    ["e1", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "pb3", "l1", "l2", "h1", "sc1", "sp1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
