@@ -233,6 +233,21 @@ impl Interpreter {
             }
             return Ok(Value::Bool(cmp_result(op, l.structural_cmp(r)).unwrap()));
         }
+        // `"id=" + tag` and `method + " /x"`: a string on one side and a user type on the other concatenates the
+        // type's text form (its `Display`, or the `to_string(self)` of ADR-0015), as the compiled `+` does.
+        if op == BinaryOp::Add {
+            match (l, r) {
+                (Value::Str(a), Value::Struct(_) | Value::Enum(_)) => {
+                    let b = self.display_string(r)?;
+                    return Ok(Value::Str(Rc::new(format!("{a}{b}"))));
+                }
+                (Value::Struct(_) | Value::Enum(_), Value::Str(b)) => {
+                    let a = self.display_string(l)?;
+                    return Ok(Value::Str(Rc::new(format!("{a}{b}"))));
+                }
+                _ => {}
+            }
+        }
         Err(unsupported(format!(
             "operator {:?} on {} and {}",
             op,

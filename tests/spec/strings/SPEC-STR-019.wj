@@ -1,0 +1,29 @@
+// spec: SPEC-STR-019
+// expect: POST /items
+// expect: id=tag7
+// expect: [GET]
+enum Method { Get, Post }
+
+impl Method {
+    fn to_string(self) -> string {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+        }
+    }
+}
+
+struct Tag { n: int }
+
+impl Tag {
+    fn to_string(self) -> string {
+        "tag${self.n}"
+    }
+}
+
+fn main() {
+    let m = Method::Post
+    println(m + " /items")
+    println("id=" + Tag { n: 7 })
+    println("[" + Method::Get + "]")
+}
