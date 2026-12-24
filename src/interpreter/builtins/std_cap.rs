@@ -14,9 +14,13 @@ use std::any::Any;
 
 macro_rules! cap_native {
     ($t:ty, $n:literal) => {
+        impl $t {
+            /// The name its values report (`Value::type_name`), under which its methods are registered.
+            const NAME: &'static str = $n;
+        }
         impl Native for $t {
             fn type_name(&self) -> &'static str {
-                $n
+                Self::NAME
             }
             fn as_any(&self) -> &dyn Any {
                 self
@@ -79,8 +83,15 @@ fn me<'a, T: Native>(v: &'a Value, what: &str) -> R<&'a T> {
 }
 
 pub fn register(r: &mut Registry) {
-    for t in ["Net", "Fs", "Env", "Clock"] {
+    // a capability type and the name its values report (`Net` values are `CapNet`)
+    for (t, value) in [
+        ("Net", NetCap::NAME),
+        ("Fs", FsCap::NAME),
+        ("Env", EnvCap::NAME),
+        ("Clock", ClockCap::NAME),
+    ] {
         r.type_name(t);
+        r.shape(t, Shape::Native(value));
     }
     r.func("cap::net", |it, _| Ok(native(mint(it, EffectKind::NetConnect)?, NetCap)));
     r.func("cap::env", |it, _| Ok(native(mint(it, EffectKind::EnvRead)?, EnvCap)));

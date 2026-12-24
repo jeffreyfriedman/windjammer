@@ -68,6 +68,11 @@ pub fn string_decode(method: &str) -> Option<bool> {
         .map(|(_, auto)| *auto)
 }
 
+/// What every engine says of a call to the removed `String::method`.
+pub fn removed_decode_message(method: &str) -> String {
+    format!("cannot find function `{method}` in `String`: `String::{method}` was removed")
+}
+
 /// Byte offset where a new `use std::encoding` line goes: before the first `use`, else after the leading comments.
 pub fn import_offset(src: &str) -> usize {
     let mut at = 0;

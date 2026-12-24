@@ -32,6 +32,15 @@ pub fn register(r: &mut Registry) {
     for t in ["Rc", "Arc", "Weak", "RefCell", "Cell", "Mutex", "RwLock"] {
         r.type_name(t);
     }
+    r.shape("Weak", Shape::Weak);
+    for k in [
+        CellKind::RefCell,
+        CellKind::Cell,
+        CellKind::Mutex,
+        CellKind::RwLock,
+    ] {
+        r.shape(k.name(), Shape::Cell(k));
+    }
     for n in ["Rc::new", "Arc::new"] {
         r.func(n, |_, a| Ok(Value::Rc(new_slot(raw(&a, 0, "new")?))));
     }

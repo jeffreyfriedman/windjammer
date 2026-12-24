@@ -590,7 +590,7 @@ impl Calls<'_, '_> {
         }
         let mut d = Diagnostic::error(
             "WJ0002",
-            format!("cannot find function `{method}` in `String`: `String::{method}` was removed"),
+            crate::stdlib_surface::removed_names::removed_decode_message(method),
         );
         if let Some(sp) = self
             .loc

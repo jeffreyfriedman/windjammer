@@ -466,6 +466,10 @@ impl Interpreter {
                     let args = self.eval_crate_args(&p, arguments)?;
                     return self.call_crate_fn(&p, args); // ADR-0031
                 }
+                // `HashMap::len(m)` with `HashMap` imported
+                if let Some(at) = (!arguments.is_empty()).then(|| self.imported_type_path(&p)).flatten() {
+                    return self.call_type_path(&p, at, arguments);
+                }
                 let args = self.eval_args(arguments, None, false)?;
                 if p.ends_with("json::parse_string") && self.type_hint.is_none() {
                     self.type_hint = targs.first().cloned().or(expected);
@@ -495,8 +499,12 @@ impl Interpreter {
                 if let Some(r) = trait_key.as_deref().and_then(|k| self.call_trait_path(k, &segs, arguments)) {
                     return r;
                 }
+                let at = (trait_key.is_none() && !arguments.is_empty()).then(|| self.builtin_type_path(name)).flatten();
+                if let Some(at) = at {
+                    return self.call_type_path(name, at, arguments);
+                }
                 let args = self.eval_args(arguments, None, false)?;
-                // `Trait::method(x, ..)` / `Type::method(x)` on builtin types: dispatch on first argument
+                // `Trait::method(x, ..)`: dispatch on first argument
                 if segs.len() >= 2 {
                     let method = segs[segs.len() - 1];
                     let ty = segs[segs.len() - 2];
@@ -508,10 +516,10 @@ impl Interpreter {
                     if let Some(r) = super::builtins::assoc_numeric(self, name, &args) {
                         return r;
                     }
-                    if !args.is_empty() && (trait_key.is_some() || self.builtins.has_type(ty)) {
+                    if let Some(k) = trait_key.as_deref().filter(|_| !args.is_empty()) {
                         let mut args = args;
                         let recv = args.remove(0);
-                        if let Some(f) = trait_key.as_deref().and_then(|k| self.trait_method(&recv, k, method)) {
+                        if let Some(f) = self.trait_method(&recv, k, method) {
                             return self.call_user_method(&f, recv, None, args);
                         }
                         return self.call_method_value(recv, method, args, None);
