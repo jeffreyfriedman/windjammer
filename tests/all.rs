@@ -33,8 +33,8 @@ const fn same_str(a: &str, b: &str) -> bool {
 
 const _: () = assert!(
     same_str(ALL_TESTS_SOURCE_ROOT, env!("CARGO_MANIFEST_DIR")),
-    "stale generated test list: OUT_DIR/all_tests_generated.rs was written for another source root (shared target dir). \
-     Remove target/*/build/windjammer-*/ (or run `slot2.sh repair windjammer`) and rebuild"
+    "stale generated test list: all_tests_generated.rs was built from another checkout. Rebuild with a private target dir, \
+     or clean this crate's build output and rebuild"
 );
 
 // A reused test binary is not rebuilt, so the compile-time check above does not run for it; cargo does set
@@ -42,10 +42,19 @@ const _: () = assert!(
 #[test]
 fn generated_test_list_is_for_the_running_source_root() {
     if let Ok(running) = std::env::var("CARGO_MANIFEST_DIR") {
-        assert_eq!(
-            ALL_TESTS_SOURCE_ROOT, running,
-            "this `all` binary was built from another clone's test list (shared target dir): its tests are not the ones \
-             in this clone. Remove target/*/build/windjammer-*/ and target/*/deps/all-* (or `slot2.sh repair windjammer`) and rebuild"
+        // Canonical paths on both sides (a symlinked checkout path must not false-fail); raw and exact on error.
+        let same = match (
+            std::fs::canonicalize(ALL_TESTS_SOURCE_ROOT),
+            std::fs::canonicalize(&running),
+        ) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => ALL_TESTS_SOURCE_ROOT == running,
+        };
+        assert!(
+            same,
+            "this `all` binary was built from another checkout's generated test list, so its tests are not the ones in \
+             this checkout. Rebuild with a private target dir, or clean this crate's build output and rebuild \
+             (recorded root {ALL_TESTS_SOURCE_ROOT}, running {running})"
         );
     }
 }

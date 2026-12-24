@@ -162,20 +162,35 @@ pub fn render_all_tests(manifest_dir: &Path, modules: &[TestModule]) -> Result<S
     Ok(out)
 }
 
+/// Undo the `{:?}` quoting `render_all_tests` applies to the recorded root.
+fn unquote(v: &str) -> String {
+    let inner = v.trim().trim_start_matches('"').trim_end_matches('"');
+    inner.replace("\\\\", "\\").replace("\\\"", "\"")
+}
+
+/// Same checkout? Compares canonical paths (a symlinked checkout path, drive-letter case on Windows); when either side
+/// cannot be canonicalized it falls back to the raw paths and accepts only an exact match, never on error.
+fn same_root(recorded: &Path, current: &Path) -> bool {
+    match (fs::canonicalize(recorded), fs::canonicalize(current)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => recorded == current,
+    }
+}
+
 /// Check a generated list against the source root now being built. Err names the problem: the list was written for
 /// another root (stale shared-target output), has no root record, or lists a file outside `manifest_dir`.
 pub fn validate_generated_list(content: &str, manifest_dir: &Path) -> Result<(), String> {
-    let want_raw = format!("{:?}", manifest_dir.display().to_string());
     let want = attr_form(&canon(manifest_dir));
     let recorded = content
         .lines()
         .find_map(|l| l.strip_prefix(&format!("pub const {SOURCE_ROOT_CONST}: &str = ")))
-        .map(|v| v.trim_end_matches(';').to_string());
+        .map(|v| unquote(v.trim_end_matches(';')));
     match recorded {
         None => return Err("generated test list has no source-root record (written by an older build script)".into()),
-        Some(r) if r != want_raw => {
+        Some(r) if !same_root(Path::new(&r), manifest_dir) => {
             return Err(format!(
-                "generated test list was written for another source root {r}, this build is {want_raw}: stale build-script output in a shared target dir"
+                "generated test list was written for another source root `{r}`, this build is `{}`: stale build-script output in a shared target dir",
+                manifest_dir.display()
             ))
         }
         Some(_) => {}
@@ -185,7 +200,8 @@ pub fn validate_generated_list(content: &str, manifest_dir: &Path) -> Result<(),
             .strip_prefix("#[path = \"")
             .and_then(|l| l.strip_suffix("\"]"))
         {
-            if !path.starts_with(&want) {
+            // Whole path components: `clone_a2/x` is not inside `clone_a`.
+            if !Path::new(path).starts_with(Path::new(&want)) {
                 return Err(format!(
                     "generated test list names `{path}`, outside the building crate `{want}`"
                 ));
