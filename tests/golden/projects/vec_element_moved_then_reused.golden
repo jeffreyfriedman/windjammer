@@ -10,7 +10,7 @@ pub use repo::*;
 mod repo;
 fn main() {
     let mut r = repo::Repo { rows: Vec::new() };
-    let got = r.flag_and_get("p7", "on").clone();
+    let got = r.flag_and_get("p7", "on");
     println!("{} {}", r.rows.len(), got);
 }
 
