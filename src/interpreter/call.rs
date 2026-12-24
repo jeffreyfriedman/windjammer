@@ -634,9 +634,31 @@ impl Interpreter {
         }
         let f = found.or_else(|| self.builtins.function(path));
         match f {
-            Some(f) => f(self, args),
+            Some(f) => self.run_native(f, args),
             None => Err(unsupported(format!("`{}` is not implemented by the interpreter", path))),
         }
+    }
+
+    /// Every registered std function runs here, and a Rust panic inside it becomes the program's panic, not a crash of
+    /// the interpreter thread. A shared `*_core` body may panic, as `math_core::clamp_f64_or_panic` does on crossed
+    /// limits. The compiled build panics there with the same message, so both engines end the same way, with the same
+    /// text and exit status 101.
+    ///
+    /// The panic hook is quieted for this thread during the call (`quiet_panics`), so the message prints once, as the
+    /// program panic's report, not also as a host panic. Other threads still report their panics.
+    ///
+    /// Unwind safety: a panic stops the native at that point, the same as an early `return Err(..)` that the native's
+    /// own `?` already allows anywhere. Unwinding drops every guard it holds (`RefCell` borrows, locks), and a native
+    /// that calls back into the program goes through this boundary again, so a nested panic becomes an `Err` at the
+    /// innermost native and leaves the outer ones by their normal `?` path. The interpreter state after the panic is
+    /// what that early exit would leave, which is why `AssertUnwindSafe` is sound here.
+    fn run_native(&mut self, f: super::builtins::FnImpl, args: Vec<Value>) -> R {
+        // test-only mutant (debug builds): no boundary, so the native-panic test shows it would catch its absence
+        if self.mutant("nativecatch") {
+            return f(self, args);
+        }
+        let caught = crate::quiet_panics::quietly(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(self, args))));
+        caught.unwrap_or_else(|payload| Err(super::error::panic_ctl(panic_payload_text(payload.as_ref()))))
     }
 
     /// Call any function value with already-evaluated arguments.
@@ -1396,3 +1418,13 @@ impl Interpreter {
     }
 }
 
+
+/// The message of a caught Rust panic, as Rust's default hook prints it: the `&str` or `String` payload of `panic!`,
+/// else `Box<dyn Any>`.
+fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "Box<dyn Any>".to_string())
+}

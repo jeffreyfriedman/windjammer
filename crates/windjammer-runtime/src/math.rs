@@ -202,12 +202,12 @@ pub fn fma(x: f64, y: f64, z: f64) -> f64 {
 
 /// `value`, moved into `min..=max`
 pub fn clamp_f64(value: f64, min: f64, max: f64) -> f64 {
-    crate::math_core::clamp_f64(value, min, max).unwrap_or_else(|message| panic!("{message}"))
+    crate::math_core::clamp_f64_or_panic(value, min, max)
 }
 
 /// `value`, moved into `min..=max`
 pub fn clamp_i64(value: i64, min: i64, max: i64) -> i64 {
-    crate::math_core::clamp_i64(value, min, max).unwrap_or_else(|message| panic!("{message}"))
+    crate::math_core::clamp_i64_or_panic(value, min, max)
 }
 
 #[cfg(test)]
