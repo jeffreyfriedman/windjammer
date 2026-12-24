@@ -268,8 +268,8 @@ fn parse_assignment(line: string) -> Option<(string, string)> {
     if eq < 0 {
         return None
     }
-    let key = strings.trim(strings.substring(line, 0, eq))
-    let raw = strings.trim(strings.substring(line, eq + 1, strings.len(line)))
+    let key = strings.trim(strings.substring(line, 0, eq as usize))
+    let raw = strings.trim(strings.substring(line, (eq + 1) as usize, strings.len(line)))
     if strings.len(key) == 0 {
         return None
     }

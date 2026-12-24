@@ -12,11 +12,11 @@
 // expect: -1
 fn main() {
     let a: i32 = -1
-    println("{}", a as u32)
+    println("{}", a.wrapping_as::<u32>())
     let b: i32 = 300
-    println("{}", b as u8)
+    println("{}", b.wrapping_as::<u8>())
     let c: i64 = -1
-    println("{}", c as u64)
+    println("{}", c.wrapping_as::<u64>())
     let f: f64 = 3.99
     println("{}", f as i32)
     let g: f64 = -3.99
@@ -29,11 +29,11 @@ fn main() {
     let nan = zero / zero
     println("{}", nan as i32)
     let neg: i32 = -1
-    println("{}", neg as u8)
+    println("{}", neg.wrapping_as::<u8>())
     let code: u8 = 65
     println("{}", code as u32)
     let ch = 'a'
     println("{}", ch as u32)
     let w: u32 = 4294967295
-    println("{}", w as i32)
+    println("{}", w.wrapping_as::<i32>())
 }

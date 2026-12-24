@@ -68,6 +68,35 @@ fn shape(ds: &[Diagnostic]) -> Vec<String> {
     ds.iter().map(|d| format!("{} {} @{:?}", d.code, d.message, d.primary_span.as_ref().map(|s| (s.line_start, s.col_start)))).collect()
 }
 
+/// The diagnostic codes a child `wj build` reports for `f`, read from its output in the agent format (one
+/// `file:line:col: error CODE: message` line per diagnostic; the human layout `error[CODE]` is read as well).
+fn child_refusal_codes(f: &Path, exe: &Path) -> Vec<String> {
+    let out = tempfile::tempdir().unwrap();
+    let run = std::process::Command::new(exe)
+        .arg("build")
+        .arg(f)
+        .arg("--output")
+        .arg(out.path())
+        .args(["--no-cargo", "--no-lint"])
+        .env("WJ_ERROR_FORMAT", "agent")
+        .output()
+        .expect("the child wj build starts");
+    let text = format!("{}\n{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+    let mut codes = Vec::new();
+    for line in text.lines() {
+        let line = line.trim_start();
+        let rest = if let Some(r) = line.strip_prefix("error[").or_else(|| line.strip_prefix("warning[")) {
+            r.split(']').next()
+        } else {
+            line.split(": ").find_map(|part| part.strip_prefix("error ").or_else(|| part.strip_prefix("warning "))).and_then(|r| r.split(':').next())
+        };
+        if let Some(c) = rest.map(str::trim).filter(|c| c.starts_with("WJ") && c[2..].chars().all(|d| d.is_ascii_digit())) {
+            codes.push(c.to_string());
+        }
+    }
+    codes
+}
+
 /// Files whose predictions differ between the two generators; `drop` removes a family from the in-process side
 /// (the mutation under test).
 fn differences(files: &[PathBuf], drop: Option<char>) -> (Vec<String>, Vec<char>, usize) {
@@ -105,6 +134,18 @@ fn differences(files: &[PathBuf], drop: Option<char>) -> (Vec<String>, Vec<char>
                 v
             };
             let (o, n) = (stems(&old_built), stems(&new_built));
+            if o.is_empty() {
+                // `wj build` refuses a program that is wrong before any width is predicted. Only the narrowing
+                // refusal (WJ0003 in the source) is an agreed skip; any other empty child build is a
+                // disagreement the differential exists to catch, and the in-process build must refuse too.
+                let codes = child_refusal_codes(f, exe);
+                assert!(
+                    codes.iter().any(|c| c == "WJ0003"),
+                    "{rel}: the child build produced no Rust and did not refuse with WJ0003 (diagnostic codes: {codes:?})"
+                );
+                assert!(n.is_empty(), "{rel}: the child build refused with WJ0003 but the in-process build generated Rust");
+                continue;
+            }
             if o != n {
                 panic!("{rel}: the in-process Rust differs from the child build's:\n{}", first_difference(&o, &n));
             }
@@ -133,6 +174,16 @@ fn in_process_generation_makes_every_prediction_the_transpile_made() {
     }
 }
 
+/// The first corpus program with a prediction of `wanted` that `wj build` generates code for: it refuses a program that is
+/// wrong before any width is predicted.
+fn first_built_with(wanted: char) -> Option<PathBuf> {
+    let exe = Path::new(env!("CARGO_BIN_EXE_wj"));
+    corpus().into_iter().find(|f| {
+        predicted_widths_via(f, false).0.iter().any(|d| family(d) == wanted)
+            && built_via_child(f, tempfile::tempdir().unwrap().path(), Some(exe)).is_some_and(|built| !built.is_empty())
+    })
+}
+
 /// The gate must be able to fail: an in-process predictor that loses a family is caught.
 #[test]
 fn the_differential_fails_when_the_in_process_predictor_drops_a_family() {
@@ -140,10 +191,10 @@ fn the_differential_fails_when_the_in_process_predictor_drops_a_family() {
     // one repro per family: A (widths), C (`String` against `&str`), and B (a reference expected) from the first
     // corpus program that still has a family-B prediction; B is retired from the check when none has one (its last
     // repro, explicit_ref_literal_arg.wj, compiles since the map-key borrow fix).
-    let family_b = corpus().into_iter().find(|f| predicted_widths_via(f, false).0.iter().any(|d| family(d) == 'B'));
+    let family_b = first_built_with('B');
     // family C is retired from the check the same way when no corpus program has one: its last repro,
     // closure_string_param_literal.wj, compiles since a let-bound closure's call converts its arguments.
-    let family_c = corpus().into_iter().find(|f| predicted_widths_via(f, false).0.iter().any(|d| family(d) == 'C'));
+    let family_c = first_built_with('C');
     let mut cases: Vec<(PathBuf, char)> = vec![
         (r.join("tests/drift_corpus/repros/let_literal_captured_by_closure.wj"), 'A'),
     ];

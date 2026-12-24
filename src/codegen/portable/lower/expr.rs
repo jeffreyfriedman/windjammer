@@ -62,15 +62,41 @@ impl<'e> Lowerer<'e> {
             Expression::FieldAccess { object, field, .. } => self.field_access(object, field),
             Expression::StructLiteral { name, fields, .. } => self.struct_literal(name, fields, want),
             Expression::MapLiteral { pairs, .. } => self.map_literal(pairs, want),
-            Expression::Range { start, end, inclusive, .. } => self.range(start, end, *inclusive, want),
-            Expression::Closure { parameters, body, .. } => self.closure(parameters, body, want),
-            Expression::Cast { expr, type_, .. } => {
+            Expression::Range {
+                start,
+                end,
+                inclusive,
+                ..
+            } => self.range(start, end, *inclusive, want),
+            Expression::Closure {
+                parameters, body, ..
+            } => self.closure(parameters, body, want),
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => {
                 let inner = self.expr(expr, None)?;
+                let is_integer = match self.resolve(&inner.ty) {
+                    Ty::Var(i) => self.int_vars.contains(&i) || self.usize_vars.contains(&i),
+                    t => t.int_kind().is_some(),
+                };
+                if *wrapping && !is_integer {
+                    return self.err("`wrapping_as` on a value that is not an integer");
+                }
                 let ty = from_ast(type_, &self.generics, &self.env.aliases);
                 // Constant integer casts are folded with Rust `as` semantics (wrap to the target
                 // width): Go rejects `uint8(-1)` as a constant overflow.
                 if let (Some(v), Some(k)) = (const_int(&inner), ty.int_kind()) {
                     return Ok(PExpr::new(ty, PK::Int(wrap_int(v, k.bits(), k.signed()))));
+                }
+                let from = match self.resolve(&inner.ty) {
+                    Ty::Var(i) if self.usize_vars.contains(&i) => Ty::usize(),
+                    t => t,
+                };
+                if !wrapping && !fits_always(expr, &from, &ty, only_sizes(&inner, &|t| self.resolve(t))) {
+                    return Ok(PExpr::new(ty.clone(), PK::Fit(inner, ty)));
                 }
                 Ok(PExpr::new(ty.clone(), PK::Cast(inner, ty)))
             }
@@ -556,6 +582,41 @@ fn split_top(s: &str) -> Vec<&str> {
         out.push(last);
     }
     out
+}
+
+/// Whether `to` holds every value `e` can have: by the types, or by the range the expression stays in. Only an integer
+/// or a `char` converted to an integer can fail to fit.
+fn fits_always(e: &Expression, from: &Ty, to: &Ty, sizes: bool) -> bool {
+    use crate::type_inference::{int_conversion_table::IntWidth, int_values::{bounds, fits}};
+    let width = |k: IntKind| IntWidth::from_name(k.name());
+    let Some(to) = to.int_kind().and_then(width) else { return true };
+    match from {
+        Ty::Int(k) => width(*k).is_some_and(|w| {
+            let (low, high) = bounds(e, w, &|_| sizes);
+            fits(low, to) && fits(high, to)
+        }),
+        Ty::Char => to.bits() >= 32,
+        Ty::Var(_) => false,
+        _ => true,
+    }
+}
+
+/// Whether every method result in `e` comes from a list, a map or a text that has no `usize` in it, so that a `usize`
+/// result is a size.
+fn only_sizes(e: &PExpr, resolve: &dyn Fn(&Ty) -> Ty) -> bool {
+    let other = |t: &Ty| !matches!(resolve(t), Ty::Int(IntKind::Usize) | Ty::Var(_) | Ty::Unknown);
+    match &*e.kind {
+        PK::Method { recv, args, .. } if args.is_empty() => match resolve(&recv.ty) {
+            Ty::Str => true,
+            Ty::Vec(t) | Ty::Set(t) => other(&t),
+            Ty::Map(k, v) => other(&k) && other(&v),
+            _ => false,
+        },
+        PK::Unary(_, x) | PK::Cast(x, _) | PK::Fit(x, _) => only_sizes(x, resolve),
+        PK::Binary(_, a, b) => only_sizes(a, resolve) && only_sizes(b, resolve),
+        PK::Method { .. } => false,
+        _ => true,
+    }
 }
 
 /// Value of an integer literal, possibly negated (`7`, `-1`).

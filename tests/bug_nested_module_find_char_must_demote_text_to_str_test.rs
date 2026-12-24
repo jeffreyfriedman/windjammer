@@ -35,8 +35,8 @@ fn split_header_line(line: string) -> Option<(string, string)> {
     if colon < 0 {
         return None
     }
-    let name = strings.trim(strings.substring(line, 0, colon))
-    let value = strings.trim(strings.substring(line, colon + 1, strings.len(line)))
+    let name = strings.trim(strings.substring(line, 0, colon as usize))
+    let value = strings.trim(strings.substring(line, (colon + 1) as usize, strings.len(line)))
     Some((name, value))
 }
 

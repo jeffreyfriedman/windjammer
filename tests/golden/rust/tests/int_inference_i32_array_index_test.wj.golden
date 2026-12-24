@@ -1,3 +1,10 @@
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
 use windjammer_runtime::test::*;
 #[test]
 
@@ -5,8 +12,8 @@ fn test_i32_loop_counter_with_array() {
     let items: Vec<String> = Vec::new();
     let mut i: i32 = 0_i32;
     while i < 10_i32 {
-        if i < (items.len() as i32) {
-            let __value = items[i as usize].to_string();
+        if i < (wj_as::<i32, _>(items.len())) {
+            let __value = items[wj_as::<usize, _>(i)].to_string();
         }
         i = i.wrapping_add(1);
     }
@@ -19,17 +26,17 @@ fn test_i32_capacity_with_array_access() {
     let capacity: i32 = 10_i32;
     let mut i: i32 = 0_i32;
     while i < capacity {
-        let __slot = slots[i as usize];
+        let __slot = slots[wj_as::<usize, _>(i)];
         i = i.wrapping_add(1);
     }
 }
 
 #[inline]
 fn get_slot_helper(slots: &Vec<Option<i32>>, index: i32) -> Option<i32> {
-    if index < 0_i32 || index >= slots.len() as i32 {
+    if index < 0_i32 || index >= wj_as::<i32, _>(slots.len()) {
         return None;
     }
-    slots[index as usize]
+    slots[wj_as::<usize, _>(index)]
 }
 
 #[test]

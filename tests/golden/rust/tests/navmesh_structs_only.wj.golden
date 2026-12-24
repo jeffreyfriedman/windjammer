@@ -1,3 +1,10 @@
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
 use crate::math::Vec3;
 use std::collections::HashMap;
 mod math;
@@ -32,7 +39,7 @@ pub fn new() -> Navmesh {
 }
 #[inline]
 pub fn add_triangle(&mut self, v0: Vec3, v1: Vec3, v2: Vec3) -> u32 {
-        let id = self.triangles.len() as u32;
+        let id = wj_as::<u32, _>(self.triangles.len());
         self.triangles.push(Triangle { id, v0, v1, v2 });
         id
 }

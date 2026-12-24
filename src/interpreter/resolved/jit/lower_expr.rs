@@ -101,9 +101,24 @@ impl Lo<'_, '_> {
                     self.binary(*op, l, r)?
                 }
             },
-            Expression::Unary { op, operand, .. } if !matches!(operand, Expression::Range { .. }) => self.unary(*op, operand)?,
-            Expression::Cast { expr, type_, .. } => {
+            Expression::Unary { op, operand, .. }
+                if !matches!(operand, Expression::Range { .. }) =>
+            {
+                self.unary(*op, operand)?
+            }
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => {
                 let v = self.expr(expr)?;
+                if *wrapping && !matches!(v.ty, Ty::Int(_)) {
+                    return None;
+                }
+                if !wrapping {
+                    self.must_fit(&v, type_);
+                }
                 self.cast(v, type_)?
             }
             Expression::FieldAccess { object, field, .. } if self.struct_valued(object) => self.struct_field(object, field)?,
@@ -334,6 +349,21 @@ impl Lo<'_, '_> {
         let hi = self.b.ins().icmp_imm(IntCC::SignedGreaterThan, r, t.max() as i64);
         let bad = self.b.ins().bor(lo, hi);
         self.bail_if(bad);
+    }
+
+    /// A checked conversion of an integer: a value the target cannot hold goes to the walker, which stops the program.
+    fn must_fit(&mut self, v: &Val, ty: &Type) {
+        let (Ty::Int(from), Some(to)) = (v.ty, IntTy::from_type(self.it.resolve_alias(ty))) else { return };
+        if unsigned_repr(from) && !unsigned_repr(to) {
+            let max = self.k(to.max() as i64);
+            let bad = self.b.ins().icmp(IntCC::UnsignedGreaterThan, v.v, max);
+            self.bail_if(bad);
+        } else if !unsigned_repr(from) && unsigned_repr(to) {
+            let bad = self.b.ins().icmp_imm(IntCC::SignedLessThan, v.v, 0);
+            self.bail_if(bad);
+        } else {
+            self.range(v.v, to);
+        }
     }
 
     /// `ops::int_binary` for `+ - * / % & | ^`.

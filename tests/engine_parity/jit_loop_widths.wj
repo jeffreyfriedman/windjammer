@@ -19,7 +19,7 @@ fn main() {
         k = -k
         if i as usize + 7 > c && c % 2 == 0 { b -= 1 }
         let d = c / 3 - c / 4
-        let s = (i - 1500) as usize
+        let s = (i - 1500).wrapping_as::<usize>()
         let e = -(i % 7)
         b += (d % 11) as int + e + (s % 3) as int
         i += 1

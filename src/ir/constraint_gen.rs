@@ -154,7 +154,7 @@ struct AstConstraintWalker<'a, 'ast> {
     /// The declared type a `match` value has when its arms agree on one (by the scrutinee's node).
     match_static_types: HashMap<usize, Type>,
     core_surface: Option<&'a crate::typing::core_surface::CoreSurface>,
-    /// Negated integer literals and loop bindings whose element type is not modeled.
+    /// Integer literals below zero (`-1`, `0 - 1`) and loop bindings whose element type is not modeled.
     numeric_unmodelled: numeric::Unmodelled,
     /// Call results whose structure the typed core surface fixed (their element relation is modeled).
     surface_typed: std::collections::HashSet<ConstraintVar>,
@@ -985,6 +985,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     if let Some(loc) = expr.location() {
                         self.literal_vars.push(((loc.line, loc.column), l));
                     }
+                    if crate::type_inference::int_values::constant(expr, &|_| None).is_some_and(|n| n < 0) {
+                        self.numeric_unmodelled.negated_literals.push(l);
+                    }
                 }
 
                 if self.emit_operator_impl(op, left, right, r, result) {
@@ -1138,8 +1141,17 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
             Expression::Closure { parameters, body, .. } => self.walk_closure(expr, parameters, body),
 
-            Expression::Cast { expr, type_, .. } => {
-                self.walk_expression(expr);
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => {
+                let operand = self.walk_expression(expr);
+                if *wrapping {
+                    self.cs
+                        .add_because(Constraint::IsInteger(operand), tagged("NUM-CLASS"));
+                }
                 let result = self.cs.fresh_var();
                 let base = parser_type_to_base_type(type_);
                 if base != BaseType::Inferred {

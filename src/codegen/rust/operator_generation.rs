@@ -6,7 +6,7 @@
 
 use crate::parser::{Expression, Literal, OwnershipHint, Type, UnaryOp};
 
-use super::{operators, CodeGenerator};
+use super::{operators, type_classification_utilities, CodeGenerator};
 
 impl<'ast> CodeGenerator<'ast> {
     /// Generate code for cast expression (expr as Type)
@@ -15,23 +15,8 @@ impl<'ast> CodeGenerator<'ast> {
         &mut self,
         expr: &Expression<'ast>,
         type_: &Type,
+        wrapping: bool,
     ) -> String {
-        // collapse `(e as i32|i64) as usize` → `e as usize`.
-        // Terrain / frame_analysis wrote mid-width truncations; a single `as usize`
-        // is enough for non-negative index coords (and drops redundant mid casts).
-        if Self::cast_target_is_usize(type_) {
-            if let Expression::Cast {
-                expr: inner,
-                type_: mid,
-                ..
-            } = expr
-            {
-                if Self::cast_target_is_i32(mid) || Self::cast_target_is_i64(mid) {
-                    return self.generate_cast(inner, type_);
-                }
-            }
-        }
-
         // P3.250: outer call-arg / assignment int targets (e.g. `Vec<u8>::push`) must not
         // suffix nested bitop/shift literals as `_u8`. The cast result carries the target
         // width; the operand is typed from its own peers (i64 & 0xff → 255_i64).
@@ -118,6 +103,20 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         let type_str = self.type_to_rust(type_);
+        // `wrapping_as` takes integers only. Rust's `as` takes a float, a `bool` and a `char` too, so where the
+        // operand's type is not known here, `| 0` has rustc refuse those; an integer it leaves as it is.
+        let is_integer = |t: Type| match t {
+            Type::Reference(t) | Type::MutableReference(t) => {
+                type_classification_utilities::is_integer_type(&t)
+            }
+            t => type_classification_utilities::is_integer_type(&t),
+        };
+        if wrapping && !self.infer_expression_type(expr).is_some_and(is_integer) {
+            expr_str = format!("({expr_str} | 0)");
+        }
+        if let Some(checked) = self.checked_cast(expr, &expr_str, type_, wrapping) {
+            return checked;
+        }
         let cast = format!("{} as {}", expr_str, type_str);
         crate::codegen::rust::expression_utilities::sanitize_cast_trailing_clone(&cast)
     }
@@ -225,17 +224,5 @@ impl<'ast> CodeGenerator<'ast> {
         } else {
             format!("{}{}", op_str, operand_str)
         }
-    }
-
-    fn cast_target_is_usize(type_: &Type) -> bool {
-        matches!(type_, Type::Custom(n) if n == "usize")
-    }
-
-    fn cast_target_is_i32(type_: &Type) -> bool {
-        crate::ir::node::parser_type_to_base_type(type_) == crate::ir::safety_type::BaseType::I32
-    }
-
-    fn cast_target_is_i64(type_: &Type) -> bool {
-        matches!(type_, Type::Int) || matches!(type_, Type::Custom(n) if n == "i64" || n == "int")
     }
 }

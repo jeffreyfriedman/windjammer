@@ -65,7 +65,7 @@ func probe_list_int(n int32) {
 	wjPrint(("" + wjItoa(uint(len(xs)))) + "\n")
 	var size int64 = int64(uint(len(sorted)))
 	_ = size
-	var small int32 = int32(uint(len(sorted)))
+	var small int32 = wjFit[int32](uint(len(sorted)), "i32")
 	_ = small
 	var wide uint64 = uint64(uint(len(sorted)))
 	_ = wide
@@ -205,7 +205,7 @@ func probe_iter(n int32, s string) {
 		return (v_11 > int32(2))
 	}))))
 	_ = cnt
-	var cnt32 int32 = int32(uint(len(xs)))
+	var cnt32 int32 = wjFit[int32](uint(len(xs)), "i32")
 	_ = cnt32
 	wjPrint(("" + wjItoa(cnt) + " " + wjItoa(cnt32)) + "\n")
 	wjPrint(("" + wjBool(wjAny(xs, func(v_12 int32) bool {

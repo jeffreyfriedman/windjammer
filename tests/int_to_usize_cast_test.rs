@@ -68,7 +68,7 @@ fn test_int_field_to_usize_cast() {
 
     // Should handle field access correctly in casts
     assert!(
-        output.contains("counter.count as usize") || output.contains("counter.count) as usize"),
+        output.contains("wj_as::<usize, _>(counter.count)"),
         "Should generate valid cast from field access"
     );
 }
@@ -94,7 +94,7 @@ fn test_method_result_to_usize_cast() {
 
     // Should handle method call results in casts
     assert!(
-        output.contains("v.get() as usize") || output.contains("v.get()) as usize"),
+        output.contains("wj_as::<usize, _>(v.get())"),
         "Should generate valid cast from method call"
     );
 }

@@ -228,3 +228,5 @@ spec::types/SPEC-TYP-006	ok
 spec::types/SPEC-TYP-007	ok
 spec::types/SPEC-TYP-008	ok
 spec::types/SPEC-TYP-010	ok
+spec::numeric/SPEC-NUM-028	ok
+spec::numeric/SPEC-NUM-029	ok

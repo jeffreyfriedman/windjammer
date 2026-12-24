@@ -1,0 +1,11 @@
+// spec: SPEC-NUM-031
+// mode: check-error
+// expect-error: WJ0003: 256 does not fit in `u8`
+// oracle: check
+const LEVELS: int = 256
+
+fn main() {
+    let top = LEVELS as u8
+//~           ^^^^^^ ERROR WJ0003 256 does not fit in `u8`
+    println("${top}")
+}

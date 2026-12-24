@@ -1,5 +1,5 @@
 // spec: SPEC-EXPR-005
-// expect: 255
+// expect: -128
 fn main() {
-    println("${-1 as u8}")
+    println("${-128 as i8}")
 }

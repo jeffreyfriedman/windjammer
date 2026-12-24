@@ -217,10 +217,7 @@ impl<'ast> CodeGenerator<'ast> {
             let Expression::Closure { body, .. } = default else { return None };
             default = body;
         }
-        let neg_literal = match default {
-            Expression::Unary { op: crate::parser::UnaryOp::Neg, operand: Expression::Literal { value: crate::parser::Literal::Int(n), .. }, .. } => Some(*n),
-            _ => None,
-        };
+        let neg_literal = crate::type_inference::int_values::constant(default, &|_| None).filter(|n| *n < 0).and_then(|n| i64::try_from(n).ok());
         let inferred = self.infer_expression_type(default);
         // a bare literal keeps the `usize` result (`let i: usize = s.find(x) ?? 0`); only a non-literal `int` widens
         let signed = !matches!(default, Expression::Literal { .. }) && inferred.as_ref().is_some_and(crate::codegen::rust::type_casting::type_is_wj_int_formal);
@@ -242,9 +239,12 @@ impl<'ast> CodeGenerator<'ast> {
         if args.len() != 1 {
             return;
         }
-        let Some(d) = self.signed_index_default(arguments, method, recv_ty) else { return };
+        let Some(d) = self.signed_index_default(arguments, method, recv_ty) else {
+            self.write_plain_index_default(arguments, method, recv_ty, args);
+            return;
+        };
         let text = match d.neg_literal {
-            Some(n) => format!("-{n}_i64"),
+            Some(n) => format!("{n}_i64"),
             None => {
                 let e = self.generate_expression(d.default);
                 if d.is_i64 { e } else { format!("({e}) as i64") }
@@ -252,6 +252,28 @@ impl<'ast> CodeGenerator<'ast> {
         };
         obj_str.push_str(".map(|__i| __i as i64)");
         args[0] = if d.lazy { format!("|| {text}") } else { text };
+    }
+
+    /// The literal default of an index stays the `usize` that the index is, whatever the result goes into:
+    /// `let i: int = xs.index_of(x).unwrap_or(9)`.
+    fn write_plain_index_default(
+        &self,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        method: &str,
+        recv_ty: Option<&Type>,
+        args: &mut [String],
+    ) {
+        let is_index = matches!(recv_ty.map(peel_ref), Some(Type::Option(t)) if crate::codegen::rust::type_casting::type_is_usize(t));
+        let (lazy, default) = match arguments {
+            [(_, Expression::Closure { body, .. })] => (true, *body),
+            [(_, default)] => (false, *default),
+            _ => return,
+        };
+        let Expression::Literal { value: crate::parser::Literal::Int(n), .. } = default else { return };
+        let open = if lazy { "|| " } else { "" };
+        if is_index && args[0] == format!("{open}{n}_i64") && self.declares_payload_default(recv_ty.map(peel_ref), method, lazy) {
+            args[0] = format!("{open}{n}_usize");
+        }
     }
 
     /// `Option<&T>.unwrap_or(default)`: the default has the owned element type. Lookups yield `Option<&T>`; a Copy `T`

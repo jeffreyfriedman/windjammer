@@ -30,8 +30,8 @@ pub fn haystack_contains_shaped(haystack: string, needle: string) -> bool {
         let mut matched = true
         let mut j: int = 0
         while j < n_len {
-            let hs = strings.substring(h, i + j, i + j + 1)
-            let ns = strings.substring(n, j, j + 1)
+            let hs = strings.substring(h, (i + j) as usize, (i + j + 1) as usize)
+            let ns = strings.substring(n, j as usize, (j + 1) as usize)
             if hs != ns {
                 matched = false
             }

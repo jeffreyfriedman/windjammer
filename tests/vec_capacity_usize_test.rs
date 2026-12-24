@@ -45,7 +45,7 @@ fn test_vec_with_capacity_variable() {
     let test_wj = r#"
 fn test() {
     let size: int = 10
-    let mut data = Vec::with_capacity(size)
+    let mut data = Vec::with_capacity(size as usize)
     data.push(42)
 }
 "#;
@@ -56,7 +56,7 @@ fn test() {
         "Compilation failed: {err}"
     );
 
-    assert!(rust_code.contains("with_capacity(") && rust_code.contains("as usize"));
+    assert!(rust_code.contains("with_capacity(wj_as::<usize, _>(size))"));
 }
 
 #[test]

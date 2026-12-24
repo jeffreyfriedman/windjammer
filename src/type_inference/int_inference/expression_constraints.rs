@@ -157,6 +157,29 @@ impl IntInference {
             .map(|(_, sig)| sig.clone())
     }
 
+    /// The parameter types and the result of a call. In `position.unwrap_or(0 - 1)` the default below zero makes the result
+    /// an `int`, as `-1` does.
+    fn method_call_signature(
+        &self,
+        object: &Expression<'_>,
+        method: &str,
+        arguments: &[(Option<String>, &Expression<'_>)],
+        context: Option<&Type>,
+    ) -> Option<(Vec<Type>, Option<Type>)> {
+        use crate::type_inference::int_conversion_table::IntWidth;
+        use crate::type_inference::int_values::{constant, width};
+        let signature = self.resolve_method_signature(object, method, arguments.len(), context)?;
+        match (method, signature.0.as_slice(), arguments) {
+            ("unwrap_or", [index], [(_, default)])
+                if width(index) == Some(IntWidth::Usize)
+                    && constant(default, &|_| None).is_some_and(|n| n < 0) =>
+            {
+                Some((vec![Type::Int], Some(Type::Int)))
+            }
+            _ => Some(signature),
+        }
+    }
+
     fn collect_expression_constraints<'ast>(
         &mut self,
         expr: &Expression<'ast>,
@@ -343,7 +366,7 @@ impl IntInference {
                 self.collect_expression_constraints(object, return_type);
 
                 if let Some((param_types, ret)) =
-                    self.resolve_method_signature(object, method, arguments.len(), return_type)
+                    self.method_call_signature(object, method, arguments, return_type)
                 {
                     self.apply_method_param_int_constraints(
                         &param_types,
@@ -389,6 +412,11 @@ impl IntInference {
                             })
                             .collect()
                     });
+                // The value first, with the field's type, then the declared width: `k: n` (`n: int`, `k: u32`) conflicts as at a `let`.
+                for (i, (_, expr)) in fields.iter().enumerate() {
+                    let field_type = field_data.get(i).and_then(|(_, _, _, ft)| ft.as_ref());
+                    self.collect_expression_constraints(expr, field_type.or(return_type));
+                }
                 for (field_expr, int_ty, reason, _) in &field_data {
                     if *int_ty != IntType::Unknown {
                         let expr_id = self.get_expr_id(field_expr);
@@ -398,11 +426,6 @@ impl IntInference {
                             reason.clone(),
                         ));
                     }
-                }
-                // TDD FIX: Pass field type when recursing so nested generics (Option<Vec<int>>) propagate
-                for (i, (_field_name, expr)) in fields.iter().enumerate() {
-                    let expected_type = field_data.get(i).and_then(|(_, _, _, ft)| ft.as_ref());
-                    self.collect_expression_constraints(expr, expected_type.or(return_type));
                 }
             }
             Expression::Binary {

@@ -135,12 +135,21 @@ impl Interpreter {
     }
 
     /// `expr as ty`
+    /// `x.wrapping_as::<T>()`: the low bits of an integer that fit `T`.
+    pub(crate) fn wrapping_cast(&self, v: Value, ty: &Type) -> R {
+        match (super::place::deref_value(v)?, IntTy::from_type(self.resolve_alias(ty))) {
+            (Value::Int(n, _), Some(target)) => Ok(Value::Int(target.wrap(n), target)),
+            (other, _) => Err(semantic(format!("`wrapping_as` converts an integer, found {}", other.type_name()))),
+        }
+    }
+
+    /// `v as ty`. An integer, a `char` or an enum's number that the target cannot hold stops the program.
     pub(crate) fn cast(&self, v: Value, ty: &Type) -> R {
         let v = super::place::deref_value(v)?;
         let ty = self.resolve_alias(ty);
         if let Some(target) = IntTy::from_type(ty) {
             let n: i128 = match &v {
-                Value::Int(i, _) => *i,
+                Value::Int(i, from) => return Ok(Value::Int(target.convert(*i, *from)?, target)),
                 Value::Float(f, _) => {
                     if f.is_nan() {
                         0
@@ -160,11 +169,11 @@ impl Interpreter {
                     }
                 }
                 Value::Bool(b) => *b as i128,
-                Value::Char(c) => *c as i128,
-                Value::Enum(e) => e.idx as i128,
+                Value::Char(c) => target.convert(*c as i128, IntTy::U32)?,
+                Value::Enum(e) => target.convert(e.idx as i128, IntTy::I64)?,
                 other => return Err(unsupported(format!("cast of {} to {}", other.type_name(), target.name()))),
             };
-            return Ok(Value::Int(target.wrap(n), target));
+            return Ok(Value::Int(n, target));
         }
         if let Some(ft) = type_is_float(ty) {
             // an integer converts to `f32` with ONE rounding (Rust's `as`): never through `f64`, whose 53-bit

@@ -12,6 +12,7 @@ mod std_methods;
 mod visit;
 
 pub use checker::{check_file, FileInput};
+pub(crate) use declared::Declared;
 pub use index::{is_std_name, Index};
 pub(crate) use mismatch::check_literal;
 pub(crate) use visit::{walk_block, walk_expr, walk_items, Visitor};

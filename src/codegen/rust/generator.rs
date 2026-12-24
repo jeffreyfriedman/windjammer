@@ -52,6 +52,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) needs_cow_import: bool, // For Phase 9 Cow optimization
     pub(crate) needs_hashmap_import: bool, // Auto-detect HashMap usage
     pub(crate) needs_hashset_import: bool, // Auto-detect HashSet usage
+    /// A `const` or `static` initializer is being printed: rustc evaluates it.
+    pub(crate) in_const_initializer: bool,
     pub(crate) uses_enumerable: bool, // ADR-0018: a surface call needs the inlined `mod wj_enumerable`
     pub(crate) target: CompilationTarget,
     pub(crate) is_module: bool, // true if generating code for a reusable module (not main file)
@@ -190,6 +192,10 @@ pub struct CodeGenerator<'ast> {
     pub(crate) explicit_wj_int_annotated_locals: std::collections::HashSet<String>,
     /// Module-level `const NAME: string = "…"` identifiers (lower to `&'static str` in Rust).
     pub(crate) module_string_consts: std::collections::HashSet<String>,
+    /// Constants whose value is computed at run time (`"${N} items"`, a call), by name and `module::NAME`: built once.
+    pub(crate) computed_consts: std::collections::HashSet<String>,
+    /// `computed_consts` covers every file of the library, this one included.
+    pub(crate) library_consts_known: bool,
     /// Module-level `const` / `static` name → type (for identifier inference in expressions).
     pub(crate) module_const_types: std::collections::HashMap<String, Type>,
     // Nesting depth of loop bodies — explicit `.clone()` in loops must be preserved.
@@ -480,6 +486,7 @@ impl<'ast> CodeGenerator<'ast> {
             needs_cow_import: false,
             needs_hashmap_import: false,
             needs_hashset_import: false,
+            in_const_initializer: false,
             uses_enumerable: false,
             target,
             is_module: false,
@@ -541,6 +548,8 @@ impl<'ast> CodeGenerator<'ast> {
             literal_init_wj_int_loop_counters: std::collections::HashSet::new(),
             explicit_wj_int_annotated_locals: std::collections::HashSet::new(),
             module_string_consts: std::collections::HashSet::new(),
+            computed_consts: std::collections::HashSet::new(),
+            library_consts_known: false,
             module_const_types: std::collections::HashMap::new(),
             loop_body_depth: 0,
             unused_let_bindings: std::collections::HashSet::new(),

@@ -1,6 +1,14 @@
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 #[inline]
 fn out_degree(v: i64) -> u32 {
-    (v % 4_i64) as u32
+    wj_as::<u32, _>(v % 4_i64)
 }
 
 #[inline]

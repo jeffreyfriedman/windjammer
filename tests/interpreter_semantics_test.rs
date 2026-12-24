@@ -82,10 +82,14 @@ fn wrapping_checked_saturating() {
 }
 
 #[test]
-fn casts_wrap_and_saturate() {
+fn integer_casts_stop_and_float_casts_saturate() {
     expect(
-        "fn main() {\n    let n: i32 = 300\n    println(\"{}\", n as u8)\n    let m: i32 = -1\n    println(\"{}\", m as u32)\n    let f: f64 = 3.99\n    println(\"{}\", f as i32)\n    let big: f64 = 1e20\n    println(\"{}\", big as i32)\n    let c: u8 = 255\n    println(\"{}\", c as i8)\n}\n",
+        "fn main() {\n    let n: i32 = 300\n    println(\"{}\", n.wrapping_as::<u8>())\n    let m: i32 = -1\n    println(\"{}\", m.wrapping_as::<u32>())\n    let f: f64 = 3.99\n    println(\"{}\", f as i32)\n    let big: f64 = 1e20\n    println(\"{}\", big as i32)\n    let c: u8 = 255\n    println(\"{}\", c.wrapping_as::<i8>())\n}\n",
         "44\n4294967295\n3\n2147483647\n-1\n",
+    );
+    expect_err(
+        "fn main() {\n    let n: i32 = 300\n    println(\"{}\", n as u8)\n}\n",
+        "300 does not fit in `u8`",
     );
 }
 

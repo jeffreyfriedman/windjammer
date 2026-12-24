@@ -7,6 +7,13 @@ pub mod lookup;
 // Re-export public items
 pub use lookup::*;
 // ==== lookup.rs ====
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
 #[allow(unused_imports)]
 use super::*;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -21,7 +28,7 @@ pub fn find_code(rows: &Vec<Row>, wanted: String) -> i64 {
     let mut i = 0_usize;
     while i < rows.len() {
         if rows[i].code == code {
-            return i as i64;
+            return wj_as::<i64, _>(i);
         }
         i = i.wrapping_add(1);
     }

@@ -288,7 +288,7 @@ pub fn build_project_with_config(
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
-        codegen.set_numeric_inference(numeric_inference);
+        super::library_codegen_inputs::apply_numeric_facts(&mut codegen, numeric_inference, &external_paths);
         super::apply_inferred_bounds_to_codegen(&mut codegen, &program);
         if !cross_crate_field_types.is_empty() {
             codegen.set_global_struct_field_types(cross_crate_field_types);

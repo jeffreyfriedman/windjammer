@@ -93,7 +93,7 @@ pub const FEATURES: &[Feature] = &[
     ok("format.debug", "Formatting", "`{:?}` and `{:#?}` on collections and structs",
        "fn main() {\n    let v = vec![1, 2]\n    println(format(\"{:?}\", v))\n}\n", "[1, 2]"),
     ok("numbers.widths", "Numbers", "integer widths with Rust overflow semantics (`wrapping_*`, `checked_*`, `as` casts)",
-       "fn main() {\n    let b: u8 = 200\n    let n: i32 = 300\n    println(\"${b.wrapping_add(100)} ${n as u8} ${b.checked_add(100).is_none()}\")\n}\n", "44 44 true"),
+       "fn main() {\n    let b: u8 = 200\n    let n: i32 = 300\n    println(\"${b.wrapping_add(100)} ${n.wrapping_as::<u8>()} ${b.checked_add(100).is_none()}\")\n}\n", "44 44 true"),
     ok("numbers.overflow_panics", "Numbers", "arithmetic overflow panics (exit 101)",
        "fn main() {\n    let x: i32 = 2147483647\n    let y = x + 1\n    println(\"${y}\")\n}\n", "panic: attempt to add with overflow"),
     ok("collections.vec", "Collections", "`Vec` push/len/index/sort/dedup, `VecDeque`",

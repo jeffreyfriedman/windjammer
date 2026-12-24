@@ -8,11 +8,13 @@
 /// 3. Unify constraints (all uses of a literal must agree)
 /// 4. Detect conflicts (f32 * f64 → Windjammer error)
 /// 5. Assign final types (each literal gets f32 or f64)
+pub mod computed_consts;
 pub mod const_table;
 pub mod float_inference;
 pub mod int_conversion_table;
 pub mod int_implicit_casts;
 pub mod int_inference;
+pub(crate) mod int_values;
 pub mod sig_table;
 pub(crate) mod struct_field_registry;
 

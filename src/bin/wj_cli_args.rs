@@ -556,7 +556,7 @@ pub enum Commands {
         paths: Vec<PathBuf>,
     },
 
-    /// Migrate deprecated surface syntax (`println!`, `vec![]`, `format!`, ...) to Windjammer forms and add the `mut` of changed locals (WJ0051)
+    /// Migrate deprecated surface syntax (`println!`, `vec![]`, `format!`, ...) to Windjammer forms and add the `mut` of changed locals (WJ0051) and the casts of integers that may not fit (WJ0003)
     Fix {
         /// File or directory to rewrite in place
         #[arg(value_name = "PATH")]

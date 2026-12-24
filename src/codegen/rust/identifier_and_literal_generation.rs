@@ -153,6 +153,10 @@ impl<'ast> CodeGenerator<'ast> {
             base_name
         };
 
+        if self.names_const_built_once(name) {
+            return self.const_built_once_use(&base_name);
+        }
+
         // unit keywords / `Type::Variant` paths are constructors, not bindings.
         // `Value::None` parses as one identifier (not FieldAccess) — auto_clone must
         // not emit `Value::None.clone()` (visual_scripting/graph).
@@ -361,6 +365,14 @@ impl<'ast> CodeGenerator<'ast> {
             }
             self.module_const_types.entry(name.clone()).or_insert_with(|| ty.clone());
         }
+    }
+
+    /// The constants of other files and crates whose value is computed at run time (`computed_consts`). `whole_library`: the
+    /// names cover every file of the library this file belongs to.
+    pub fn set_computed_consts(&mut self, names: impl IntoIterator<Item = String>, whole_library: bool) {
+        self.computed_consts.extend(names);
+        self.library_consts_known |= whole_library;
+        self.module_string_consts.retain(|name| !self.computed_consts.contains(name));
     }
 }
 

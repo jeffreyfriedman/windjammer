@@ -1422,7 +1422,14 @@ impl Visitor for Checker<'_, '_, '_> {
                 let loc = self.effective(location);
                 self.field_access(object, field, &loc);
             }
-            Expression::Binary { left, op, right, .. } => self.operands(left, *op, right),
+            Expression::Binary {
+                left, op, right, ..
+            } => self.operands(left, *op, right),
+            Expression::Cast {
+                expr,
+                wrapping: true,
+                ..
+            } => self.wrapping_operand(expr),
             Expression::StructLiteral { name, location, .. } if name.contains("::") => {
                 let loc = self.effective(location);
                 self.variant_path(name, &loc);

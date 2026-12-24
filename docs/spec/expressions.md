@@ -94,18 +94,18 @@ Output:
 
 ## Unary minus and as
 
-**SPEC-EXPR-005** [OPEN Q-004] `as` binds tighter than prefix `-`?  Recommended: prefix `-` binds tighter, so `-1 as u8` is `(-1) as u8` (Rust, C). Today `as` is a postfix operator, so `-1 as u8` is `-(1 as u8)` and panics.
+**SPEC-EXPR-005** [OPEN Q-004] `as` binds tighter than prefix `-`?  Recommended: prefix `-` binds tighter, so `-128 as i8` is `(-128) as i8` (Rust, C). Today `as` is a postfix operator, so `-128 as i8` is `-(128 as i8)`, and 128 does not fit in an `i8`.
 
 <!-- example: tests/spec/expressions/SPEC-EXPR-005.wj -->
 <!-- ignore: known divergence Q-004; the example shows the specified behavior, which the implementation does not have yet -->
 ```windjammer,ignore
 fn main() {
-    println("${-1 as u8}")
+    println("${-128 as i8}")
 }
 ```
 Output:
 ```text
-255
+-128
 ```
 > **Known divergence:** the implementation does not do this yet; see [Q-004](OPEN_QUESTIONS.md). The example is marked `xfail`.
 

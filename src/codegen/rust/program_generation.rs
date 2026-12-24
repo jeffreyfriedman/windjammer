@@ -294,9 +294,7 @@ impl<'ast> CodeGenerator<'ast> {
         for name in Self::stdlib_string_const_names() {
             self.module_string_consts.insert(name);
         }
-        for item in &program.items {
-            self.register_module_const_metadata(item);
-        }
+        self.register_module_consts(program);
 
         // PRE-PASS: Collect types that implement Drop (cannot derive Copy, Rust E0184)
         for item in &program.items {
@@ -1205,7 +1203,7 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         }
         let combined_imports = Self::prune_unused_runtime_type_imports(&Self::dedupe_rust_import_lines(&combined_imports), &body);
 
-        let mut output = String::new();
+        let mut output = Self::checked_cast_helpers(&body);
         if !combined_imports.is_empty() {
             output.push_str(&combined_imports);
         }
@@ -1374,6 +1372,17 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         }
     }
 
+    /// The constants this file declares or imports, with those of them that are built at run time.
+    fn register_module_consts(&mut self, program: &Program<'ast>) {
+        if !self.library_consts_known {
+            let external = std::mem::take(&mut self.computed_consts);
+            self.computed_consts = crate::type_inference::computed_consts::computed_consts(std::slice::from_ref(program), external);
+        }
+        for item in &program.items {
+            self.register_module_const_metadata(item);
+        }
+    }
+
     fn register_module_const_metadata(&mut self, item: &Item<'ast>) {
         match item {
             Item::Const {
@@ -1383,21 +1392,43 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
                 name, type_, value, ..
             } => {
                 self.module_const_types.insert(name.clone(), type_.clone());
-                if crate::codegen::rust::types::is_windjammer_text_type(type_)
-                    && matches!(
-                        value,
-                        Expression::Literal {
-                            value: Literal::String(_),
-                            ..
-                        }
-                    )
-                {
-                    self.module_string_consts.insert(name.clone());
+                if crate::codegen::rust::types::is_windjammer_text_type(type_) {
+                    if crate::type_inference::computed_consts::is_fixed_text(value) {
+                        self.module_string_consts.insert(name.clone());
+                    } else {
+                        self.module_string_consts.remove(name);
+                    }
+                }
+                // the bare name is this file's constant here, whatever another module calls its own
+                if self.computed_consts.contains(&format!("{}::{name}", crate::type_inference::computed_consts::file_of(item))) {
+                    self.computed_consts.insert(name.clone());
+                } else {
+                    self.computed_consts.remove(name);
                 }
             }
-            Item::Mod { items, .. } => {
+            // `use rules::WORDS`, `use rules::{WORDS, N}`, `use rules::WORDS as W`: the name this file gives the constant
+            Item::Use { .. } => {
+                for (name, path) in crate::parser::use_imports::imported_paths(std::slice::from_ref(item)) {
+                    let qualified = crate::type_inference::computed_consts::two_last_segments(&path);
+                    let Some(type_) = self.module_const_types.get(qualified).cloned() else { continue };
+                    if self.computed_consts.contains(qualified) {
+                        self.computed_consts.insert(name.clone());
+                        self.module_string_consts.remove(&name);
+                    } else {
+                        self.computed_consts.remove(&name);
+                    }
+                    self.module_const_types.insert(name, type_);
+                }
+            }
+            Item::Mod { name: module, items, .. } => {
                 for sub in items {
                     self.register_module_const_metadata(sub);
+                    if let Item::Const { name, type_, .. } | Item::Static { name, type_, .. } = sub {
+                        self.module_const_types.insert(format!("{module}::{name}"), type_.clone());
+                        if self.computed_consts.contains(name) {
+                            self.computed_consts.insert(format!("{module}::{name}"));
+                        }
+                    }
                 }
             }
             _ => {}

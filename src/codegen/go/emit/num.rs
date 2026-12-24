@@ -3,6 +3,7 @@
 use super::types::int_name;
 use crate::codegen::portable::ir::BinKind;
 use crate::codegen::portable::ty::{IntKind, Ty};
+use crate::type_inference::int_conversion_table::written_name;
 
 pub fn lit_int(v: i128, k: IntKind) -> String {
     format!("{}({v})", int_name(k))
@@ -64,6 +65,17 @@ pub fn cast(from: &Ty, to: &Ty, e: &str) -> String {
         (Ty::Param(_), Ty::Str) => format!("any({e}).(string)"),
         _ => e.to_string(),
     }
+}
+
+/// `cast` between integers, stopping the program when `to` cannot hold the value.
+pub fn fit(from: &Ty, to: &Ty, e: &str) -> String {
+    let operand = match from {
+        Ty::Int(_) => e.to_string(),
+        Ty::Char => format!("uint32({e})"),
+        _ => return cast(from, to, e),
+    };
+    let Ty::Int(b) = to else { return cast(from, to, e) };
+    format!("wjFit[{}]({operand}, \"{}\")", int_name(*b), written_name(b.name()))
 }
 
 pub fn range_of(k: IntKind) -> (i128, i128) {

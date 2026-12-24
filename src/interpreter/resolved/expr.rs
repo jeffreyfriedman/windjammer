@@ -263,7 +263,12 @@ pub(super) fn expr(cx: &mut Cx, e: E) -> Option<X> {
                 }
             }
         }
-        Expression::Cast { expr: inner, type_, location } => cast(cx, inner, type_, location.as_ref())?,
+        Expression::Cast {
+            expr: inner,
+            type_,
+            wrapping,
+            location,
+        } => cast(cx, inner, type_, *wrapping, location.as_ref())?,
         Expression::Index { object, index, .. } => {
             let (o, i) = (expr_eval(cx, object)?.code(), expr_eval(cx, index)?.code());
             let loc = lead_loc(e);
@@ -383,14 +388,21 @@ pub(super) fn range_code(s: Code, en: Code, inclusive: bool) -> Code {
 }
 
 /// `e as T`: a `small` integer target is typed (`cast` always yields that width or fails).
-fn cast(cx: &mut Cx, inner: E, ty: &'static Type, loc: Loc) -> Option<X> {
+fn cast(cx: &mut Cx, inner: E, ty: &'static Type, wrapping: bool, loc: Loc) -> Option<X> {
+    let of = move |it: &Interpreter, v| {
+        if wrapping {
+            it.wrapping_cast(v, ty)
+        } else {
+            it.cast(v, ty)
+        }
+    };
     let target = IntTy::from_type(ty).filter(|t| small(*t));
     Some(match (expr_eval(cx, inner)?, target) {
         (X::I(i, _), Some(t)) => X::I(
             I::Code(Box::new(move |it, b| {
                 let x = i.get(it, b)?;
                 it.mark(loc);
-                Ok(t.wrap(x as i128) as i64)
+                Ok(if wrapping { t.wrap(x as i128) } else { t.convert(x as i128, IntTy::I64)? } as i64)
             })),
             t,
         ),
@@ -400,7 +412,7 @@ fn cast(cx: &mut Cx, inner: E, ty: &'static Type, loc: Loc) -> Option<X> {
                 I::Code(Box::new(move |it, b| {
                     let x = v(it, b)?;
                     it.mark(loc);
-                    unbox(it.cast(x, ty)?, t)
+                    unbox(of(it, x)?, t)
                 })),
                 t,
             )
@@ -410,7 +422,7 @@ fn cast(cx: &mut Cx, inner: E, ty: &'static Type, loc: Loc) -> Option<X> {
             X::V(Box::new(move |it, b| {
                 let x = v(it, b)?;
                 it.mark(loc);
-                it.cast(x, ty)
+                of(it, x)
             }))
         }
     })

@@ -688,8 +688,8 @@ fn split_path_query(full: string) -> (string, string) {
     if q < 0 {
         return (full, "")
     }
-    let path = strings.substring(full, 0, q)
-    let query = strings.substring(full, q, strings.len(full))
+    let path = strings.substring(full, 0, q as usize)
+    let query = strings.substring(full, q as usize, strings.len(full))
     (path, query)
 }
 

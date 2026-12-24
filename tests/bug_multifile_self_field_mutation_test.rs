@@ -290,10 +290,10 @@ pub struct CollectionB {
 
 impl CollectionB {
     pub fn insert_at(self, idx: i32, val: f32) {
-        self.data.insert(idx, val)
+        self.data.insert(idx as usize, val)
     }
     pub fn remove_at(self, idx: i32) -> f32 {
-        return self.data.remove(idx)
+        return self.data.remove(idx as usize)
     }
     pub fn sort_data(self) {
         self.data.sort()
@@ -311,7 +311,7 @@ impl CollectionC {
         self.entries.extend(other)
     }
     pub fn truncate_to(self, len: i32) {
-        self.entries.truncate(len)
+        self.entries.truncate(len as usize)
     }
     pub fn reverse_order(self) {
         self.entries.reverse()

@@ -13,7 +13,7 @@ Old grammar documents nested `/* */`; the lexer has no block comments (`/*` is `
 ADR-0015 section 2 (Accepted) says these replace `as`. The parser rejects `int(a)` (`int` is a type keyword token). `as` is the only conversion. Rec.: parse `int(..)`/`float(..)` as conversion calls; keep `as` until `wj fix` migrates. Repro: SPEC-NUM-011 (xfail).
 
 ## Q-004 `as` versus prefix minus
-**Resolved (wt/parser-gaps2):** prefix operators bind tighter than `as` (`-1 as u8` is 255; SPEC-EXPR-005 passes).
+**Resolved (wt/parser-gaps2):** prefix operators bind tighter than `as` (`-128 as i8` is -128; SPEC-EXPR-005 passes).
 `as` is a postfix operator here, so `-1 as u8` is `-(1 as u8)` and panics; Rust and C give `(-1) as u8 = 255`. Rec.: make `as` bind looser than prefix unary operators. Repro: SPEC-EXPR-005 (xfail).
 
 ## Q-005 `loop` with `break value` as an expression

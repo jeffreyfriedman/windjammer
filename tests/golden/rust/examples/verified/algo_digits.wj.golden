@@ -1,3 +1,13 @@
+#[track_caller]
+fn wj_any<T: std::convert::TryFrom<i128>, S>(n: S, number: fn(S) -> i128, low: T, high: T) -> T {
+    let n = number(n);
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) if matches!(std::any::type_name::<S>(), "f64" | "f32") => if n < 0 { low } else { high },
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 #[inline]
 fn digit_sum(n: i64) -> i64 {
     let mut x = n;
@@ -27,7 +37,7 @@ fn to_binary(n: i64) -> String {
 fn from_binary(s: &str) -> i64 {
     let mut n = 0_i64;
     for c in s.chars() {
-        n = n * 2_i64 + c.to_digit(2).unwrap_or(0) as i64;
+        n = n * 2_i64 + wj_any(c.to_digit(2).unwrap_or(0), |n| n as i128, i64::MIN, i64::MAX);
     }
     n
 }

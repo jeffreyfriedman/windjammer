@@ -81,7 +81,7 @@ pub trait Enumerable<T> {
     /// println("${[4, 5].index_of(5).unwrap_or(9)}")
     /// // expect: 1
     /// ```
-    fn index_of(self, x: T) -> Option<int>;
+    fn index_of(self, x: T) -> Option<usize>;
 
     /// A sorted copy.
     fn sorted(self) -> List<T>;

@@ -163,15 +163,15 @@ Output:
 
 ## Explicit conversion
 
-**SPEC-NUM-010** Values of different integer widths never mix implicitly; a conversion is written `x as T`. Widening is exact; narrowing wraps to the low bits; float to integer truncates toward zero and saturates; NaN becomes 0.
+**SPEC-NUM-010** Values of different integer widths never mix implicitly; a conversion is written `x as T`. Widening is exact; narrowing stops the program when the value does not fit (SPEC-NUM-029); float to integer truncates toward zero and saturates; NaN becomes 0.
 
 <!-- example: tests/spec/numeric/SPEC-NUM-010.wj -->
 ```windjammer
 fn main() {
     let a: i32 = 5
     let b = a as int
-    let c = 300 as u8
-    let d = (-1) as u8
+    let c = (b + 39) as u8
+    let d = (c as int + 211) as u8
     println("${b} ${c} ${d}")
     println("${3.9 as int} ${(-3.9) as int} ${1e30 as int}")
     println("${7 as float / 2.0}")
@@ -350,31 +350,120 @@ Some(128) None Some(1) Some(120) None None
 
 ## Casts
 
-**SPEC-NUM-019** `as` between integer widths keeps the low bits (two's complement); `float as int` truncates toward zero, saturates at the target range and maps NaN to 0; `char as int` is the code point and `u8 as char` the character.
+**SPEC-NUM-019** `as` between integer widths keeps the value, and stops the program when the target cannot hold it (SPEC-NUM-029); `float as int` truncates toward zero, saturates at the target range and maps NaN to 0; `char as int` is the code point and `u8 as char` the character.
 
 <!-- example: tests/spec/numeric/SPEC-NUM-019.wj -->
 ```windjammer
 fn main() {
-    println("${300 as u8} ${-1 as u8} ${-1i64 as u32} ${255u8 as i8} ${128u8 as i8} ${70000 as i16}")
+    let n = 200
+    println("${n as u8} ${(n + 55) as u8} ${4294967295 as u32} ${(72 - n) as i8} ${-30000 as i16}")
     println("${3.99 as int} ${-3.99 as int} ${2.5 as int} ${-0.5 as int}")
     println("${1e20 as int} ${-1e20 as int} ${1e20 as u8} ${-5.0 as u8} ${300.7 as u8}")
     let nan = 0.0 / 0.0
     println("${nan as int} ${nan as u8}")
     println("${'a' as int} ${'z' as u8} ${65u8 as char}")
-    println("${4294967296 as i32} ${4294967295 as i32} ${-129 as i8}")
+    println("${5u64 as i32} ${-5i64 as i32} ${127u8 as i8}")
     println("${7 as float / 2.0} ${(7 / 2) as float}")
 }
 ```
 Output:
 ```text
-44 255 4294967295 -1 -128 4464
+200 255 4294967295 -128 -30000
 3 -3 2 0
 9223372036854775807 -9223372036854775808 255 0 255
 0 0
 97 122 A
-0 -1 127
+5 -5 127
 3.5 3
 ```
+
+## Wrapping on purpose
+
+**SPEC-NUM-028** `x.wrapping_as::<T>()` converts an integer to the integer type `T` and keeps the low bits (two's complement), whether or not the value fits: the form for hashes, checksums and bit work. `T` is spelled out, and `x` is an integer: a float, a `bool` or a `char` is refused, as is a call without `::<T>` or with an argument.
+
+<!-- example: tests/spec/numeric/SPEC-NUM-028.wj -->
+```windjammer
+struct Header {
+    kind: u8,
+    length: u32,
+}
+
+fn checksum(bytes: Vec<int>) -> u8 {
+    let mut sum = 0
+    for b in bytes {
+        sum += b * 31
+    }
+    sum.wrapping_as::<u8>()
+}
+
+fn main() {
+    let n = 300
+    println("${n.wrapping_as::<u8>()} ${n.wrapping_as::<i8>()} ${(-1).wrapping_as::<u32>()} ${(-1).wrapping_as::<u64>()}")
+    let big: u64 = 18446744073709551615
+    println("${big.wrapping_as::<int>()} ${big.wrapping_as::<i32>()} ${(n * 1000).wrapping_as::<i16>()}")
+    let small: u8 = 200
+    println("${small.wrapping_as::<int>()} ${small.wrapping_as::<i8>()} ${small.wrapping_as::<i8>().wrapping_as::<u32>()}")
+    println("${4294967297.wrapping_as::<i32>() as usize} ${n.wrapping_as::<u8>() + 1} ${n.wrapping_as::<u8>() < 50}")
+    let h = Header { kind: 259.wrapping_as::<u8>(), length: (n - 301).wrapping_as::<u32>() }
+    println("${h.kind} ${h.length} ${checksum([200, 90, 17])}")
+}
+```
+Output:
+```text
+44 44 4294967295 18446744073709551615
+-1 -1 -27680
+200 -56 4294967240
+1 45 true
+3 4294967295 45
+```
+
+**SPEC-NUM-029** `x as T` stops the program when the integer type `T` cannot hold the value of `x`: the message names the value and the type ("300 does not fit in `u8`"), exit status 101, in every execution mode. The check is left out only where every value `x` can have fits, by its type or by the range of the expression (`x & 255`). To keep the low bits on purpose, write `x.wrapping_as::<T>()` (SPEC-NUM-028).
+
+<!-- example: tests/spec/numeric/SPEC-NUM-029.wj -->
+```windjammer
+fn low_byte(n: int) -> u8 {
+    n as u8
+}
+
+fn main() {
+    println("before")
+    println("${low_byte(300)}")
+}
+```
+Output:
+```text
+before
+```
+Then panics (message contains `300 does not fit in `), exit status 101.
+
+**SPEC-NUM-030** An integer given to a place whose integer type may not hold it (an argument, a field, an annotated `let`, a constant, a return value, an assignment, a list element) is a type error (WJ0003) without a cast, in `wj check`, a build and a run alike; `wj fix` writes the cast. Two conversions need none: one that every value of the type fits (`u8` to `int`), and a length or an index (`usize`) given to an `int`.
+
+<!-- example: tests/spec/numeric/SPEC-NUM-030.wj -->
+```windjammer
+fn paint(level: u8) {
+    println("${level}")
+}
+
+fn main() {
+    let xs = [1, 2, 3]
+    let n: int = xs.len()
+    paint(n)
+}
+```
+`wj check` reports an error containing: `WJ0003: mismatched types: expected `u8`, found `int` in argument of `paint``
+
+**SPEC-NUM-031** A constant that its place or its cast cannot hold is refused before the program runs (WJ0003): a literal, a named constant, or arithmetic on them.
+
+<!-- example: tests/spec/numeric/SPEC-NUM-031.wj -->
+```windjammer
+const LEVELS: int = 256
+
+fn main() {
+    let top = LEVELS as u8
+    println("${top}")
+}
+```
+`wj check` reports an error containing: `WJ0003: 256 does not fit in `u8``
 
 ## Shifts and bit operations
 

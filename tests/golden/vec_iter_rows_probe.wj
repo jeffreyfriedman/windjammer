@@ -49,7 +49,7 @@ fn probe_list_int(n: i32) {
     xs.clear()
     println("${xs.len()}")
     let size: int = sorted.len()
-    let small: i32 = sorted.len()
+    let small: i32 = sorted.len() as i32
     let wide: u64 = sorted.len()
     println("${size} ${small} ${wide}")
 }
@@ -147,7 +147,7 @@ fn probe_iter(n: i32, s: string) {
     println("${folded}")
     let cnt: int = xs.iter().filter(|v| v > 2).count()
 //~@23+4 ERROR W0003 explicit
-    let cnt32: i32 = xs.iter().count()
+    let cnt32: i32 = xs.iter().count() as i32
 //~@25+4 ERROR W0003 explicit
     println("${cnt} ${cnt32}")
     println("${xs.iter().any(|v| v > 3)}")

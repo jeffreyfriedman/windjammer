@@ -24,6 +24,7 @@ mod project;
 mod rust_calls;
 mod rust_surface_health;
 mod for_iterable;
+mod int_fit;
 mod internal_std;
 mod match_variants;
 pub mod run_cache;
@@ -250,6 +251,18 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.
 fn for_iterable(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::for_iterable_only(&program.root, &parse_all(&program.sources)))))
+}
+
+/// The `WJ0003` diagnostics of `int_fit` (an integer given to a type that may not hold it) of the program at `path`,
+/// exactly as `wj check` reports them; `wj fix` reads these.
+pub fn integers_without_cast(path: &Path) -> Result<Checked> {
+    let program = Program::at(path)?;
+    Ok(program.checked(silent(|| finish(project::int_fit_only(&program.root, &parse_all(&program.sources))))))
+}
+
+/// The `WJ0003` diagnostics (a value of a type that does not match, an integer that may not fit), exactly as `wj check` reports them.
+fn mismatched_types(program: &Program) -> Checked {
+    program.checked(silent(|| finish(project::mismatched_types_only(&program.root, &parse_all(&program.sources)))))
 }
 
 /// The `WJ0035` diagnostics (an iterator used as a list), exactly as `wj check` reports them.

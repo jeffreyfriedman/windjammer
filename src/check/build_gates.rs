@@ -31,16 +31,26 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
         format!("{n} iterator(s) used as a list (WJ0035): {rest} (`wj check --fix` adds the `.collect()`)")
     })?;
     gate(&super::for_iterable(program), true, emit, |n, _| format!("{n} `for` loop(s) over a value that is not iterable (WJ0210)"))?;
+    number_types(program, emit)?;
     gate(&super::taint_findings(program), true, emit, |n, _| format!("{n} flow(s) of untrusted data into a command, file path or query (WJ0173)"))
+}
+
+/// ADR-0015: a number of one type given to a place of another, without a cast.
+fn number_types(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
+    gate(&super::mismatched_types(program), true, emit, |n, _| {
+        format!("{n} value(s) given to a place of another type (WJ0003; `wj fix` writes the casts it can)")
+    })
 }
 
 /// Stop a compiled run (`wj run --compiled`, which does not run [`stop`]) of the program at `path` that names a std module
 /// internal to the runtime (`std::caps`), in its own files or a dependency's, a std module that does not exist, or a
-/// `std::` path std does not declare.
-pub fn stop_std_modules(path: &Path, emit: &mut dyn FnMut(String)) -> Result<()> {
-    gate(&super::std_names(&Program::at(path)?, true, true), false, emit, |n, _| {
+/// `std::` path std does not declare, or that gives a number to a place of another type.
+pub fn stop_compiled_run(path: &Path, emit: &mut dyn FnMut(String)) -> Result<()> {
+    let program = Program::at(path)?;
+    gate(&super::std_names(&program, true, true), false, emit, |n, _| {
         format!("{n} use(s) of a std module or path that is internal to the runtime or that std does not declare")
-    })
+    })?;
+    number_types(&program, emit)
 }
 
 const STOPS: &str = "the build stops before generating code";

@@ -61,6 +61,10 @@ impl<'m> Js<'m> {
                 let v = self.expr(a)?;
                 Ok(num::cast(&a.ty, to, &v))
             }
+            PK::Fit(a, to) => {
+                let v = self.expr(a)?;
+                Ok(num::fit(&a.ty, to, &v))
+            }
             PK::Field(a, f) => Ok(format!("{}.{}", self.expr_paren(a)?, prop(f))),
             PK::TupleIdx(a, i) => Ok(format!("{}[{i}]", self.expr_paren(a)?)),
             PK::Index(a, i) => self.index(a, i),

@@ -1,3 +1,11 @@
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 #[inline]
 fn shift(s: &str, k: i64) -> String {
     let mut out = String::new();
@@ -5,7 +13,7 @@ fn shift(s: &str, k: i64) -> String {
         if c >= 'a' && c <= 'z' {
             let base = 'a' as i64;
             let moved = ((c as i64 - base + k) % 26_i64 + 26_i64) % 26_i64 + base;
-            out.push(moved as u8 as char)
+            out.push(wj_as::<u8, _>(moved) as char)
         } else {
             out.push(c)
         }

@@ -167,7 +167,7 @@ fn judged_import_module(module: &str) -> bool {
 }
 
 /// The names one `use` path imports from its last segment: `File`, `{read, Metadata}`; nothing for a glob.
-fn imported_names(last: &str) -> Vec<&str> {
+pub(super) fn imported_names(last: &str) -> Vec<&str> {
     match last.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
         Some(group) => group.split(',').map(str::trim).filter(|n| !n.is_empty()).collect(),
         None if last == "*" => Vec::new(),

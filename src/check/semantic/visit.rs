@@ -403,7 +403,7 @@ pub fn walk_expr<V: Visitor>(v: &mut V, e: &Expression<'_>) {
             walk_expr(v, body);
             v.bindings_exit();
         }
-        Expression::Cast { expr, type_, location } => {
+        Expression::Cast { expr, type_, location, .. } => {
             walk_type(v, type_, location);
             walk_expr(v, expr);
         }

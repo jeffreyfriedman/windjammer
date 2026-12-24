@@ -22,6 +22,8 @@ Explicit widths (`u8`, `i32`, `usize`) only at FFI/binary-layout/perf boundaries
 
 ## 2. Checked conversions instead of `as` (Accepted)
 `int(x)`, `float(x)` convert losslessly or fail/panic when out of range; `x.truncate()`/`x.wrapping()` are explicit.
+
+> Integers, decided 2026-12-24: the conversion stays spelled `x as T`, and is checked: it stops the program when `T` cannot hold the value, and a constant that does not fit is refused before the program runs (SPEC-NUM-029, SPEC-NUM-031). An integer never reaches a narrower type without one (SPEC-NUM-030). The explicit form that keeps the low bits is `x.wrapping_as::<T>()` (SPEC-NUM-028).
 Pros: no silent truncation. Cons: migration via `wj fix`.
 
 ## 3. `to_string(self)` auto-provides Display/interpolation (Accepted)

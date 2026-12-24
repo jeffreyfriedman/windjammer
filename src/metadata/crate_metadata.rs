@@ -260,6 +260,9 @@ pub struct CrateMetadata {
     /// files declare with different types is left out.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub consts: std::collections::BTreeMap<String, String>,
+    /// The names in `consts` whose value is computed at run time: a dependent reads them through the `static` they are.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub computed_consts: Vec<String>,
     /// Struct and enum names the generated crate declares with `#[derive(Serialize)]` (`None` in metadata written
     /// before this field existed: unknown). A dependent's derive inference reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -287,6 +290,7 @@ impl CrateMetadata {
             string_consts: Vec::new(),
             variant_payloads: Default::default(),
             consts: Default::default(),
+            computed_consts: Vec::new(),
             serde_types: None,
             extension_traits: Vec::new(),
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -299,7 +303,8 @@ impl CrateMetadata {
     }
 
     /// The facts a crate's parsed programs declare: string constants, tuple-variant payloads and constant types.
-    pub fn collect_program_facts(&mut self, programs: &[crate::parser::Program]) {
+    /// `computed`: the names `computed_consts` found for them.
+    pub fn collect_program_facts(&mut self, programs: &[crate::parser::Program], computed: &std::collections::HashSet<String>) {
         self.string_consts.clear();
         for program in programs {
             self.string_consts.extend(collect_string_const_names(program));
@@ -308,6 +313,7 @@ impl CrateMetadata {
         self.string_consts.sort();
         self.string_consts.dedup();
         self.consts = collect_const_types(programs);
+        self.computed_consts = self.consts.keys().filter(|name| computed.contains(*name)).cloned().collect();
     }
 
     /// Merge in struct/function data from a ModuleMetadata
@@ -444,6 +450,15 @@ pub fn load_string_const_names(meta_dir_or_file: &Path) -> Vec<String> {
     crate_meta.string_consts
 }
 
+/// The constants of another crate that are built at run time (see `computed_consts`), as `crate::NAME` and by the bare name.
+pub fn load_computed_consts(crate_key: &str, meta_dir_or_file: &Path) -> Vec<String> {
+    let meta = resolve_metadata_json_path(meta_dir_or_file)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<CrateMetadata>(&text).ok());
+    let names = meta.map(|m| m.computed_consts).unwrap_or_default();
+    names.into_iter().flat_map(|name| [format!("{crate_key}::{name}"), name]).collect()
+}
+
 /// Names of `const`/`static` string literals in `program` (Rust `&'static str`).
 pub fn collect_string_const_names(program: &crate::parser::Program) -> Vec<String> {
     fn walk(item: &crate::parser::Item, out: &mut Vec<String>) {
@@ -454,15 +469,7 @@ pub fn collect_string_const_names(program: &crate::parser::Program) -> Vec<Strin
             | crate::parser::Item::Static {
                 name, type_, value, ..
             } => {
-                if crate::codegen::rust::types::is_windjammer_text_type(type_)
-                    && matches!(
-                        value,
-                        crate::parser::Expression::Literal {
-                            value: crate::parser::Literal::String(_),
-                            ..
-                        }
-                    )
-                {
+                if crate::codegen::rust::types::is_windjammer_text_type(type_) && crate::type_inference::computed_consts::is_fixed_text(value) {
                     out.push(name.clone());
                 }
             }

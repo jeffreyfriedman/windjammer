@@ -5,7 +5,7 @@
 name = "an accepted program prints what the language defines, including panic exit status"
 polarity = "positive"
 covers = ["feature interpreter-matches-compiled"]
-files = { "m.wj" = "fn level(n: int) -> int {\n    if n == 0 {\n        panic(\"bottom\")\n    }\n    level(n - 1) + 1\n}\n\nfn main() {\n    println(\"wrapping ${200_u8.wrapping_add(100_u8)} cast ${300 as u8} div ${-7 / 2} rem ${-7 % 3}\")\n    println(\"${level(3)}\")\n}\n" }
+files = { "m.wj" = "fn level(n: int) -> int {\n    if n == 0 {\n        panic(\"bottom\")\n    }\n    level(n - 1) + 1\n}\n\nfn main() {\n    println(\"wrapping ${200_u8.wrapping_add(100_u8)} cast ${300.wrapping_as::<u8>()} div ${-7 / 2} rem ${-7 % 3}\")\n    println(\"${level(3)}\")\n}\n" }
 args = ["run", "--interpret", "{w}/m.wj"]
 exit = 101
 stdout_has = ["wrapping 44 cast 44 div -3 rem -1"]

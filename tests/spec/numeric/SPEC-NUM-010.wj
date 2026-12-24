@@ -5,8 +5,8 @@
 fn main() {
     let a: i32 = 5
     let b = a as int
-    let c = 300 as u8
-    let d = (-1) as u8
+    let c = (b + 39) as u8
+    let d = (c as int + 211) as u8
     println("${b} ${c} ${d}")
     println("${3.9 as int} ${(-3.9) as int} ${1e30 as int}")
     println("${7 as float / 2.0}")

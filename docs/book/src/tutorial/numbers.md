@@ -139,18 +139,21 @@ fn main() {
 
 ### Conversions are explicit
 
-Changing size or signedness is a decision, so you write it: `value as Type`. Conversions between integers keep the low
-bits, and a conversion from float to integer truncates:
+Changing size or signedness is a decision, so you write it: `value as Type`. If the type cannot hold the value, the
+program stops there and names both, so a conversion never changes a number without telling you. Where you do want only
+the low bits, as in a hash or a checksum, write `wrapping_as`. A conversion from float to integer truncates.
 
 ```wj
+// expect: 200
 // expect: 44
 // expect: 4294967295
 fn main() {
+    let small = 200
+    println("${small as u8}")
     let wide = 300
-    let narrow = wide as u8
-    println("${narrow}")
+    println("${wide.wrapping_as::<u8>()}")
     let minus_one = -1
-    println("${minus_one as u32}")
+    println("${minus_one.wrapping_as::<u32>()}")
 }
 ```
 

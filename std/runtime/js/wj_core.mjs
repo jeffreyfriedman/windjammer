@@ -135,6 +135,9 @@ export const $max2 = (a, b) => (a > b ? a : b);
 export const $sat = (lo, hi, r) => (r < lo ? lo : r > hi ? hi : r);
 export const $chkd = (lo, hi, r) => (r < lo || r > hi ? null : { v: r });
 
+/** `n` when the range of the integer type `to` holds it; a conversion stops the program otherwise. */
+export const $fit = (n, lo, hi, to) => (n < lo || n > hi ? $panic(`${n} does not fit in \`${to}\``) : n);
+
 export function $remEuclid(a, b) {
   const zero = typeof a === "bigint" ? 0n : 0;
   if (b === zero) $panic("attempt to calculate the remainder with a divisor of zero");

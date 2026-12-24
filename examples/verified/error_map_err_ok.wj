@@ -9,7 +9,7 @@ fn parse(s: string) -> Result<int, string> {
 }
 
 fn pick(xs: Vec<int>, i: int) -> Result<int, string> {
-    xs.get(i).copied().ok_or("missing")
+    xs.get(i as usize).copied().ok_or("missing")
 }
 
 fn main() {

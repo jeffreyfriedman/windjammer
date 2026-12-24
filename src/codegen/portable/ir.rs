@@ -247,6 +247,8 @@ pub enum PK {
     Unary(UnKind, PExpr),
     Binary(BinKind, PExpr, PExpr),
     Cast(PExpr, Ty),
+    /// `x as T` between integers where `T` may not hold `x`: the program stops then (SPEC-NUM-010).
+    Fit(PExpr, Ty),
     Field(PExpr, String),
     TupleIdx(PExpr, usize),
     Index(PExpr, PExpr),

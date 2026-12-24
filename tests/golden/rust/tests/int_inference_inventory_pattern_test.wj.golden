@@ -1,3 +1,10 @@
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
 use windjammer_runtime::test::*;
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 #[repr(C)]
@@ -28,6 +35,6 @@ fn test_i32_to_u32_parameter() {
     let mut stack = ItemStack { item, quantity: 5_u32 };
     let quantity: i32 = 10_i32;
     let q: i32 = quantity;
-    stack.add(q as u32);
+    stack.add(wj_as::<u32, _>(q));
 }
 

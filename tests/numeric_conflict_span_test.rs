@@ -3,22 +3,24 @@
 
 use assert_cmd::Command;
 
-#[test]
-fn conflict_in_interpolation_reports_the_source_column() {
+/// The place that `wj build` names for the number that does not fit, in a program whose second function calls the first.
+fn refused_at(body: &str) -> (usize, usize) {
     let dir = tempfile::tempdir().unwrap();
     let f = dir.path().join("t.wj");
-    std::fs::write(&f, "fn main() {\n    let sorted: u64 = 7\n    let wide: u32 = sorted\n    println(\"${wide}\")\n}\n").unwrap();
+    std::fs::write(&f, format!("fn low(n: u32) -> u32 {{ n }}\nfn main() {{\n    let v: u64 = \"7\".parse::<u64>().unwrap_or(0)\n{body}\n}}\n")).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_wj")).arg("build").arg(&f).arg("--output").arg(dir.path().join("o")).arg("--no-cargo").output().unwrap();
     let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("Type conflict: must be U32"), "the conflict is reported:\n{text}");
-    for line in text.lines().filter(|l| l.contains("Type conflict")) {
-        let loc = line.split(": Type conflict").next().unwrap();
-        let mut parts = loc.rsplit(':');
-        let col: usize = parts.next().unwrap().trim().parse().unwrap();
-        let ln: usize = parts.next().unwrap().trim().parse().unwrap();
-        assert!(col < 1000 && (1..=5).contains(&ln), "a sane line:column, got {ln}:{col} in {line}");
-    }
+    assert!(text.contains("expected `u32`, found `u64` in argument of `low`"), "the conflict is reported:\n{text}");
     assert!(!text.contains("panicked"), "no panic:\n{text}");
+    let place = text.lines().find_map(|l| l.trim().strip_prefix("--> ")).unwrap_or_else(|| panic!("no place in:\n{text}"));
+    let mut parts = place.rsplit(':').map(|n| n.trim().parse::<usize>().unwrap());
+    let column = parts.next().unwrap();
+    (parts.next().unwrap(), column)
+}
+
+#[test]
+fn conflict_in_interpolation_reports_the_source_column() {
+    assert_eq!(refused_at("    println(\"${low(v)}\")"), (4, 20));
 }
 
 /// Build `src` and return the (line, column) of the first diagnostic mentioning `needle`.
@@ -46,9 +48,7 @@ fn pipe_error_inside_interpolation_is_at_the_true_position() {
 
 #[test]
 fn conflict_position_is_exact_in_a_second_interpolation() {
-    let src = "fn main() {\n    let v: u64 = 1\n    let wide: u32 = v\n    println(\"a ${wide} b ${wide}\")\n}\n";
-    let (l, c) = first_position(src, "identifier wide type");
-    assert_eq!((l, c), (4, 19), "first `wide` inside the string");
+    assert_eq!(refused_at("    println(\"a ${low(1)} b ${low(v)}\")"), (4, 34));
 }
 
 #[test]

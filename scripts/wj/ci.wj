@@ -3599,5 +3599,5 @@ fn main() {
         say("unknown command '" + cmd + "'")
         4
     }
-    process.exit(code)
+    process.exit(code as i32)
 }

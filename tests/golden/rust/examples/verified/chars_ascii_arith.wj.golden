@@ -1,11 +1,28 @@
+#[track_caller]
+fn wj_as<T: std::convert::TryFrom<S>, S: Copy + std::fmt::Display>(n: S) -> T {
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+#[track_caller]
+fn wj_any<T: std::convert::TryFrom<i128>, S>(n: S, number: fn(S) -> i128, low: T, high: T) -> T {
+    let n = number(n);
+    match T::try_from(n) {
+        Ok(v) => v,
+        Err(_) if matches!(std::any::type_name::<S>(), "f64" | "f32") => if n < 0 { low } else { high },
+        Err(_) => panic!("{} does not fit in `{}`", n, std::any::type_name::<T>().replace("i64", "int")),
+    }
+}
+
 fn main() {
     let c = 'a';
-    let d = (c as u8 + 3_u8) as char;
+    let d = (wj_any(c, |n| n as i128, u8::MIN, u8::MAX) + 3_u8) as char;
     println!("{}", d);
     println!("{}", 'z' as i64 - 'a' as i64);
     let mut s = String::new();
     for i in 0_i64..3_i64 {
-        s.push(('A' as u8 + i as u8) as char);
+        s.push(('A' as u8 + wj_as::<u8, _>(i)) as char);
     }
     println!("{}", s);
 }

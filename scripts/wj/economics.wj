@@ -1138,7 +1138,7 @@ fn main() {
     if has_long_flag(args, "selftest") {
         let code = selftest(scratch, long_flag_value_or(args, "wj", "wj"))
         let _ = run_sh("rm -rf " + quote(scratch))
-        process.exit(code)
+        process.exit(code as i32)
     }
     let flag = if callgrind { meter + "+cg" } else { meter }
     let _ = run_sh("mkdir -p " + quote(out_dir) + (if target == "" { "" } else { " " + quote(target) }))
@@ -1183,7 +1183,7 @@ fn main() {
         let mkey = (if meter.starts_with("rusage:") { "rusage" } else { meter }) + ":" + strings.replace(strings.trim(run_sh("uname -sm")), " ", "-")
         let code = run_d2(args, wj, scratch, runs, flag, mkey)
         let _ = run_sh("rm -rf " + quote(scratch))
-        process.exit(code)
+        process.exit(code as i32)
     }
     if has_long_flag(args, "clawback") {
         let ors = long_flag_value_or(args, "optimize-rs", "")

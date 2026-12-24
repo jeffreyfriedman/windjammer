@@ -49,3 +49,32 @@ pub(super) fn crate_partial_eq_types(
     g.collect_partial_eq_types_all(&all);
     (g.partial_eq_types_snapshot(), g.crate_derive_facts_snapshot())
 }
+
+type ConstTypes = std::sync::Arc<std::collections::HashMap<String, crate::parser::Type>>;
+type PackageDirs = std::collections::HashMap<String, std::path::PathBuf>;
+
+fn packages_computed_consts(packages: &PackageDirs) -> impl Iterator<Item = String> + '_ {
+    packages.iter().flat_map(|(key, dir)| crate::metadata::load_computed_consts(key, dir))
+}
+
+/// The library's constants: their types, and which of them are built at run time (see `computed_consts`).
+pub(super) fn library_consts(programs: &[crate::parser::Program<'_>], packages: &PackageDirs) -> (ConstTypes, HashSet<String>) {
+    let types = crate::analyzer::Analyzer::library_const_types(programs);
+    let computed = crate::type_inference::computed_consts::computed_consts(programs, packages_computed_consts(packages).collect());
+    (std::sync::Arc::new(types), computed)
+}
+
+pub(super) fn apply_library_consts(codegen: &mut CodeGenerator<'_>, types: &ConstTypes, computed: &HashSet<String>) {
+    codegen.set_library_const_types(types);
+    codegen.set_computed_consts(computed.iter().cloned(), true);
+}
+
+/// A single file's inferred number widths, and the constants of its packages that are built at run time.
+pub(super) fn apply_numeric_facts(
+    codegen: &mut CodeGenerator<'_>,
+    inference: crate::ir::numeric_bridge::UnifiedNumericInference,
+    packages: &PackageDirs,
+) {
+    codegen.set_numeric_inference(inference);
+    codegen.set_computed_consts(packages_computed_consts(packages), false);
+}

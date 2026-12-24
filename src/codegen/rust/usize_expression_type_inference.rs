@@ -355,7 +355,7 @@ impl<'ast> CodeGenerator<'ast> {
         ty: &Type,
     ) -> Option<&'static str> {
         match ty {
-            Type::Uint => Some("u32"),
+            Type::Uint => Some("u64"),
             Type::Custom(name) => match name.as_str() {
                 "u8" => Some("u8"),
                 "u16" => Some("u16"),
@@ -437,7 +437,7 @@ impl<'ast> CodeGenerator<'ast> {
         let name = match t {
             Type::Int => "int",
             Type::Int32 => "i32",
-            Type::Uint => "u32",
+            Type::Uint => "u64",
             Type::Custom(n) => n.as_str(),
             _ => return None,
         };
@@ -477,6 +477,12 @@ impl<'ast> CodeGenerator<'ast> {
             Conversion::Widen | Conversion::LossyAs => Some(format!(" as {}", w.rust_name())),
             Conversion::Same | Conversion::Error => None,
         }
+    }
+
+    /// The table converts an `int` (`i64`) into declared width `target` at a store.
+    fn int_stores_into(target: &str) -> bool {
+        use crate::type_inference::int_conversion_table::{is_implicit, IntWidth};
+        IntWidth::from_name(target).is_some_and(|w| is_implicit(IntWidth::I64, w))
     }
 
     /// A `usize`-producing value (`v.len()`, `s.len()`, ...) stored where the program declared an `int`
@@ -619,8 +625,11 @@ impl<'ast> CodeGenerator<'ast> {
                     if self.usize_variables.contains(name.as_str())
                         || self.identifier_emits_as_usize(name)
                         // `let mut j = 0` may emit `0_usize` without staying in
-                        // `usize_variables` once recorded as a literal-init counter.
-                        || self.literal_init_wj_int_loop_counters.contains(name.as_str())
+                        // `usize_variables` once recorded as a literal-init counter. It may as well be the
+                        // `i64` it was written as: a store that `i64` does not convert into is left to the
+                        // type error (`n as u32` cut `5000000000` to `705032704`).
+                        || (self.literal_init_wj_int_loop_counters.contains(name.as_str())
+                            && target_type.is_some_and(Self::int_stores_into))
             );
         if rhs_is_usize && !expr_str.contains(" as i64") && !expr_str.contains(" as i32") && !expr_str.contains(cast_suffix) {
             // Copy usize may have a stale `.clone()` from auto-clone; drop it before the width cast.

@@ -190,6 +190,25 @@ fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize
     Ok((files, edits))
 }
 
+/// Insert the cast where an integer is given to a type that may not hold it (WJ0003, SPEC-NUM-030). Returns (files, edits).
+fn add_missing_casts(path: &Path, check: bool) -> Result<(usize, usize)> {
+    if !(path.is_dir() || path.extension().is_some_and(|e| e == "wj")) {
+        return Ok((0, 0));
+    }
+    let checked = crate::check::integers_without_cast(path)?;
+    let outcome = crate::check::apply_fixes(&checked.report.diagnostics, &checked.sources, !check)?;
+    for f in &outcome.files_skipped {
+        crate::neprintln!("warning: {f}: adding a cast would not parse; left unchanged");
+    }
+    let verb = if check { "needs" } else { "written" };
+    for d in &checked.report.diagnostics {
+        if let Some(e) = d.fixes.first().and_then(|f| f.edits.first()).filter(|e| !outcome.files_skipped.contains(&e.span.file)) {
+            crate::nprintln!("{}:{}: `{}` {verb} ({})", e.span.file, e.span.line_start, e.replacement, d.code);
+        }
+    }
+    Ok((outcome.files_changed, outcome.edits_applied))
+}
+
 /// ADR-0040 (WJ0194): add the `pub use child::Name` lines a program relies on without having. Each round adds the
 /// missing lines of every module; a name reached through two levels needs a second round. A diagnostic without a
 /// fix (the re-exporting module is declared inline) is listed and counted as manual. Returns (files, edits, manual).
@@ -386,6 +405,10 @@ pub fn execute(path: &Path, check: bool, docs: bool) -> Result<FixSummary> {
     let (mut_files, mut_edits) = add_missing_mut(path, check, docs)?;
     summary.files_changed += mut_files;
     summary.rewrites += mut_edits;
+    // ADR-0015: an integer reaches a type that may not hold it through a cast
+    let (cast_files, cast_edits) = add_missing_casts(path, check)?;
+    summary.files_changed += cast_files;
+    summary.rewrites += cast_edits;
     crate::nprintln!(
         "wj fix: {} file(s) scanned, {} changed, {} rewrite(s), {} occurrence(s) need manual migration",
         summary.files_scanned, summary.files_changed, summary.rewrites, summary.skipped

@@ -190,7 +190,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // CLONE-USE-AFTER-MOVE (IR `field_copy_sites`): `t` is read after `for v in t.out`, so borrow the field.
-        needs_borrow |= self.clone_facts.field_copy_sites.contains_key(&crate::ir::numeric_defaults::node_id(iterable));
+        needs_borrow |= self.clone_facts.field_copy_sites.contains_key(&crate::ir::numeric_defaults::node_id(iterable)) || self.is_const_built_once(iterable);
         // A by-value loop that changes its variable over a place iterates a copy (ADR-0049): never `&v`, never a move
         let copies_place = needs_mut && !iterable_already_mut_ref && Self::is_place_iterable(iterable);
         needs_borrow &= !copies_place;
@@ -248,7 +248,7 @@ impl<'ast> CodeGenerator<'ast> {
                     || self.local_var_types.get(name).is_some_and(|t| {
                         matches!(t, Type::Reference(_) | Type::MutableReference(_))
                     })
-                    || self.inferred_borrowed_params.contains(name);
+                    || self.inferred_borrowed_params.contains(name) || self.is_const_built_once(iterable);
                 if !self.for_loop_borrow_needed.contains(name) && !binding_is_ref {
                     is_borrowed_iterator = false;
                 }

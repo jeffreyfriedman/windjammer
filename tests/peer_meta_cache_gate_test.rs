@@ -8,8 +8,8 @@
 //! entry behind). Every case builds the probe into the same output directory and compares the emitted tree with a
 //! clean build of the same project.
 //!
-//! The project is written by the test (not checked in as `.wj` files: the probe is an intentionally ill-typed program
-//! that repository-wide scans must not pick up).
+//! The project is written by the test (not checked in as `.wj` files: the closure without a type is there on purpose
+//! and repository-wide scans must not pick it up).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,13 +22,14 @@ mod exec_copy;
 
 const MANIFEST: &str = "[package]\nname = \"peer_meta_cache\"\nversion = \"0.1.0\"\n";
 
-const LAYOUT: &str = r#"// Probe: `cur` is declared with the wrong type, so `.len()` has no known receiver and its result width comes from
+const LAYOUT: &str = r#"// Probe: the closure's `cur` has no declared type, so `.len()` has no known receiver and its result width comes from
 // whatever signature the build can see. A peer's unrelated free function `len` must not be one of them.
 fn wrap(text: string, width: int) -> Vec<string> {
     let mut lines: Vec<string> = []
-    let mut cur: int = ""
+    let started = |cur| cur.len() > 0
+    let mut cur = ""
     for w in text.split_whitespace() {
-        if cur.len() > 0 && (cur.len() + 1 + w.len()) as int > width {
+        if started(cur) && (cur.len() + 1 + w.len()) as int > width {
             lines.push(cur)
             cur = w.to_string()
         } else if cur.len() == 0 {
@@ -37,7 +38,7 @@ fn wrap(text: string, width: int) -> Vec<string> {
             cur = cur + " " + w
         }
     }
-    if cur.len() > 0 { lines.push(cur) }
+    if started(cur) { lines.push(cur) }
     lines
 }
 

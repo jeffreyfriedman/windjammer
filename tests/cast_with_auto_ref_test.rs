@@ -60,9 +60,7 @@ fn test_vec_remove_with_cast() {
     // - items.remove(index as usize) - no & because usize is Copy
     // - items.remove((index as usize)) - with parentheses (also valid)
     // - items.remove(&(index as usize)) - & around the whole cast
-    let has_valid_syntax = output.contains("items.remove(index as usize)")
-        || output.contains("items.remove((index as usize))")
-        || output.contains("items.remove(&(index as usize))");
+    let has_valid_syntax = output.contains("items.remove(wj_as::<usize, _>(index))");
 
     assert!(
         has_valid_syntax,
@@ -95,10 +93,7 @@ fn test_hashmap_remove_with_cast() {
 
     // HashMap::remove(&K): tip may emit bare cast, parenthesized cast, or `&(… as usize)`.
     assert!(
-        output.contains("map.remove(key as usize)")
-            || output.contains("map.remove((key as usize))")
-            || output.contains("map.remove(&(key as usize))")
-            || output.contains("map.remove(&((key as usize)))"),
+        output.contains("map.remove(&wj_as::<usize, _>(key))"),
         "Should generate valid syntax for HashMap::remove with cast: \n{}",
         output
     );
@@ -124,14 +119,12 @@ fn test_method_call_with_multiple_casts() {
     // Should handle casts in variable assignments correctly
     // Accept both with and without parentheses around the cast
     assert!(
-        output.contains("let start_idx = start as usize")
-            || output.contains("let start_idx = (start as usize)"),
+        output.contains("let start_idx = wj_as::<usize, _>(start)"),
         "Should handle cast in let binding: \n{}",
         output
     );
     assert!(
-        output.contains("let end_idx = end as usize")
-            || output.contains("let end_idx = (end as usize)"),
+        output.contains("let end_idx = wj_as::<usize, _>(end)"),
         "Should handle cast in let binding: \n{}",
         output
     );

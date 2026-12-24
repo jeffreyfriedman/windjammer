@@ -74,7 +74,7 @@ pub fn basename(p: string) -> string {
         None => {
             let cleaned = strip_trailing_slashes(p)
             match rfind_slash(cleaned) {
-                Some(idx) => strings.substring(cleaned, idx + 1, strings.len(cleaned)),
+                Some(idx) => strings.substring(cleaned, (idx + 1) as usize, strings.len(cleaned)),
                 None => cleaned,
             }
         },
@@ -92,7 +92,7 @@ pub fn dirname(path: string) -> string {
             if idx == 0 {
                 return "/"
             }
-            strings.substring(cleaned, 0, idx)
+            strings.substring(cleaned, 0, idx as usize)
         },
         None => ".",
     }
@@ -109,7 +109,7 @@ pub fn extname(path: string) -> string {
             if idx == 0 {
                 return ""
             }
-            strings.substring(base, idx, strings.len(base))
+            strings.substring(base, idx as usize, strings.len(base))
         },
         None => "",
     }

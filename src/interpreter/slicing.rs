@@ -6,6 +6,9 @@
 /// `None` when `v[a..b]` is valid for a slice of length `len`.
 pub(crate) fn slice_error(a: i128, b: i128, len: usize) -> Option<String> {
     let len_i = len as i128;
+    if a < 0 {
+        return Some(format!("range start index {} out of range for slice of length {}", a, len));
+    }
     if a > b {
         if b == len_i && a > len_i {
             return Some(format!("range start index {} out of range for slice of length {}", a, len));
@@ -21,10 +24,10 @@ pub(crate) fn slice_error(a: i128, b: i128, len: usize) -> Option<String> {
 /// `None` when `s[a..b]` is valid. Messages are those of the current Rust standard library.
 pub(crate) fn str_slice_error(s: &str, a: i128, b: i128) -> Option<String> {
     let len = s.len() as i128;
-    if a > len {
+    if a < 0 || a > len {
         return Some(format!("start byte index {} is out of bounds for string of length {}", a, len));
     }
-    if b > len {
+    if b < 0 || b > len {
         return Some(format!("end byte index {} is out of bounds for string of length {}", b, len));
     }
     if a > b {

@@ -34,9 +34,15 @@ impl<'ast> CodeGenerator<'ast> {
         // `let rows: Vec<(string, int)> = [("a", 1)]`: the annotation gives each tuple its slot types
         let slots = type_.as_ref().filter(|_| matches!(value, Expression::Array { .. })).and_then(Self::list_element_tuple_slots);
         let outer_slots = std::mem::replace(&mut self.idiom.list_elem_tuple_slots, slots);
+        // `let pair: [string; 2] = ["a", "b"]`: the elements of a fixed array of texts are owned, as a list's are
+        let owned_elements = matches!((type_, value), (Some(Type::Array(element, _)), Expression::Array { .. })
+            if super::types::is_windjammer_text_type(element));
+        let outer_coerce = self.coerce_string_literals_to_owned;
+        self.coerce_string_literals_to_owned |= owned_elements;
         self.idiom.binding_value_depth += 1;
         let out = self.generate_let_statement(pattern, mutable, type_, value, location);
         self.idiom.binding_value_depth -= 1;
+        self.coerce_string_literals_to_owned = outer_coerce;
         self.idiom.list_elem_tuple_slots = outer_slots;
         self.idiom.next_closure_borrows_captures = false;
         out

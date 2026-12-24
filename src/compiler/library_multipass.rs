@@ -769,7 +769,7 @@ pub(crate) fn build_library_multipass(
     let step4b_analyze_start = Instant::now();
     let mut step_done = 0usize;
     let mut step4b_analyzed_count = 0usize;
-    let library_consts = std::sync::Arc::new(Analyzer::library_const_types(&parsed_programs));
+    let (library_consts, computed_consts) = super::library_codegen_inputs::library_consts(&parsed_programs, external_paths);
     let mut step4b_skipped_count = 0usize;
     {
         let user_in_reanalysis = user_file_indices
@@ -1285,7 +1285,7 @@ pub(crate) fn build_library_multipass(
             codegen.set_explicit_copy_types_registry((*global_explicit_copy_structs_arc).clone());
             codegen.set_non_copy_types_registry((*global_non_copy_types_arc).clone());
             codegen.set_global_struct_field_types((*global_struct_fields).clone());
-            codegen.set_library_const_types(&library_consts);
+            super::library_codegen_inputs::apply_library_consts(&mut codegen, &library_consts, &computed_consts);
             codegen.set_global_enum_variant_types((*global_enum_variant_types).clone());
             super::library_codegen_inputs::apply_stdlib_api_types(&mut codegen, &needed_stdlib_modules, config);
             codegen.set_output_position(&analysis.output_file, output, src_base.as_path());
@@ -1433,7 +1433,7 @@ pub(crate) fn build_library_multipass(
         }
         crate_metadata.copy_structs = global_copy_structs.iter().cloned().collect::<Vec<_>>();
         crate_metadata.copy_structs.sort();
-        crate_metadata.collect_program_facts(&parsed_programs);
+        crate_metadata.collect_program_facts(&parsed_programs, &computed_consts);
         crate::metadata::carry_reexports(&mut crate_metadata, &parsed_programs, external_paths);
         if crate_metadata.has_entries() { super::write_crate_metadata_json(output, &crate_metadata)?; }
     }

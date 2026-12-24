@@ -51,8 +51,8 @@ case. `??` is right-associative and binds looser than arithmetic and tighter tha
 | division | `/` truncates toward zero; `%` has the sign of the left operand; either by zero stops the program |
 | unsigned | `a - b` with `b > a` is an overflow, never a wrap |
 | bit operators | the bitwise operators and the shifts apply to integers; `>>` on a signed type is arithmetic |
-| conversion | only `as`; narrowing keeps the low bits |
-| explicit wrapping | `wrapping_add`, `checked_add` (returns an option), `saturating_add` and their siblings |
+| conversion | only `as`; a value the target cannot hold stops the program, and a constant that does not fit is a compile-time error |
+| explicit wrapping | `wrapping_add`, `checked_add` (returns an option), `saturating_add` and their siblings; `x.wrapping_as::<u8>()` for a conversion |
 
 ```wj
 // expect: 3 -3 -3 3
@@ -105,14 +105,16 @@ fn main() {
 ## Conversions
 
 Sized types are never converted implicitly. `value as Type` converts between numeric types and from `char` to integer;
-float to integer truncates toward zero. A string becomes a number with `parse`, which returns a `Result`.
+float to integer truncates toward zero. An integer that `Type` cannot hold stops the program (``300 does not fit in `u8` ``),
+and a constant that does not fit is refused when the program is checked. To keep the low bits on purpose, as a hash or a
+checksum does, write `value.wrapping_as::<Type>()`. A string becomes a number with `parse`, which returns a `Result`.
 
 ```wj
-// expect: 44 4294967295 3 -3
+// expect: 44 4294967295 300 3 -3
 fn main() {
     let wide = 300
     let minus_one = -1
-    println("${wide as u8} ${minus_one as u32} ${3.99 as int} ${(-3.99) as int}")
+    println("${wide.wrapping_as::<u8>()} ${minus_one.wrapping_as::<u32>()} ${wide as i16} ${3.99 as int} ${(-3.99) as int}")
 }
 ```
 
