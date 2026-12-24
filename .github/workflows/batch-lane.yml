@@ -10,6 +10,8 @@
 #   3. waits for the Offload run of the same lane head and posts its verdict (success, failure or error) as the `batch-lane`
 #      status on every member head, with the Offload run as the link.
 # A lane head without .ci/batch.txt (an ordinary offload ticket) runs only step 1, which finds nothing and stops.
+# A member with no `batch-lane` status on its head counts as not tested: the lane never ran, was canceled before the claim, or the
+# member list failed the write jobs' own re-validation (1 to 10 entries, positive PR numbers, 40-hex lowercase shas).
 # offload.yml itself stays read-only and unchanged: the write permissions live here, per job, and the write jobs run only the
 # inline shell below (gh + jq), never a file from the tested tree. Every action is pinned by full commit sha.
 name: Batch lane
@@ -79,6 +81,20 @@ jobs:
       TESTED: ${{ needs.members.outputs.tested }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Re-validate the member list (fail closed)
+        id: validate
+        shell: bash
+        run: |
+          set -eu
+          # the list came through a job output: check it again here, since this job holds a write scope
+          jq -e 'type == "array" and length >= 1 and length <= 10
+                 and all(.[]; type == "object" and (keys == ["pr", "sha"])
+                   and (.pr | type == "number" and . >= 1 and . == floor)
+                   and (.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")))
+                 and ((map(.pr) | unique | length) == length) and ((map(.sha) | unique | length) == length)' <<<"$MEMBERS" > /dev/null \
+            || { echo "::error::the member list is not 1 to 10 distinct entries, each a positive PR number and a 40-hex lowercase sha; no status is posted"; exit 1; }
+          [[ $TESTED =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::the tested tree '$TESTED' is not a 40-hex lowercase sha"; exit 1; }
       - name: Pending status on every member head; cancel their per-PR runs
         shell: bash
         run: |
@@ -94,7 +110,17 @@ jobs:
             if [ "$state" != open ]; then echo "#$pr is $state: its runs are left alone"; continue; fi
             if [ "$head" != "$sha" ]; then echo "::warning::#$pr moved to $head after the batch was cut; the lane result goes on $sha only and the runs of the new head are left alone"; continue; fi
             if [ "$base" = "$default" ]; then echo "#$pr targets $default, whose ruleset requires a check: its runs are left alone"; continue; fi
-            for id in $(gh api "repos/$REPO/actions/runs?head_sha=$sha&event=pull_request&per_page=100" --jq '.workflow_runs[] | select(.status != "completed") | .id'); do
+            # a head sha that is also open as a PR into the default branch keeps its runs (its ruleset requires a check)
+            # protect the sha when any other open PR (any base, fork or not) shares it; an unreadable or surprising lookup cancels nothing
+            prs_of=$(gh api "repos/$REPO/commits/$sha/pulls?per_page=100" 2> /dev/null) \
+              || { echo "::warning::#$pr: cannot list the PRs of $sha; its runs are left alone"; continue; }
+            others=$(jq -r --argjson pr "$pr" 'if (type == "array" and any(.[]; .number == $pr and .state == "open")) then [.[] | select(.state == "open" and .number != $pr)] | length else "unknown" end' <<<"$prs_of" 2> /dev/null) \
+              || others=unknown
+            if [ "$others" != 0 ]; then echo "#$pr: $sha is shared with another open PR or the lookup is uncertain ($others): its runs are left alone"; continue; fi
+            # cancel only the runs that name this very PR and its base; a run with an empty pull_requests list (a fork run) is left alone
+            runs=$(gh api "repos/$REPO/actions/runs?head_sha=$sha&event=pull_request&per_page=100" 2> /dev/null) \
+              || { echo "::warning::#$pr: cannot list the runs of $sha; they are left alone"; continue; }
+            for id in $(jq -r --argjson pr "$pr" --arg b "$base" '.workflow_runs[] | select(.status != "completed") | select(any(.pull_requests[]?; .number == $pr and .base.ref == $b)) | .id' <<<"$runs" 2> /dev/null); do
               if gh api -X POST "repos/$REPO/actions/runs/$id/cancel" > /dev/null 2>&1; then echo "#$pr: canceled run $id"; else echo "#$pr: run $id finished before it could be canceled"; fi
             done
           done < <(jq -r '.[] | "\(.pr) \(.sha)"' <<<"$MEMBERS")
@@ -117,7 +143,22 @@ jobs:
       TESTED: ${{ needs.members.outputs.tested }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - name: Re-validate the member list (fail closed)
+        id: validate
+        shell: bash
+        run: |
+          set -eu
+          # the list came through a job output: check it again here, since this job holds a write scope
+          jq -e 'type == "array" and length >= 1 and length <= 10
+                 and all(.[]; type == "object" and (keys == ["pr", "sha"])
+                   and (.pr | type == "number" and . >= 1 and . == floor)
+                   and (.sha | type == "string" and test("\\A[0-9a-f]{40}\\z")))
+                 and ((map(.pr) | unique | length) == length) and ((map(.sha) | unique | length) == length)' <<<"$MEMBERS" > /dev/null \
+            || { echo "::error::the member list is not 1 to 10 distinct entries, each a positive PR number and a 40-hex lowercase sha; no status is posted"; exit 1; }
+          [[ $TESTED =~ ^[0-9a-f]{40}$ ]] \
+            || { echo "::error::the tested tree '$TESTED' is not a 40-hex lowercase sha"; exit 1; }
       - name: Wait for the Offload run of this lane head
+        if: steps.validate.outcome == 'success'
         id: wait
         timeout-minutes: 345
         shell: bash
@@ -138,7 +179,7 @@ jobs:
             sleep 120
           done
       - name: Post the verdict on every member head
-        if: always()
+        if: always() && steps.validate.outcome == 'success'
         shell: bash
         env:
           CONCLUSION: ${{ steps.wait.outputs.conclusion }}
