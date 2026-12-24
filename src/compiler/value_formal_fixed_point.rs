@@ -22,11 +22,13 @@ pub(crate) struct FormalScope {
     /// Free functions per bare name: a homonym never owns the bare key.
     bare_name_counts: HashMap<String, usize>,
     copy_types: HashSet<String>,
+    /// Structs and enums the crate declares: Copy only when `copy_types` has them.
+    declared_types: HashSet<String>,
 }
 
 impl FormalScope {
     pub(crate) fn new(programs: &[Program], copy_types: &HashSet<String>) -> Self {
-        let mut scope = FormalScope { trait_impl_methods: HashSet::new(), bare_name_counts: HashMap::new(), copy_types: copy_types.clone() };
+        let mut scope = FormalScope { trait_impl_methods: HashSet::new(), bare_name_counts: HashMap::new(), copy_types: copy_types.clone(), declared_types: HashSet::new() };
         for program in programs {
             scope.collect(&program.items);
         }
@@ -43,6 +45,12 @@ impl FormalScope {
                         self.trait_impl_methods.insert(format!("{base}::{}", f.name));
                     }
                 }
+                Item::Struct { decl, .. } => {
+                    self.declared_types.insert(decl.name.clone());
+                }
+                Item::Enum { decl, .. } => {
+                    self.declared_types.insert(decl.name.clone());
+                }
                 _ => {}
             }
         }
@@ -55,7 +63,7 @@ impl FormalScope {
                 self.copy_types.contains(name)
                     || self.copy_types.contains(leaf)
                     || crate::type_classification::is_copy_primitive(leaf)
-                    || crate::type_classification::is_known_copy_aggregate(leaf)
+                    || (!self.declared_types.contains(leaf) && crate::type_classification::is_known_copy_aggregate(leaf))
             }
             Type::Parameterized(base, args) if base == "Option" => args.iter().all(|a| self.is_copy(a)),
             _ => false,
