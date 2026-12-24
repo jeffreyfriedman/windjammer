@@ -5,6 +5,7 @@ use super::core_value::{core_arg, core_value};
 use super::*;
 use crate::interpreter::error::Ctl;
 use crate::interpreter::error::{ErrorKind, RuntimeError};
+use crate::interpreter::math_core;
 use crate::interpreter::strings_core;
 use std::collections::BTreeMap;
 
@@ -304,13 +305,13 @@ fn register_std_modules(r: &mut Registry) {
     r.func("math::fma", |_, a| Ok(Value::float(f1(&a, "fma")?.mul_add(arg_f64(&a, 1, "fma")?, arg_f64(&a, 2, "fma")?))));
     r.func("math::min_f64", |_, a| Ok(Value::float(f1(&a, "min_f64")?.min(arg_f64(&a, 1, "min_f64")?))));
     r.func("math::max_f64", |_, a| Ok(Value::float(f1(&a, "max_f64")?.max(arg_f64(&a, 1, "max_f64")?))));
-    r.func("math::clamp_f64", |_, a| {
-        Ok(Value::float(f1(&a, "clamp_f64")?.clamp(arg_f64(&a, 1, "clamp_f64")?, arg_f64(&a, 2, "clamp_f64")?)))
+    r.func("math::clamp_f64", |it, a| {
+        Ok(core_value(math_core::clamp_f64_or_panic(core_arg(it, &a, 0, "clamp_f64")?, core_arg(it, &a, 1, "clamp_f64")?, core_arg(it, &a, 2, "clamp_f64")?)))
     });
     r.func("math::min_i64", |_, a| Ok(Value::Int(arg_int(&a, 0, "min_i64")?.min(arg_int(&a, 1, "min_i64")?), IntTy::I64)));
     r.func("math::max_i64", |_, a| Ok(Value::Int(arg_int(&a, 0, "max_i64")?.max(arg_int(&a, 1, "max_i64")?), IntTy::I64)));
-    r.func("math::clamp_i64", |_, a| {
-        Ok(Value::Int(arg_int(&a, 0, "clamp_i64")?.clamp(arg_int(&a, 1, "clamp_i64")?, arg_int(&a, 2, "clamp_i64")?), IntTy::I64))
+    r.func("math::clamp_i64", |it, a| {
+        Ok(core_value(math_core::clamp_i64_or_panic(core_arg(it, &a, 0, "clamp_i64")?, core_arg(it, &a, 1, "clamp_i64")?, core_arg(it, &a, 2, "clamp_i64")?)))
     });
     r.func("math::is_nan", |_, a| Ok(Value::Bool(f1(&a, "is_nan")?.is_nan())));
     r.func("math::is_infinite", |_, a| Ok(Value::Bool(f1(&a, "is_infinite")?.is_infinite())));

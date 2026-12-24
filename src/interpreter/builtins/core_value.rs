@@ -87,6 +87,18 @@ impl IntoValue for usize {
     }
 }
 
+impl IntoValue for i64 {
+    fn into_value(self) -> Value {
+        Value::Int(self.into(), IntTy::I64)
+    }
+}
+
+impl IntoValue for f64 {
+    fn into_value(self) -> Value {
+        Value::float(self)
+    }
+}
+
 impl IntoValue for bool {
     fn into_value(self) -> Value {
         Value::Bool(self)

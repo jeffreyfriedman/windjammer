@@ -87,6 +87,15 @@ crypto::hmac_sha256_bytes | cryptographic primitive (digest, MAC, constant-time 
 crypto::constant_time_eq | cryptographic primitive (digest, MAC, constant-time compare): one call into the crypto library
 encoding::utf8_decode | UTF-8 validation primitive: one call to the host library's String::from_utf8 (the runtime makes the same call; the error text is the library's)
 math::abs_i64 | numeric primitive on one machine value
+math::atan2 | numeric primitive on one machine value
+math::copysign | numeric primitive on one machine value
+math::fma | numeric primitive on one machine value
+math::hypot | numeric primitive on one machine value
+math::is_finite | numeric primitive on one machine value
+math::is_infinite | numeric primitive on one machine value
+math::is_nan | numeric primitive on one machine value
+math::log | numeric primitive on one machine value
+math::pow | numeric primitive on one machine value
 math::max_f64 | numeric primitive on one machine value
 math::max_i64 | numeric primitive on one machine value
 math::min_f64 | numeric primitive on one machine value
