@@ -293,7 +293,7 @@ fn repl_lists_history_and_recalls_an_input() {
 
 #[test]
 fn repl_warns_about_a_predicted_compiled_rejection_and_still_runs_it() {
-    let o = repl("let five = 5\nlet add5 = |x: int| x + five\nadd5(1)\n");
-    assert_eq!(out(&o).lines().collect::<Vec<_>>(), vec!["6"], "{}", err(&o));
+    let o = repl("let five: i32 = 5\nlet pair = |x: int| [x, five]\npair(1).len()\n");
+    assert_eq!(out(&o).lines().collect::<Vec<_>>(), vec!["2"], "{}", err(&o));
     assert!(err(&o).contains("warning: the compiled build would reject this"), "{}", err(&o));
 }

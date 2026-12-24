@@ -1494,7 +1494,7 @@ tests/engine_parity/vp_param_reassign.wj	exit0:32:605673002
 tests/engine_parity/vp_ref_rebind.wj	exit0:97:101093170	
 tests/engine_parity/vp_result_values.wj	exit0:105:696378321	
 tests/engine_parity/vp_shadowing.wj	exit0:63:249324170	
-tests/engine_parity/closure_params.wj	exit1:0:17	
+tests/engine_parity/closure_params.wj	exit0:30:361666506	
 tests/engine_parity/closures_compiled.wj	exit1:0:17	
 tests/engine_parity/condvar_guard_match.wj	exit1:0:17	
 tests/engine_parity/deep_recursion_typed.wj	exit0:13:376978441	
@@ -1771,7 +1771,7 @@ tests/drift_corpus/repros/int_compared_with_len_and_indexed.wj	exit0:17:24301970
 tests/drift_corpus/repros/len_minus_literal_returned_as_int.wj#mainerr	none	
 tests/drift_corpus/repros/len_minus_literal_returned_as_int.wj	exit0:2:17866	
 tests/drift_corpus/repros/let_literal_captured_by_closure.wj#mainerr	none	
-tests/drift_corpus/repros/let_literal_captured_by_closure.wj	exit1:0:17	
+tests/drift_corpus/repros/let_literal_captured_by_closure.wj	exit0:2:18021	
 tests/drift_corpus/repros/let_mut_zero_then_parse.wj#mainerr	none	
 tests/drift_corpus/repros/let_mut_zero_then_parse.wj	exit0:2:17990	
 tests/drift_corpus/repros/literal_in_match_operand.wj#mainerr	none	

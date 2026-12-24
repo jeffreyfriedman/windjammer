@@ -25,14 +25,13 @@ unannotated literal in positions where the surrounding type is not yet known, an
 | `literal_option_through_closure` | `let maybe = Some(7)`, `let get = \|\| maybe`, `show(get())` with `show(x: Option<int>)` |
 | `closure_returns_literal_option` | closure `\|flag\| if flag { Some(1) } else { None }` passed to an `Option<int>` parameter |
 | `enum_variant_literal_payload` | `let t = Tag::B(4)` where `B(int)`. **Fixed** by the usize-class merge (tuple-variant payloads have their declared types): the case now agrees in all three modes and stays as a regression case |
-| `let_literal_captured_by_closure` | `let five = 5` used in `\|x: int\| x + five` |
+| `let_literal_captured_by_closure` | `let five = 5` used in `\|x: int\| x + five`. **Fixed**: a number with no written type takes the type of the value it meets, a closure parameter's too; the case agrees in all three modes and stays as a regression case |
 
 Suggested fix direction: literals take the type of the expected/unified type, defaulting to the language's `int`
 (`i64`) rather than Rust's `i32`, at every site that today leaves the literal unconstrained.
 
 Until then `wj check` reports the shapes whose widths are certain from the Rust the build emits (WJ0003, ADR-0033),
-and an interpreted run warns about them before the program's output: `let_literal_captured_by_closure`,
-`shadow_match_binding_literal`, `shadowed_option_literal_arms`,
+and an interpreted run warns about them before the program's output: `shadow_match_binding_literal`, `shadowed_option_literal_arms`,
 `tests/conformance_programs/62_vec_alias_semantics.wj` and three value-position programs of `tests/engine_parity`.
 Their ledger lines stay: the interpreter still runs them, and the backend defect is still there. Families B (a reference
 expected for a lookup) and C (`String` against `&str`) are predicted the same way since ADR-0033's third slice

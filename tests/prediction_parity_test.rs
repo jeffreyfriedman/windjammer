@@ -145,7 +145,7 @@ fn the_differential_fails_when_the_in_process_predictor_drops_a_family() {
     // closure_string_param_literal.wj, compiles since a let-bound closure's call converts its arguments.
     let family_c = corpus().into_iter().find(|f| predicted_widths_via(f, false).0.iter().any(|d| family(d) == 'C'));
     let mut cases: Vec<(PathBuf, char)> = vec![
-        (r.join("tests/drift_corpus/repros/let_literal_captured_by_closure.wj"), 'A'),
+        (r.join("tests/engine_parity/vec_retag_int_range_neg_unsigned.wj"), 'A'),
     ];
     cases.extend(family_b.map(|f| (f, 'B')));
     cases.extend(family_c.map(|f| (f, 'C')));

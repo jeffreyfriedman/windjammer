@@ -178,10 +178,9 @@ for x in w { u = u + x }
 ```
 emits `u: i64`, `w: Vec<i32>` (rustc E0277: `i64 += i32`). NUM-PROPAGATE requires one class.
 
-## D-NUM-CLOSURE-LEN `len()` in a closure body is not converted (S1)
-`tests/inference_corpus/closure_len_width.wj`: `|x: int| x + v.len()` emits `x + v.len()` (`i64 + usize`); the same
-expression outside a closure gets `as i64`. The conversion is applied in expression generation, which does not reach
-closure bodies.
+## D-NUM-CLOSURE-LEN `len()` in a closure body is converted (closed)
+`tests/inference_corpus/closure_len_width.wj`: `|x: int| x + v.len()` emitted `x + v.len()` (`i64 + usize`). A closure's
+written parameter types now reach its body, so the length is converted there as it is outside a closure.
 
 ## D-INTERP-CLOSURE-NONE Interpreter: closure calls evaluate to None (S2, not inference)
 `let f = |x: int| x + 1; println("${f(1)}")` prints `None` under `wj run --interpret` on the reference build. Found by the
