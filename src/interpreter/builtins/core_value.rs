@@ -26,6 +26,26 @@ impl FromValue for usize {
     }
 }
 
+impl FromValue for i64 {
+    fn from_value(_: &mut Interpreter, v: Value, what: &str) -> R<i64> {
+        let n = arg_int(&[v], 0, what)?;
+        i64::try_from(n).map_err(|_| panic_ctl(format!("`{what}`: value {n} is out of range for int")))
+    }
+}
+
+impl FromValue for f64 {
+    fn from_value(_: &mut Interpreter, v: Value, what: &str) -> R<f64> {
+        arg_f64(&[v], 0, what)
+    }
+}
+
+/// An element the core only moves around.
+impl FromValue for Value {
+    fn from_value(_: &mut Interpreter, v: Value, _: &str) -> R<Value> {
+        Ok(v)
+    }
+}
+
 impl<T: FromValue> FromValue for Vec<T> {
     fn from_value(it: &mut Interpreter, v: Value, what: &str) -> R<Vec<T>> {
         it.to_items(v)?.into_iter().map(|x| T::from_value(it, x, what)).collect()
@@ -46,6 +66,18 @@ pub(super) trait IntoValue {
 impl IntoValue for String {
     fn into_value(self) -> Value {
         Value::str(self)
+    }
+}
+
+impl IntoValue for Value {
+    fn into_value(self) -> Value {
+        self
+    }
+}
+
+impl IntoValue for u8 {
+    fn into_value(self) -> Value {
+        Value::Int(self.into(), IntTy::U8)
     }
 }
 

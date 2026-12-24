@@ -447,9 +447,10 @@ fn shared_callee(callee: string, modules: Vec<SharedModule>) -> string {
 // panic or rewrite the value: not `.unwrap()`, `.to_uppercase()`, `.trim()`, ...
 const TAIL_CONVERSIONS: string = "to_string_lossy to_string"
 // The only calls allowed as an argument, each exact: the installed grant as each engine holds it (interpreter
-// `it.cap_grant()`, runtime `crate::caps::installed()`). Besides these an argument may only be a path (`x`, `a::B`), a
+// `it.cap_grant()`, runtime `crate::caps::installed()`) and the random generator as each engine holds it (interpreter
+// `it.rng()`, which a deterministic run seeds, runtime `rand::thread_rng()`). Besides these an argument may only be a path (`x`, `a::B`), a
 // field access (`s.f`), either one borrowed with `&`, or a literal. No operator, no cast, no closure, no other call.
-const ARG_ACCESSORS: string = "it.cap_grant() crate::caps::installed()"
+const ARG_ACCESSORS: string = "it.cap_grant() crate::caps::installed() it.rng() rand::thread_rng()"
 // An interpreter argument read as the Rust type the shared function takes: `&arg_str(&a, 0, "parse")?` or
 // `&core_arg::<Vec<String>>(it, &a, 1, "write")?`. Each converts by type alone and fails only on a value of another type
 // (builtins/mod.rs, builtins/core_value.rs). Their own arguments are `it`, `&a` and literals, nothing else.

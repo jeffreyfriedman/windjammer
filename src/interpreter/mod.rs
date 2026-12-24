@@ -30,6 +30,10 @@ pub(crate) mod json_core;
 // The text of a `std::log` line with context, shared the same way (crates/windjammer-runtime/src/log_core.rs).
 #[path = "../../crates/windjammer-runtime/src/log_core.rs"]
 pub(crate) mod log_core;
+// The `std::random` functions that build a value from a generator, shared the same way
+// (crates/windjammer-runtime/src/random_core.rs).
+#[path = "../../crates/windjammer-runtime/src/random_core.rs"]
+pub(crate) mod random_core;
 pub mod debugger;
 pub mod durable_rt;
 pub mod limits;
