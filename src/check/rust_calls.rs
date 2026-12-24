@@ -137,6 +137,10 @@ impl Calls<'_, '_> {
         };
         let path = format!("{krate}::{func}");
         let Some(decl) = s.get(&func) else {
+            // a `wj build` output: the function exists, the generator only cannot map its types (HashMap, ..)
+            if self.crates.is_generated(&krate) && s.skipped.iter().any(|(n, _)| *n == func) {
+                return;
+            }
             let mut d = Diagnostic::error(
                 "WJ0050",
                 format!("function `{path}` is not declared in the signature surface of Rust crate `{krate}`"),

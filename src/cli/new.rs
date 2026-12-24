@@ -105,10 +105,8 @@ fn create_project(name: &str, template: &str) -> Result<(), String> {
 }
 
 fn init_git_repo(project_name: &str) -> Result<(), String> {
-    use std::process::Command;
-
     // Check if git is available
-    let git_check = Command::new("git").arg("--version").output();
+    let git_check = crate::git::command(["--version"], None).output();
 
     if git_check.is_err() {
         // Git not available, skip
@@ -116,9 +114,7 @@ fn init_git_repo(project_name: &str) -> Result<(), String> {
     }
 
     // Initialize git repository
-    let output = Command::new("git")
-        .arg("init")
-        .current_dir(project_name)
+    let output = crate::git::command(["init"], Some(Path::new(project_name)))
         .output()
         .map_err(|e| format!("Failed to initialize git repository: {}", e))?;
 

@@ -1,7 +1,7 @@
 //! The cache size budget must never corrupt a cargo target. Deleting single files out of one (a build script's
 //! `bindgen.rs`, one `.rlib`) leaves cargo's fingerprints saying "fresh" over missing outputs (E0463, missing
 //! `bindgen.rs`, linker errors). Eviction is by whole unit, only inside trees wj marked as its own.
-//! Design: [consumer]/design/shared-target-hazard.md, cause A.
+//! Design: internal-docs/design/shared-target-hazard.md, cause A.
 
 #[path = "common/scratch.rs"]
 mod scratch;

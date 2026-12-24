@@ -261,7 +261,8 @@ Findings from running the same programs through the compiled path (compiler bugs
   end, `Condvar`, `Barrier`, atomics, and the ADR-0004 surface (`spawn f(x)`/`spawn { }`, `async f(x)`, `scope { }`,
   `Task.wait()`/`.await`, `std::sync::channel()` with `send`/`recv` methods). One OS thread per task, but a baton runs
   exactly one at a time: a run is a pure function of the program and `--sched-seed`. `sleep`/timeouts use a virtual clock
-  (no real waiting); a state where every task is blocked and none waits on time is reported as a deadlock. Properly
+  (no real waiting). A task that polls a lock or an atomic gives the others a turn after 10,000 synchronization points in a
+  row, so the loop ends; a state where every task is blocked and none waits on time is reported as a deadlock. Properly
   synchronized programs print the same output under every seed (tested over 10 seeds); a check-then-act race across two lock
   acquisitions shows both outcomes across seeds (tested).
 - **Ownership and memory** (`heap.rs`, `moves.rs`, `locks.rs`, `builtins/shared.rs`): `impl Drop` at scope exit, on reassignment,

@@ -11,11 +11,23 @@ use tempfile::TempDir;
 #[path = "exec_copy.rs"]
 mod exec_copy;
 
+#[path = "plain_paths.rs"]
+mod plain_paths;
+
+/// `dir` canonicalized, in the spelling other programs accept: on Windows `canonicalize` returns the verbatim form
+/// `\\?\C:\dir`, in which `/` is not a separator, so a case that writes `{w}/proj/src/main.wj` would name a file that
+/// does not exist (t-77cc01). Every sandbox and scratch directory the installed-binary tests hand out comes from here.
+pub fn plain_dir(dir: &Path) -> PathBuf {
+    plain_paths::plain(dir.canonicalize().unwrap())
+}
+
 pub struct Sandbox {
     _root: TempDir,
     pub bin: PathBuf,
     pub home: PathBuf,
     pub empty_path: PathBuf,
+    /// The child's temp dir on Windows (see [`Sandbox::command`]).
+    pub tmp: PathBuf,
     /// Working directories, `(label, path)`; the first is the baseline.
     pub cwds: Vec<(&'static str, PathBuf)>,
 }
@@ -33,17 +45,25 @@ pub fn write(p: &Path, s: &str) {
 impl Sandbox {
     pub fn new(bin_src: &Path) -> Sandbox {
         let root = TempDir::new().unwrap();
-        let r = root.path().canonicalize().unwrap();
+        let r = plain_dir(root.path());
         let prefix = r.join("prefix/bin");
         fs::create_dir_all(&prefix).unwrap();
-        // Installed under the platform's executable name (`wj.exe` on Windows): PATH lookup, and so `wj doctor`,
-        // only finds `wj.exe` there, and an extension-less copy is not what any real install looks like (t-c81c53).
-        let bin = prefix.join(format!("wj{}", std::env::consts::EXE_SUFFIX));
+        // Installed under the platform's executable name (`wj.exe` on Windows): PATH lookup, and so `wj doctor`, only
+        // finds `wj.exe` there, and an extension-less copy is not what any real install looks like. A batch file is the
+        // exception: Windows starts it only by its `.cmd`/`.bat` extension (the mutant on Windows).
+        let bin = match bin_src.extension().and_then(|e| e.to_str()) {
+            Some(ext) if ext.eq_ignore_ascii_case("cmd") || ext.eq_ignore_ascii_case("bat") => {
+                prefix.join("wj").with_extension(ext)
+            }
+            _ => prefix.join(format!("wj{}", std::env::consts::EXE_SUFFIX)),
+        };
         exec_copy::copy_executable(bin_src, &bin);
         let home = r.join("home");
         fs::create_dir_all(&home).unwrap();
         let empty_path = r.join("emptypath");
         fs::create_dir_all(&empty_path).unwrap();
+        let tmp = r.join("tmp");
+        fs::create_dir_all(&tmp).unwrap();
 
         let plain = r.join("cwd-plain");
         let homelike = r.join("home/work/Documents");
@@ -79,6 +99,7 @@ impl Sandbox {
             bin,
             home,
             empty_path,
+            tmp,
             cwds: vec![
                 ("plain-tmp", plain),
                 ("home-like", homelike),
@@ -97,6 +118,14 @@ impl Sandbox {
             .env("PATH", &self.empty_path)
             .env("HOME", &self.home)
             .env("NO_COLOR", "1");
+        // An installed `wj` on Windows always has a temp dir and a profile; with neither, `temp_dir()` falls back to
+        // `C:\Windows`, which is not writable, and the embedded std cannot be materialized (t-77cc01). Unix needs
+        // nothing here: `temp_dir()` falls back to `/tmp`.
+        if cfg!(windows) {
+            c.env("TEMP", &self.tmp)
+                .env("TMP", &self.tmp)
+                .env("USERPROFILE", &self.home);
+        }
         // Coverage runs (cargo llvm-cov) need the profile path in the child to count its lines.
         for k in ["LLVM_PROFILE_FILE", "CARGO_LLVM_COV", "CARGO_LLVM_COV_TARGET_DIR"] {
             if let Ok(v) = std::env::var(k) {
