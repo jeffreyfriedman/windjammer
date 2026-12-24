@@ -49,8 +49,23 @@ fn tables(cargo: &toml::Value) -> Vec<&toml::value::Table> {
 pub fn windjammer_link(dir: &Path, spec: &toml::Value) -> Option<(String, PathBuf)> {
     let p = spec.get("path").and_then(|p| p.as_str())?;
     let d = graph::dep_path(dir, p);
-    graph::is_windjammer_path_dep(&d)
-        .then(|| (p.to_string(), canon(&graph::package_of_build_output(d))))
+    if graph::is_windjammer_path_dep(&d) {
+        return Some((p.to_string(), canon(&graph::package_of_build_output(d))));
+    }
+    generated_by(dir, &d).map(|root| (p.to_string(), canon(&root)))
+}
+
+/// The Windjammer package whose generated Rust crate `d` is: a Rust crate directory nested (within a few levels) in
+/// the directory of a Windjammer package, whatever the output directory is called. `None` when the dependent
+/// package `dependent` itself lives in that package: its own sub-crates are not links to it.
+fn generated_by(dependent: &Path, d: &Path) -> Option<PathBuf> {
+    let owner = d
+        .ancestors()
+        .skip(1)
+        .take(3)
+        .find(|a| graph::is_windjammer_path_dep(a))?;
+    let (owner_c, dependent_c) = (canon(owner), canon(dependent));
+    (!dependent_c.starts_with(&owner_c)).then_some(owner_c)
 }
 
 /// The Windjammer packages `dir`'s parsed `Cargo.toml` links by path.
@@ -381,6 +396,30 @@ mod tests {
             "\n[dependencies]\nwj-config = { path = \"../wj-config\" }\n",
         );
         assert!(check(&dir).is_ok(), "{:?}", check(&dir));
+    }
+
+    /// A sibling's generated crate is recognized wherever its output directory is, by the package that contains it,
+    /// not by the directory's name; a package's own sub-crate is not a link.
+    #[test]
+    fn a_generated_crate_in_any_output_directory_is_its_packages_link() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = app(
+            tmp.path(),
+            "\n[dependencies]\nsib = { path = \"../sib/out/rust\" }\nown = { path = \"vendored\" }\n",
+            "",
+        );
+        write(
+            &tmp.path().join("sib/out/rust/Cargo.toml"),
+            "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(
+            &dir.join("vendored/Cargo.toml"),
+            "[package]\nname = \"own\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        let err = check(&dir).expect_err("undeclared");
+        assert!(err.contains("`sib`") && !err.contains("`own`"), "{err}");
+        let line = err.split('`').find(|p| p.starts_with("sib = ")).unwrap();
+        assert_eq!(suggested_path(line), "../sib", "{err}");
     }
 
     /// A Cargo.toml that exists but does not parse is an error naming the file, never a pass.

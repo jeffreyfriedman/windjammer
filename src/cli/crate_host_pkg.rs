@@ -1182,14 +1182,12 @@ pub fn collect(project_root: &Path, bridged: &dyn Fn(&str) -> bool) -> PkgHalves
             g
         }
         Err(e) => {
-            // WJ0221 needs the graph: with none it is not checked (and never reported falsely); `wj build` and
-            // `wj check` stop on the unresolved graph themselves
-            out.unserved.push(format!("the package graph of `{}` cannot be resolved ({e}), so only the project's own Rust half is served: no dependency package's Rust half, and no sibling package is linked", project_root.display()));
-            PackageGraph {
-                declares: Vec::new(),
-                depends_on: Vec::new(),
-                steps: Vec::new(),
-            }
+            // the error `wj check` and `wj build` give: nothing is served from a graph that does not resolve
+            out.problems.push(format!(
+                "the package graph of {} does not resolve: {e}",
+                project_root.display()
+            ));
+            return out;
         }
     };
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -3032,7 +3030,7 @@ mod tests {
     }
 
     #[test]
-    fn a_graph_that_cannot_be_resolved_still_serves_the_root_packages_rust_half() {
+    fn a_graph_that_does_not_resolve_is_the_error_not_a_false_wj0221_nor_a_root_only_run() {
         // `app` declares a path dependency whose wj.toml is not valid TOML: it classifies as a Windjammer package and
         // fails to parse, offline and every time, so the package graph is an error
         let tmp = tempfile::tempdir().unwrap();
@@ -3043,19 +3041,15 @@ mod tests {
             "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    id + 1\n}\n",
         );
         let halves = collect(&app, &unbridged);
-        assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
-        assert!(halves.crates[0].siblings.is_empty());
-        let note = halves
-            .unserved
-            .iter()
-            .find(|n| n.contains("cannot be resolved"))
-            .unwrap_or_else(|| panic!("{:?}", halves.unserved));
+        assert!(halves.crates.is_empty(), "nothing is served half-way");
+        let all = halves.problems.join("\n");
         assert!(
-            note.contains("only the project's own Rust half is served"),
-            "{note}"
+            all.contains("does not resolve") && !all.contains("WJ0221"),
+            "{all}"
         );
-        // no graph, no declared edges to compare with: that is not a manifest error
-        assert!(halves.problems.is_empty(), "{:?}", halves.problems);
+        // the same error `wj check` and `wj build` give
+        let check = crate::package::cargo_edges::check(&app).expect_err("check stops too");
+        assert_eq!(all, check);
     }
 
     /// `root` -> `mid` (a hybrid git dependency whose Rust half names `leaf::Key`) -> `leaf` (a git dependency of
