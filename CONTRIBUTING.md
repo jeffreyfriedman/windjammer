@@ -153,6 +153,14 @@ See [docs/CONTRIBUTING-docs.md](docs/CONTRIBUTING-docs.md) section 7 for the det
    - Fill out the PR template completely
    - Link related issues
 
+   **Which CI runs on your PR.** A pull request into a release-train branch (`next/v0.50.0`) runs only the quick
+   jobs: Code Quality (format and clippy), Version Alignment and Cargo.lock Validation. The full suites (tests on
+   Linux, macOS and Windows, the clippy ratchet, examples, docs truth, CodeQL and the rest) run when your PR joins a
+   `ci/lane-*` batch (`batch-lane.yml`). A pull request into `main` runs every job, as do pushes.
+
+   To get every job on a single PR into the release-train branch, add the `full-ci` label: adding it starts the
+   full set right away, and later pushes to the PR keep running it. Adding any other label starts nothing.
+
 6. **Respond to feedback**
    - Address review comments promptly
    - Make requested changes

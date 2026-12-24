@@ -9,16 +9,20 @@ on:
   push:
     branches: [ "main" ]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     branches: [ "main", "next/**" ]
   schedule:
     - cron: '0 6 * * 1'
 
 concurrency:
-  group: codeql-${{ github.ref }}
+  group: codeql-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && '-label' || '' }}
   cancel-in-progress: true
 
 jobs:
   analyze:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Analyze
     runs-on: ubuntu-latest
     timeout-minutes: 360

@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths: ['docs/book/**', 'crates/windjammer-playground/**', 'docs/promises.toml', 'docs/spec/grammar.ebnf', 'std/**', 'src/**', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'tools/docs_truth/**', 'scripts/book/**', '.github/workflows/book.yml']
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths: ['docs/book/**', 'crates/windjammer-playground/**', 'src/**', 'std/**', 'Cargo.toml', 'Cargo.lock', 'build.rs', 'tools/docs_truth/**', 'scripts/book/**', '.github/workflows/book.yml']
   workflow_dispatch:
 
@@ -15,11 +16,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: book-${{ github.ref }}
+  group: book-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && '-label' || '' }}
   cancel-in-progress: true
 
 jobs:
   build:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

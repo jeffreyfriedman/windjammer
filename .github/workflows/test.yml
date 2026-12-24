@@ -4,10 +4,11 @@ on:
   push:
     branches: [ main, 'feature/**' ]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     branches: [ main, 'next/**' ]
 
 concurrency:
-  group: tests-${{ github.ref }}
+  group: tests-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'full-ci' && '-label' || '' }}
   cancel-in-progress: true
 
 env:
@@ -18,6 +19,7 @@ env:
 
 jobs:
   quality-checks:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     name: Code Quality (Format & Lint)
     runs-on: ubuntu-latest
     steps:
@@ -55,6 +57,9 @@ jobs:
             -W clippy::perf
 
   clippy-ratchet:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     # Lint counts depend on cfg(target_os) code, so each OS keeps its own baseline (scripts/ci/clippy-baseline-<os>.toml).
     # The toolchain is the stable release pinned by rust-toolchain.toml (1.100.1): a new clippy release adds lints, which
     # would move every count at once and be mistaken for a regression. The baselines were measured on nightly-2026-09-01
@@ -85,6 +90,9 @@ jobs:
         run: scripts/ci/clippy-ratchet.sh
 
   orphan-tests:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Orphan Test Files
     runs-on: ubuntu-latest
     steps:
@@ -122,6 +130,9 @@ jobs:
         run: ./target/release/wj run scripts/wj/economics_report.wj bench/economics/results/mac-20261116.json --gate
 
   docs-truth:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Docs Truth (generated docs, examples, links)
     runs-on: ubuntu-latest
     steps:
@@ -149,6 +160,9 @@ jobs:
         run: cargo test --release --test interpreter_features --test parser_arena_soundness && cargo test --release --lib error_catalog
 
   examples-gate:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Examples (every example runs or checks, or does not exist)
     runs-on: ubuntu-latest
     steps:
@@ -165,6 +179,7 @@ jobs:
         run: cargo test --release --features cli --test examples_gate
 
   version-check:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     name: Version Alignment
     runs-on: ubuntu-latest
     steps:
@@ -223,6 +238,9 @@ jobs:
           echo "✅ All crate versions aligned"
   
   crate-size-check:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Crate Size Validation
     runs-on: ubuntu-latest
     steps:
@@ -277,6 +295,7 @@ jobs:
           echo "✅ All crates within size limits"
 
   lockfile-check:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-ci'
     name: Cargo.lock Validation
     runs-on: ubuntu-latest
     steps:
@@ -301,6 +320,9 @@ jobs:
           echo "✅ Cargo.lock is up-to-date"
 
   test:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Test on ${{ matrix.os }} with Rust ${{ matrix.rust }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -458,6 +480,9 @@ jobs:
           ./target/release/wj build --target=rust examples/18_stdlib_math_test --output /tmp/test_math || true
 
   coverage:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Code Coverage
     runs-on: ubuntu-latest
     steps:
@@ -484,6 +509,9 @@ jobs:
           fail_ci_if_error: false
 
   multi-target-tests:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Multi-Target Compilation Tests
     runs-on: ubuntu-latest
     steps:
@@ -560,6 +588,9 @@ jobs:
           ./target/release/wj build --target=wasm complex.wj --output /tmp/complex_wasm
 
   docker-build:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Test Docker Build
     runs-on: ubuntu-latest
     permissions:
@@ -575,6 +606,9 @@ jobs:
         run: docker build -t windjammer:test .
 
   changelog-check:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: CHANGELOG Validation
     runs-on: ubuntu-latest
     steps:
@@ -620,6 +654,9 @@ jobs:
           echo "✅ CHANGELOG.md has entry for version $WORKSPACE_VERSION"
 
   publish-dryrun:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 unless the PR has the full-ci label (the ci/lane-* batch runs the .ci/matrix.json shards, not this job).
+    # A label event runs jobs only when the label just added is full-ci.
+    if: (github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci'))
     name: Publish Dry-Run (Pre-merge Validation)
     runs-on: ubuntu-latest
     steps:
