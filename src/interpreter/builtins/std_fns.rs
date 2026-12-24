@@ -191,6 +191,9 @@ pub fn register(r: &mut Registry) {
             }
             None => std::fs::read_to_string(&*p),
         };
+        if let Err(e) = &read {
+            it.note_read_failed(&p, e);
+        }
         Ok(match read {
             Ok(s) => Value::ok(Value::str(s)),
             Err(e) => io_err(e),
@@ -228,7 +231,11 @@ pub fn register(r: &mut Registry) {
             Err(e) => io_err(e),
         })
     });
-    r.func("fs::exists", |_, a| Ok(Value::Bool(std::path::Path::new(&*arg_str(&a, 0, "fs::exists")?).exists())));
+    r.func("fs::exists", |it, a| {
+        let p = arg_str(&a, 0, "fs::exists")?;
+        it.note_probe(&p);
+        Ok(Value::Bool(std::path::Path::new(&*p).exists()))
+    });
     r.func("io::stdin", |_, _| Ok(strukt("Stdin", vec![])));
     // Free-function forms the compiled runtime provides (`windjammer_runtime::io`).
     r.func("io::read_line", |_, _| {
@@ -374,7 +381,11 @@ fn register_std_modules(r: &mut Registry) {
     r.add_const("math::PI", Value::float(std::f64::consts::PI));
     r.add_const("math::E", Value::float(std::f64::consts::E));
     r.func("fs::is_dir", |_, a| Ok(Value::Bool(std::path::Path::new(arg_str(&a, 0, "is_dir")?.as_str()).is_dir())));
-    r.func("fs::is_file", |_, a| Ok(Value::Bool(std::path::Path::new(arg_str(&a, 0, "is_file")?.as_str()).is_file())));
+    r.func("fs::is_file", |it, a| {
+        let p = arg_str(&a, 0, "is_file")?;
+        it.note_probe(&p);
+        Ok(Value::Bool(std::path::Path::new(p.as_str()).is_file()))
+    });
     r.func("fs::append", |it, a| {
         let p = arg_str(&a, 0, "fs::append")?;
         let c = arg_str(&a, 1, "fs::append")?;

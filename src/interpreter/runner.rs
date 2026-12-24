@@ -753,10 +753,19 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
+    // a test that would pass after reading a file it never probed, and that was not there, fails instead (read_watch.rs)
+    it.watch_reads(
+        scratch
+            .iter()
+            .map(|s| s.path().to_path_buf())
+            .chain([std::env::temp_dir()])
+            .collect(),
+    );
     let outcome = match it.load_test_program(&spec.file) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
             it.run_test(&path, spec.assoc.as_deref(), &spec.name)
+                .and_then(|()| it.missing_read_failure().map_or(Ok(()), Err))
         }
         Err(e) => Err(e),
     };
