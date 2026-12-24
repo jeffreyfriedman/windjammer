@@ -72,8 +72,11 @@ decorator_kinds! {
     Compute => "compute",
     Uniform => "uniform",
     Storage => "storage",
-    // std surface documentation
+    // std surface facts and documentation (std/rust_core.wji)
     Example => "example",
+    // A std method that cannot fail: it never panics and runs no code of the caller's (`len`, `is_empty`). A std method
+    // without it may fail, so its call is an effect the evaluation order keeps (SPEC-EXEC-011).
+    CannotFail => "cannot_fail",
 }
 
 impl DecoratorKind {

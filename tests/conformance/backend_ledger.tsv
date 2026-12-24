@@ -79,7 +79,6 @@ go	spec	concurrency/SPEC-CONC-004	Error: unsupported on this backend: unknown as
 go	spec	concurrency/SPEC-CONC-005	Error: unsupported on this backend: async fn `fetch`
 go	spec	execution/SPEC-EXEC-002	Error: unsupported on this backend: unknown associated function `process::exit` (line 8)
 go	spec	execution/SPEC-EXEC-003	panics with the expected exit status but the message does not contain the expected text
-go	spec	execution/SPEC-EXEC-011	output line 1: got `eval index`, wanted `eval value`
 go	spec	grammar/SPEC-GRAM-006	Error: unsupported on this backend: built-in method `fn(T) -> T::` is not supported (line 5)
 go	spec	intrinsics/SPEC-INTR-004	go vet or go build rejected the generated code
 go	spec	modules/SPEC-MOD-006	Error: unsupported on this backend: call of unknown function `audit_fee` (line 51)

@@ -10,7 +10,7 @@ What each backend can run today, measured by the conformance programs (`tests/co
 | rust | Tier 2 | 27/28 | 222/231 | 10 | 0 |
 | javascript | Tier 2 | 20/28 | 204/231 | 35 | 0 |
 | typescript | Tier 2 | 20/28 | 204/231 | 35 | 0 |
-| go | Tier 2 | 18/28 | 197/231 | 44 | 0 |
+| go | Tier 2 | 18/28 | 198/231 | 43 | 0 |
 | wasm | Tier 2 | 21/28 | 201/231 | 37 | 0 |
 | interpreter | Tier 2 | 26/28 | 231/231 | 2 | 0 |
 
@@ -130,7 +130,6 @@ The ledger is `tests/conformance/backend_ledger.tsv`: it only shrinks (`target_t
 - `spec/concurrency/SPEC-CONC-010` (build): Error: unsupported on this backend: unknown associated function `sync::channel` (line 7) | plan: ADR-0004 stage 3 (docs/concurrency/JS_WASM.md: model A nested run, model B async transform): a BETA item, not post-beta
 - `spec/execution/SPEC-EXEC-002` (build): Error: unsupported on this backend: unknown associated function `process::exit` (line 8)
 - `spec/execution/SPEC-EXEC-003` (fail): panics with the expected exit status but the message does not contain the expected text
-- `spec/execution/SPEC-EXEC-011` (fail): output line 1: got `eval index`, wanted `eval value`
 - `spec/grammar/SPEC-GRAM-006` (build): Error: unsupported on this backend: built-in method `fn(T) -> T::` is not supported (line 5)
 - `spec/intrinsics/SPEC-INTR-004` (build): go vet or go build rejected the generated code
 - `spec/modules/SPEC-MOD-006` (build): Error: unsupported on this backend: call of unknown function `audit_fee` (line 51)

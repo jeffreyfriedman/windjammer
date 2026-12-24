@@ -139,6 +139,20 @@ impl StdSurface {
         params.get(index).is_some_and(|p| !matches!(p, crate::parser::Type::Reference(_) | crate::parser::Type::MutableReference(_) | crate::parser::Type::FunctionPointer { .. }))
     }
 
+    /// Whether the declaration in `std/rust_core.wji` says that `recv.name(..)` only reads its receiver: declared without `&mut self`,
+    /// with no function-valued parameter, and `@cannot_fail` (a panic is an effect). `false` for a method the surface does not declare
+    /// for this receiver, so a call with no declared fact counts as one that may change something or fail.
+    pub fn reads_without_calling(&self, recv: &Ty, name: &str) -> bool {
+        let owner = match numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some()) {
+            Some((_, ct)) => ct,
+            None => match self.owner_of(recv, name) {
+                Some((owner, _)) => owner,
+                None => return false,
+            },
+        };
+        self.core.reads_without_calling(owner.trait_name(), name)
+    }
+
     /// The result type of the associated function `owner::name(args)` (`Vec::new`, `HashMap::with_capacity`, `i64::MAX`,
     /// `char::from_u32`) as its declaration gives it, `owner` being the type's spelling. The type's generics come from the
     /// owner when it is a primitive (`Integer<T>` of `i64`: `T` is `i64`), else from the expected type (`HashMap<K, V>`
