@@ -5,16 +5,6 @@
 b|crates/windjammer-playground/src/lib.rs|configured|expr|target_arch = "wasm32"
 b|crates/windjammer-runtime/src/caps_core/fdio.rs|path_of_open_file|expr|target_os = "linux"
 b|crates/windjammer-runtime/src/caps_core/fdio.rs|path_of_open_file|expr|target_os = "macos"
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::dir_all_op|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::dir_all_op|expr|unix
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::entry_op|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::entry_op|expr|unix
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::open_write|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::open_write|expr|unix
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::rename_op|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|impl Grant::rename_op|expr|unix
-b|crates/windjammer-runtime/src/caps_core/grant.rs|path_of_open_file|expr|not (unix)
-b|crates/windjammer-runtime/src/caps_core/grant.rs|path_of_open_file|expr|unix
 b|crates/windjammer-runtime/src/process.rs|exit|expr|not (target_arch = "wasm32")
 b|crates/windjammer-runtime/src/process.rs|exit|stmt-macro|target_arch = "wasm32"
 b|crates/windjammer-runtime/src/process.rs|pid|expr|not (target_arch = "wasm32")

@@ -36,20 +36,11 @@ pub enum OpenError {
     Io(std::io::Error),
 }
 
-#[cfg(unix)]
-use super::fdio;
+mod platform;
 
 /// The canonical path of an open file, from its descriptor; none where the platform cannot say.
 fn path_of_open_file(f: &std::fs::File) -> Option<PathBuf> {
-    #[cfg(unix)]
-    {
-        fdio::path_of_open_file(f)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = f;
-        None
-    }
+    platform::path_of_open_file(f)
 }
 
 /// Why a check failed (shown in the `capability denied` message and the WJ0040/WJ0041 diagnostics).
@@ -425,70 +416,18 @@ impl Grant {
     /// again. `Ok(None)` means the caller writes by name (a device such as `/dev/stdout`, or a platform without descriptor paths).
     /// An `Io` error is the operation's own error; nothing was written.
     pub fn open_write(&self, res: &str, append: bool) -> Result<Option<std::fs::File>, OpenError> {
-        #[cfg(unix)]
-        {
-            self.checked_parent(res, true, &mut |p| fdio::open_for_write(p, append))
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = append;
-            self.check(&EffectKind::FsWrite, Some(res)).map_err(OpenError::Denied)?;
-            Ok(None)
-        }
+        platform::open_write(self, res, append)
     }
 
     /// `mkdir`, `unlink` and `rmdir` of one name, decided on the parent directory like `open_write`. `Ok(None)`: do it by name.
     pub fn entry_op(&self, res: &str, op: EntryOp) -> Result<Option<()>, OpenError> {
-        #[cfg(unix)]
-        {
-            self.checked_parent(res, false, &mut |p| match op {
-                EntryOp::MakeDir => fdio::make_dir(p),
-                EntryOp::RemoveFile => fdio::unlink(p, false),
-                EntryOp::RemoveDir => fdio::unlink(p, true),
-            })
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = op;
-            self.check(&EffectKind::FsWrite, Some(res)).map_err(OpenError::Denied)?;
-            Ok(None)
-        }
+        platform::entry_op(self, res, op)
     }
 
     /// `rename` decided on both parent directories (two descriptors): each canonical parent comes from its descriptor, both
     /// `parent/name` are checked, and the move is one `renameat` between those same descriptors. `Ok(None)`: do it by name.
     pub fn rename_op(&self, from: &str, to: &str) -> Result<Option<()>, OpenError> {
-        #[cfg(unix)]
-        {
-            use std::sync::atomic::Ordering::Relaxed;
-            if device_effect(&EffectKind::FsWrite, from).is_some() || device_effect(&EffectKind::FsWrite, to).is_some() {
-                self.check(&EffectKind::FsWrite, Some(from)).map_err(OpenError::Denied)?;
-                self.check(&EffectKind::FsWrite, Some(to)).map_err(OpenError::Denied)?;
-                return Ok(None);
-            }
-            let mut parents = Vec::new();
-            for res in [from, to] {
-                let lex = m::lexical_abs(res, &Self::base_for(res));
-                match fdio::open_parent(&lex) {
-                    Ok(p) => {
-                        self.check_with(&EffectKind::FsWrite, Some(res), Some(p.canon.join(&p.name))).map_err(OpenError::Denied)?;
-                        parents.push(p);
-                    }
-                    Err(e) => {
-                        self.check(&EffectKind::FsWrite, Some(res)).map_err(OpenError::Denied)?;
-                        return Err(OpenError::Io(e));
-                    }
-                }
-            }
-            GENERATION.fetch_add(1, Relaxed);
-            fdio::rename_at(&parents[0], &parents[1]).map(Some).map_err(OpenError::Io)
-        }
-        #[cfg(not(unix))]
-        {
-            self.check(&EffectKind::FsWrite, Some(from)).map_err(OpenError::Denied)?;
-            self.check(&EffectKind::FsWrite, Some(to)).map_err(OpenError::Denied)?;
-            Ok(None)
-        }
+        platform::rename_op(self, from, to)
     }
 
     /// `copy`: the source is opened and decided on as an open file, the destination as `open_write` does, and the bytes go
@@ -508,80 +447,7 @@ impl Grant {
     /// after checking `canonical(parent)/name` from that descriptor, and the final directory is checked once more. A removal
     /// is decided on the parent directory and never follows a link inside the tree.
     pub fn dir_all_op(&self, res: &str, op: DirAllOp) -> Result<Option<()>, OpenError> {
-        #[cfg(unix)]
-        {
-            use std::sync::atomic::Ordering::Relaxed;
-            if let DirAllOp::Remove = op {
-                return self.checked_parent(res, false, &mut |p| fdio::remove_tree(p));
-            }
-            if device_effect(&EffectKind::FsWrite, res).is_some() {
-                self.check(&EffectKind::FsWrite, Some(res)).map_err(OpenError::Denied)?;
-                return Ok(None);
-            }
-            self.check_with(&EffectKind::FsWrite, Some(res), None).map_err(OpenError::Denied)?;
-            let lex = m::lexical_abs(res, &Self::base_for(res));
-            let mut cur = std::fs::File::open("/").map_err(OpenError::Io)?;
-            let mut cur_canon = path_of_open_file(&cur).unwrap_or_else(|| PathBuf::from("/"));
-            for comp in lex.components() {
-                let std::path::Component::Normal(name) = comp else { continue };
-                match fdio::open_dir_at(&cur, name) {
-                    Ok(next) => cur = next,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        self.check_with(&EffectKind::FsWrite, Some(res), Some(cur_canon.join(name))).map_err(OpenError::Denied)?;
-                        GENERATION.fetch_add(1, Relaxed);
-                        match fdio::make_dir_at(&cur, name) {
-                            Ok(()) => {}
-                            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                            Err(e) => return Err(OpenError::Io(e)),
-                        }
-                        cur = fdio::open_dir_at(&cur, name).map_err(OpenError::Io)?;
-                    }
-                    Err(e) => return Err(OpenError::Io(e)),
-                }
-                cur_canon = path_of_open_file(&cur).ok_or_else(|| OpenError::Io(std::io::Error::new(std::io::ErrorKind::Unsupported, "cannot name an open directory")))?;
-            }
-            self.check_with(&EffectKind::FsWrite, Some(res), Some(cur_canon)).map_err(OpenError::Denied)?;
-            Ok(Some(()))
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = op;
-            self.check(&EffectKind::FsWrite, Some(res)).map_err(OpenError::Denied)?;
-            Ok(None)
-        }
-    }
-
-    #[cfg(unix)]
-    fn checked_parent<T>(&self, res: &str, follow_last: bool, op: &mut dyn FnMut(&fdio::Parent) -> std::io::Result<T>) -> Result<Option<T>, OpenError> {
-        use std::sync::atomic::Ordering::Relaxed;
-        if device_effect(&EffectKind::FsWrite, res).is_some() {
-            self.check(&EffectKind::FsWrite, Some(res)).map_err(OpenError::Denied)?;
-            return Ok(None);
-        }
-        let mut lex = m::lexical_abs(res, &Self::base_for(res));
-        for _ in 0..40 {
-            let parent = match fdio::open_parent(&lex) {
-                Ok(p) => p,
-                // the parent cannot be opened (missing, not a directory): the name decides, then the caller sees the error
-                Err(e) => {
-                    self.check(&EffectKind::FsWrite, Some(res)).map_err(OpenError::Denied)?;
-                    return Err(OpenError::Io(e));
-                }
-            };
-            let target = parent.canon.join(&parent.name);
-            self.check_with(&EffectKind::FsWrite, Some(res), Some(target.clone())).map_err(OpenError::Denied)?;
-            // like any granted write: what a path means may change from here on
-            GENERATION.fetch_add(1, Relaxed);
-            match op(&parent) {
-                Ok(v) => return Ok(Some(v)),
-                Err(e) if follow_last && fdio::is_symlink_loop(&e) => {
-                    let link = std::fs::read_link(&target).map_err(OpenError::Io)?;
-                    lex = m::lexical_abs(&link.to_string_lossy(), &parent.canon);
-                }
-                Err(e) => return Err(OpenError::Io(e)),
-            }
-        }
-        Err(OpenError::Io(std::io::Error::from_raw_os_error(libc::ELOOP)))
+        platform::dir_all_op(self, res, op)
     }
 
     fn forget_decisions(&mut self) {
