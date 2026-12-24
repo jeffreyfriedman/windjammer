@@ -132,8 +132,8 @@ impl Sandbox {
             }
         }
         // Winsock finds its service providers through %SystemRoot%: without it every socket fails with os error 10106
-        // ("the requested service provider could not be loaded"), so a network-allowed run cannot connect anywhere
-        // (t-358ccc). Every Windows process has it, so an installed `wj` always does. Probed on Windows: SystemRoot
+        // ("the requested service provider could not be loaded"), so a network-allowed run cannot connect anywhere.
+        // Every Windows process has it, so an installed `wj` always does. Probed on Windows: SystemRoot
         // alone is enough (windir and SystemDrive are not needed), so the sandbox passes that one variable and nothing
         // else from the host.
         if cfg!(windows) {

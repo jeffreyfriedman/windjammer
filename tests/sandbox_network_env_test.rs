@@ -1,4 +1,4 @@
-//! A network-allowed `wj run` in the installed-binary sandbox reaches a loopback server on every OS (t-358ccc).
+//! A network-allowed `wj run` in the installed-binary sandbox reaches a loopback server on every OS.
 //!
 //! The sandbox clears the child's environment. On Windows that once removed `SystemRoot`, without which Winsock cannot
 //! load its service providers: every socket failed with os error 10106 before any connection was tried, so the
