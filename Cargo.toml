@@ -793,3 +793,8 @@ path = "tests/interpreter_std_sync_names_test.rs"
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# `wj test --interpret` uses the manifest directory as the working directory: cargo test --test interp_test_cwd_semantics
+[[test]]
+name = "interp_test_cwd_semantics"
+path = "tests/interp_test_cwd_semantics_test.rs"
