@@ -501,7 +501,7 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
     for rd in &r.report.diagnostics {
         if rd.kind == DiagnosticKind::BadImport {
             let word = rd.message.rsplit("::").next().unwrap_or("").trim_matches('`').to_string();
-            let mut d = Diagnostic::error("WJ0006", rd.message.clone());
+            let mut d = Diagnostic::error(resolve::UNRESOLVED_IMPORT_CODE, rd.message.clone());
             if let Some(sp) = span_for(&rd.location, &word) {
                 d = d.at(sp.with_label("no such module or item"));
             }

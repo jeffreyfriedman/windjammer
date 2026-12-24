@@ -166,6 +166,15 @@ pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[Strin
     }
 }
 
+/// The compiler's code for an import that names nothing the program declares (`BadImport`; `wj check` prints it
+/// as `error[WJ0006]`, the interpreter's load error carries it in parentheses).
+pub const UNRESOLVED_IMPORT_CODE: &str = "WJ0006";
+
+/// The text of the `BadImport` diagnostic: one wording for `wj check`/`wj build` and the interpreter's load.
+pub fn unresolved_import_message(segments: &[String]) -> String {
+    format!("unresolved import `{}`", segments.join("::"))
+}
+
 /// Emit a `BadImport` diagnostic for imports that start inside the program but dead-end.
 fn check_imports(c: &mut Collected<'_>) {
     let mut diags = Vec::new();
@@ -176,7 +185,7 @@ fn check_imports(c: &mut Collected<'_>) {
             }
             diags.push(Diagnostic {
                 kind: DiagnosticKind::BadImport,
-                message: format!("unresolved import `{}`", u.segments.join("::")),
+                message: unresolved_import_message(&u.segments),
                 location: u.location.clone(),
             });
         }
