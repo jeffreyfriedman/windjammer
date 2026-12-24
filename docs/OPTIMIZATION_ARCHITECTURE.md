@@ -15,7 +15,8 @@ page lists only what exists and is exercised by tests. Evidence and numbers:
 
 ## 2. Code generation transforms (live)
 `defer_drop_generation.rs` (`--defer-drop auto|always|never`), `simd_transform.rs`
-(f32 dot-product / array-add loops, Rust target), `constant_folding.rs`, `aosoa_transform.rs`
+(f32 element-wise array-add loops, Rust target; float reductions such as dot products keep
+the source order, ADR-0052), `constant_folding.rs`, `aosoa_transform.rs`
 (advisory SoA sketches).
 
 ## 3. Post-codegen Rust optimizer (live, `src/optimizer/`)

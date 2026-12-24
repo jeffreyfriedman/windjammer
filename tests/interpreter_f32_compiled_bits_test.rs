@@ -2,7 +2,8 @@
 //! as `{:016x}`; the tree walker, the resolved engine, the resolved engine with every loop eager in machine code
 //! (`WJ_JIT_LOOP_HOT=0`) and the COMPILED Rust program (`wj build --no-cargo` + rustc) must print the same bytes
 //! (ADR-0030: an agent comparing `wj run` and `wj run --compiled` sees the same bits). Programs use only
-//! operations whose f32 result Rust defines exactly (no libm function: those are ledger rows L1/L2).
+//! operations whose f32 result Rust defines exactly (no libm function: those are ledger rows L1/L2). The
+//! `dot_product_*` programs hold the f32 and f64 dot products, whose sums keep the source order (ADR-0052).
 //! Soundness: `docs/design/interp-f32-units.md`.
 //!
 //! The `f32_jit_*` programs are pure f32 scalar code (locals, parameters, literals, arithmetic, comparisons, casts and
@@ -68,6 +69,51 @@ fn f32_programs_print_the_same_bits_in_every_engine_and_compiled_rust() {
         assert_eq!(resolved, rust, "{}: resolved engine differs from compiled Rust", p.display());
         assert_eq!(eager, rust, "{}: eager machine-code loops differ from compiled Rust", p.display());
     }
+}
+
+/// Float dot products sum in source order in every engine and in compiled Rust (ADR-0052: no reassociation).
+/// `dot_product_{f32,f64}.wj` print, per row, the bits of a `for` loop's `s += a[i] * b[i]` and of the same sum as a
+/// `while` loop. The compiled program's two columns agree, the walker and the resolved engine print the compiled
+/// bytes, and the empty sum is the accumulator's -0.0. Lengths 0, 3, 4, 5, 8 and 17 with mixed magnitudes, -0.0
+/// products and NaNs: a sum split over 4 or 8 lanes prints other bits (mutant: restore the multi-accumulator
+/// dot-product emission in `codegen/rust/simd_transform.rs`).
+fn dot_product_sums_in_source_order(file: &str, neg_zero: &str) {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_parity").join(file);
+    let rust = compiled(&p);
+    let mut bad = Vec::new();
+    let rows: Vec<Vec<&str>> = rust.lines().map(|l| l.split_whitespace().collect()).collect();
+    if rows.len() < 14 {
+        bad.push(format!("expected at least 14 rows, compiled Rust printed:\n{rust}"));
+    }
+    for r in &rows {
+        if r.len() != 3 || r[1] != r[2] {
+            bad.push(format!("compiled `for` sum differs from the source-order sum: {}", r.join(" ")));
+        }
+        if r.first() == Some(&"empty") && r.get(1) != Some(&neg_zero) {
+            bad.push(format!("the empty sum is not -0.0 ({neg_zero}): {}", r.join(" ")));
+        }
+    }
+    for (engine, out) in [("walker", interpreted(&p, "walker", None)), ("resolved", interpreted(&p, "resolved", None))] {
+        for (i, c) in out.lines().zip(rust.lines()) {
+            if i != c {
+                bad.push(format!("{engine} `{i}` vs compiled `{c}`"));
+            }
+        }
+        if out.lines().count() != rust.lines().count() {
+            bad.push(format!("{engine} printed {} rows, compiled Rust {}", out.lines().count(), rust.lines().count()));
+        }
+    }
+    assert!(bad.is_empty(), "{file}:\n{}", bad.join("\n"));
+}
+
+#[test]
+fn f32_dot_products_sum_in_source_order() {
+    dot_product_sums_in_source_order("dot_product_f32.wj", "80000000");
+}
+
+#[test]
+fn f64_dot_products_sum_in_source_order() {
+    dot_product_sums_in_source_order("dot_product_f64.wj", "8000000000000000");
 }
 
 /// stderr of the eager machine-code run with `WJ_JIT_DEBUG`: the `[jit]` verdicts and the counter lines.

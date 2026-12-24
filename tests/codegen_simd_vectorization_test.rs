@@ -10,7 +10,8 @@
     feature = "codegen_tests",
 ))]
 
-//! Codegen emits SIMD (`std::arch`) for simple f32 dot loops on native Rust targets.
+//! Codegen emits SIMD (`std::arch`) for f32 element-wise loops on native Rust targets, and keeps
+//! float reductions such as dot products as the scalar source-order loop (ADR-0052).
 
 use windjammer::analyzer::Analyzer;
 use windjammer::codegen::rust::CodeGenerator;
@@ -32,7 +33,7 @@ fn parse_and_generate_rust(code: &str, filename: &str) -> String {
 }
 
 #[test]
-fn rust_backend_emits_simd_intrinsics_for_f32_dot_loop() {
+fn rust_backend_keeps_f32_dot_loop_scalar_in_source_order() {
     let input = r#"
 pub fn wj_dot(a: Vec<f32>, b: Vec<f32>) -> f32 {
     let mut sum: f32 = 0.0
@@ -45,29 +46,22 @@ pub fn wj_dot(a: Vec<f32>, b: Vec<f32>) -> f32 {
 
     let generated = parse_and_generate_rust(input, "simd_dot_test.wj");
 
-    #[cfg(target_arch = "x86_64")]
-    {
+    for marker in [
+        "std::arch",
+        "is_x86_feature_detected",
+        "_mm256_",
+        "_mm_",
+        "vld1q_f32",
+        "vfmaq_f32",
+        "__wj_len",
+    ] {
         assert!(
-            generated.contains("is_x86_feature_detected!(\"avx\")"),
-            "expected runtime AVX dispatch in SIMD emission"
-        );
-        assert!(
-            generated.contains("_mm256_loadu_ps") && generated.contains("_mm_loadu_ps"),
-            "expected AVX256 and SSE SIMD paths on x86_64, got excerpt:\n{}",
+            !generated.contains(marker),
+            "a float reduction must stay a scalar loop in source order, found `{}` in:\n{}",
+            marker,
             &generated[..generated.len().min(3500)]
         );
     }
-    #[cfg(target_arch = "aarch64")]
-    assert!(
-        generated.contains("vld1q_f32"),
-        "expected NEON loads in SIMD dot emission"
-    );
-
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    assert!(
-        generated.contains("__wj_len"),
-        "portable fallback should clamp iterated length (__wj_len)"
-    );
 }
 
 #[test]
