@@ -26,6 +26,7 @@ mod project;
 mod rust_calls;
 mod rust_surface_health;
 mod for_iterable;
+mod internal_std;
 mod match_variants;
 pub mod run_cache;
 pub mod shared_cache;
@@ -121,7 +122,15 @@ fn keyed_inputs(program: &Program) -> Vec<(String, String)> {
     let mut keyed = program.sources.clone();
     if let Some(manifest) = effects::manifest_path(path) {
         let dir = manifest.parent().unwrap_or(path).to_path_buf();
-        for extra in [manifest.clone(), dir.join(crate::ir::effect_facts::lock::LOCK_FILE)].into_iter().chain(dep_sources::input_paths(&dir)).chain(crate::package::rust_surface::surface_files(&dir)) {
+        for extra in [
+            manifest.clone(),
+            dir.join(crate::ir::effect_facts::lock::LOCK_FILE),
+        ]
+        .into_iter()
+        .chain(dep_sources::input_paths(&dir))
+        .chain(crate::package::rust_surface::surface_files(&dir))
+        .chain(internal_std::other_inputs(&dir))
+        {
             if let Ok(t) = std::fs::read_to_string(&extra) {
                 keyed.push((extra.display().to_string(), t));
             }
@@ -181,13 +190,36 @@ fn mutability(program: &Program) -> Checked {
 }
 
 /// The `WJ0006` diagnostics for bare `use` of a module that does not exist (`use state_model` with no such module
-/// beside the file or in the project, in the standard library or in `wj.toml`), exactly as `wj check` reports them.
+/// beside the file or in the project, in the standard library or in `wj.toml`), of `use std::<name>` std does not have,
+/// and of an internal std module named by the program or a dependency (`internal_std`), exactly as `wj check` reports them.
 fn missing_modules(program: &Program) -> Checked {
     program.checked(silent(|| {
         finish(project::module_imports_only(
             &program.root,
             program.parsed(),
         ))
+    }))
+}
+
+/// The refusals of `internal_std` (`WJ0006`): an internal std module (`std::caps`) named by the program or a dependency,
+/// and `use std::<name>` std does not have (`stdlib_surface::std_modules::exists`) in the program's own files; and with
+/// `paths`, those of `std_calls::refusals` for a `std::` path, call or import naming something std does not declare. Exactly as `wj check`
+/// reports them. `wj run --compiled` runs both before it generates code; `wj build` runs the path part (the module part
+/// is in `missing_modules`).
+fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
+    program.checked(silent(|| {
+        let refs = program.code();
+        let mut out = Vec::new();
+        if modules {
+            internal_std::run(&program.root, &refs, true, &mut out);
+        }
+        if paths {
+            // a path std does not declare would lower to Rust's own `std`, past the effect analysis and the grant
+            // (`WJ0006`, and `WJ0002` for a function a module of the function table does not have: `std::fs::hard_link`)
+            std_calls::refusals(&program.root, &refs, &mut out);
+            std_calls::dependency_refusals(&program.root, &mut out);
+        }
+        finish(out)
     }))
 }
 

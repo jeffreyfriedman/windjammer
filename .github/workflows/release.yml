@@ -1,5 +1,7 @@
 name: Release
 
+# Builds the binaries and the Docker image for a tag. The crates are published by publish.yml alone.
+
 on:
   push:
     tags:
@@ -155,21 +157,6 @@ jobs:
           asset_path: ./${{ matrix.asset_name }}.zip
           asset_name: ${{ matrix.asset_name }}.zip
           asset_content_type: application/zip
-
-  publish-crates-io:
-    name: Publish to crates.io
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v6
-      
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-      
-      - name: Publish to crates.io
-        run: cargo publish --token ${{ secrets.CARGO_TOKEN }}
-        continue-on-error: true  # Don't fail if already published
 
   publish-docker:
     name: Publish Docker Image

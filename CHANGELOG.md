@@ -7,6 +7,7 @@ what is in the tree beyond the 2026-07-07 0.50.0 snapshot.
 ## [Unreleased]
 
 ### Fixed
+- **A `./**` write grant never reaches the manifest, a lock file or a program source under another spelling of its name.** Programs compiled to Go and JavaScript compared `wj.toml`, `*.wj-capabilities.lock` and `*.wj` case-sensitively, so on macOS and Windows a new `WJ.TOML` or `MAIN.WJ` was allowed where Rust and the interpreter denied it. All three now compare every case-equivalent spelling, Unicode included (APFS reads the Kelvin sign as `k` and the long s as `s`), on every OS. An exact grant still names any file.
 - **A build run inside another process no longer hides that process's output.** The quiet in-process build that `wj` uses to predict integer widths pointed descriptors 1 and 2 at `/dev/null` for the whole build, so anything another thread wrote meanwhile (a concurrent test's result line, a server's log) vanished. The build pipeline now prints through one narration switch that is quiet only on the thread running the quiet build and on the worker threads it hands work to; no descriptor is touched and other threads' output is untouched.
 - **A tuple variant of an enum declared in an inline `mod` block types its literal payload from the declaration.** With `mod shapes { pub enum Token { Num(int) } }` and `use shapes::Token`, an unannotated `let t = Token::Num(9)` (or `shapes::Token::Num(9)`) was emitted as `Token::Num(9_i32)` and failed to build (E0308); only `let t: Token = ..` worked. The payload types of enums in nested modules are now registered under their module path, so the literal takes the declared width (`9_i64`), and two modules that each declare a `Token::Num` keep their own widths.
 - **`wj run --allow fs.write=$TMP/**` grants the system temp directory**, as `$TMP` already does in a `[capabilities]` table, so a program that keeps scratch files in `env::temp_dir()` names one grant on every OS. The verified example `std_fs_roundtrip` used `/tmp`, which on Windows is a folder at the root of the drive: it passed or failed by test order (it failed whenever nothing earlier in the run had created that folder).
@@ -19,6 +20,7 @@ what is in the tree beyond the 2026-07-07 0.50.0 snapshot.
 - **Two traits of one name in different modules stay two traits**, in `--interpret` and in `wj check`. Each impl is matched to the trait its scope names (`use`, `as`, a qualified path), so `impl Port for Socket` must define the `open` its own `Port` requires, and `use a::Show as S; impl S for P` keeps `Show`'s default methods.
 - **An iterator adapter on a call that returns a list collects owned items.** `env::args().skip(1).collect()` (and `f().take(n)`, `f().filter(..)` where `f()` returns a list) compiled to `.iter().skip(1).collect::<Vec<String>>()`, which rustc rejects (E0277: a `Vec<String>` built from `&String` items); it now gets the same owning step as a local list (`.map(|s| s.to_string())`, `.copied()`, `.cloned()`).
 - **An `extern fn` nothing serves fails where it is called, not the whole program.** A package that declares one host function without a bridge used to be refused before `main`, even when the call never runs. Now `wj run --interpret` starts, prints a `warning[ffi.extern_fn]` naming the extern and its call site, and the call traps with the same `[ffi.extern_fn]` refusal and span if it executes, whatever route reached it (direct call, closure, fn value, method, trait default body, another module, `spawn`, and a `static` or `const` initializer, which runs lazily on first read, so a trap there comes after `main` has started); under `wj test --interpret` only the tests that reach the call fail. The default `wj run` still picks the compiled path for such a program, since the compiled build links the extern.
+- **Interpreted JSON decodes a `json::Value` field, and reads every field's type in the module that declares it.** `json.parse_string` into a struct with a `json::Value` field (also inside `Option`, `Vec`, `Map` or an enum payload), or into `json::Value` itself, failed under `--interpret` with "no module `json` is in scope" while the compiled build decoded it. The decoder also looked up the types of an imported struct's fields in the calling module, so a caller that declared a type of the same name got its own type decoded; the declaring module's scope now decides, as in compiled builds.
 - **Many `wj` processes starting cold at once no longer lose standard library files.** The first `wj` to unpack the built-in `std`, its metadata and the runtime crate into the shared temp-dir cache could delete a copy another `wj` was reading, which showed up as missing `std` modules or a failed build that passed on rerun. Each writer now stages a whole copy of its own, marks it complete and moves it into place in one step; a complete copy is never deleted, and `wj clean --tmp` never treats the shared cache as stale scratch.
 - **`min`, `max` and the ordering methods exist only where a type declares them**, the same in `wj check`, both interpreters and compiled builds. `lo.min(v)` on a struct without `Ord` used to pass `wj check` and return a whole struct interpreted (a field-by-field compare) while the compiled build refused it; now it is `WJ0015` (``no method `min` found for `V` ``) at the call, in a loop, a closure (typed or untyped) or a direct call. A struct gets the methods from `@derive(Ord)`, an `impl Ord` (whose own `cmp` now decides in the interpreters too, as compiled) or its own `min`; numbers keep theirs. In a generic function `x.min(y)` needs a bound that provides it (``no method `min` found for type parameter `T` ``, the help names `T: Ord`), and a call passing a struct without `Ord` for `T: Ord` is `WJ0017` (``trait bound not satisfied: `V: Ord` ``). The interpreters apply the same rule at run time to `cmp`, `partial_cmp`, `lt`/`le`/`gt`/`ge`, values inside `Option`/`Result`/lists and `Iterator::min`/`max` (floats included, as compiled). `@derive(Ord)` methods are also known to `wj check`, which used to reject a direct `a.min(b)` on a derived-`Ord` struct.
 - **A write through a trait method is the caller's** (SPEC-OWN-004): `fn f(d: impl T) { d.t() }`, and the same with `<D: T>`, `where D: T`, `dyn T` or `T::t(d)`, changes the caller's value in compiled builds too when an implementation of `t` writes a field; it was silently lost for a type the compiler copies. The caller's variable needs `mut` (`WJ0051`, `wj fix` adds it), also when the call passes through a function in another file; a builder (`fn with(self) -> Self`) hands its receiver back and asks nothing of the caller.
@@ -26,6 +28,8 @@ what is in the tree beyond the 2026-07-07 0.50.0 snapshot.
 - **Operator impls and numeric generics** (compiler gaps found writing a math package): `impl Add for V` without `type Output` compiles (the output is the operator method's return type); a type with several impls of one operator (`Mul<f32>` and `Mul<V>`) picks the impl by the right operand's declared type in the interpreter and the compiler, and an unsuffixed literal takes the impl's parameter width; `let a: P<f32> = P::new(3.0)` types the literal `f32`; `T: Add<Output = T>` parses and is emitted; operator traits named as supertraits or impl bounds are imported; a generic impl that clones `self` gets `T: Clone`; `PI.to_degrees()` on an imported constant is a method call; literals in shifts and masks take the width of `to_bits()` (`u32` for `f32`). Interpreter: `f32`/`f64` `to_le_bytes`/`to_be_bytes`, `from_le_bytes`/`from_be_bytes` on every integer and float type, and `f32` comparisons round the literal to `f32` (`v == 0.1` agrees with the compiled result). `[dev-dependencies]` path dependencies are visible to `wj test` (interpreted and compiled) and not to the library build.
 
 ### Changed
+- **The minimum Rust is 1.100.1**, the release `rust-toolchain.toml` pins (it was 1.90). `cargo build` on an older toolchain now says so instead of failing in a dependency.
+- **`std::db` is built on sqlx 0.9 and SQLite 3.54.1** (sqlx 0.8 and SQLite 3.46 before), in the interpreter and in compiled builds. SQLite versions before 3.54.0 can return uninitialized memory when a program opens a database with a crafted `-wal` file next to it (CVE-2026-119375).
 - **`wj build` parses the program once for all the checks that run before code generation.** The checks that stop a build,
   the capability check and the whole checker behind it used to parse every file again for each check, and the capability
   check never freed its copy, so a library build started with all of them in memory. They now read one parse, freed before
@@ -1655,7 +1659,7 @@ The missing tools (`complete_code`, `suggest_fix`, `get_references`, `list_symbo
 **AI-Powered Development with MCP Server** 🤖🚀
 
 ### Summary
-v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assistants like Claude and [consumer] to deeply understand, analyze, and generate Windjammer code. This release implements the [MCP 2025-06-18 specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), providing a standard interface for AI-powered development tools.
+v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assistants like Claude and other assistants to deeply understand, analyze, and generate Windjammer code. This release implements the [MCP 2025-06-18 specification](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports), providing a standard interface for AI-powered development tools.
 
 ### Added - MCP Server (`windjammer-mcp`) 🤖
 
@@ -1676,7 +1680,7 @@ v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assi
 
 **Integration:**
 - ✅ **Claude Desktop** - JSON config for seamless integration
-- ✅ **[consumer]/Other AI** - Standard MCP protocol support
+- ✅ **Other AI** - Standard MCP protocol support
 - ✅ **Python Example** - Full integration example provided
 - ✅ **Input Validation** - JSON schema validation for all tool parameters
 - ✅ **Security** - DoS protection, input size limits, sandboxing
@@ -1707,12 +1711,12 @@ v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assi
 - Claude Desktop setup guide
 - 6 use case examples (parse, generate, explain, refactor, search, types)
 - Available tools table
-- Advanced integration ([consumer], custom)
+- Advanced integration (custom)
 - Benefits and troubleshooting
 
 **COMPARISON.md:**
 - Added "AI Assistant Integration" row to tooling table
-- Windjammer: ✅ MCP server for Claude/[consumer]
+- Windjammer: ✅ MCP server for Claude and other assistants
 - Rust/Go: ⚠️ Generic tools only
 - Updated verdict to highlight AI-powered development
 
@@ -1762,7 +1766,7 @@ v0.31.0 introduces the **Model Context Protocol (MCP) server**, enabling AI assi
 
 **Marketing Impact:**
 - "AI-Native Language" positioning
-- Appeals to developers using Claude/[consumer]
+- Appeals to developers using Claude and other assistants
 - Demonstrates innovation and forward-thinking
 - Lowers learning curve with AI assistance
 

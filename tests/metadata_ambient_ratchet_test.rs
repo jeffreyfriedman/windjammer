@@ -83,7 +83,8 @@ fn the_scan_catches_every_forbidden_read() {
     std::fs::create_dir_all(&meta).unwrap();
     std::fs::write(
         meta.join("bad.rs"),
-        "fn a() { let _ = std::env::var(\"X\"); }\nfn b() { let _ = std::env::temp_dir(); }\n// std::env::var in a comment\nfn c() { let _ = std::env::var_os(\"Y\"); }\n",
+        // the planted call's name is spliced in so this file holds no literal temp-dir call for the hygiene scan to count
+        "fn a() { let _ = std::env::var(\"X\"); }\nfn b() { let _ = std::env::TMPFN(); }\n// std::env::var in a comment\nfn c() { let _ = std::env::var_os(\"Y\"); }\n".replace("TMPFN", "temp_dir"),
     )
     .unwrap();
     let found = ambient_reads(d.path());

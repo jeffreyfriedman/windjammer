@@ -3,20 +3,11 @@
 
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
 use crate::parser::Type;
-mod clone_impls; mod generic_returns; mod glob_reexports;
-
-/// The runtime crate's Rust sources as `(module path relative to src/, text)`, read from the copy baked into the
-/// binary (`embedded_assets`): no directory is materialized or consulted, so the scan is the same on every target,
-/// from every working directory, and in the browser playground (ADR-0034).
-/// `…/src/http.rs` -> `http`; `…/src/platform/native/net.rs` -> `platform::native::net`.
-fn embedded_runtime_sources() -> impl Iterator<Item = (String, &'static str)> {
-    crate::embedded_assets::files(crate::embedded_assets::Asset::RuntimeCrate)
-        .iter()
-        .filter_map(|(rel, bytes)| {
-            let inner = rel.strip_prefix("src/")?.strip_suffix(".rs")?;
-            Some((inner.replace('/', "::"), std::str::from_utf8(bytes).ok()?))
-        })
-}
+mod clone_impls;
+pub mod embedded_sources;
+mod generic_returns;
+mod glob_reexports;
+use embedded_sources::embedded_runtime_sources;
 
 /// Scan windjammer-runtime source files and populate the registry
 pub fn populate_runtime_signatures(registry: &mut SignatureRegistry) -> Result<(), String> {

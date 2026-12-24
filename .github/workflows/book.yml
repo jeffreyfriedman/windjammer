@@ -23,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -60,8 +62,21 @@ jobs:
           cargo build --release --features cli --bin wj --bin wj-docs
           ./target/release/wj run --interpret scripts/book/playground_check.wj -- ./target/release/wj ./target/release/wj-docs "$RUNNER_TEMP/playground-check"
 
+      # Generated pages are built, never committed: the reference pages, the book's reference chapter, llms*.txt and the
+      # error catalog are written in place (gitignored) before mdbook reads them, then served with the site.
+      - name: Build the generated pages
+        run: ./target/release/wj-docs build
+
       - name: Build the book
         run: mdbook build docs/book
+
+      - name: Add the reference pages, the error catalog and llms.txt to the site root (genfiles::site_url)
+        run: |
+          mkdir -p target/book/reference
+          cp docs/reference/*.md target/book/reference/
+          cp llms.txt llms-full.txt target/book/
+          mkdir -p target/book/errors
+          cp docs/errors/errors.md target/book/errors/
 
       # The playground (ADR-0034) is a static page next to the book: the interpreter compiled to WebAssembly, the Worker
       # and the TypeScript sandbox. The pages' "Run" links point at it; the browser tests stay out of the site.

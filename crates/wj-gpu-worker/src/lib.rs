@@ -1,4 +1,4 @@
-//! The Windjammer GPU worker and its client (`[consumer]` design `interp-gpu-worker.md`).
+//! The Windjammer GPU worker and its client (`internal-docs` design `interp-gpu-worker.md`).
 //!
 //! A sandboxed `wj` cannot open a GPU device. The worker, started outside the sandbox by the exact command
 //! `wj-gpu-worker serve`, runs compute kernels for it over a fixed spool directory: the client writes a job file

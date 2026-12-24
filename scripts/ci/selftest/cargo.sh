@@ -13,6 +13,7 @@
 #   FAKE_ONLY_TARGET=1  FAKE_FAIL* / FAKE_IGNORE apply to `--test TARGET` / `--lib` runs only, not to the `all` binary
 #   FAKE_EXIT101=1      cargo exits 101 with no failed test at all
 # fake cargo: `... -- --list` prints $FAKE_TESTS as `name: test`; a run prints one line per test containing any filter argument
+# FAKE_LIST_DUP=NAME: `--list` prints NAME once more (a doubled #[test] attribute); a run still prints it once
 # FAKE_ARGS_LOG=FILE: every test run appends its arguments; FAKE_FAIL_RUN=N with FAKE_COUNTER=FILE: FAKE_FAIL fails on the Nth run only (a flake);
 # FAKE_NOBLOCK=1: the failure prints no `---- NAME stdout ----` block, as libtest does for empty captured output
 # (a failing test: FAKE_FAIL=NAME); `mutants` prints "$FAKE_MUTANTS mutants tested".
@@ -26,7 +27,7 @@ if echo "$*" | grep -q -- "--list"; then
     for a in "$@"; do [ "$prev" = "--test" ] && tgt=$a; prev=$a; done
     flt=""; seen=0
     for a in "$@"; do if [ "$seen" = 1 ]; then case "$a" in -*) ;; *) flt=$a ;; esac; fi; [ "$a" = "--list" ] && seen=1; done
-    if echo "$*" | grep -q -- "--lib"; then grep -F -- "$flt" "$FAKE_TESTS" | sed "s/\$/: test/"; elif [ -n "$tgt" ] && [ "$tgt" != all ]; then grep "^$tgt::" "$FAKE_TESTS" | sed "s/\$/: test/"; else sed "s/\$/: test/" "$FAKE_TESTS"; fi; echo; echo "$(wc -l < "$FAKE_TESTS" | tr -d " ") tests, 0 benchmarks"; exit 0
+    if echo "$*" | grep -q -- "--lib"; then grep -F -- "$flt" "$FAKE_TESTS" | sed "s/\$/: test/"; elif [ -n "$tgt" ] && [ "$tgt" != all ]; then grep "^$tgt::" "$FAKE_TESTS" | sed "s/\$/: test/"; else sed "s/\$/: test/" "$FAKE_TESTS"; fi; [ -z "${FAKE_LIST_DUP:-}" ] || echo "$FAKE_LIST_DUP: test"; echo; echo "$(wc -l < "$FAKE_TESTS" | tr -d " ") tests, 0 benchmarks"; exit 0
 fi
 echo "$*" >> "${FAKE_ARGS_LOG:-/dev/null}"
 runno=1

@@ -78,14 +78,14 @@ known_violations = []
 layer = "driver"
 owner_stage = "toolchain identity, pins, doctor, install"
 module_md = "src/toolchain/MODULE.md"
-allowed_imports = ["cargo_cache", "platform"]
+allowed_imports = ["cargo_cache", "platform", "git"]
 known_violations = []
 
 [modules.cli]
 layer = "driver"
 owner_stage = "command-line subcommands"
 module_md = "src/cli/MODULE.md"
-allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "doctest", "ejector", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "formatter", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "intrinsics", "ir", "lexer", "linter", "mem_report", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "reduce", "resolve", "rust_integration_tests", "source_map", "stdlib_scanner", "stdlib_surface", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_runner", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "toolchain", "platform", "narration"]
+allowed_imports = ["agent_index", "analyzer", "auto_clone", "auto_fix", "build_utils", "cargo_cache", "cargo_toml", "check", "codegen", "compiler", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "doctest", "ejector", "embedded_assets", "error", "error_catalog", "error_codes", "error_handling", "error_mapper", "error_statistics", "errors", "ffi", "formatter", "fuzzy_matcher", "ide_analysis", "inference", "interpreter", "intrinsics", "ir", "lexer", "linter", "mem_report", "metadata", "module_system", "optimizer", "package", "parser", "parser_impl", "plugin", "project_paths", "reduce", "resolve", "rust_integration_tests", "source_map", "stdlib_scanner", "stdlib_surface", "syntax_highlighter", "syntax_highlighter_stub", "test_module_gate", "test_runner", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "toolchain", "platform", "narration", "git"]
 known_violations = []
 
 [modules.cli_args]
@@ -302,7 +302,7 @@ known_violations = ["type_classification"]
 layer = "tooling"
 owner_stage = "standalone front-end checker (wj check)"
 module_md = "src/check/MODULE.md"
-allowed_imports = ["program_analysis", "analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "embedded_assets", "error", "error_codes", "error_mapper", "errors", "ffi", "fuzzy_matcher", "inference", "intrinsics", "ir", "lexer", "linter", "metadata", "module_system", "package", "optimizer", "parser", "parser_impl", "project_paths", "resolve", "source_map", "stdlib_scanner", "stdlib_surface", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "typing", "wjsl", "platform"]
+allowed_imports = ["program_analysis", "analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "diagnostics", "embedded_assets", "error", "error_codes", "error_mapper", "errors", "ffi", "fuzzy_matcher", "inference", "intrinsics", "ir", "lexer", "linter", "metadata", "module_system", "package", "optimizer", "parser", "parser_impl", "project_paths", "resolve", "source_map", "stdlib_scanner", "stdlib_surface", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "typing", "wjsl", "platform", "git"]
 known_violations = []
 
 [modules.reduce]
@@ -365,7 +365,7 @@ known_violations = []
 layer = "tooling"
 owner_stage = "package management (stubs)"
 module_md = "src/package/MODULE.md"
-allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "toolchain", "platform", "narration"]
+allowed_imports = ["analyzer", "auto_clone", "codegen", "compiler_config", "component_analyzer", "config", "debug_env", "quiet_panics", "decorator_registry", "error", "error_codes", "errors", "ffi", "fuzzy_matcher", "inference", "ir", "lexer", "module_system", "optimizer", "parser", "parser_impl", "project_paths", "source_map", "stdlib_scanner", "test_module_gate", "test_utils", "type_classification", "type_display", "type_inference", "type_registry", "wjsl", "stdlib_surface", "toolchain", "platform", "narration", "git"]
 known_violations = []
 
 [modules.parser]
@@ -555,6 +555,13 @@ module_md = "src/program_analysis/MODULE.md"
 allowed_imports = ["analyzer", "debug_env", "quiet_panics", "ir", "parser", "platform"]
 known_violations = []
 
+[modules.git]
+layer = "support"
+owner_stage = "the one place a git child process is built (verbatim-path rewrite via platform; gate tests/git_spawn_gate_test.rs)"
+module_md = ""
+allowed_imports = ["platform"]
+known_violations = []
+
 [modules.platform]
 layer = "support"
 owner_stage = "the one place the compiler branches on the operating system (docs/design/platform-boundary.md)"
@@ -599,6 +606,13 @@ known_violations = []
 "src/check/test_api.rs" = "entry points for the test suites and tools that no `wj` command calls: `compiler_identity_of` (verdict-cache tests key entries by the binary they run), `predicted_moves` (the WJ0007 precision gates) and `taint_findings_sources` (the WJ0173 oracle, tests/taint_flow_test.rs)"
 "src/cargo_cache/test_api.rs" = "entry point for the cache tests: `enforce_size_budget_for_test` runs the size budget with a budget the test picks (tests/cargo_cache_active_test.rs); `wj` always uses the configured budget"
 "src/compiler_database.rs" = "Salsa query pipeline (tokenize .. generate_rust, compile_file) specified by its in-file tests; only `CompilerDatabase::new` is called (salsa_library_build), the main pipeline does not consult the queries yet"
+"src/interpreter/test_api.rs" = "entry points for the interpreter's test suites that no `wj` command calls: `widths_text_of_source` (the width-share staleness gate) and `type_key_builds` (tests/interpreter_type_keys_test.rs)"
+"src/interpreter/runner/test_api.rs" = "the share-aware test loops `run_specs_shared`/`run_specs_shared_with` (tests/interpreter_parseshare_test.rs, interpreter_widthshare_test.rs); `wj test --interpret` calls the one loop they wrap with its own switches"
+"src/interpreter/builtins/test_api.rs" = "registry queries for the parity gates: `method_names` (tests/interpreter_method_parity_test.rs) and `methods_of` (tests/std_lowering_table_test.rs)"
+"src/test_runner/test_api.rs" = "`discover_specs`, the discovery of `wj test --interpret` as specs, for the interpreter share tests (the command itself builds its specs with `specs_for`)"
+"src/typing/test_api.rs" = "`CoreSurface::parse_sources`: the std-surface gates parse the .wji files on disk so a planted mistake is seen without rebuilding the compiler"
+"src/wjsl/test_api.rs" = "`transpile_wjsl`: the shader tests transpile WJSL source text; no `wj` command exposes the shader transpiler"
+"src/codegen/rust/ir_cutover_test_api.rs" = "`IrCutoverConfig::all_enabled`: the config tests (tests/compiler_config_test.rs, ir_cutover_codegen_test.rs) assert the default is the full cutover"
 "src/interpreter/host_api.rs" = "entry points for hosts outside src/ that embed the interpreter: `guard_stack_bytes` is called by crates/windjammer-playground (the wasm host); `set_one_thread_tasks` picks the task mode (tests/interpreter_one_thread_tasks_test.rs; always on in wasm32)"
 "src/ffi/" = "experimental C header / IDL generation from module metadata (WJ-IMPL-02, ADR-0012); no `wj` command exposes it yet"
 "src/test_utils.rs" = "arena AST builders for integration tests"

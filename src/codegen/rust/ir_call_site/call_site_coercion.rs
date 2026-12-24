@@ -1007,20 +1007,14 @@ impl<'ast> CodeGenerator<'ast> {
             sig =
                 crate::codegen::rust::call_signature_resolution::finalize_call_site_signature(sig);
         }
-        crate::codegen::rust::signature_promotion::restore_stdlib_collection_key_contract(
-            &mut sig,
-            Some(callee_name),
-        );
+        self.restore_std_collection_key_contract(&mut sig, callee_name, receiver_type_name);
         if let Some(recv) = crate::codegen::rust::stdlib_method_traits::collection_key_receiver_type(
             callee_name,
             receiver_type_name,
             &sig,
         ) {
             let map_qualified = format!("{recv}::{}", method_simple);
-            crate::codegen::rust::signature_promotion::restore_stdlib_collection_key_contract(
-                &mut sig,
-                Some(&map_qualified),
-            );
+            self.restore_std_collection_key_contract(&mut sig, &map_qualified, receiver_type_name);
         }
         // Lexical identity is final: the refreshes above read bare-name keys, and a same-named function of another
         // module (`draft(string, string)` beside this file's `draft(int, int)`) is never this call's callee.
