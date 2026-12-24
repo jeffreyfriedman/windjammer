@@ -351,21 +351,41 @@ fn main() {
 }
 "#;
 
+/// Connects to a server that `child` is starting (a compiled run builds first), for at most `SERVER_START_LIMIT`.
+/// Fails at once, with the child's output, if the child exits without listening. On Windows a refused loopback
+/// connect takes about 2 s (the stack retries the SYN), so an unchecked retry loop of 1200 tries waited about
+/// 46 minutes when the server had already died.
+fn connect_to_child_server(mut child: std::process::Child, addr: &str) -> (TcpStream, std::process::Child) {
+    let target: std::net::SocketAddr = addr.parse().unwrap();
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            let o = child.wait_with_output().unwrap();
+            panic!("the Windjammer server exited ({status}) before it listened\n{}", show(&o));
+        }
+        if let Ok(c) = TcpStream::connect_timeout(&target, Duration::from_millis(250)) {
+            return (c, child);
+        }
+        if start.elapsed() > SERVER_START_LIMIT {
+            let _ = child.kill();
+            let o = child.wait_with_output().unwrap();
+            panic!("the Windjammer server never listened within {SERVER_START_LIMIT:?}\n{}", show(&o));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Long enough for a cold compiled build on a slow CI runner (the old loop allowed about 300 s on Linux and macOS).
+const SERVER_START_LIMIT: Duration = Duration::from_secs(300);
+
 fn server_against_rust_client(flags: &[&str]) {
     let d = project(&[("server.wj", SERVER)]);
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let addr = format!("127.0.0.1:{port}");
     let child = Command::new(WJ).arg("run").args(flags).arg(d.path().join("server.wj")).arg(&addr).current_dir(d.path()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
-    // a compiled run builds first: keep trying for a while
-    let mut s = None;
-    for _ in 0..1200 {
-        if let Ok(c) = TcpStream::connect(&addr) {
-            s = Some(c);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    let mut s = s.expect("the Windjammer server never listened");
+    let (mut s, child) = connect_to_child_server(child, &addr);
+    // the server closes after `bye`; a server that stops answering fails the test instead of stalling the suite
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
     s.write_all(b"one\ntwo\n").unwrap();
     s.shutdown(std::net::Shutdown::Write).unwrap();
     let mut reply = String::new();
@@ -373,6 +393,21 @@ fn server_against_rust_client(flags: &[&str]) {
     let o = child.wait_with_output().unwrap();
     assert_eq!(reply, "ONE\nTWO\nbye 2\n", "{}", show(&o));
     assert!(text(&o).ends_with("served 2 lines\n"), "{}", show(&o));
+}
+
+/// A server that exits without listening fails the test within seconds, not after the whole retry budget.
+#[test]
+fn a_server_that_exits_before_listening_fails_fast() {
+    let d = project(&[("quits.wj", "fn main() {\n    println(\"not listening\")\n}\n")]);
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let addr = format!("127.0.0.1:{port}");
+    let child = Command::new(WJ).arg("run").args(INTERP).arg(d.path().join("quits.wj")).arg(&addr).current_dir(d.path()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let start = Instant::now();
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| connect_to_child_server(child, &addr)));
+    let took = start.elapsed();
+    let msg = r.err().and_then(|e| e.downcast_ref::<String>().cloned()).expect("connected to a program that never listened");
+    assert!(msg.contains("exited") && msg.contains("before it listened") && msg.contains("not listening"), "{msg}");
+    assert!(took < Duration::from_secs(60), "took {took:?}");
 }
 
 #[test]
