@@ -1,8 +1,9 @@
 //! `#[cfg(..)]` on crate items, evaluated for the features the build enables.
 //!
-//! `test` and `doc` are off (not part of a dependency's API); `feature = ".."` follows the enabled set;
-//! `not`/`all`/`any` combine. Anything that depends on the target (`unix`, `target_os`, ...) is `Unknown`:
-//! the generator reports such an item instead of assuming the host's answer is every user's answer.
+//! `test` and `doc` are off (not part of a dependency's API); `feature = ".."` follows the enabled
+//! set; `not`/`all`/`any` combine. Anything that depends on the target (`unix`, `target_os`, ...)
+//! is `Unknown`: the generator reports such an item instead of assuming the host's answer is every
+//! user's answer.
 
 use std::collections::BTreeSet;
 use syn::punctuated::Punctuated;
@@ -40,9 +41,10 @@ impl Target {
         t
     }
 
-    /// The target the host is built for (the default of the `rustc` that Cargo runs, named by `RUSTC` through the
-    /// toolchain's environment gateway); `None` when `rustc` cannot be run, and then every target key is `Unknown`.
-    /// Each call runs `rustc --print cfg`: [`HostTarget`] keeps the answer.
+    /// The target the host is built for (the default of the `rustc` that Cargo runs, named by
+    /// `RUSTC` through the toolchain's environment gateway); `None` when `rustc` cannot be run,
+    /// and then every target key is `Unknown`. Each call runs `rustc --print cfg`:
+    /// [`HostTarget`] keeps the answer.
     fn host() -> Option<Target> {
         let rustc = crate::toolchain::env::get("RUSTC").unwrap_or_else(|| "rustc".to_string());
         let out = std::process::Command::new(rustc)
@@ -59,8 +61,9 @@ impl Target {
     }
 }
 
-/// The target the host is built for, asked of `rustc` at most once, on first use. The run that plans a host owns it and
-/// hands it to every package, so it is neither a static nor asked per package.
+/// The target the host is built for, asked of `rustc` at most once, on first use. The run that
+/// plans a host owns it and hands it to every package, so it is neither a static nor asked per
+/// package.
 #[derive(Default)]
 pub struct HostTarget(std::cell::OnceCell<Option<Target>>);
 
@@ -74,8 +77,8 @@ impl HostTarget {
 #[derive(Clone, Copy)]
 pub struct Env<'a> {
     pub features: &'a BTreeSet<String>,
-    /// `None`: every target key is `Unknown` (the generator reports such an item instead of assuming the host's
-    /// answer is every user's answer).
+    /// `None`: every target key is `Unknown` (the generator reports such an item instead of
+    /// assuming the host's answer is every user's answer).
     pub target: Option<&'a Target>,
 }
 
@@ -116,7 +119,8 @@ pub fn of_lines(lines: &[String], env: Env<'_>) -> Cfg {
     acc
 }
 
-/// Is the item compiled only for tests (`#[cfg(test)]`, `#[cfg(all(test, ..))]`)? Nothing the host builds reaches it.
+/// Is the item compiled only for tests (`#[cfg(test)]`, `#[cfg(all(test, ..))]`)? Nothing the host
+/// builds reaches it.
 pub fn test_only(attrs: &[Attribute]) -> bool {
     fn only(m: &Meta) -> bool {
         let members = |l: &syn::MetaList| {
@@ -155,8 +159,8 @@ fn or(a: Cfg, b: Cfg) -> Cfg {
     }
 }
 
-/// The target keys whose value the host's `rustc` answers for every build of it (the others, `panic`,
-/// `target_feature`, .., follow flags and profiles).
+/// The target keys whose value the host's `rustc` answers for every build of it (the others,
+/// `panic`, `target_feature`, .., follow flags and profiles).
 const TARGET_KEYS: [&str; 9] = [
     "target_os",
     "target_family",
@@ -183,7 +187,10 @@ fn eval(m: &Meta, env: Env<'_>) -> Cfg {
             Some(t.bare.iter().any(|b| p.is_ident(b)))
         }),
         Meta::NameValue(nv) if nv.path.is_ident("feature") => match &nv.value {
-            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) => {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(s),
+                ..
+            }) => {
                 if env.features.contains(&s.value()) {
                     Cfg::On
                 } else {
@@ -213,7 +220,10 @@ fn eval(m: &Meta, env: Env<'_>) -> Cfg {
             })
         }
         Meta::List(l) => {
-            let Ok(args) = l.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated) else { return unknown() };
+            let Ok(args) = l.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            else {
+                return unknown();
+            };
             let vals: Vec<Cfg> = args.iter().map(|a| eval(a, env)).collect();
             if l.path.is_ident("not") && vals.len() == 1 {
                 match &vals[0] {
@@ -249,15 +259,22 @@ mod tests {
         assert_eq!(cfg_of("#[cfg(feature = \"std\")]", &["std"]), Cfg::On);
         assert_eq!(cfg_of("#[cfg(feature = \"std\")]", &[]), Cfg::Off);
         assert_eq!(cfg_of("#[cfg(not(feature = \"std\"))]", &[]), Cfg::On);
-        assert_eq!(cfg_of("#[cfg(any(test, feature = \"a\"))]", &["a"]), Cfg::On);
+        assert_eq!(
+            cfg_of("#[cfg(any(test, feature = \"a\"))]", &["a"]),
+            Cfg::On
+        );
         assert_eq!(cfg_of("#[cfg(all(unix, feature = \"a\"))]", &[]), Cfg::Off);
         assert!(matches!(cfg_of("#[cfg(unix)]", &[]), Cfg::Unknown(w) if w == "cfg(unix)"));
-        assert!(matches!(cfg_of("#[cfg(target_os = \"linux\")]", &[]), Cfg::Unknown(_)));
+        assert!(matches!(
+            cfg_of("#[cfg(target_os = \"linux\")]", &[]),
+            Cfg::Unknown(_)
+        ));
         assert_eq!(cfg_of("#[cfg(doc)]", &[]), Cfg::Off);
         assert_eq!(cfg_of("#[cfg(miri)]", &[]), Cfg::Off);
     }
 
-    const LINUX: &str = "debug_assertions\npanic=\"unwind\"\ntarget_env=\"gnu\"\ntarget_os=\"linux\"\ntarget_family=\"unix\"\nunix\n";
+    const LINUX: &str = "debug_assertions\npanic=\"unwind\"\ntarget_env=\"gnu\"\n\
+        target_os=\"linux\"\ntarget_family=\"unix\"\nunix\n";
 
     fn cfg_in(src: &str, target: Option<&Target>) -> Cfg {
         let f: syn::ItemFn = syn::parse_str(&format!("{src} fn f() {{}}")).unwrap();

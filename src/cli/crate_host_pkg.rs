@@ -1,11 +1,13 @@
-//! A package's own Rust half, served by the crate host (docs/design/interp-package-rust-half.md, ADR-0031).
+//! A package's own Rust half, served by the crate host (docs/design/interp-package-rust-half.md,
+//! ADR-0031).
 //!
-//! A hybrid package (a `wj.toml` next to a `Cargo.toml` whose `lib.rs` mounts the generated code) reaches
-//! hand-written Rust in two ways: `extern fn`s whose bodies live in `ffi/` (or `src/ffi/`), and `crate::<module>`
-//! paths into a Rust module the Cargo `lib.rs` declares. For each such package of the program (the root package and
-//! its Windjammer path dependencies) this writes a small library crate, `wj_pkg_<crate>`, that mounts only those
-//! hand-written files with `#[path]`, declares the externs as the compiled build does and wraps them in owned Rust
-//! functions. The host depends on it and calls the wrappers and module functions like any crate function.
+//! A hybrid package (a `wj.toml` next to a `Cargo.toml` whose `lib.rs` mounts the generated code)
+//! reaches hand-written Rust in two ways: `extern fn`s whose bodies live in `ffi/` (or `src/ffi/`),
+//! and `crate::<module>` paths into a Rust module the Cargo `lib.rs` declares. For each such
+//! package of the program (the root package and its Windjammer path dependencies) this writes a
+//! small library crate, `wj_pkg_<crate>`, that mounts only those hand-written files with `#[path]`,
+//! declares the externs as the compiled build does and wraps them in owned Rust functions. The host
+//! depends on it and calls the wrappers and module functions like any crate function.
 
 use crate::cargo_toml::dependency_management::toml_str;
 use crate::cli::run::Output;
@@ -29,7 +31,8 @@ pub struct PkgCrate {
     pub lib_rs: String,
     /// Every Rust file the crate mounts (their contents are part of the host key).
     pub inputs: Vec<PathBuf>,
-    /// Sibling Windjammer packages whose generated crate (`<dir>/gen`) the host links, because the Rust half names them.
+    /// Sibling Windjammer packages whose generated crate (`<dir>/gen`) the host links, because the
+    /// Rust half names them.
     pub siblings: Vec<Sibling>,
 }
 
@@ -40,7 +43,8 @@ pub struct DeclaredExtern {
     pub krate: String,
     /// The file that declares it.
     pub file: PathBuf,
-    /// Its signature, when every type can cross a C call; `None` means only a package's `ffi` can serve it.
+    /// Its signature, when every type can cross a C call; `None` means only a package's `ffi` can
+    /// serve it.
     pub sig: Option<ExternSig>,
 }
 
@@ -68,29 +72,32 @@ pub struct PkgHalves {
     pub crates: Vec<PkgCrate>,
     /// Functions that cannot cross to the host, with the reason.
     pub skipped: Vec<String>,
-    /// Manifest errors (WJ0221, a `Cargo.toml` that cannot be read, a Rust file that does not parse, an unresolved
-    /// graph): the load stops.
+    /// Manifest errors (WJ0221, a `Cargo.toml` that cannot be read, a Rust file that does not
+    /// parse, an unresolved graph): the load stops.
     pub problems: Vec<String>,
-    /// What the interpreter cannot serve, each a warning with its reason: an `extern fn` nothing defines (W0021), a
-    /// generated file where hand-written Rust belongs, a module compiled out. The load goes on; a call into one traps if
-    /// it runs.
+    /// What the interpreter cannot serve, each a warning with its reason: an `extern fn` nothing
+    /// defines (W0021), a generated file where hand-written Rust belongs, a module compiled
+    /// out. The load goes on; a call into one traps if it runs.
     pub unserved: Vec<String>,
     /// Every `extern fn` the packages' `.wj` code declares.
     pub declared: Vec<DeclaredExtern>,
     /// Every C symbol the packages' `ffi` code defines (`extern "C" fn` items).
     pub defined: BTreeSet<String>,
-    /// Some package has an `ffi` module (the program has a Rust half to check the declarations against).
+    /// Some package has an `ffi` module (the program has a Rust half to check the declarations
+    /// against).
     pub ffi_seen: bool,
-    /// The `ffi` modules that are build output and so are not mounted: what they define is not in `defined`.
+    /// The `ffi` modules that are build output and so are not mounted: what they define is not in
+    /// `defined`.
     built_ffi: Vec<BuiltFfi>,
-    /// The project's package graph (the one the compiled build generates crates from): every Windjammer package
-    /// reached, dependencies before dependents.
+    /// The project's package graph (the one the compiled build generates crates from): every
+    /// Windjammer package reached, dependencies before dependents.
     pub steps: Vec<BuildStep>,
 }
 
 impl PkgHalves {
-    /// Host key input: the generated crates, the contents of every file they mount, and the sources of the sibling
-    /// packages they link and of everything those depend on, with the compiler that generates them.
+    /// Host key input: the generated crates, the contents of every file they mount, and the sources
+    /// of the sibling packages they link and of everything those depend on, with the compiler
+    /// that generates them.
     pub fn key_text(&self) -> String {
         self.key_text_with(&crate::compiler::incremental::compiler_build_identity())
     }
@@ -115,8 +122,8 @@ impl PkgHalves {
         if linked.is_empty() {
             return s;
         }
-        // a sibling's generated crate is a function of its sources, of the packages it depends on (transitively)
-        // and of the compiler
+        // a sibling's generated crate is a function of its sources, of the packages it depends on
+        // (transitively) and of the compiler
         s.push_str(compiler);
         for step in self.closure(&linked) {
             let (Some(root), Some(src)) = (step.node.root.as_deref(), step.node.source_root())
@@ -143,9 +150,10 @@ impl PkgHalves {
             .collect()
     }
 
-    /// Generate the `gen/` crate of every sibling a crate links (and of what those depend on), before cargo runs.
-    /// The packages come from the project's own graph, so nothing is resolved (or written) from a dependency's
-    /// directory; a sibling that is not part of that graph is an error.
+    /// Generate the `gen/` crate of every sibling a crate links (and of what those depend on),
+    /// before cargo runs. The packages come from the project's own graph, so nothing is
+    /// resolved (or written) from a dependency's directory; a sibling that is not part of that
+    /// graph is an error.
     pub fn build_siblings(&self, out: Output, note: &mut dyn FnMut(&str)) -> Result<(), String> {
         let wanted: Vec<PathBuf> = self
             .crates
@@ -161,7 +169,8 @@ impl PkgHalves {
             .find(|d| !self.steps.iter().any(|st| &st.dir == *d))
         {
             return Err(format!(
-                "the sibling package {} named by a package's Rust half is not a dependency in this project's package graph",
+                "the sibling package {} named by a package's Rust half is not a dependency in this \
+                    project's package graph",
                 missing.display()
             ));
         }
@@ -169,8 +178,9 @@ impl PkgHalves {
             .map_err(|e| format!("building the sibling packages the Rust half names: {e}"))
     }
 
-    /// Write the crates under `host_dir/pkgs/`; returns their `[dependencies]` lines for the host. Call after
-    /// `build_siblings`: a sibling is linked as the package its generated `gen/Cargo.toml` declares.
+    /// Write the crates under `host_dir/pkgs/`; returns their `[dependencies]` lines for the host.
+    /// Call after `build_siblings`: a sibling is linked as the package its generated
+    /// `gen/Cargo.toml` declares.
     pub fn write(&self, host_dir: &Path) -> Result<Vec<String>, String> {
         let mut lines = Vec::new();
         for c in &self.crates {
@@ -192,9 +202,9 @@ impl PkgHalves {
     }
 }
 
-/// The dependency line linking a sibling's generated crate. The package is named as the crate's own `Cargo.toml` names
-/// it (the compiled build writes `-` as `_` and prefers `[project].name`), as `Cargo.toml` generation does for a
-/// path dependency.
+/// The dependency line linking a sibling's generated crate. The package is named as the crate's own
+/// `Cargo.toml` names it (the compiled build writes `-` as `_` and prefers `[project].name`), as
+/// `Cargo.toml` generation does for a path dependency.
 fn sibling_line(sib: &Sibling) -> Result<String, String> {
     let gen = sib.dir.join("gen");
     let manifest = gen.join("Cargo.toml");
@@ -218,7 +228,8 @@ fn sibling_line(sib: &Sibling) -> Result<String, String> {
     } else {
         format!("package = {}, ", toml_str(&declared))
     };
-    // the form the compiled build writes: forward slashes, no `\\?\` prefix, nothing `{:?}` would escape
+    // the form the compiled build writes: forward slashes, no `\\?\` prefix, nothing `{:?}` would
+    // escape
     let path = crate::cargo_toml::dependency_management::sanitize_path_for_toml(&gen);
     Ok(format!(
         "{} = {{ {rename}path = {} }}\n",
@@ -227,8 +238,8 @@ fn sibling_line(sib: &Sibling) -> Result<String, String> {
     ))
 }
 
-/// The packages whose Rust half the program can reach: the root package (named by its library name) and every
-/// Windjammer path dependency, `(crate name, package directory)`.
+/// The packages whose Rust half the program can reach: the root package (named by its library name)
+/// and every Windjammer path dependency, `(crate name, package directory)`.
 fn packages(project_root: &Path, graph: &PackageGraph) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     if let Some(name) = crate::module_system::project::own_lib_name(project_root) {
@@ -248,13 +259,15 @@ fn packages(project_root: &Path, graph: &PackageGraph) -> Vec<(String, PathBuf)>
     out
 }
 
-/// Is `file` a `mod.rs` the compiled build wrote? The check in front of every mount of a package's Rust: such a file is not
-/// hand-written, and it can declare modules that exist only as `.wj` sources.
+/// Is `file` a `mod.rs` the compiled build wrote? The check in front of every mount of a package's
+/// Rust: such a file is not hand-written, and it can declare modules that exist only as `.wj`
+/// sources.
 fn is_build_output(file: &Path) -> bool {
     std::fs::read_to_string(file).is_ok_and(|t| crate::module_system::is_generated_mod_rs(&t))
 }
 
-/// The warning for a build output that is not mounted. `lost` says what the run cannot call without it.
+/// The warning for a build output that is not mounted. `lost` says what the run cannot call without
+/// it.
 fn build_output_note(file: &Path, lost: &str, keep: &str) -> String {
     format!("`{}` is output of the compiled build (its header says so), not hand-written Rust, so {lost}; delete it from the sources or keep the hand-written bodies in {keep}", file.display())
 }
@@ -332,17 +345,19 @@ fn inline(v: &toml::Value) -> String {
     }
 }
 
-/// Is the Cargo dependency `name` one the generated crate does not carry: a Windjammer package (its Rust is generated;
-/// the host links it from the sibling's generated manifest, never from this line) or `windjammer-runtime` (replaced by
-/// this compiler's runtime)? "A Windjammer package" is the rule WJ0221 uses (`cargo_edges::windjammer_link`), so a
-/// `path = "../sib/build"` entry is one too.
+/// Is the Cargo dependency `name` one the generated crate does not carry: a Windjammer package (its
+/// Rust is generated; the host links it from the sibling's generated manifest, never from this
+/// line) or `windjammer-runtime` (replaced by this compiler's runtime)? "A Windjammer package" is
+/// the rule WJ0221 uses (`cargo_edges::windjammer_link`), so a `path = "../sib/build"` entry is one
+/// too.
 fn dep_dropped(pkg_dir: &Path, name: &str, spec: &toml::Value) -> bool {
     name == "windjammer-runtime"
         || crate::package::cargo_edges::windjammer_link(pkg_dir, spec).is_some()
 }
 
-/// The lines of one Cargo dependency table for the generated crate: paths absolute, Windjammer packages left out
-/// (their Rust is generated), `windjammer-runtime` left out (replaced by this compiler's runtime).
+/// The lines of one Cargo dependency table for the generated crate: paths absolute, Windjammer
+/// packages left out (their Rust is generated), `windjammer-runtime` left out (replaced by this
+/// compiler's runtime).
 fn table_lines(pkg_dir: &Path, deps: &toml::Table) -> Vec<String> {
     let mut lines = Vec::new();
     for (name, spec) in deps {
@@ -385,8 +400,8 @@ fn target_dependencies(pkg_dir: &Path, cargo: &toml::Value) -> Vec<(String, Vec<
         .collect()
 }
 
-/// The dependencies the generated Cargo.toml writes (`[dependencies]` and the target tables), with whether each is
-/// optional.
+/// The dependencies the generated Cargo.toml writes (`[dependencies]` and the target tables), with
+/// whether each is optional.
 fn written_deps(pkg_dir: &Path, cargo: &toml::Value) -> BTreeMap<String, bool> {
     let tables = cargo
         .get("dependencies")
@@ -415,7 +430,8 @@ fn written_deps(pkg_dir: &Path, cargo: &toml::Value) -> BTreeMap<String, bool> {
     out
 }
 
-/// The `windjammer-runtime` dependency line: this compiler's runtime at `rt` with the features the sources need.
+/// The `windjammer-runtime` dependency line: this compiler's runtime at `rt` with the features the
+/// sources need.
 fn runtime_line<S: AsRef<str>>(rt: &Path, feats: &[S]) -> String {
     let feats = feats
         .iter()
@@ -428,8 +444,8 @@ fn runtime_line<S: AsRef<str>>(rt: &Path, feats: &[S]) -> String {
     )
 }
 
-/// The package's Cargo `[dependencies]` for the generated crate (see `table_lines`), and this compiler's runtime when
-/// the sources use it.
+/// The package's Cargo `[dependencies]` for the generated crate (see `table_lines`), and this
+/// compiler's runtime when the sources use it.
 fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> Vec<String> {
     let mut lines = cargo
         .get("dependencies")
@@ -448,9 +464,9 @@ fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> 
     lines
 }
 
-/// The features the host crate has on: the closure of `default` over the allowlisted feature table. `x/f` on an
-/// optional dependency `x` also enables `x` (its implicit feature), unless some feature names `dep:x` (then `x` is no
-/// feature) or the entry is the weak `x?/f`.
+/// The features the host crate has on: the closure of `default` over the allowlisted feature table.
+/// `x/f` on an optional dependency `x` also enables `x` (its implicit feature), unless some feature
+/// names `dep:x` (then `x` is no feature) or the entry is the weak `x?/f`.
 fn enabled_features(cargo: &toml::Value, written: &BTreeMap<String, bool>) -> BTreeSet<String> {
     let table = feature_table(cargo, written);
     crate::package::rust_surface_gen::locate::enabled_closure(
@@ -460,9 +476,10 @@ fn enabled_features(cargo: &toml::Value, written: &BTreeMap<String, bool>) -> BT
     )
 }
 
-/// The package's `[features]` as the generated Cargo.toml writes them: only what refers to a feature of the table or
-/// to a dependency the generated Cargo.toml writes (`dep:x`, `x/f`, `x?/f`, a bare `x` that is an optional
-/// dependency's implicit feature) is kept, so the manifest never names what is not there.
+/// The package's `[features]` as the generated Cargo.toml writes them: only what refers to a
+/// feature of the table or to a dependency the generated Cargo.toml writes (`dep:x`, `x/f`, `x?/f`,
+/// a bare `x` that is an optional dependency's implicit feature) is kept, so the manifest never
+/// names what is not there.
 fn feature_table(
     cargo: &toml::Value,
     written: &BTreeMap<String, bool>,
@@ -523,8 +540,8 @@ fn feature_lines(table: &BTreeMap<String, Vec<String>>) -> Vec<String> {
         .collect()
 }
 
-/// The shim module for `externs`: the declarations as the compiled build writes them (`string` is `FfiString`)
-/// and an owned wrapper per extern that converts as the compiled call site does.
+/// The shim module for `externs`: the declarations as the compiled build writes them (`string` is
+/// `FfiString`) and an owned wrapper per extern that converts as the compiled call site does.
 fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
     use crate::interpreter::crate_host::gen::rust_type;
     let ffi = "::windjammer_runtime::ffi";
@@ -571,9 +588,10 @@ fn extern_shims(decls: &[&FunctionDecl<'_>], sigs: &[CrateFnSig]) -> String {
     format!("pub mod __wj_extern {{\n    mod raw {{\n        #[allow(improper_ctypes, clashing_extern_declarations)]\n        extern \"C\" {{\n{raw}        }}\n    }}\n{wrap}}}\n")
 }
 
-/// The Rust modules the parsed `.wj` programs reach as `crate::<module>` (not from text, so a mention in a comment or a
-/// string does not count): `use` items, `use` statements in bodies, `crate::m::f(..)` and `crate::m::S { .. }` paths, in
-/// function and method bodies, trait default bodies, `const` / `static` initializers and item macros.
+/// The Rust modules the parsed `.wj` programs reach as `crate::<module>` (not from text, so a
+/// mention in a comment or a string does not count): `use` items, `use` statements in bodies,
+/// `crate::m::f(..)` and `crate::m::S { .. }` paths, in function and method bodies, trait default
+/// bodies, `const` / `static` initializers and item macros.
 fn wj_wanted_modules(programs: &[&crate::parser::Program<'_>]) -> BTreeSet<String> {
     use crate::check::visit::{walk_block, walk_expr, Visitor};
     use crate::parser::{Expression, Statement};
@@ -629,10 +647,11 @@ fn wj_wanted_modules(programs: &[&crate::parser::Program<'_>]) -> BTreeSet<Strin
     out.0
 }
 
-/// The direct Windjammer dependencies a package declares in its `wj.toml` (`declares`, from the project's package
-/// graph) that its mounted Rust files name as a crate (`types::Key`), as siblings. Only a package with no Cargo
-/// manifest of its own qualifies: its Rust is the `gen/` crate the compiled build links. A first path segment that names
-/// a module of the package itself (`is_local`, or a `mod` the mounted files declare) is that module, not a crate: a local
+/// The direct Windjammer dependencies a package declares in its `wj.toml` (`declares`, from the
+/// project's package graph) that its mounted Rust files name as a crate (`types::Key`), as
+/// siblings. Only a package with no Cargo manifest of its own qualifies: its Rust is the `gen/`
+/// crate the compiled build links. A first path segment that names a module of the package itself
+/// (`is_local`, or a `mod` the mounted files declare) is that module, not a crate: a local
 /// `mod types` next to a dependency named `types` links nothing.
 fn rust_siblings(
     declares: &[DepNode],
@@ -670,20 +689,22 @@ fn rust_siblings(
     out
 }
 
-/// The mounts of the Rust modules of one package: the modules the `.wj` sources import, and the closure of the modules
-/// those use (`crate::Y`, `super::Y` from a module at the crate root, root `pub use` re-exports), mounted without
-/// functions of their own so the module that imports them compiles.
+/// The mounts of the Rust modules of one package: the modules the `.wj` sources import, and the
+/// closure of the modules those use (`crate::Y`, `super::Y` from a module at the crate root, root
+/// `pub use` re-exports), mounted without functions of their own so the module that imports them
+/// compiles.
 struct Mount<'a> {
     mods: &'a [RustMod],
     root_uses: &'a [RootUse],
     wj_module: &'a dyn Fn(&str) -> bool,
-    /// The crates a root `pub use` may name (the dependencies the generated crate carries, `std`, ..).
+    /// The crates a root `pub use` may name (the dependencies the generated crate carries, `std`,
+    /// ..).
     ext_crates: &'a BTreeSet<String>,
     lib_rs: String,
     inputs: Vec<PathBuf>,
     notes: Vec<String>,
-    /// The declarations (indexes into `mods`) already mounted: a name may be declared more than once (one per platform),
-    /// and every declaration is mounted.
+    /// The declarations (indexes into `mods`) already mounted: a name may be declared more than
+    /// once (one per platform), and every declaration is mounted.
     mounted: BTreeSet<usize>,
     /// Files already taken as inputs, so a file declared twice is scanned once.
     files: BTreeSet<PathBuf>,
@@ -702,7 +723,8 @@ impl Mount<'_> {
         )
     }
 
-    /// Record a mounted module's files (its declared children too) as inputs and queue them for scanning.
+    /// Record a mounted module's files (its declared children too) as inputs and queue them for
+    /// scanning.
     fn take_files(&mut self, file: &Path) {
         if !self.files.insert(file.to_path_buf()) {
             return;
@@ -726,10 +748,15 @@ impl Mount<'_> {
     }
 
     fn skipped(&mut self, from: &Path, name: &str, why: &str) {
-        self.notes.push(format!("`{}` uses `crate::{name}`, which is {why}, so the host does not mount it and its build may fail", from.display()));
+        self.notes.push(format!(
+            "`{}` uses `crate::{name}`, which is {why}, so the host does not \
+            mount it and its build may fail",
+            from.display()
+        ));
     }
 
-    /// `name`, reached as `crate::<name>` from `from` (a Rust file) or from the `.wj` sources (`None`).
+    /// `name`, reached as `crate::<name>` from `from` (a Rust file) or from the `.wj` sources
+    /// (`None`).
     fn want(&mut self, name: &str, from: Option<&Path>) {
         let skip = |this: &mut Self, why: &str| {
             if let Some(f) = from {
@@ -738,7 +765,12 @@ impl Mount<'_> {
         };
         if name == "*" {
             if let Some(f) = from {
-                self.notes.push(format!("`{}` globs the crate root (`use crate::*` or `use super::*`), so the host cannot tell which modules it needs and mounts none for it; name them (`use crate::clock::ticks`)", f.display()));
+                self.notes.push(format!(
+                    "`{}` globs the crate root (`use crate::*` or `use \
+                    super::*`), so the host cannot tell which modules it needs and mounts none \
+                        for it; name them (`use crate::clock::ticks`)",
+                    f.display()
+                ));
             }
             return;
         }
@@ -774,12 +806,14 @@ impl Mount<'_> {
             }
             return;
         }
-        // a name the library root re-exports (`pub use error::Error;`): the host root re-exports it too
+        // a name the library root re-exports (`pub use error::Error;`): the host root re-exports it
+        // too
         let named: Vec<usize> = (0..self.root_uses.len())
             .filter(|&i| self.root_uses[i].name == name)
             .collect();
         let wanted = if named.is_empty() {
-            // a glob re-export (`pub use error::*;`) may provide it, or it is an item of `lib.rs`: the note stays
+            // a glob re-export (`pub use error::*;`) may provide it, or it is an item of `lib.rs`:
+            // the note stays
             skip(
                 self,
                 "an item of the library root itself (or of a glob re-export of it), not a module",
@@ -806,7 +840,13 @@ impl Mount<'_> {
                     } else {
                         "neither a Rust module of the package nor a dependency the host carries"
                     };
-                    let note = format!("the library root re-exports `{}` from `{first}`, which is {what}, so `{}` (which uses `crate::{}`) may not build in the host", r.name, f.display(), r.name);
+                    let note = format!(
+                        "the library root re-exports `{}` from `{first}`, which is \
+                        {what}, so `{}` (which uses `crate::{}`) may not build in the host",
+                        r.name,
+                        f.display(),
+                        r.name
+                    );
                     if !self.notes.contains(&note) {
                         self.notes.push(note);
                     }
@@ -851,7 +891,8 @@ fn package_half(
     let Ok(cargo_text) = std::fs::read_to_string(dir.join("Cargo.toml")) else {
         return;
     };
-    // a `Cargo.toml` that does not parse is reported by the WJ0221 check (`cargo_edges::undeclared`), which stops the load
+    // a `Cargo.toml` that does not parse is reported by the WJ0221 check
+    // (`cargo_edges::undeclared`), which stops the load
     let Ok(cargo) = cargo_text.parse::<toml::Value>() else {
         return;
     };
@@ -862,7 +903,8 @@ fn package_half(
         .unwrap_or("src/lib.rs")
         .to_string();
     let lib = dir.join(&lib_rel);
-    // every `.wj` is parsed once; one that does not parse (a fixture, on purpose) is a note, not an error
+    // every `.wj` is parsed once; one that does not parse (a fixture, on purpose) is a note, not an
+    // error
     let mut parsed: Vec<(PathBuf, &'static crate::parser::Program<'static>, bool)> = Vec::new();
     for f in wj_files(dir) {
         let Ok(src) = std::fs::read_to_string(&f) else {
@@ -942,8 +984,9 @@ fn package_half(
             ));
             continue;
         }
-        // compiled out by its own gate (a feature that is not on, another platform), or a gate the host cannot decide:
-        // either way no signatures. The declaration is still mounted, gated as written, so its files and uses are followed.
+        // compiled out by its own gate (a feature that is not on, another platform), or a gate the
+        // host cannot decide: either way no signatures. The declaration is still mounted,
+        // gated as written, so its files and uses are followed.
         let gate = cfg::of_lines(&m.cfg, env);
         if gate != Cfg::On {
             gated_off.push((m, gate));
@@ -1014,8 +1057,14 @@ fn package_half(
         .filter(|(m, _)| !seeded.contains(m.name.as_str()))
     {
         let why = match gate {
-            Cfg::Unknown(w) => format!("its gate `{w}` cannot be decided for the host (it depends on something other than the default features and the target), so no signatures are made for it"),
-            _ => "it is compiled out of the host (its default features and the target of this machine turn it off)".to_string(),
+            Cfg::Unknown(w) => format!(
+                "its gate `{w}` cannot be decided for the host (it depends \
+                on something other than the default features and the target), so no signatures \
+                    are made for it"
+            ),
+            _ => "it is compiled out of the host (its default features and the target of this \
+                machine turn it off)"
+                .to_string(),
         };
         let note = format!(
             "`crate::{}` of `{krate}` ({}): {why}, so the interpreter cannot call its functions",
@@ -1032,7 +1081,8 @@ fn package_half(
             mount.want(name, None);
         }
     }
-    // Rust modules the mounted ones use as `crate::Y` (and so on), decided from the parsed Rust items
+    // Rust modules the mounted ones use as `crate::Y` (and so on), decided from the parsed Rust
+    // items
     mount.close();
     let Mount {
         lib_rs: mounts,
@@ -1042,11 +1092,13 @@ fn package_half(
     } = mount;
     lib_rs.push_str(&mounts);
     out.unserved.extend(mount_notes);
-    // `extern fn`s whose bodies the package's `ffi` directory provides (the compiled test build mounts the same one)
+    // `extern fn`s whose bodies the package's `ffi` directory provides (the compiled test build
+    // mounts the same one)
     let ffi_dir = [dir.join("ffi"), dir.join("src").join("ffi")]
         .into_iter()
         .find(|d| d.join("mod.rs").is_file());
-    // every `extern fn` this package declares: `collect` warns about the ones nothing serves, once every `ffi` is read
+    // every `extern fn` this package declares: `collect` warns about the ones nothing serves, once
+    // every `ffi` is read
     let programs: Vec<&'static crate::parser::Program<'static>> = parsed
         .iter()
         .filter(|(_, _, ext)| *ext)
@@ -1065,7 +1117,8 @@ fn package_half(
     out.ffi_seen |= ffi_dir.is_some();
     let built = |d: &PathBuf| is_build_output(&d.join("mod.rs"));
     if let Some(ffi_dir) = ffi_dir.as_ref().filter(|d| built(d)) {
-        // never mounted, so what its files define is not served; `undefined_externs` says so once every `ffi` is read
+        // never mounted, so what its files define is not served; `undefined_externs` says so once
+        // every `ffi` is read
         let mut paths = Vec::new();
         rs_files(ffi_dir, &mut paths);
         let defs = parse_all(&paths)
@@ -1080,13 +1133,15 @@ fn package_half(
         let mod_rs = ffi_dir.join("mod.rs");
         let mut decls = Vec::new();
         let mut extern_sigs = Vec::new();
-        // the hand-written Rust of `ffi/`, parsed once: a symbol is defined by an `extern "C" fn` item, never by text
+        // the hand-written Rust of `ffi/`, parsed once: a symbol is defined by an `extern "C" fn`
+        // item, never by text
         let mut ffi_paths = Vec::new();
         rs_files(&ffi_dir, &mut ffi_paths);
         let ffi_files = match parse_all(&ffi_paths) {
             Ok(f) => f,
             Err(why) => {
-                // Rust that does not parse would not compile in the compiled build either: stop the load, naming the file
+                // Rust that does not parse would not compile in the compiled build either: stop the
+                // load, naming the file
                 out.problems.push(format!("extern fns of `{krate}`: {why}"));
                 return;
             }
@@ -1094,8 +1149,9 @@ fn package_half(
         let defs = extern_defs(&ffi_files);
         out.defined.extend(defs.iter().cloned());
         for d in externs(&programs) {
-            // an `extern fn` links by symbol: the package whose `ffi` code defines it serves it, however many
-            // packages declare it (an app declares what a sibling's `ffi` defines)
+            // an `extern fn` links by symbol: the package whose `ffi` code defines it serves it,
+            // however many packages declare it (an app declares what a sibling's `ffi`
+            // defines)
             if !defs.contains(&d.name) {
                 continue;
             }
@@ -1137,7 +1193,11 @@ fn package_half(
         .filter_map(|f| std::fs::read_to_string(f).ok())
         .collect();
     sources.push(lib_rs.clone());
-    let mut cargo_toml = format!("[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\n", toml_str(&dir_name));
+    let mut cargo_toml = format!(
+        "[package]\nname = {}\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+        publish = false\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\n",
+        toml_str(&dir_name)
+    );
     for line in dependency_lines(dir, &cargo, &sources) {
         cargo_toml.push_str(&line);
         cargo_toml.push('\n');
@@ -1156,8 +1216,9 @@ fn package_half(
             cargo_toml.push('\n');
         }
     }
-    // the host always links the sibling's generated crate itself (`sibling_line`): a Cargo entry for a Windjammer package
-    // is not copied into the manifest (`dependency_lines`), and WJ0221 guarantees it is a declared `wj.toml` edge
+    // the host always links the sibling's generated crate itself (`sibling_line`): a Cargo entry
+    // for a Windjammer package is not copied into the manifest (`dependency_lines`), and WJ0221
+    // guarantees it is a declared `wj.toml` edge
     let is_local = |name: &str| all_modules.iter().any(|m| m.name == name) || is_wj_module(name);
     let siblings: Vec<Sibling> = rust_siblings(declares, &inputs, &is_local);
     out.sigs.extend(sigs);
@@ -1170,9 +1231,10 @@ fn package_half(
     });
 }
 
-/// The Rust halves of the packages of the program rooted at `project_root`. The packages and what each declares come
-/// from the project's package graph (what the compiled build uses), never from resolving a dependency on its own.
-/// `bridged`: does the host bridge of this run (ADR-0023, `wj run` only) provide the `extern fn` of this name.
+/// The Rust halves of the packages of the program rooted at `project_root`. The packages and what
+/// each declares come from the project's package graph (what the compiled build uses), never from
+/// resolving a dependency on its own. `bridged`: does the host bridge of this run (ADR-0023, `wj
+/// run` only) provide the `extern fn` of this name.
 pub fn collect(project_root: &Path, bridged: &dyn Fn(&str) -> bool) -> PkgHalves {
     let (mut out, host) = (PkgHalves::default(), HostTarget::default());
     let graph = match crate::package::graph::package_graph(project_root, false) {
@@ -1182,7 +1244,8 @@ pub fn collect(project_root: &Path, bridged: &dyn Fn(&str) -> bool) -> PkgHalves
             g
         }
         Err(e) => {
-            // the error `wj check` and `wj build` give: nothing is served from a graph that does not resolve
+            // the error `wj check` and `wj build` give: nothing is served from a graph that does
+            // not resolve
             out.problems.push(format!(
                 "the package graph of {} does not resolve: {e}",
                 project_root.display()
@@ -1210,11 +1273,13 @@ pub fn collect(project_root: &Path, bridged: &dyn Fn(&str) -> bool) -> PkgHalves
     out
 }
 
-/// A warning for each declared `extern fn` that nothing serves: no mounted `ffi` defines it, the host bridge does not provide
-/// it and the C library cannot run it (the same sources as `Interpreter::extern_served`, asked before the program loads).
-/// When the reason is an `ffi/mod.rs` that is build output, one warning per such file says so; the others are W0021 each.
-/// Never an error: the compiled build may link a symbol the interpreter cannot see, and a declaration nothing calls is
-/// harmless. Silent for a program without an `ffi` module, where the load preflight reports the calls.
+/// A warning for each declared `extern fn` that nothing serves: no mounted `ffi` defines it, the
+/// host bridge does not provide it and the C library cannot run it (the same sources as
+/// `Interpreter::extern_served`, asked before the program loads). When the reason is an
+/// `ffi/mod.rs` that is build output, one warning per such file says so; the others are W0021 each.
+/// Never an error: the compiled build may link a symbol the interpreter cannot see, and a
+/// declaration nothing calls is harmless. Silent for a program without an `ffi` module, where the
+/// load preflight reports the calls.
 fn undefined_externs(halves: &PkgHalves, bridged: &dyn Fn(&str) -> bool) -> Vec<String> {
     if !halves.ffi_seen {
         return Vec::new();
@@ -1251,7 +1316,9 @@ fn undefined_externs(halves: &PkgHalves, bridged: &dyn Fn(&str) -> bool) -> Vec<
         .filter(|d| !halves.built_ffi.iter().any(|b| lost_to(b, d)));
     out.extend(undefined.map(|d| {
         format!(
-            "W0021: extern fn `{0}` is declared in {1} but no package's `ffi` defines it as `extern \"C\" fn {0}`, and the C library cannot serve it; check the spelling (a call to it fails if it runs interpreted)",
+            "W0021: extern fn `{0}` is declared in {1} but no package's `ffi` defines it as \
+                `extern \"C\" fn {0}`, and the C library cannot serve it; check the spelling (a \
+                call to it fails if it runs interpreted)",
             d.name,
             d.file.display()
         )
@@ -1259,7 +1326,8 @@ fn undefined_externs(halves: &PkgHalves, bridged: &dyn Fn(&str) -> bool) -> Vec<
     out
 }
 
-/// Parse Rust files; the first that does not parse names itself (a decision is never taken from text it could not read).
+/// Parse Rust files; the first that does not parse names itself (a decision is never taken from
+/// text it could not read).
 fn parse_all(paths: &[PathBuf]) -> Result<Vec<syn::File>, String> {
     paths
         .iter()
@@ -1351,24 +1419,37 @@ mod tests {
 
     #[test]
     fn an_extern_is_defined_by_an_item_not_by_text() {
-        // a comment, a string, a foreign declaration, a non-C function and a generic spelling the old text search got wrong
-        let decoys = parsed("// pub extern \"C\" fn hidden_ffi(x: i64) -> i64 {}\n/* extern \"C\" fn hidden_ffi( */\nconst S: &str = \"extern \\\"C\\\" fn hidden_ffi(\";\nextern \"C\" { pub fn hidden_ffi(x: i64) -> i64; }\nfn hidden_ffi(x: i64) -> i64 { x }\n");
+        // a comment, a string, a foreign declaration, a non-C function and a generic spelling the
+        // old text search got wrong
+        let decoys = parsed(
+            "// pub extern \"C\" fn hidden_ffi(x: i64) -> i64 {}\n/* extern \"C\" \
+            fn hidden_ffi( */\nconst S: &str = \"extern \\\"C\\\" fn hidden_ffi(\";\nextern \"C\" \
+            { pub fn hidden_ffi(x: i64) -> i64; }\nfn hidden_ffi(x: i64) -> i64 { x }\n",
+        );
         assert!(!extern_defs(&decoys).contains("hidden_ffi"));
-        let spaced = parsed("pub extern \"C\" fn   shown_ffi <T: Copy> (x: T) -> T { x }\nmod inner { #[no_mangle] pub extern \"C\" fn nested_ffi() {} }\n");
+        let spaced = parsed(
+            "pub extern \"C\" fn   shown_ffi <T: Copy> (x: T) -> T { x }\nmod \
+            inner { #[no_mangle] pub extern \"C\" fn nested_ffi() {} }\n",
+        );
         assert!(
             extern_defs(&spaced).contains("shown_ffi")
                 && extern_defs(&spaced).contains("nested_ffi")
         );
     }
 
-    /// `sib` (its `ffi` defines `sib_twice_ffi`) and `app` (its `ffi` defines `app_quad_ffi`); `app`'s wj.toml declares `sib`.
+    /// `sib` (its `ffi` defines `sib_twice_ffi`) and `app` (its `ffi` defines `app_quad_ffi`);
+    /// `app`'s wj.toml declares `sib`.
     fn app_and_sibling(root: &Path) -> PathBuf {
         let sib = root.join("sib");
         write(
             &sib.join("wj.toml"),
             "[package]\nname = \"sib\"\nversion = \"0.1.0\"\n\n[lib]\n",
         );
-        write(&sib.join("Cargo.toml"), "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n");
+        write(
+            &sib.join("Cargo.toml"),
+            "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \
+            \"2021\"\n\n[lib]\npath = \"lib.rs\"\n",
+        );
         write(&sib.join("lib.rs"), "mod ffi;\n");
         write(&sib.join("ffi/mod.rs"), "pub mod helper;\n");
         write(
@@ -1376,10 +1457,22 @@ mod tests {
             "#[no_mangle]\npub extern \"C\" fn sib_twice_ffi(x: i64) -> i64 {\n    x * 2\n}\n",
         );
         write(&sib.join("src/mod.wj"), "pub mod twice\n");
-        write(&sib.join("src/twice.wj"), "extern fn sib_twice_ffi(x: i64) -> i64\n\npub fn twice(x: i64) -> i64 {\n    sib_twice_ffi(x)\n}\n");
+        write(
+            &sib.join("src/twice.wj"),
+            "extern fn sib_twice_ffi(x: i64) -> i64\n\npub fn \
+            twice(x: i64) -> i64 {\n    sib_twice_ffi(x)\n}\n",
+        );
         let app = root.join("app");
-        write(&app.join("wj.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n\n[dependencies]\nsib = { path = \"../sib\" }\n");
-        write(&app.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n");
+        write(
+            &app.join("wj.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n\n\
+            [dependencies]\nsib = { path = \"../sib\" }\n",
+        );
+        write(
+            &app.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \
+            \"2021\"\n\n[lib]\npath = \"lib.rs\"\n",
+        );
         write(&app.join("lib.rs"), "mod ffi;\n");
         write(&app.join("ffi/mod.rs"), "pub mod quad;\n");
         write(
@@ -1387,7 +1480,11 @@ mod tests {
             "#[no_mangle]\npub extern \"C\" fn app_quad_ffi(x: i64) -> i64 {\n    x * 4\n}\n",
         );
         write(&app.join("src/mod.wj"), "pub mod quad\n");
-        write(&app.join("src/quad.wj"), "extern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n");
+        write(
+            &app.join("src/quad.wj"),
+            "extern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: \
+            i64) -> i64 {\n    app_quad_ffi(x)\n}\n",
+        );
         app
     }
 
@@ -1405,12 +1502,17 @@ mod tests {
         );
     }
 
-    /// An extern nothing serves is a W0021 warning naming the symbol and the declaring file, never a load error.
+    /// An extern nothing serves is a W0021 warning naming the symbol and the declaring file, never
+    /// a load error.
     #[test]
     fn an_extern_nothing_defines_warns_w0021_and_the_load_goes_on() {
         let tmp = tempfile::TempDir::new().unwrap();
         let app = app_and_sibling(tmp.path());
-        write(&app.join("src/quad.wj"), "extern fn app_quad_fff(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n");
+        write(
+            &app.join("src/quad.wj"),
+            "extern fn app_quad_fff(x: i64) -> i64\nextern fn \
+            app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n",
+        );
         let halves = collect(&app, &unbridged);
         assert!(halves.problems.is_empty(), "{:?}", halves.problems);
         assert_eq!(halves.crates.len(), 2, "both Rust halves are still served");
@@ -1423,16 +1525,25 @@ mod tests {
             "{all}"
         );
         // the control: a symbol a sibling defines is not reported
-        write(&app.join("src/quad.wj"), "extern fn sib_twice_ffi(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n");
+        write(
+            &app.join("src/quad.wj"),
+            "extern fn sib_twice_ffi(x: i64) -> i64\nextern fn \
+            app_quad_ffi(x: i64) -> i64\n\npub fn quad(x: i64) -> i64 {\n    app_quad_ffi(x)\n}\n",
+        );
         assert!(collect(&app, &unbridged).unserved.is_empty());
     }
 
-    /// The host bridge of a `wj run` provides externs no `ffi` defines: those it names are served, the others still warn.
+    /// The host bridge of a `wj run` provides externs no `ffi` defines: those it names are served,
+    /// the others still warn.
     #[test]
     fn an_extern_the_host_bridge_provides_is_not_reported() {
         let tmp = tempfile::TempDir::new().unwrap();
         let app = app_and_sibling(tmp.path());
-        write(&app.join("src/quad.wj"), "extern fn bridged_ffi(x: i64) -> i64\nextern fn nowhere_ffi(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n");
+        write(
+            &app.join("src/quad.wj"),
+            "extern fn bridged_ffi(x: i64) -> i64\nextern fn \
+            nowhere_ffi(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n",
+        );
         let all = collect(&app, &|name| name == "bridged_ffi")
             .unserved
             .join("\n");
@@ -1442,13 +1553,18 @@ mod tests {
         );
     }
 
-    /// The C library serves a symbol it has with a signature the interpreter can call; the name alone is not enough.
+    /// The C library serves a symbol it has with a signature the interpreter can call; the name
+    /// alone is not enough.
     #[cfg(unix)]
     #[test]
     fn a_c_library_extern_is_reported_only_when_its_signature_cannot_be_called() {
         let tmp = tempfile::TempDir::new().unwrap();
         let app = app_and_sibling(tmp.path());
-        write(&app.join("src/quad.wj"), "extern fn abs(x: i32) -> i32\nextern fn getpid() -> i32\nextern fn strlen(s: string) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n");
+        write(
+            &app.join("src/quad.wj"),
+            "extern fn abs(x: i32) -> i32\nextern fn getpid() -> i32\n\
+            extern fn strlen(s: string) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n",
+        );
         let halves = collect(&app, &unbridged);
         let all = halves.unserved.join("\n");
         assert!(
@@ -1457,14 +1573,18 @@ mod tests {
         );
     }
 
-    /// One cause, one warning: an extern whose body is beside a sibling's generated `ffi/mod.rs` is not W0021 as well, and
-    /// an extern no file defines still is.
+    /// One cause, one warning: an extern whose body is beside a sibling's generated `ffi/mod.rs` is
+    /// not W0021 as well, and an extern no file defines still is.
     #[test]
     fn a_siblings_generated_ffi_mod_rs_is_the_one_warning_for_what_its_files_define() {
         let tmp = tempfile::TempDir::new().unwrap();
         let app = app_and_sibling(tmp.path());
         write(&tmp.path().join("sib/ffi/mod.rs"), &built_mod_rs("helper"));
-        write(&app.join("src/quad.wj"), "extern fn sib_twice_ffi(x: i64) -> i64\nextern fn nowhere_ffi(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n");
+        write(
+            &app.join("src/quad.wj"),
+            "extern fn sib_twice_ffi(x: i64) -> i64\nextern fn \
+            nowhere_ffi(x: i64) -> i64\nextern fn app_quad_ffi(x: i64) -> i64\n",
+        );
         let halves = collect(&app, &unbridged);
         assert!(halves.problems.is_empty(), "{:?}", halves.problems);
         assert_eq!(halves.crates.len(), 1, "the app's own Rust half is served");
@@ -1480,8 +1600,9 @@ mod tests {
         );
     }
 
-    /// A Cargo entry for a Windjammer package (any spelling of its path) is never copied into the generated crate's
-    /// manifest: the host links the sibling itself, from its generated manifest.
+    /// A Cargo entry for a Windjammer package (any spelling of its path) is never copied into the
+    /// generated crate's manifest: the host links the sibling itself, from its generated
+    /// manifest.
     #[test]
     fn a_cargo_entry_for_a_windjammer_package_is_not_copied_into_the_crate_manifest() {
         let tmp = tempfile::TempDir::new().unwrap();
@@ -1489,7 +1610,10 @@ mod tests {
         for path in ["../sib", "../sib/build", "../sib/gen"] {
             write(
                 &app.join("Cargo.toml"),
-                &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n\n[dependencies]\nsib = {{ path = \"{path}\" }}\n"),
+                &format!(
+                    "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                    [lib]\npath = \"lib.rs\"\n\n[dependencies]\nsib = {{ path = \"{path}\" }}\n"
+                ),
             );
             let halves = collect(&app, &unbridged);
             let manifest = &halves
@@ -1502,7 +1626,8 @@ mod tests {
         }
     }
 
-    /// A `mod.rs` as the compiled build writes it for a directory whose only module is `module` (the real writer).
+    /// A `mod.rs` as the compiled build writes it for a directory whose only module is `module`
+    /// (the real writer).
     fn built_mod_rs(module: &str) -> String {
         let out = tempfile::tempdir().unwrap();
         write(
@@ -1532,7 +1657,8 @@ mod tests {
     const VERSIONING_RS: &str =
         "#[no_mangle]\npub extern \"C\" fn pkg_api_version() -> i64 {\n    7\n}\n";
 
-    /// The package of t-64cd04: `ffi/mod.rs` is checked-in build output for a module that exists only as `.wj`.
+    /// The package of t-64cd04: `ffi/mod.rs` is checked-in build output for a module that exists
+    /// only as `.wj`.
     fn package_with_built_ffi() -> tempfile::TempDir {
         let tmp = package("mod ffi;\n");
         write(&tmp.path().join("src/ffi/versioning.wj"), VERSIONING_WJ);
@@ -1543,7 +1669,8 @@ mod tests {
         tmp
     }
 
-    /// The warnings a run prints while it prepares the host. Only for a package that needs no host, so cargo never runs.
+    /// The warnings a run prints while it prepares the host. Only for a package that needs no host,
+    /// so cargo never runs.
     fn warnings_without_a_host(root: &Path) -> Vec<String> {
         assert!(
             collect(root, &unbridged).crates.is_empty(),
@@ -1622,7 +1749,8 @@ mod tests {
         );
     }
 
-    /// `src/trace/mod.rs` declares a module of the package; the `.wj` sources call it as `crate::trace::..`.
+    /// `src/trace/mod.rs` declares a module of the package; the `.wj` sources call it as
+    /// `crate::trace::..`.
     fn package_with_trace(mod_rs: &str) -> tempfile::TempDir {
         let tmp = package("mod trace;\n");
         write(
@@ -1779,9 +1907,19 @@ mod tests {
             "pub fn ticks() -> i64 {\n    2\n}\n",
         );
         // `.wj`: `crate::simple_vnode` only in a comment, `crate::clock` only in a string
-        write(&tmp.path().join("src/vf_test.wj"), &format!("// crate::simple_vnode is not imported\n{VF_WJ}\npub fn s() -> string {{\n    \"use crate::clock::ticks\"\n}}\n"));
+        write(
+            &tmp.path().join("src/vf_test.wj"),
+            &format!(
+                "// crate::simple_vnode is not \
+            imported\n{VF_WJ}\npub fn s() -> string {{\n    \"use crate::clock::ticks\"\n}}\n"
+            ),
+        );
         // `.rs`: the same two mentions, in a comment and a string
-        write(&tmp.path().join("src/vf.rs"), "// use crate::simple_vnode::V;\npub fn make(n: u32) -> u32 {\n    let _ = \"crate::clock::ticks\";\n    n\n}\n");
+        write(
+            &tmp.path().join("src/vf.rs"),
+            "// use crate::simple_vnode::V;\npub fn make(n: u32) \
+            -> u32 {\n    let _ = \"crate::clock::ticks\";\n    n\n}\n",
+        );
         let lib_rs = host_lib_rs(tmp.path());
         assert!(lib_rs.contains("pub mod vf;"), "{lib_rs}");
         assert!(
@@ -1814,7 +1952,8 @@ mod tests {
 
     const CLOCK_RS: &str = "pub fn ticks() -> i64 {\n    2\n}\n";
 
-    /// A package whose `vf.wj` calls `crate::vf::make`, with the Cargo `lib.rs` `lib` and `vf.rs` = `body` + `make`.
+    /// A package whose `vf.wj` calls `crate::vf::make`, with the Cargo `lib.rs` `lib` and `vf.rs` =
+    /// `body` + `make`.
     fn vf_package(lib: &str, body: &str) -> tempfile::TempDir {
         let tmp = package(lib);
         write(&tmp.path().join("src/vf_test.wj"), VF_WJ);
@@ -1973,7 +2112,8 @@ mod tests {
     #[test]
     fn a_cfg_on_the_mod_item_is_carried_onto_the_mount() {
         let tmp = vf_package(
-            "mod vf;\n#[cfg(feature = \"web\")]\nmod web;\n#[cfg(target_os = \"linux\")]\nmod plat;\n",
+            "mod vf;\n#[cfg(feature = \"web\")]\nmod web;\n#[cfg(target_os = \"linux\")]\nmod \
+                plat;\n",
             "use crate::web::w;\nuse crate::plat::p;\n",
         );
         write(&tmp.path().join("src/web.rs"), "pub fn w() {}\n");
@@ -1993,7 +2133,8 @@ mod tests {
         assert!(vf[0].starts_with("#[path = "), "{lib_rs}");
     }
 
-    /// The package's Cargo.toml with `extra` (`[features]`, `[dependencies]`) after the package table.
+    /// The package's Cargo.toml with `extra` (`[features]`, `[dependencies]`) after the package
+    /// table.
     fn with_cargo(tmp: &tempfile::TempDir, extra: &str) {
         write(
             &tmp.path().join("Cargo.toml"),
@@ -2017,7 +2158,8 @@ mod tests {
 
     #[test]
     fn a_seed_module_whose_cfg_is_off_has_no_signatures_and_a_note() {
-        // `web` is not a default feature: the module is compiled out, so a signature for it could not build
+        // `web` is not a default feature: the module is compiled out, so a signature for it could
+        // not build
         let tmp = seed_vf(
             "#[cfg(feature = \"web\")]\nmod vf;",
             "[features]\ndefault = []\nweb = []\n",
@@ -2111,7 +2253,9 @@ mod tests {
     fn the_host_features_leave_out_what_names_a_windjammer_dependency() {
         let tmp = seed_vf(
             "mod vf;",
-            "[dependencies]\nsibling = { path = \"sibling\", optional = true }\n\n[features]\ndefault = [\"web\"]\nweb = [\"dep:sibling\", \"extra\"]\nextra = []\nfast = [\"sibling/fast\", \"extra\"]\nonly = [\"sibling\"]\n",
+            "[dependencies]\nsibling = { path = \"sibling\", optional = true }\n\n[features]\n\
+                default = [\"web\"]\nweb = [\"dep:sibling\", \"extra\"]\nextra = []\nfast = \
+                [\"sibling/fast\", \"extra\"]\nonly = [\"sibling\"]\n",
         );
         write(
             &tmp.path().join("sibling/wj.toml"),
@@ -2133,7 +2277,8 @@ mod tests {
 
     #[test]
     fn a_seed_cfg_the_host_cannot_decide_has_no_signatures_and_a_note() {
-        // a flag nothing models, and one that depends on the profile of the build: neither is assumed true
+        // a flag nothing models, and one that depends on the profile of the build: neither is
+        // assumed true
         for cfg in [
             "some_unmodeled_flag",
             "debug_assertions",
@@ -2171,7 +2316,9 @@ mod tests {
         );
         write(
             &tmp.path().join("src/vf.rs"),
-            "pub fn make(n: u32) -> u32 {\n    n\n}\n#[cfg(feature = \"web\")]\npub fn on(n: u32) -> u32 {\n    n\n}\n#[cfg(feature = \"other\")]\npub fn off(n: u32) -> u32 {\n    n\n}\n",
+            "pub fn make(n: u32) -> u32 {\n    n\n}\n#[cfg(feature = \"web\")]\npub fn on(n: u32) \
+                -> u32 {\n    n\n}\n#[cfg(feature = \"other\")]\npub fn off(n: u32) -> u32 {\n    \
+                n\n}\n",
         );
         let halves = collect(tmp.path(), &unbridged);
         let mut names: Vec<&str> = halves.sigs.iter().map(|s| s.name.as_str()).collect();
@@ -2184,7 +2331,10 @@ mod tests {
     ) {
         let tmp = seed_vf(
             "mod vf;",
-            "[target.'cfg(windows)'.dependencies]\nwin_only = { path = \"win_only\", optional = true }\n\n[features]\ndefault = []\nwin = [\"dep:win_only\"]\nwin2 = [\"win_only/f\", \"win_only?/g\"]\nbad = [\"dep:ghost\", \"ghost2/f\", \"ghost3?/f\", \"ghost4\", \"win\"]\n",
+            "[target.'cfg(windows)'.dependencies]\nwin_only = { path = \"win_only\", optional = \
+                true }\n\n[features]\ndefault = []\nwin = [\"dep:win_only\"]\nwin2 = \
+                [\"win_only/f\", \"win_only?/g\"]\nbad = [\"dep:ghost\", \"ghost2/f\", \
+                \"ghost3?/f\", \"ghost4\", \"win\"]\n",
         );
         write(
             &tmp.path().join("win_only/Cargo.toml"),
@@ -2217,7 +2367,10 @@ mod tests {
         let key = "cfg(target_os = \"e\u{301}\")";
         let tmp = seed_vf(
             "mod vf;",
-            &format!("[target.'{key}'.dependencies]\nwin_only = {{ path = \"win_only\", optional = true }}\n"),
+            &format!(
+                "[target.'{key}'.dependencies]\nwin_only = {{ path = \"win_only\", optional = \
+                true }}\n"
+            ),
         );
         write(
             &tmp.path().join("win_only/Cargo.toml"),
@@ -2240,10 +2393,10 @@ mod tests {
     }
 
     #[test]
-    fn the_feature_allowlist_drops_implicit_features_of_dep_forms_and_dep_forms_of_plain_dependencies(
-    ) {
+    fn the_feature_allowlist_drops_implicit_features_of_dep_forms_and_dep_forms_of_plain_deps() {
         let cargo: toml::Value = toml::from_str(
-            "[features]\nuses_dep = [\"dep:opt\"]\nimplicit = [\"opt\"]\nimplicit2 = [\"opt2\"]\nplain = [\"dep:plain_dep\"]\nunwritten = [\"dep:gone\"]\n",
+            "[features]\nuses_dep = [\"dep:opt\"]\nimplicit = [\"opt\"]\nimplicit2 = [\"opt2\"]\n\
+                plain = [\"dep:plain_dep\"]\nunwritten = [\"dep:gone\"]\n",
         )
         .unwrap();
         let written = BTreeMap::from([
@@ -2252,8 +2405,8 @@ mod tests {
             ("plain_dep".to_string(), false),
         ]);
         let table = feature_table(&cargo, &written);
-        // `dep:opt` exists, so `opt` is no longer an implicit feature and the bare entry is dropped;
-        // `opt2` has no `dep:` form, so its implicit feature stays
+        // `dep:opt` exists, so `opt` is no longer an implicit feature and the bare entry is
+        // dropped; `opt2` has no `dep:` form, so its implicit feature stays
         assert_eq!(table["uses_dep"], ["dep:opt"]);
         assert!(table["implicit"].is_empty(), "{table:?}");
         assert_eq!(table["implicit2"], ["opt2"]);
@@ -2293,9 +2446,11 @@ mod tests {
 
     #[test]
     fn same_name_declarations_are_all_mounted_each_with_its_gate_and_its_uses_followed() {
-        // `vf.rs` reaches `crate::sys`, declared once per platform; each file uses a module of its own
+        // `vf.rs` reaches `crate::sys`, declared once per platform; each file uses a module of its
+        // own
         let tmp = vf_package(
-            "mod vf;\nmod ua;\nmod ub;\n#[cfg(unix)]\nmod sys;\n#[cfg(windows)]\n#[path = \"sys_win.rs\"]\nmod sys;\n",
+            "mod vf;\nmod ua;\nmod ub;\n#[cfg(unix)]\nmod sys;\n#[cfg(windows)]\n#[path = \
+                \"sys_win.rs\"]\nmod sys;\n",
             "use crate::sys::id;\n",
         );
         write(
@@ -2339,7 +2494,10 @@ mod tests {
     #[test]
     fn same_name_seed_declarations_give_one_set_of_signatures() {
         // the second declaration is the one whose gate is on; the first is compiled out
-        let tmp = package("mod vf;\n#[cfg(target_os = \"no_such_os\")]\nmod sys;\n#[cfg(not(target_os = \"no_such_os\"))]\n#[path = \"sys_b.rs\"]\nmod sys;\n");
+        let tmp = package(
+            "mod vf;\n#[cfg(target_os = \"no_such_os\")]\nmod sys;\n\
+            #[cfg(not(target_os = \"no_such_os\"))]\n#[path = \"sys_b.rs\"]\nmod sys;\n",
+        );
         write(
             &tmp.path().join("src/sys_test.wj"),
             "use crate::sys::id\n\npub fn one() -> i64 {\n    id()\n}\n",
@@ -2377,9 +2535,15 @@ mod tests {
             halves.crates[0].lib_rs
         );
 
-        // one file declared twice with both gates on (`web` is a default feature): the signatures are written once
+        // one file declared twice with both gates on (`web` is a default feature): the signatures
+        // are written once
         with_cargo(&tmp, "[features]\ndefault = [\"web\"]\nweb = []\n");
-        write(&tmp.path().join("src/lib.rs"), "mod vf;\n#[cfg(feature = \"web\")]\n#[path = \"sys_b.rs\"]\nmod sys;\n#[cfg(not(feature = \"gone\"))]\n#[path = \"sys_b.rs\"]\nmod sys;\n");
+        write(
+            &tmp.path().join("src/lib.rs"),
+            "mod vf;\n#[cfg(feature = \"web\")]\n#[path = \
+            \"sys_b.rs\"]\nmod sys;\n#[cfg(not(feature = \"gone\"))]\n#[path = \"sys_b.rs\"]\nmod \
+            sys;\n",
+        );
         let halves = collect(tmp.path(), &unbridged);
         assert_eq!(
             halves
@@ -2429,7 +2593,8 @@ mod tests {
             halves.unserved
         );
 
-        // `Config` is an item of `lib.rs`; the glob re-export `pub use error::*` may or may not provide it
+        // `Config` is an item of `lib.rs`; the glob re-export `pub use error::*` may or may not
+        // provide it
         let tmp = vf_package(
             "mod error;\nmod vf;\npub use error::*;\npub struct Config;\n",
             "use crate::Config;\n",
@@ -2486,10 +2651,12 @@ mod tests {
 
     #[test]
     fn super_in_an_inline_module_is_that_module_and_one_more_super_is_the_root() {
-        // in `vf.rs` (a module of the root) `inner` is `crate::vf::inner`: its `super` is `vf`, and `deeper`'s third `super` is the root
+        // in `vf.rs` (a module of the root) `inner` is `crate::vf::inner`: its `super` is `vf`, and
+        // `deeper`'s third `super` is the root
         let tmp = vf_package(
             "mod vf;\nmod clock;\nmod shape;\n",
-            "mod inner {\n    use super::clock::C;\n    mod deeper {\n        use super::super::super::shape::S;\n    }\n}\n",
+            "mod inner {\n    use super::clock::C;\n    mod deeper {\n        use \
+                super::super::super::shape::S;\n    }\n}\n",
         );
         write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
         write(&tmp.path().join("src/shape.rs"), "pub struct S;\n");
@@ -2523,7 +2690,8 @@ mod tests {
 
     #[test]
     fn a_nested_module_is_followed_and_is_a_host_key_input() {
-        // `foo/mod.rs` declares `bar` (found next to it) and `baz` (by `#[path]`); both use other modules
+        // `foo/mod.rs` declares `bar` (found next to it) and `baz` (by `#[path]`); both use other
+        // modules
         let tmp = vf_package(
             "mod vf;\nmod foo;\nmod clock;\nmod shape;\n",
             "use crate::foo::F;\n",
@@ -2598,7 +2766,8 @@ mod tests {
 
     #[test]
     fn super_inside_a_nested_module_is_not_the_crate_root() {
-        // `foo/mod.rs` is depth 1; `foo/bar.rs` is depth 2, so its `super::clock` is `foo::clock`, not `crate::clock`
+        // `foo/mod.rs` is depth 1; `foo/bar.rs` is depth 2, so its `super::clock` is `foo::clock`,
+        // not `crate::clock`
         let tmp = vf_package("mod vf;\nmod foo;\nmod clock;\n", "use crate::foo::F;\n");
         write(
             &tmp.path().join("src/foo/mod.rs"),
@@ -2614,7 +2783,9 @@ mod tests {
     fn a_crate_path_in_a_macro_is_a_use_of_the_module() {
         let tmp = vf_package(
             "mod vf;\nmod clock;\nmod fmt2;\nmod mac;\n",
-            "fn show() {\n    println!(\"{}\", crate::clock::ticks());\n}\nmacro_rules! m {\n    () => { crate::mac::M };\n}\nthread_local! {\n    static T: i64 = crate::fmt2::f();\n}\n",
+            "fn show() {\n    println!(\"{}\", crate::clock::ticks());\n}\nmacro_rules! m {\n    \
+                () => { crate::mac::M };\n}\nthread_local! {\n    static T: i64 = \
+                    crate::fmt2::f();\n}\n",
         );
         write(&tmp.path().join("src/clock.rs"), CLOCK_RS);
         write(
@@ -2702,7 +2873,8 @@ mod tests {
         assert_eq!(bad.len(), 1, "{:?}", halves.unserved);
     }
 
-    /// One `.wj` file whose only `crate::<module>` mention is `body`; the module `m` is a plain Rust module.
+    /// One `.wj` file whose only `crate::<module>` mention is `body`; the module `m` is a plain
+    /// Rust module.
     fn wj_mounts(body: &str, m: &str) {
         let tmp = package(&format!("mod {m};\nmod vf;\n"));
         write(
@@ -2755,7 +2927,8 @@ mod tests {
         );
     }
 
-    /// A Windjammer-only package `name` (no Cargo manifest of its own) that defines `pub struct Key`.
+    /// A Windjammer-only package `name` (no Cargo manifest of its own) that defines `pub struct
+    /// Key`.
     fn sibling(root: &Path, name: &str) {
         write(
             &root.join(name).join("wj.toml"),
@@ -2769,7 +2942,8 @@ mod tests {
         generated_crate(root, name, &name.replace('-', "_"));
     }
 
-    /// A hybrid package `app` whose wj.toml declares `deps` (path dependencies) and whose `ffi/store.rs` is `store_rs`.
+    /// A hybrid package `app` whose wj.toml declares `deps` (path dependencies) and whose
+    /// `ffi/store.rs` is `store_rs`.
     fn app_with(root: &Path, deps: &[&str], store_rs: &str) -> PathBuf {
         let app = root.join("app");
         let declared: String = deps
@@ -2789,17 +2963,23 @@ mod tests {
         write(&app.join("src/lib.rs"), "mod ffi;\n");
         write(&app.join("src/ffi/mod.rs"), "pub mod store;\n");
         write(&app.join("src/ffi/store.rs"), store_rs);
-        write(&app.join("src/store.wj"), "extern fn next_id(id: u32) -> u32\n\npub fn bump(id: u32) -> u32 {\n    next_id(id)\n}\n");
+        write(
+            &app.join("src/store.wj"),
+            "extern fn next_id(id: u32) -> u32\n\npub fn bump(id: \
+            u32) -> u32 {\n    next_id(id)\n}\n",
+        );
         app
     }
 
-    const NEXT_ID_VIA: &str = "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = KEY { id };\n    k.id + 1\n}\n";
+    const NEXT_ID_VIA: &str = "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    \
+        let k = KEY { id };\n    k.id + 1\n}\n";
 
     /// The `[dependencies]` of the one host crate `collect` writes for `app`.
     fn host_cargo_toml(app: &Path) -> String {
         let halves = collect(app, &unbridged);
         assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
-        // as the host build writes it: the siblings' `gen/` crates exist, and are linked as the packages they declare
+        // as the host build writes it: the siblings' `gen/` crates exist, and are linked as the
+        // packages they declare
         let host = tempfile::tempdir().unwrap();
         halves.write(host.path()).unwrap();
         std::fs::read_to_string(
@@ -2837,9 +3017,13 @@ mod tests {
         sibling(tmp.path(), "types");
         sibling(tmp.path(), "other");
         sibling(tmp.path(), "unused");
-        // `other` sits next to `app` but wj.toml does not declare it; `unused` is declared but only named in a
-        // comment and a string; `types` is the one the code uses
-        let rs = format!("// use other::Key;\n// use unused::Key;\nuse types::Key;\n{}\npub const NOTE: &str = \"unused::Key other::Key\";\n", NEXT_ID_VIA.replace("KEY", "Key"));
+        // `other` sits next to `app` but wj.toml does not declare it; `unused` is declared but only
+        // named in a comment and a string; `types` is the one the code uses
+        let rs = format!(
+            "// use other::Key;\n// use unused::Key;\nuse types::Key;\n{}\npub const \
+            NOTE: &str = \"unused::Key other::Key\";\n",
+            NEXT_ID_VIA.replace("KEY", "Key")
+        );
         let app = app_with(tmp.path(), &["types", "unused"], &rs);
         let cargo = host_cargo_toml(&app);
         assert!(cargo.lines().any(|l| l.starts_with("types = ")), "{cargo}");
@@ -2864,7 +3048,8 @@ mod tests {
         assert!(!cargo.lines().any(|l| l.starts_with("types = ")), "{cargo}");
     }
 
-    /// What the compiled build writes for a sibling's `gen/Cargo.toml`: the crate is named with `-` mapped to `_`.
+    /// What the compiled build writes for a sibling's `gen/Cargo.toml`: the crate is named with `-`
+    /// mapped to `_`.
     fn generated_crate(root: &Path, dir: &str, crate_name: &str) {
         write(
             &root.join(dir).join("gen/Cargo.toml"),
@@ -2874,8 +3059,8 @@ mod tests {
         );
     }
 
-    /// The quoted `path` value a host Cargo.toml must hold for the `gen/` of `root/dir`: the form the compiled build
-    /// writes (forward slashes, no `\\?\` prefix), whatever the platform.
+    /// The quoted `path` value a host Cargo.toml must hold for the `gen/` of `root/dir`: the form
+    /// the compiled build writes (forward slashes, no `\\?\` prefix), whatever the platform.
     fn gen_path_for_toml(root: &Path, dir: &str) -> String {
         let gen = std::fs::canonicalize(root.join(dir)).unwrap().join("gen");
         format!(
@@ -2900,7 +3085,8 @@ mod tests {
             .unwrap_or_else(|e| panic!("not valid TOML ({e}): {line}"));
         let path = parsed["types"]["path"].as_str().unwrap();
         assert!(path.ends_with("ty\u{301}pes/gen"), "{line}");
-        // the renamed package round-trips: the value read back is the name the generated crate declares
+        // the renamed package round-trips: the value read back is the name the generated crate
+        // declares
         assert_eq!(
             parsed["types"]["package"].as_str(),
             Some("ty\u{301}pes"),
@@ -2921,7 +3107,8 @@ mod tests {
 
     #[test]
     fn a_sibling_directory_with_a_character_debug_escapes_links_by_a_valid_toml_path_alone() {
-        // the generated crate is named as the key, so only the `path` value carries the combining accent
+        // the generated crate is named as the key, so only the `path` value carries the combining
+        // accent
         let tmp = tempfile::tempdir().unwrap();
         let dir = "ty\u{301}pes";
         sibling(tmp.path(), dir);
@@ -2955,9 +3142,11 @@ mod tests {
         );
         write(
             &app.join("Cargo.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nkey-types = { path = \"../key-types/gen\" }\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\
+                key-types = { path = \"../key-types/gen\" }\n",
         );
-        // the package's own line names the hyphenated key; the host writes the underscore crate name from the generated manifest
+        // the package's own line names the hyphenated key; the host writes the underscore crate
+        // name from the generated manifest
         let halves = collect(&app, &unbridged);
         assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
         assert_eq!(
@@ -2987,8 +3176,8 @@ mod tests {
     }
 
     #[test]
-    fn a_manifest_naming_the_sibling_in_a_target_table_gets_the_host_link_from_the_generated_manifest(
-    ) {
+    fn a_manifest_naming_sibling_in_a_target_table_gets_the_host_link_from_the_generated_manifest()
+    {
         let tmp = tempfile::tempdir().unwrap();
         sibling(tmp.path(), "types");
         let app = app_with(
@@ -2998,7 +3187,9 @@ mod tests {
         );
         write(
             &app.join("Cargo.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[target.'cfg(any(unix, windows))'.dependencies]\ntypes = { path = \"../types/gen\" }\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+                [target.'cfg(any(unix, windows))'.dependencies]\ntypes = { path = \"../types/gen\" \
+                }\n",
         );
         // a target table is read the same way
         let halves = collect(&app, &unbridged);
@@ -3031,8 +3222,9 @@ mod tests {
 
     #[test]
     fn a_graph_that_does_not_resolve_is_the_error_not_a_false_wj0221_nor_a_root_only_run() {
-        // `app` declares a path dependency whose wj.toml is not valid TOML: it classifies as a Windjammer package and
-        // fails to parse, offline and every time, so the package graph is an error
+        // `app` declares a path dependency whose wj.toml is not valid TOML: it classifies as a
+        // Windjammer package and fails to parse, offline and every time, so the package
+        // graph is an error
         let tmp = tempfile::tempdir().unwrap();
         write(&tmp.path().join("bad/wj.toml"), "[package\nname = = \n");
         let app = app_with(
@@ -3052,9 +3244,10 @@ mod tests {
         assert_eq!(all, check);
     }
 
-    /// `root` -> `mid` (a hybrid git dependency whose Rust half names `leaf::Key`) -> `leaf` (a git dependency of
-    /// `mid`). The bare repositories are seeded in `root/.wj-cache/git` under `https://example.invalid/*.git`, so
-    /// resolving needs no network and a resolution that used another cache root would have to fetch.
+    /// `root` -> `mid` (a hybrid git dependency whose Rust half names `leaf::Key`) -> `leaf` (a git
+    /// dependency of `mid`). The bare repositories are seeded in `root/.wj-cache/git` under
+    /// `https://example.invalid/*.git`, so resolving needs no network and a
+    /// resolution that used another cache root would have to fetch.
     #[test]
     fn the_siblings_of_a_git_dependency_come_from_the_project_graph_and_nothing_is_written_into_it()
     {
@@ -3114,12 +3307,35 @@ mod tests {
         let mid_rev = commit(
             "mid",
             &[
-                ("wj.toml", format!("[package]\nname = \"mid\"\nversion = \"0.1.0\"\n\n[dependencies]\nleaf = {{ git = \"{leaf_url}\", rev = \"{leaf_rev}\" }}\n")),
-                ("Cargo.toml", "[package]\nname = \"mid\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".into()),
+                (
+                    "wj.toml",
+                    format!(
+                        "[package]\nname = \"mid\"\nversion = \"0.1.0\"\n\n\
+                    [dependencies]\nleaf = {{ git = \"{leaf_url}\", rev = \"{leaf_rev}\" }}\n"
+                    ),
+                ),
+                (
+                    "Cargo.toml",
+                    "[package]\nname = \"mid\"\nversion = \"0.1.0\"\nedition = \
+                    \"2021\"\n"
+                        .into(),
+                ),
                 ("src/lib.rs", "mod ffi;\n".into()),
                 ("src/ffi/mod.rs", "pub mod store;\n".into()),
-                ("src/ffi/store.rs", format!("use leaf::Key;\n{}", NEXT_ID_VIA.replace("KEY", "Key"))),
-                ("src/store.wj", "extern fn next_id(id: u32) -> u32\n\npub fn bump(id: u32) -> u32 {\n    next_id(id)\n}\n".into()),
+                (
+                    "src/ffi/store.rs",
+                    format!(
+                        "use leaf::Key;\n\
+                    {}",
+                        NEXT_ID_VIA.replace("KEY", "Key")
+                    ),
+                ),
+                (
+                    "src/store.wj",
+                    "extern fn next_id(id: u32) -> u32\n\npub fn bump(id: u32) -> u32 \
+                    {\n    next_id(id)\n}\n"
+                        .into(),
+                ),
             ],
         );
         let cache = git_cache_dir(&root);
@@ -3145,10 +3361,14 @@ mod tests {
         }
         write(
             &root.join("wj.toml"),
-            &format!("[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = {{ git = \"{mid_url}\", rev = \"{mid_rev}\" }}\n"),
+            &format!(
+                "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = {{ \
+                git = \"{mid_url}\", rev = \"{mid_rev}\" }}\n"
+            ),
         );
         write(&root.join("src/main.wj"), "fn main() {}\n");
-        // the siblings' gen crates are not built here: the names are read at write time, not at collect time
+        // the siblings' gen crates are not built here: the names are read at write time, not at
+        // collect time
         let halves = collect(&root, &unbridged);
         assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
         let keys: Vec<&str> = halves.crates[0]
@@ -3173,7 +3393,9 @@ mod tests {
         let app = app_with(
             tmp.path(),
             &["types"],
-            "macro_rules! wrap {\n    ($e:expr) => {\n        $e\n    };\n}\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = wrap!(types::Key { id });\n    k.id + 1\n}\n",
+            "macro_rules! wrap {\n    ($e:expr) => {\n        $e\n    };\n}\n\n#[no_mangle]\npub \
+                extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = wrap!(types::Key { id \
+                });\n    k.id + 1\n}\n",
         );
         let halves = collect(&app, &unbridged);
         assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
@@ -3187,13 +3409,16 @@ mod tests {
 
     #[test]
     fn a_local_module_named_like_a_dependency_links_no_sibling() {
-        // `ffi/store.rs` declares its own `mod types` and uses `types::Key`: that is the module, not the sibling `types`
+        // `ffi/store.rs` declares its own `mod types` and uses `types::Key`: that is the module,
+        // not the sibling `types`
         let tmp = tempfile::tempdir().unwrap();
         sibling(tmp.path(), "types");
         let app = app_with(
             tmp.path(),
             &["types"],
-            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = types::Key { id };\n    k.id + 1\n}\n",
+            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\n\
+                #[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = \
+                types::Key { id };\n    k.id + 1\n}\n",
         );
         let halves = collect(&app, &unbridged);
         assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
@@ -3211,7 +3436,9 @@ mod tests {
         let app = app_with(
             tmp.path(),
             &["types"],
-            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = ::types::Key { id };\n    k.id + 1\n}\n",
+            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\n\
+                #[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = \
+                ::types::Key { id };\n    k.id + 1\n}\n",
         );
         let halves = collect(&app, &unbridged);
         assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
@@ -3230,7 +3457,9 @@ mod tests {
         let app = app_with(
             tmp.path(),
             &["types"],
-            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\nuse ::types::Key as Other;\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = Other { id };\n    k.id + 1\n}\n",
+            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\nuse \
+                ::types::Key as Other;\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> \
+                u32 {\n    let k = Other { id };\n    k.id + 1\n}\n",
         );
         let halves = collect(&app, &unbridged);
         let keys: Vec<&str> = halves.crates[0]
@@ -3248,7 +3477,9 @@ mod tests {
         let app = app_with(
             tmp.path(),
             &["types"],
-            "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    id + 1\n}\n\n#[cfg(test)]\nmod tests {\n    use types::Key;\n\n    #[test]\n    fn key() {\n        let _ = Key { id: 1 };\n    }\n}\n",
+            "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    id + 1\n}\n\n\
+                #[cfg(test)]\nmod tests {\n    use types::Key;\n\n    #[test]\n    fn key() \
+                    {\n        let _ = Key { id: 1 };\n    }\n}\n",
         );
         let halves = collect(&app, &unbridged);
         assert_eq!(halves.crates.len(), 1, "{:?}", halves.unserved);
@@ -3265,7 +3496,8 @@ mod tests {
         let f = tmp.path().join("x.rs");
         write(
             &f,
-            "fn f() {\n    m!(a::B, vec![c::D::new()]);\n}\n\n#[cfg(test)]\nfn t() {\n    e::F;\n}\n\n#[cfg(test)]\nmod tests {\n    use g::H;\n}\n",
+            "fn f() {\n    m!(a::B, vec![c::D::new()]);\n}\n\n#[cfg(test)]\nfn t() {\n    e::F;\n\
+                }\n\n#[cfg(test)]\nmod tests {\n    use g::H;\n}\n",
         );
         let roots: Vec<String> = crate::package::own_rust::rust_path_roots(&f)
             .into_iter()
@@ -3275,8 +3507,8 @@ mod tests {
 
     #[test]
     fn a_mid_package_of_the_project_graph_links_its_own_sibling_without_writing_into_it() {
-        // `root` -> `mid` (hybrid, its Rust half names `leaf::Key`) -> `leaf`: the siblings of `mid` come from the
-        // project's package graph
+        // `root` -> `mid` (hybrid, its Rust half names `leaf::Key`) -> `leaf`: the siblings of
+        // `mid` come from the project's package graph
         let tmp = tempfile::tempdir().unwrap();
         sibling(tmp.path(), "leaf");
         let mid = app_with(
@@ -3287,7 +3519,8 @@ mod tests {
         std::fs::rename(&mid, tmp.path().join("mid")).unwrap();
         write(
             &tmp.path().join("root/wj.toml"),
-            "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = { path = \"../mid\" }\n",
+            "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = { path = \
+                \"../mid\" }\n",
         );
         write(&tmp.path().join("root/src/main.wj"), "fn main() {}\n");
         let halves = collect(&tmp.path().join("root"), &unbridged);
@@ -3301,8 +3534,8 @@ mod tests {
     }
 
     #[test]
-    fn a_manifest_naming_the_sibling_under_a_build_path_gets_the_host_link_from_the_generated_manifest(
-    ) {
+    fn a_manifest_naming_sibling_under_a_build_path_gets_the_host_link_from_the_generated_manifest()
+    {
         let tmp = tempfile::tempdir().unwrap();
         sibling(tmp.path(), "types");
         let app = app_with(
@@ -3316,7 +3549,8 @@ mod tests {
         );
         write(
             &app.join("Cargo.toml"),
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ntypes= { path = \"../types/build\" }\n",
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\
+                types= { path = \"../types/build\" }\n",
         );
         // `../types/build` is the same package as `../types/gen`
         let halves = collect(&app, &unbridged);
@@ -3362,7 +3596,8 @@ mod tests {
             .lines()
             .find(|l| l.starts_with("key_types = "))
             .unwrap_or_else(|| panic!("{cargo}"));
-        // the key is the crate the Rust names; the package is what the generated Cargo.toml calls itself
+        // the key is the crate the Rust names; the package is what the generated Cargo.toml calls
+        // itself
         assert!(!dep.contains("package = \"key-types\""), "{dep}");
         assert!(
             dep.contains(&gen_path_for_toml(tmp.path(), "key-types")),
@@ -3389,13 +3624,15 @@ mod tests {
         assert!(dep.contains("package = \"renamed_types\""), "{dep}");
     }
 
-    /// `app` -> `types` -> `base`: the Rust half of `app` names `types::Key`; `base` is `types`'s own dependency.
+    /// `app` -> `types` -> `base`: the Rust half of `app` names `types::Key`; `base` is `types`'s
+    /// own dependency.
     fn app_over_types_over_base(root: &Path) -> PathBuf {
         sibling(root, "base");
         sibling(root, "types");
         write(
             &root.join("types/wj.toml"),
-            "[package]\nname = \"types\"\nversion = \"0.1.0\"\n\n[dependencies]\nbase = { path = \"../base\" }\n",
+            "[package]\nname = \"types\"\nversion = \"0.1.0\"\n\n[dependencies]\nbase = { path = \
+                \"../base\" }\n",
         );
         app_with(
             root,
@@ -3431,7 +3668,8 @@ mod tests {
             .unwrap();
         write(
             &tmp.path().join("root/wj.toml"),
-            "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = { path = \"../mid\" }\n",
+            "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = { path = \
+                \"../mid\" }\n",
         );
         write(&tmp.path().join("root/src/main.wj"), "fn main() {}\n");
         let halves = collect(&tmp.path().join("root"), &unbridged);
