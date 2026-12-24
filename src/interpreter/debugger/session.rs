@@ -79,7 +79,7 @@ fn run_here(spec: &SessionSpec) -> Result<Vec<Json>, String> {
             d.events.push(json!({ "event": "exited", "code": exit_code_for(&e), "steps": 0, "message": e.render() }));
             return Ok(d.events);
         }
-        eprint!("{}", it.unbridged_extern_warnings());
+        eprint!("{}", it.unserved_call_warnings());
         it.attach_debugger(d);
         let r = it.call_main();
         d = it.detach_debugger().expect("the debugger stays attached");

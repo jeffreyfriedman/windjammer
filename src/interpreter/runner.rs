@@ -413,15 +413,15 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             return RunOutcome::Exited(exit_code_for(&e));
         }
         crate::debug_env::phase("load");
-        // `extern fn`s nothing serves: the default `wj run` picks the compiled path (it links them) before any effect; an
+        // `extern fn`s and Rust crate calls nothing serves: the default `wj run` picks the compiled path (it links them) before any effect; an
         // interpreted run proceeds, warns here, and traps at a call that executes
         if fallback {
-            if let Some((_, e)) = it.unbridged_externs.first() {
-                return RunOutcome::NeedsCompiled(e.clone());
+            if let Some(u) = it.unserved_calls.first() {
+                return RunOutcome::NeedsCompiled(u.error.clone());
             }
         }
         if !opts.json_errors {
-            eprint!("{}", it.unbridged_extern_warnings());
+            eprint!("{}", it.unserved_call_warnings());
         }
         if hot {
             it.enable_hot_reload();

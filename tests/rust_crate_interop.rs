@@ -260,6 +260,41 @@ fn interpreter_names_a_crate_call_it_cannot_carry_and_exits_2() {
     assert!(t.contains("not interpreted yet: call into Rust crate dependency `strsim` (`strsim::tally`) [deps.rust_crate]"), "{t}");
 }
 
+const UNSERVED: &str = "@pure\npub fn levenshtein(a: string, b: string) -> usize\npub fn tally(m: HashMap<string, int>) -> usize\n";
+
+/// `tally` is a crate function the host cannot carry; only `wide` calls it.
+fn unserved_in_one_function(main_body: &str) -> Project {
+    let main = format!(
+        "use strsim\nuse std::collections::HashMap\n\nfn wide() -> usize {{\n    let m: HashMap<string, int> = HashMap::new()\n    strsim::tally(m)\n}}\n\nfn main() {{\n{main_body}\n}}\n"
+    );
+    Project::new("", &main, Some(UNSERVED))
+}
+
+#[test]
+fn a_crate_call_nothing_serves_fails_only_when_it_runs() {
+    let p = unserved_in_one_function("    println(\"before\")\n    if strsim::levenshtein(\"ab\", \"ac\") > 1 {\n        println(\"${wide()}\")\n    }\n    println(\"after\")");
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "before\nafter\n", "{}", text(&o));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("warning[deps.rust_crate]: `strsim::tally`"), "the load warns about the call: {err}");
+
+    let p = unserved_in_one_function("    println(\"before\")\n    println(\"${wide()}\")");
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "before\n", "{}", text(&o));
+    assert!(text(&o).contains("call into Rust crate dependency `strsim` (`strsim::tally`) [deps.rust_crate]"), "{}", text(&o));
+}
+
+#[test]
+fn a_crate_call_nothing_serves_fails_only_the_test_that_makes_it() {
+    let p = unserved_in_one_function("}\n\n@test\nfn plain() {\n    assert_eq(1 + 1, 2)\n}\n\n@test\nfn calls_it() {\n    assert_eq(wide(), 0)");
+    let o = p.wj(&["test", "--interpret"]);
+    let t = text(&o);
+    assert!(t.contains("::plain ... ok") && t.contains("::calls_it ... FAILED"), "{t}");
+    assert!(t.contains("(`strsim::tally`) [deps.rust_crate]"), "{t}");
+}
+
 // ---- wj eject ----
 
 #[test]

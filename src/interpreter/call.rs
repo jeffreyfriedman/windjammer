@@ -482,6 +482,10 @@ impl Interpreter {
                     let args = self.eval_crate_args(name, arguments)?;
                     return self.call_crate_fn(name, args); // `strsim::levenshtein(..)` with no `use`
                 }
+                if self.crate_call_unserved(name) {
+                    self.eval_args(arguments, None, false)?;
+                    return Err(super::preflight::unserved_crate_call(name, None).into());
+                }
                 if self.crate_host.is_some() && segs[0] == "crate" {
                     // `crate::trace_ffi::frame_count()`: a Rust module of this package's own crate
                     let owned: Vec<String> = segs.iter().map(|s| s.to_string()).collect();
@@ -603,6 +607,9 @@ impl Interpreter {
         if self.crate_host.is_some() && self.is_crate_fn(path) {
             return self.call_crate_fn(path, args); // ADR-0031: a surfaced Rust crate function
         }
+        if self.crate_call_unserved(path) {
+            return Err(super::preflight::unserved_crate_call(path, None).into()); // nothing to gate: nothing would run
+        }
         if self.caps.is_some() {
             self.cap_gate(path, &args)?;
         }
@@ -621,6 +628,11 @@ impl Interpreter {
             }
         }
         self.call_builtin_with(path, args, found)
+    }
+
+    /// Is `path` a call into a Rust crate dependency that no crate host serves? The predicate behind the load warning and the trap.
+    pub(crate) fn crate_call_unserved(&self, path: &str) -> bool {
+        path.split_once("::").is_some_and(|(head, _)| self.rust_crates.iter().any(|c| c == head)) && !self.is_crate_fn(path)
     }
 
     /// The builtin itself, after the capability gate and the effect port.

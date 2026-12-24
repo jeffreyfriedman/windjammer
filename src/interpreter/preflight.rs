@@ -33,20 +33,46 @@ pub(crate) fn unserved_extern(name: &str, span: Option<Span>) -> RuntimeError {
     e
 }
 
+/// A call the load found no one to run. An interpreted run goes on, warns with these up front, and traps at the call if it
+/// executes; the default `wj run` takes the compiled path instead, before any effect.
+pub(crate) struct Unserved {
+    /// The extern's name, or the crate call's path (`strsim::levenshtein`).
+    pub name: String,
+    pub what: UnservedKind,
+    /// What the call raises, with the span of the first call site.
+    pub error: RuntimeError,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnservedKind {
+    Extern,
+    CrateCall,
+}
+
+/// The one refusal for a call into a Rust crate dependency that the crate host does not serve: recorded at load, raised at the
+/// call (`Interpreter::call_builtin_fn`), like [`unserved_extern`].
+pub(crate) fn unserved_crate_call(path: &str, span: Option<Span>) -> RuntimeError {
+    let head = path.split("::").next().unwrap_or(path);
+    let mut e = RuntimeError::new(ErrorKind::Unsupported, format!("{TAG}: call into Rust crate dependency `{head}` (`{path}`) [deps.rust_crate]"));
+    e.span = span;
+    e
+}
+
 /// First registry-unsupported feature used by the program, if any.
 /// `crate_fn`: does the crate host serve this `crate::function` path (ADR-0031).
 /// `std_fn`: does the interpreter implement this `std::module::function` path.
-/// `deferred`: an unserved `extern fn` is recorded there (once per extern, at its first call site) instead of refusing the
-/// program. It feeds only the up-front warning (`runner::warn_unbridged_externs`): the trap is decided at the call itself
-/// (`call.rs`), by the same predicate (`Interpreter::extern_served`), so every route to the call reaches it.
-pub fn check(
+/// `deferred`: an `extern fn` or a Rust crate function nothing serves is recorded there (once per name, at its first call site)
+/// instead of refusing the program: one panel that draws with a crate must not stop every test of its package. It feeds only the
+/// up-front warning (`Interpreter::unserved_call_warnings`): the trap is decided at the call itself (`call.rs`), by the same
+/// predicates (`Interpreter::extern_served`, `Interpreter::crate_call_unserved`), so every route to the call reaches it.
+pub(crate) fn check(
     _files: &[LoadedFile],
     resolved: &ResolvedProgram<'static>,
     rust_crates: &[String],
     crate_fn: &dyn Fn(&str) -> bool,
     bridged: &dyn Fn(&str) -> bool,
     std_fn: &dyn Fn(&str) -> bool,
-    deferred: &mut Vec<(String, RuntimeError)>,
+    deferred: &mut Vec<Unserved>,
 ) -> Result<(), RuntimeError> {
     for call in &resolved.calls {
         let loc = call.location.as_ref();
@@ -54,15 +80,15 @@ pub fn check(
             let (file, line, col) = loc.map(|l| (l.file.clone(), l.line, l.column)).unwrap_or_default();
             err(id, what, &file, line, col)
         };
+        let span = || {
+            let (file, line, column) = loc.map(|l| (l.file.clone(), l.line, l.column)).unwrap_or_default();
+            Span { file: file.to_string_lossy().to_string(), line, column }
+        };
         match &call.res {
             Res::Def(d) if resolved.collected.defs.get(*d).kind == DefKind::ExternFn => {
                 let name = &resolved.collected.defs.get(*d).name;
                 if !bridged(name) {
-                    if !deferred.iter().any(|(n, _)| n == name) {
-                        let (file, line, col) = loc.map(|l| (l.file.clone(), l.line, l.column)).unwrap_or_default();
-                        let span = Span { file: file.to_string_lossy().to_string(), line, column: col };
-                        deferred.push((name.clone(), unserved_extern(name, Some(span))));
-                    }
+                    note(deferred, name, UnservedKind::Extern, unserved_extern(name, Some(span())));
                 }
             }
             Res::Unresolved(Reason::External(path)) => {
@@ -82,10 +108,8 @@ pub fn check(
                     if crate_fn(&called) {
                         continue;
                     }
-                    return Err(at(
-                        "deps.rust_crate",
-                        format!("call into Rust crate dependency `{}` (`{}`)", head, called),
-                    ));
+                    note(deferred, &called, UnservedKind::CrateCall, unserved_crate_call(&called, Some(span())));
+                    continue;
                 }
                 // `std::module::function(..)` (module segment lowercase; type paths like `HashMap::new` are not
                 // module functions) that the interpreter's std registry does not provide
@@ -107,4 +131,10 @@ pub fn check(
         }
     }
     Ok(())
+}
+
+fn note(deferred: &mut Vec<Unserved>, name: &str, what: UnservedKind, error: RuntimeError) {
+    if !deferred.iter().any(|u| u.what == what && u.name == name) {
+        deferred.push(Unserved { name: name.to_string(), what, error });
+    }
 }

@@ -121,7 +121,7 @@ pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShar
 
 impl Interpreter {
     /// Load a program whose files are already known (project mode) and bind it through the resolver.
-    /// `rust_crates`: names of Rust-crate dependencies (calls into them are reported by the preflight).
+    /// `rust_crates`: names of Rust-crate dependencies (a call into one that the crate host does not serve traps).
     pub fn load_sources(
         &mut self,
         files: Vec<LoadedFile>,
@@ -225,13 +225,14 @@ impl Interpreter {
         packages.check_calls(&resolved, &project_crates, &|root| self.builtins.provides_module(root))?;
         // an `extern fn` runs when the host bridge provides it or the C library does (scalar signatures)
         let progs: Vec<&crate::parser::Program<'_>> = all.iter().map(|f| f.program).collect();
-        let mut deferred = std::mem::take(&mut self.unbridged_externs);
+        let mut deferred = std::mem::take(&mut self.unserved_calls);
         let c_sigs = super::host_bridge::extern_signatures(&progs).unwrap_or_default();
         let bridged = |name: &str| self.extern_served(name, c_sigs.iter().find(|s| s.name == name));
         let std_fn = |path: &str| self.builtins.has_function(path);
         let crate_fn = |path: &str| self.is_crate_fn(path);
         let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &mut deferred);
-        self.unbridged_externs = deferred;
+        self.unserved_calls = deferred;
+        self.rust_crates = rust_crates;
         checked?;
         self.finish_registration()
     }
