@@ -23,11 +23,8 @@ pub fn from_str(s: &str) -> StdPathBuf {
 }
 
 /// Get the file name from a path string (Windjammer `std::path::file_name`).
-pub fn file_name(path: impl AsRef<str>) -> Option<String> {
-    StdPath::new(path.as_ref())
-        .file_name()
-        .and_then(|s| s.to_str())
-        .map(String::from)
+pub fn file_name(path: &str) -> Option<String> {
+    crate::path_core::file_name(path)
 }
 
 /// Get the file name from a path (legacy `&Path` API).
@@ -79,11 +76,8 @@ pub fn is_dir(path: &StdPath) -> bool {
 }
 
 /// Join path segments as strings (Windjammer `std::path::join`).
-pub fn join(a: impl AsRef<str>, b: impl AsRef<str>) -> String {
-    StdPath::new(a.as_ref())
-        .join(b.as_ref())
-        .to_string_lossy()
-        .into_owned()
+pub fn join(a: &str, b: &str) -> String {
+    crate::path_core::join(a, b)
 }
 
 /// Join path segments returning `PathBuf` (legacy `&Path` API).

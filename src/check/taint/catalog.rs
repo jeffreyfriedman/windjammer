@@ -36,7 +36,6 @@ pub static STD_SANITIZERS: &[StdSanitizer] = &[
     StdSanitizer { path: "regex::escape", protects: "a regular expression" },
     // Only the final path component survives (`None` for `..`), so the result cannot climb out of a directory.
     StdSanitizer { path: "path::file_name", protects: "a file path" },
-    StdSanitizer { path: "fs::file_name", protects: "a file path" },
 ];
 
 /// Methods whose result is a number, a boolean or a count of its receiver: it carries no text of the receiver, so it is clean.

@@ -210,21 +210,9 @@ impl DirEntry {
 // PATH UTILITIES
 //===============================================
 
-// Join path components
-fn join(base: string, component: string) -> string {
-    // Wraps: Path::new(base).join(component).to_string_lossy()
-    "${base}/${component}"
-}
-
 // Get file extension
 fn extension(path: string) -> Option<string> {
     // Wraps: Path::new(path).extension()
-    None
-}
-
-// Get file name (last component)
-fn file_name(path: string) -> Option<string> {
-    // Wraps: Path::new(path).file_name()
     None
 }
 
@@ -299,10 +287,10 @@ fn is_relative(path: string) -> bool {
 //     println!("Read-only: {}", meta.is_readonly())
 //     
 //     // Path operations
-//     let full_path = fs.join("dir", "file.txt")  // "dir/file.txt"
+//     let full_path = path.join("dir", "file.txt")  // "dir/file.txt"
 //     let absolute = fs.canonicalize(full_path)?
 //     
-//     let name = fs.file_name("/path/to/file.txt")?  // "file.txt"
+//     let name = path.file_name("/path/to/file.txt")?  // "file.txt"
 //     let ext = fs.extension("file.txt")?             // "txt"
 //     let stem = fs.file_stem("file.txt")?            // "file"
 // }
