@@ -254,7 +254,7 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
         "process::run" | "process::run_with_args" | "process::run_with_output" | "process::run_inherit" => err_str(ENOENT),
         "io::read_line" | "io::read_to_string" => Value::ok(Value::str("")),
         "log::init" | "log::init_with_level" => Value::Unit,
-        "crypto::hash_password" | "crypto::hash_password_with_cost" => {
+        "crypto::hash_password" => {
             let mut salt = [0u8; 16];
             w.salts.fill_bytes(&mut salt);
             let cost = if op == "crypto::hash_password" { bcrypt::DEFAULT_COST } else { args.get(1).and_then(|c| if let Value::Int(n, _) = c { Some(*n as u32) } else { None }).unwrap_or(bcrypt::DEFAULT_COST) };

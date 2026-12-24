@@ -31,7 +31,7 @@ type R = Result<Value, Ctl>;
 pub static OBSERVED: &[&str] = &[
     "process::pid", "env::temp_dir", "env::current_dir", "fs::current_dir", "path::current_dir",
     // password hashing draws a salt from the operating system, outside the seeded generator
-    "crypto::hash_password", "crypto::hash_password_with_cost", "crypto::hash_password_argon2id",
+    "crypto::hash_password", "crypto::hash_password_argon2id",
 ];
 
 /// Sinks that are not events: time is read through the clock sources, sleeping is virtual, random is seeded,
@@ -405,7 +405,7 @@ mod tests {
         ("builtins/std_fns.rs", "io::stdin()", "io::read_line / io::read_to_string are routed sinks; Stdin.read_line is stdin_line()"),
         ("builtins/std_fns.rs", "SystemTime::now()", "dead helper `now`, unused"),
         ("builtins/std_extra.rs", "OsRng", "OBSERVED crypto::hash_password_argon2id (salt)"),
-        ("builtins/std_extra.rs", "bcrypt::hash(", "OBSERVED crypto::hash_password, hash_password_with_cost (salt)"),
+        ("builtins/std_extra.rs", "bcrypt::hash(", "OBSERVED crypto::hash_password (salt)"),
         ("caps.rs", "SystemTime::now()", "scratch directory name; env::temp_dir() is OBSERVED"),
         ("caps.rs", "env::temp_dir", "scratch directory location; env::temp_dir() is OBSERVED"),
         ("caps.rs", "process::id()", "scratch directory name"),

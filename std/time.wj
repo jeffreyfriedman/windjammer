@@ -109,28 +109,6 @@ impl DateTime {
     }
 }
 
-// Duration Methods
-
-fn duration_days(days: int) -> Duration {
-    // Wraps: Duration::days(days)
-    Duration {}
-}
-
-fn duration_hours(hours: int) -> Duration {
-    // Wraps: Duration::hours(hours)
-    Duration {}
-}
-
-fn duration_minutes(minutes: int) -> Duration {
-    // Wraps: Duration::minutes(minutes)
-    Duration {}
-}
-
-fn duration_seconds(seconds: int) -> Duration {
-    // Wraps: Duration::seconds(seconds)
-    Duration {}
-}
-
 impl Duration {
     fn as_seconds(self) -> i64 {
         // Wraps: duration.num_seconds()

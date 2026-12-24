@@ -32,11 +32,6 @@ fn hash_password(password: string) -> Result<string, string> {
     Err("Password hashing requires bcrypt crate (auto-added)")
 }
 
-fn hash_password_with_cost(password: string, cost: int) -> Result<string, string> {
-    // Implementation wraps: bcrypt::hash(password, cost)
-    Err("Password hashing requires bcrypt crate (auto-added)")
-}
-
 /// Verify against a stored hash: bcrypt (`$2b$...`) or Argon2 PHC (`$argon2id$...`).
 fn verify_password(password: string, hash: string) -> Result<bool, string> {
     // Implementation wraps: bcrypt::verify / argon2 PHC verification

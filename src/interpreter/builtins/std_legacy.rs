@@ -1,6 +1,6 @@
 //! Standard-library functions that older or engine-facing modules declare (`std/test`,
-//! `std/encoding` JSON helpers, `std/async`, `std/compute`, `env::vars`) and the ones the interpreter refuses
-//! by name (`std/dialog`, `std/storage`, `std/net`, legacy `std/fs` and `std/process` entry points, `random::random`).
+//! `std/async`, `std/compute`, `env::vars`) and the ones the interpreter refuses
+//! by name (`std/dialog`, `std/storage`, `std/net`, legacy `std/fs` and `std/process` entry points).
 //!
 //! A refusal is explicit and total: it stops the run with `unsupported`, which makes `wj run` take the compiled path
 //! (ADR-0022), and the message names the interpreter-side alternative. Assertion texts and results follow the runtime
@@ -8,12 +8,6 @@
 
 use super::*;
 use crate::interpreter::error::{panic_ctl, unsupported};
-
-macro_rules! alias {
-    ($r:ident, $from:literal => $to:literal) => {
-        $r.func($from, |it, a| it.call_builtin_fn($to, a));
-    };
-}
 
 macro_rules! refuse {
     ($r:ident, $name:literal, $why:literal) => {
@@ -55,11 +49,6 @@ pub fn register(r: &mut Registry) {
         let (l, rr, ls, rs) = eq_pair(it, &a, "assert_ne")?;
         assertion(!l.structural_eq(&rr), || Ok(format!("Assertion failed: {ls} == {rs}")))
     });
-    // ----- std::encoding JSON helpers: the `std::json` functions under their encoding names -----
-    alias!(r, "encoding::json_encode" => "json::to_string");
-    alias!(r, "encoding::json_encode_pretty" => "json::to_string_pretty");
-    alias!(r, "encoding::json_decode" => "json::parse_string");
-
     // ----- std::async / std::compute: run on the interpreter's cooperative scheduler -----
     r.func("async::block_on", |it, a| {
         let f = arg(&a, 0, "block_on")?;
@@ -107,7 +96,6 @@ pub fn register(r: &mut Registry) {
     });
 
     // ----- refusals -----
-    refuse!(r, "random::random", "`random<T>()` needs the result type; use `random::range`, `random::float` or `random::bool`");
     refuse!(r, "dialog::open_file", "dialogs need a display");
     refuse!(r, "dialog::open_directory", "dialogs need a display");
     refuse!(r, "dialog::save_file", "dialogs need a display");

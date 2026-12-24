@@ -547,8 +547,8 @@ fn test_random_choice() {
 // ============================================================================
 
 #[test]
-fn test_regex_new() {
-    let result = regex_mod::new(r"\d+");
+fn test_regex_compile() {
+    let result = regex_mod::compile(r"\d+");
     assert!(result.is_ok(), "Failed to create regex: {:?}", result);
 
     // Test with compiled regex
@@ -564,7 +564,7 @@ fn test_regex_is_match() {
     assert!(!regex_mod::is_match(r"\d+", "abc").unwrap());
 
     // Compiled API (better performance for reuse)
-    let re = regex_mod::new(r"\d+").unwrap();
+    let re = regex_mod::compile(r"\d+").unwrap();
     assert!(regex_mod::is_match_compiled(&re, "123"));
     assert!(!regex_mod::is_match_compiled(&re, "abc"));
 }
@@ -576,7 +576,7 @@ fn test_regex_find() {
     assert_eq!(result.unwrap(), Some("123".to_string()));
 
     // Compiled API
-    let re = regex_mod::new(r"\d+").unwrap();
+    let re = regex_mod::compile(r"\d+").unwrap();
     assert_eq!(
         regex_mod::find_compiled(&re, "abc123def"),
         Some("123".to_string())
@@ -590,7 +590,7 @@ fn test_regex_replace() {
     assert_eq!(result.unwrap(), "abcXXXdef");
 
     // Compiled API
-    let re = regex_mod::new(r"\d+").unwrap();
+    let re = regex_mod::compile(r"\d+").unwrap();
     assert_eq!(
         regex_mod::replace_compiled(&re, "abc123def", "XXX"),
         "abcXXXdef"

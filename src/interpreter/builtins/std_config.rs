@@ -1,9 +1,8 @@
 //! `std::config`: the same code path as `windjammer_runtime::config` (toml / serde_yaml into
 //! `serde_json::Value`, flattened to dotted keys), so parse results and error texts agree.
 //!
-//! The legacy `windjammer.toml` hooks (`get_backend`, `has_backend`, `get`, `get_or`) have no
-//! implementation in any backend ("compiler will generate platform-specific code" never landed):
-//! they are loud errors here rather than a guess at what they should return.
+//! The legacy `windjammer.toml` hooks (`get_backend`, `has_backend`, `get`, `get_or`) were declared and never
+//! implemented in any backend; they are removed, and a call is `WJ0002` like any other function std lacks.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -118,15 +117,4 @@ pub fn register(r: &mut Registry) {
         let env = map_arg(&a, 3, "resolve_text")?;
         Ok(result(parse_flat(&t, &f).map(|file| map(overlay_matching(merge(defaults, str_map(file)), env)))))
     });
-    macro_rules! legacy {
-        ($($name:literal),*) => {$(
-            r.func($name, |_, _| {
-                Err(unsupported(concat!(
-                    "`", $name, "` (legacy windjammer.toml hook) has no implementation in any backend; ",
-                    "load settings with `config::resolve_text` / `config::parse_flat`"
-                )))
-            });
-        )*};
-    }
-    legacy!("config::get_backend", "config::has_backend", "config::get", "config::get_or");
 }

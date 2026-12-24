@@ -175,13 +175,21 @@ fn imported_names(last: &str) -> Vec<&str> {
     }
 }
 
-/// `use std::strings` -> `strings`, `use std::strings as s` -> `s`, mapped to the module.
+/// `use std::strings` -> `strings`, `use std::strings as s` -> `s`, `use std::{fs, strings}` -> `fs` and
+/// `strings`, each mapped to the module.
 pub(super) fn std_imports(items: &[Item<'_>]) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for item in items {
         let Item::Use { path, alias, .. } = item else { continue };
         if path.len() == 2 && path[0] == "std" && std_functions::module(&path[1]).is_some() {
             out.insert(alias.clone().unwrap_or_else(|| path[1].clone()), path[1].clone());
+        }
+        // the parser keeps a braced import as one segment: `["std::{fs, strings}"]`
+        let full = path.join("::");
+        for module in full.strip_prefix("std::").filter(|r| r.starts_with('{')).map(imported_names).unwrap_or_default() {
+            if std_functions::module(module).is_some() {
+                out.insert(module.to_string(), module.to_string());
+            }
         }
     }
     out
