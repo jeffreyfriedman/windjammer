@@ -405,6 +405,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             it.attach_crate_host(c);
         }
         crate::debug_env::phase("interp-setup");
+        super::hot::record_loads(hot);
         if let Err(e) = it.load_program_at(&entry) {
             if fallback && super::preflight::is_preflight(&e) {
                 return RunOutcome::NeedsCompiled(e);

@@ -37,8 +37,12 @@ pub fn parse_files(files: &[SourceFile], share: Option<&super::parse_share::Pars
     let sources: Vec<String> = files
         .iter()
         .map(|f| {
-            std::fs::read_to_string(&f.file)
-                .map_err(|e| RuntimeError::new(ErrorKind::Semantic, format!("cannot read {}: {}", f.file.display(), e)))
+            super::hot::read_source(&f.file).map_err(|e| {
+                RuntimeError::new(
+                    ErrorKind::Semantic,
+                    format!("cannot read {}: {}", f.file.display(), e),
+                )
+            })
         })
         .collect::<Result<_, _>>()?;
     let parse = |f: &SourceFile, src: &str, renames: &HashMap<String, String>| -> Result<&'static Program<'static>, RuntimeError> {
