@@ -749,11 +749,14 @@ fn statements(it: &mut Interpreter, b: usize, reg: &Reg, list: &[S]) -> R<()> {
 }
 
 /// The remaining iterations `i..hi` of a `for` loop whose body machine code left (the closure
-/// engine's loop: bind the variable, run the body, release its scope).
+/// engine's loop: poll the stop, bind the variable, run the body, release its scope). The poll is the one the
+/// closure engine's own `for` makes at every iteration (`forloop.rs`), so the stop flag (`wj test --timeout`) ends
+/// these iterations as it ends the loop they finish.
 #[allow(clippy::too_many_arguments)]
 fn iterations(it: &mut Interpreter, b: usize, reg: &Reg, s: S, info: &ForInfo, mut i: i128, hi: i128, ty: IntTy) -> R<()> {
     let Statement::For { body, label, .. } = s else { return Err(internal()) };
     while i < hi {
+        it.poll_stop()?;
         if let Some(slot) = info.slot {
             let v = Value::Int(i, ty);
             match reg.kind(slot) {
@@ -774,4 +777,54 @@ fn iterations(it: &mut Interpreter, b: usize, reg: &Reg, s: S, info: &ForInfo, m
 
 fn code(reg: &Reg, s: S) -> R<crate::interpreter::resolved::osr::SCode> {
     reg.code(s).ok_or_else(internal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interpreter::error::ErrorKind;
+    use crate::interpreter::resolved::osr::BlockInfo;
+    use crate::parser::{expr_int, stmt_for, Pattern};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    /// A `for i in 0..10 {}` statement that lives as long as the registry's keys must (`S` is `'static`).
+    fn empty_for() -> S {
+        let iterable: &'static Expression<'static> = Box::leak(Box::new(expr_int(10)));
+        Box::leak(Box::new(stmt_for(Pattern::Identifier("i".into()), iterable, Vec::new())))
+    }
+
+    /// The loop variable in slot 0 of a one-slot frame, scopes that release nothing.
+    fn setup(stop: bool) -> (Interpreter, Reg, ForInfo) {
+        let mut it = Interpreter::new();
+        it.rstack = vec![Value::Unit];
+        let flag = Arc::new(AtomicBool::new(false));
+        it.set_stop_flag(flag.clone());
+        flag.store(stop, Ordering::Relaxed);
+        (it, Reg::default(), ForInfo { slot: Some(0), scope: BlockInfo { poison: Vec::new(), clear: Vec::new() } })
+    }
+
+    /// A stop requested before the remaining iterations ends them at the first poll: no iteration binds the
+    /// variable, and the run ends with the stop's error, as the closure engine's `for` does.
+    #[test]
+    fn iterations_stop_at_the_first_poll() {
+        let (mut it, reg, info) = setup(true);
+        let r = iterations(&mut it, 0, &reg, empty_for(), &info, 3, 10, IntTy::I64);
+        match r {
+            Err(Ctl::Err(e)) => {
+                assert_eq!(e.kind, ErrorKind::Limit, "{e:?}");
+                assert_eq!(e.message, crate::interpreter::limits::STOPPED, "{e:?}");
+            }
+            other => panic!("the remaining iterations ran on past a requested stop: {:?}", other.map(|_| ())),
+        }
+        assert!(matches!(it.rstack[0], Value::Unit), "no iteration may run once the stop is requested: {:?}", it.rstack[0]);
+    }
+
+    /// Without a stop the remaining iterations run to the loop's end, the last one binding `hi - 1`.
+    #[test]
+    fn iterations_without_a_stop_run_to_the_end() {
+        let (mut it, reg, info) = setup(false);
+        iterations(&mut it, 0, &reg, empty_for(), &info, 3, 10, IntTy::I64).expect("no stop was requested");
+        assert!(matches!(it.rstack[0], Value::Int(9, IntTy::I64)), "{:?}", it.rstack[0]);
+    }
 }
