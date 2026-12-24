@@ -30,6 +30,21 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
         .iter()
         .enumerate()
         .flat_map(|(i, (_label, arg))| {
+            // An owned formal of a fn-pointer binding that receives the adapter's borrowed element (ADR-0051 D1.3).
+            if let Expression::Identifier { name, .. } = arg {
+                if gen.user_closure_params.contains(name) {
+                    if let (Some(formal), Some(elem_decl)) = (
+                        gen.fn_pointer_binding_formals(func_name).and_then(|f| f.get(i)),
+                        gen.local_var_types.get(name.as_str()),
+                    ) {
+                        if matches!(elem_decl, Type::Reference(_)) {
+                            if let Some(realized) = gen.realize_borrowed_element_for_fn_pointer(func_name, i, formal, elem_decl, name) {
+                                return vec![realized];
+                            }
+                        }
+                    }
+                }
+            }
             // CRITICAL: Reset in_field_access_object for argument generation.
             // Arguments are independent expressions, NOT part of a field/method/index chain.
             // Without this, `process_property(prop.name, prop.value).as_str()` would

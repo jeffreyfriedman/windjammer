@@ -1227,6 +1227,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.current_impl_instance_methods.clear();
         self.current_impl_consuming_self_methods.clear();
         self.current_impl_generic_type_params.clear();
+        self.current_impl_declared_bounds.clear();
         self.in_wasm_bindgen_impl = old_in_wasm_impl;
         self.in_trait_impl = old_in_trait_impl;
         self.current_trait_impl_name = old_trait_impl_name;

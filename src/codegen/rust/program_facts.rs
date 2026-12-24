@@ -12,6 +12,8 @@ pub(crate) struct IdiomScratch {
     pub(crate) crate_user_type_names: HashSet<String>,
     /// `(type, trait)` pairs the user implements by hand; the auto-derive must not also derive them (E0119).
     pub(crate) user_trait_impls: HashSet<(String, String)>,
+    /// The declarations a type's `Clone` fact is read from (derive lists, `impl Clone`, enums, aliases), crate-wide.
+    pub(crate) clone_decls: super::trait_derivation::CloneDecls,
     /// Let-bound closures of the current function that are only called / passed to free functions.
     pub(crate) non_escaping_closure_names: HashSet<String>,
     /// Set by `let` generation for the closure it is about to emit (by-reference captures).

@@ -8,8 +8,82 @@ use crate::parser::*;
 
 use super::CodeGenerator;
 
-/// (types supporting `PartialEq`, (structs that cannot derive Debug/Clone, every declared type name)) of a crate.
-pub type CrateDeclFacts = (std::collections::HashSet<String>, (std::collections::HashSet<String>, std::collections::HashSet<String>));
+/// (types supporting `PartialEq`, (structs that cannot derive Debug/Clone, every declared type name, the declarations
+/// a `Clone` fact is read from)) of a crate.
+pub type CrateDeclFacts = (
+    std::collections::HashSet<String>,
+    (
+        std::collections::HashSet<String>,
+        std::collections::HashSet<String>,
+        CloneDecls,
+    ),
+);
+
+/// The declarations a type's `Clone` fact is read from, over every module of the crate. A struct's emitted derive set
+/// holds `Clone` when the user lists it (`@derive(Clone)`, `@auto(Clone)`) or when no field precludes the auto-derive
+/// (`trait_object_types`); an enum's derive set always holds it; a hand-written `impl Clone for T` stands for itself;
+/// a `type` alias is its target (ADR-0051 D3).
+#[derive(Clone, Debug, Default)]
+pub struct CloneDecls {
+    /// Structs whose `@derive(..)` / `@auto(..)` lists `Clone`.
+    pub(crate) listed_clone: std::collections::HashSet<String>,
+    /// Types with a hand-written `impl Clone for T`.
+    pub(crate) clone_impls: std::collections::HashSet<String>,
+    /// Enums the crate declares.
+    pub(crate) enums: std::collections::HashSet<String>,
+    /// `type Name = Target` aliases, by name.
+    pub(crate) aliases: std::collections::HashMap<String, Type>,
+}
+
+impl CloneDecls {
+    fn extend(&mut self, other: CloneDecls) {
+        self.listed_clone.extend(other.listed_clone);
+        self.clone_impls.extend(other.clone_impls);
+        self.enums.extend(other.enums);
+        self.aliases.extend(other.aliases);
+    }
+
+    /// Record the `Clone` declarations of a file's items.
+    fn collect(&mut self, items: &[Item<'_>]) {
+        for item in items {
+            match item {
+                Item::Struct { decl, .. } => {
+                    let mut listed = Vec::new();
+                    for d in &decl.decorators {
+                        if d.is(DecoratorKind::Derive) || d.is(DecoratorKind::Auto) {
+                            d.collect_trait_identifiers(&mut listed);
+                        }
+                    }
+                    if listed.iter().any(|t| t == "Clone") {
+                        self.listed_clone.insert(decl.name.clone());
+                    }
+                }
+                Item::Enum { decl, .. } => {
+                    self.enums.insert(decl.name.clone());
+                }
+                Item::Impl { block, .. } => {
+                    let is_clone = block.trait_name.as_deref().is_some_and(|tr| {
+                        crate::type_classification::type_name_leaf(tr) == "Clone"
+                    });
+                    if is_clone {
+                        let base = block
+                            .type_name
+                            .split('<')
+                            .next()
+                            .unwrap_or(&block.type_name);
+                        self.clone_impls
+                            .insert(crate::type_classification::type_name_leaf(base).to_string());
+                    }
+                }
+                Item::TypeAlias { name, target, .. } => {
+                    self.aliases.insert(name.clone(), target.clone());
+                }
+                Item::Mod { items, .. } => self.collect(items),
+                _ => {}
+            }
+        }
+    }
+}
 
 /// Is a field of type `ty` Copy, given the crate's Copy and non-Copy type names? The one rule the enum derive
 /// (`#[derive(Copy)]` when every variant field is Copy) and the crate-wide enum facts ([`crate_copy_enums`]) share.
@@ -353,6 +427,7 @@ impl CodeGenerator<'_> {
     /// every type the crate declares are recorded first: a user `Connection` is not the runtime's `Connection`.
     pub fn collect_trait_object_types_all(&mut self, programs: &[&Program]) {
         for program in programs {
+            self.idiom.clone_decls.collect(&program.items);
             for item in &program.items {
                 match item {
                     Item::Struct { decl, .. } => {
@@ -400,9 +475,20 @@ impl CodeGenerator<'_> {
         self.idiom.crate_user_type_names.contains(base) || self.user_declared_struct_names.contains(base)
     }
 
-    /// (structs of the crate that cannot derive Debug/Clone, every type name the crate declares).
-    pub fn crate_derive_facts_snapshot(&self) -> (std::collections::HashSet<String>, std::collections::HashSet<String>) {
-        (self.trait_object_types.clone(), self.idiom.crate_user_type_names.clone())
+    /// (structs of the crate that cannot derive Debug/Clone, every type name the crate declares, the `Clone`
+    /// declarations).
+    pub fn crate_derive_facts_snapshot(
+        &self,
+    ) -> (
+        std::collections::HashSet<String>,
+        std::collections::HashSet<String>,
+        CloneDecls,
+    ) {
+        (
+            self.trait_object_types.clone(),
+            self.idiom.crate_user_type_names.clone(),
+            self.idiom.clone_decls.clone(),
+        )
     }
 
     /// Seed the declaration facts of the other modules of this crate before generating a file: the types that support
@@ -411,6 +497,7 @@ impl CodeGenerator<'_> {
         self.partial_eq_types.extend(facts.0);
         self.trait_object_types.extend((facts.1).0);
         self.idiom.crate_user_type_names.extend((facts.1).1);
+        self.idiom.clone_decls.extend((facts.1).2);
     }
 
     /// TDD FIX: Check if a type is Copy, including user-defined types with @derive(Copy)

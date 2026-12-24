@@ -85,7 +85,16 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// The `Iterator<Item>` type an expression evaluates to, typed from the declarations call by call.
     fn iterator_type_of(&self, expr: &Expression<'ast>, surface: &CoreSurface) -> Option<Type> {
-        let Expression::MethodCall { object, method, type_args, .. } = expr else { return None };
+        let Expression::MethodCall {
+            object,
+            method,
+            type_args,
+            arguments,
+            ..
+        } = expr
+        else {
+            return None;
+        };
         if !self.surface_declares_chain_method(method) {
             return None;
         }
@@ -105,8 +114,89 @@ impl<'ast> CodeGenerator<'ast> {
                 Self::inserted_iterator_type(&collection, surface)?
             }
         };
-        let ret = surface.method_signature(&recv, method, &turbofish)?.ret?;
+        let mut ret = surface.method_signature(&recv, method, &turbofish)?.ret?;
+        if !is_closed(&ret) && turbofish.is_empty() {
+            // `map<U>(f: fn(T) -> U)`: U is the result type the argument declares.
+            let generics =
+                self.method_generics_from_arguments(&recv, method, arguments, surface)?;
+            ret = surface.method_signature(&recv, method, &generics)?.ret?;
+        }
         (is_iterator(&ret) && is_closed(&ret)).then_some(ret)
+    }
+
+    /// A method's own generics (`map<U>`) read from the declared result types of its callable arguments, when no
+    /// turbofish fixes them. `None` unless every generic is fixed this way.
+    fn method_generics_from_arguments(
+        &self,
+        recv: &Type,
+        method: &str,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        surface: &CoreSurface,
+    ) -> Option<Vec<Type>> {
+        let (_, method_generics, _, _) = surface.declared(surface_type_name(recv)?, method)?;
+        if method_generics.is_empty() {
+            return None;
+        }
+        let sig = surface.method_signature(recv, method, &[])?;
+        let mut bound: Vec<(String, Type)> = Vec::new();
+        for (param, (_, arg)) in sig.params.iter().zip(arguments) {
+            if let (
+                Type::FunctionPointer {
+                    return_type: Some(declared),
+                    ..
+                },
+                Some(actual),
+            ) = (param, self.callable_result_type(arg))
+            {
+                bind_generics(declared, &actual, &method_generics, &mut bound);
+            }
+        }
+        method_generics
+            .iter()
+            .map(|g| bound.iter().find(|(n, _)| n == g).map(|(_, t)| t.clone()))
+            .collect()
+    }
+
+    /// The result type a callable argument declares: a fn-pointer binding's or a function's declared return type, or the
+    /// type of a closure body that reads no binding the closure parameters could shadow.
+    fn callable_result_type(&self, arg: &Expression<'ast>) -> Option<Type> {
+        match arg {
+            Expression::Identifier { name, .. } => {
+                let local = self.local_var_types.get(name.as_str()).or_else(|| {
+                    self.current_function_params
+                        .iter()
+                        .find(|p| p.name == *name)
+                        .map(|p| &p.type_)
+                });
+                match local {
+                    Some(Type::FunctionPointer { return_type, .. }) => {
+                        return_type.as_deref().cloned()
+                    }
+                    Some(_) => None,
+                    None => self
+                        .signature_registry
+                        .get_signature(name)
+                        .and_then(|sig| sig.return_type.clone()),
+                }
+            }
+            Expression::Closure {
+                parameters, body, ..
+            } => {
+                let shadows = parameters.iter().any(|p| {
+                    let name = Self::closure_param_binding_name(p);
+                    self.local_var_types.contains_key(name.as_str())
+                        || self
+                            .current_function_params
+                            .iter()
+                            .any(|fp| fp.name == name)
+                });
+                if shadows {
+                    return None;
+                }
+                self.infer_expression_type(body).filter(is_closed)
+            }
+            _ => None,
+        }
     }
 
     /// The declared parameter types of the closure passed as argument `arg_index` of `object.method(..)`, when the
@@ -125,6 +215,38 @@ impl<'ast> CodeGenerator<'ast> {
         let sig = surface.method_signature(&iterator, method, &[])?;
         match sig.params.get(arg_index)? {
             Type::FunctionPointer { params, .. } if params.iter().all(is_closed) => Some(params.clone()),
+            _ => None,
+        }
+    }
+
+    /// The closure parameters of argument `arg_index` of `object.method(..)`, read from the receiver method's own
+    /// declaration. An iterator adapter is typed through its chain; a surface type that declares the method itself
+    /// (`Option<T>::map(f: fn(T) -> U)`, `Result<T, E>::and_then`, `Vec<T>::retain(f: fn(&T) -> bool)`) gives the
+    /// closure exactly what it declares, so `opt.map(f)` hands `f` an owned `T`. `None` when nothing declares it.
+    pub(in crate::codegen::rust) fn closure_params_by_declaration(
+        &self,
+        object: &Expression<'ast>,
+        method: &str,
+        arg_index: usize,
+        receiver: &Option<Type>,
+    ) -> Option<Vec<Type>> {
+        if let Some(tys) = self.adapter_closure_param_types(object, method, arg_index, receiver) {
+            return Some(tys);
+        }
+        let surface = self.core_surface();
+        let recv = receiver.as_ref()?;
+        let name = surface_type_name(recv)?;
+        if name == ITERATOR || !surface.has(name, method) {
+            return None;
+        }
+        match surface
+            .method_signature(recv, method, &[])?
+            .params
+            .get(arg_index)?
+        {
+            Type::FunctionPointer { params, .. } if params.iter().all(is_closed) => {
+                Some(params.clone())
+            }
             _ => None,
         }
     }
@@ -176,5 +298,42 @@ impl<'ast> CodeGenerator<'ast> {
                 None => self.idiom.adapter_closure_param_depth.remove(&name),
             };
         }
+    }
+}
+
+/// Bind the method generics `generics` that `pattern` names to the parts of `actual` in the same position.
+fn bind_generics(
+    pattern: &Type,
+    actual: &Type,
+    generics: &[String],
+    out: &mut Vec<(String, Type)>,
+) {
+    match (pattern, actual) {
+        (Type::Generic(g) | Type::Custom(g), _) if generics.contains(g) => {
+            if !out.iter().any(|(n, _)| n == g) {
+                out.push((g.clone(), actual.clone()));
+            }
+        }
+        (Type::Reference(p), Type::Reference(a))
+        | (Type::MutableReference(p), Type::MutableReference(a))
+        | (Type::Option(p), Type::Option(a))
+        | (Type::Vec(p), Type::Vec(a)) => bind_generics(p, a, generics, out),
+        (Type::Result(p, pe), Type::Result(a, ae)) => {
+            bind_generics(p, a, generics, out);
+            bind_generics(pe, ae, generics, out);
+        }
+        (Type::Parameterized(pn, ps), Type::Parameterized(an, as_))
+            if pn == an && ps.len() == as_.len() =>
+        {
+            for (p, a) in ps.iter().zip(as_) {
+                bind_generics(p, a, generics, out);
+            }
+        }
+        (Type::Tuple(ps), Type::Tuple(as_)) if ps.len() == as_.len() => {
+            for (p, a) in ps.iter().zip(as_) {
+                bind_generics(p, a, generics, out);
+            }
+        }
+        _ => {}
     }
 }
