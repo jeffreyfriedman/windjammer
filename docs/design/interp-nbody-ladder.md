@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: f5a1d311b5d9
+last_verified: 40af3dca88fe
 ---
 # The n-body ladder: the cheapest path to within 2x of node
 

@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: 3acf96f1a
+last_verified: d394d9c77
 ---
 # Stage 3: resume inside an inlined step call (build plan on current trunk)
 

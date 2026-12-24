@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: 3383f7a8d
+last_verified: 040dec4a6
 ---
 # Soundness: leaving an inlined step call after it changed state (`WJ_JIT_INLINE_STEP`)
 

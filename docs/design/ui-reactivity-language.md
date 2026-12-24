@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: 576b46cbe602
+last_verified: 872c3db71e53
 ---
 # UI reactivity in the language: `@handle`, child blocks, `component` forms (R1-R3)
 

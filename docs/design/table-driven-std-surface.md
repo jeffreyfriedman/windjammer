@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 8a9941cacf68
+last_verified: 07dc5d7317cb
 ---
 # Table-driven std surface: one declaration per std function, backends as interpreters
 

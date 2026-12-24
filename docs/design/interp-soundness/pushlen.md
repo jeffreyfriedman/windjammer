@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: bdf758062bea
+last_verified: b70af0396b56
 ---
 # perf-jit-push-inline: the pending-length protocol (written before the code)
 

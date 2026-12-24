@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 5457283f4156
+last_verified: d97641fdfafb
 ---
 # perf-kmap-intdense: soundness note (written before the change; repeated in the commit body)
 

@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 7a7a70823
+last_verified: 19f403ecf
 ---
 # ADR-0037: Agent-cost levers, measured offline
 
