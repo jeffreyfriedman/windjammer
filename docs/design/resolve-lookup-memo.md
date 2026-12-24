@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: f5080e2b
+last_verified: 5be3c7af
 ---
 # Resolver lookups are solved per component of the keys they read (`lookup_in_module`)
 
@@ -46,6 +46,11 @@ first. A key whose answer is not final is *open*: it is in a component still bei
   is ever taken back, and none depends on the order rules were tried in. This is the answer of a fixed-point
   resolver such as rustc, which reports such an import as unresolved; the fallbacks are the two rules that behave
   like low-priority globs (`use std::collections::*`, `pub use self::child::*`), which is why they do apply.
+- **An import left unresolved by its own cycle is reported, never silent.** The solver files the key with a
+  shortest cycle of reads through it (`Collected::import_cycle`; reads are followed in a fixed order, so the cycle
+  named does not depend on the lookup order), and the import check reports the `use` line as an unresolved import
+  that names it: ``unresolved import `crate::h::g`: import `g` in crate::c resolves only through itself
+  (c → h → c)``. rustc reports the same programs as unresolved imports (E0432).
 - **Outside paths stay finite.** For the front of a longer path (`a` in `use a::b`, the target of `use a::*`), an open
   key answers with its program definitions only. A path through an outside answer is a longer outside path, so a
   component that fed its own outside answers back as path fronts would never stop growing (`use a::a`). An outside
@@ -123,3 +128,7 @@ finishes them. Every answer matched, in six lookup orders per program.
   `two_named_imports_of_each_other_are_unresolved_and_take_nothing_they_shadow`,
   `a_named_import_only_its_own_module_could_answer_is_unresolved` and
   `a_path_whose_head_is_its_own_import_with_an_outside_answer_has_a_finite_answer` (the pin of the path-front rule).
+- The report: the two unresolved pins above assert the diagnostic and its cycle, and
+  `a_chain_of_diamonds_whose_named_imports_resolve_only_through_themselves_reports_each` asserts one per level.
+- A component that grows after a fallback, entered from the key below and from the key above:
+  `a_component_that_grows_after_a_fallback_answers_the_same_from_the_key_below_and_the_key_above`.
