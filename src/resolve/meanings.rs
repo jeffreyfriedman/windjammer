@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::collect::Collected;
 use super::def::{DefId, DefKind};
-use super::lookup::{accepts, Found, Ns, EXTERN_ROOTS};
+use super::lookup::{accepts, Found, Guard, Ns, EXTERN_ROOTS};
 use super::uses::Binding;
 
 type Key = (DefId, String, Ns);
@@ -303,7 +303,7 @@ impl<'c, 'a> Meanings<'c, 'a> {
         }
         if !has_def(&found) {
             for module in searched {
-                add(&mut found, self.scopes.lookup_child_reexports(module, name, ns, &mut Vec::new()));
+                add(&mut found, self.scopes.lookup_child_reexports(module, name, ns, &mut Guard::default()));
             }
         }
         let own_name = ns == Ns::Type && self.scopes.own_name.as_deref() == Some(name);

@@ -187,10 +187,8 @@ impl Interpreter {
         // every test of a run loads the same project: one resolve serves them all (`parse_share.rs`)
         let resolved: std::sync::Arc<ResolvedProgram<'static>> = match self.parse_share.clone() {
             Some(share) => {
-                let mut key = format!("{dep_names:?}|{own:?}|{script_root}");
-                for f in &all {
-                    key.push_str(&format!("|{}@{:p}@{}", f.module_path.join("::"), f.program, f.file.display()));
-                }
+                let files = all.iter().map(|f| (f.module_path.clone(), f.file.clone(), std::ptr::from_ref(f.program) as usize)).collect();
+                let key = super::parse_share::ResolveKey { files, dep_names: dep_names.clone(), own: own.clone(), script_root };
                 share.resolved(key, resolve)
             }
             None => std::sync::Arc::new(resolve()),

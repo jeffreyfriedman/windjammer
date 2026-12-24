@@ -2,13 +2,13 @@
 //!
 //! Resolution still follows the lenient rule the generated Rust implements (`pub use self::child::*` for every
 //! child). This pass resolves every `use` and every resolved path call a second time with the implicit rule switched
-//! off (`Collected::explicit_only`) and reports each step the two resolutions disagree on: the module that would have
+//! off (`Guard::explicit_only`) and reports each step the two resolutions disagree on: the module that would have
 //! to re-export the name, the child that declares it, and the name. Decided by declaration (the def's own module and
 //! that module's parent), never by name matching.
 
 use super::collect::Collected;
 use super::def::{DefId, DefKind};
-use super::lookup::{Found, Ns};
+use super::lookup::{Found, Guard, Ns};
 use super::res::{CallKind, Res};
 use super::uses::Binding;
 use super::ResolvedProgram;
@@ -70,16 +70,13 @@ pub fn relative_path(path: &str, crate_root: &[String]) -> String {
 impl Collected<'_> {
     /// `lookup_in_module` with the implicit rule off.
     fn lookup_explicit(&self, module: DefId, name: &str, ns: Ns) -> Vec<Found> {
-        let prev = self.explicit_only.replace(true);
-        let found = self.lookup_in_module(module, name, ns, &mut Vec::new());
-        self.explicit_only.set(prev);
-        found
+        self.lookup_in_module(module, name, ns, &mut Guard::explicit_only())
     }
 
     /// Look `name` up in `module` leniently; every item only the implicit rule found is a gap. The flag says the
     /// explicit rule finds the name too.
     fn lookup_noting(&self, module: DefId, name: &str, ns: Ns, gaps: &mut Vec<Gap>) -> (Vec<Found>, bool) {
-        let lenient = self.lookup_in_module(module, name, ns, &mut Vec::new());
+        let lenient = self.lookup_in_module(module, name, ns, &mut Guard::default());
         if lenient.is_empty() {
             return (lenient, false);
         }
@@ -124,7 +121,7 @@ impl Collected<'_> {
                         explicit |= ex;
                         next.extend(found);
                     } else {
-                        next.extend(self.member(d, seg, seg_ns, &mut Vec::new(), 0));
+                        next.extend(self.member(d, seg, seg_ns, &mut Guard::default(), 0));
                         explicit = true;
                     }
                 }
