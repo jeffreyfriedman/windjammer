@@ -176,19 +176,17 @@ impl super::engine::Interpreter {
 
     /// Fill in the locals of `e` the first time an error passes a frame: `names` are a compiled function's slots.
     pub(crate) fn attach_walker_locals(&self, e: &mut super::error::RuntimeError) {
-        if self.capture_locals && e.backtrace.is_empty() && e.locals.is_empty() {
+        if self.capture_locals && e.backtrace.is_empty() && e.locals_list().is_empty() {
             let (l, more) = self.walker_locals();
-            e.locals = l;
-            e.locals_omitted = more;
+            e.set_locals(l, more);
         }
     }
 
     /// The same for a closure-engine frame whose slots start at `base` of the run stack.
     pub(crate) fn attach_slot_locals(&self, e: &mut super::error::RuntimeError, names: &[(&'static str, usize)], base: usize) {
-        if self.capture_locals && e.backtrace.is_empty() && e.locals.is_empty() {
+        if self.capture_locals && e.backtrace.is_empty() && e.locals_list().is_empty() {
             let (l, more) = self.slot_locals(names, base);
-            e.locals = l;
-            e.locals_omitted = more;
+            e.set_locals(l, more);
         }
     }
 }

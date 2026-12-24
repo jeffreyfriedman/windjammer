@@ -54,10 +54,29 @@ pub struct RuntimeError {
     pub message: String,
     pub span: Option<Span>,
     pub backtrace: Vec<Frame>,
-    /// Bindings of the innermost user frame at the failure (`failure_locals.rs`); empty with `--no-locals`.
-    pub locals: Vec<Local>,
-    /// Bindings that did not fit under the cap.
-    pub locals_omitted: usize,
+    /// Bindings of the innermost user frame at the failure (`failure_locals.rs`); `None` with `--no-locals`.
+    /// Boxed so `Result<_, RuntimeError>` stays under clippy's large-error size.
+    pub locals: Option<Box<CapturedLocals>>,
+}
+
+/// The failing frame's bindings and how many more did not fit under the cap.
+#[derive(Debug, Clone, Default)]
+pub struct CapturedLocals {
+    pub list: Vec<Local>,
+    pub omitted: usize,
+}
+
+impl RuntimeError {
+    /// Record the failing frame's bindings (nothing is stored when there are none).
+    pub fn set_locals(&mut self, list: Vec<Local>, omitted: usize) {
+        self.locals = if list.is_empty() && omitted == 0 { None } else { Some(Box::new(CapturedLocals { list, omitted })) };
+    }
+    pub fn locals_list(&self) -> &[Local] {
+        self.locals.as_ref().map_or(&[], |c| &c.list)
+    }
+    pub fn locals_omitted(&self) -> usize {
+        self.locals.as_ref().map_or(0, |c| c.omitted)
+    }
 }
 
 impl RuntimeError {
@@ -80,8 +99,7 @@ impl RuntimeError {
             message: message.into(),
             span: None,
             backtrace: Vec::new(),
-            locals: Vec::new(),
-            locals_omitted: 0,
+            locals: None,
         }
     }
 
@@ -136,13 +154,13 @@ impl RuntimeError {
                     None => out.push_str(&format!("\n  {i}: `{name}`")),
                 }
             }
-            if !self.locals.is_empty() {
+            if !self.locals_list().is_empty() {
                 out.push_str(&format!("\nlocals in `{}`:", self.backtrace[0].function));
-                for l in &self.locals {
+                for l in self.locals_list() {
                     out.push_str(&format!("\n  {} = {}", l.name, l.value));
                 }
-                if self.locals_omitted > 0 {
-                    out.push_str(&format!("\n  .. and {} more", self.locals_omitted));
+                if self.locals_omitted() > 0 {
+                    out.push_str(&format!("\n  .. and {} more", self.locals_omitted()));
                 }
             }
         }
