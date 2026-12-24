@@ -582,7 +582,15 @@ fn register_float(r: &mut Registry) {
     });
     r.pure(Kind::Float, "mul_add", |_, v, a| {
         let (x, t) = float_of(v);
-        Ok(fl(x.mul_add(arg_f64(&a, 0, "mul_add")?, arg_f64(&a, 1, "mul_add")?), t))
+        let (y, z) = (arg_f64(&a, 0, "mul_add")?, arg_f64(&a, 1, "mul_add")?);
+        // f32 is fused at f32: an f64 fused result rounded again to f32 is two roundings, and differs from compiled Rust
+        if t == FloatTy::F32 {
+            use crate::interpreter::value::{carrier_to_f32_bits, f32_bits_to_carrier};
+            let narrow = |c: f64| f32::from_bits(carrier_to_f32_bits(c));
+            let r = narrow(x).mul_add(narrow(y), narrow(z));
+            return Ok(Value::Float(f32_bits_to_carrier(r.to_bits()), t));
+        }
+        Ok(fl(x.mul_add(y, z), t))
     });
     r.pure(Kind::Float, "min", |_, v, a| {
         let (x, t) = float_of(v);

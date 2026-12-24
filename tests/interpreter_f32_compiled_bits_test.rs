@@ -70,6 +70,28 @@ fn f32_programs_print_the_same_bits_in_every_engine_and_compiled_rust() {
     }
 }
 
+/// `f32::mul_add` rounds once. Every f32 line of `f32_mul_add.wj` differs from the f64 fused result
+/// rounded again to f32; the expected bits are pinned so engines and compiled Rust cannot agree on a wrong answer.
+#[test]
+fn f32_mul_add_rounds_once_in_every_engine_and_compiled_rust() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/f32_parity/f32_mul_add.wj");
+    let expected =
+        "above_tie 3f800001\nnegated bf800001\nodd_below_tie 3f800001\nbelow_one 3f7fffff\n\
+                    literal_addend 3f800001\nloop 3f800001\nf64 bc30000000000000\n";
+    assert_eq!(compiled(&p), expected, "compiled Rust");
+    for (engine, loop_hot) in [
+        ("walker", None),
+        ("resolved", None),
+        ("resolved", Some("0")),
+    ] {
+        assert_eq!(
+            interpreted(&p, engine, loop_hot),
+            expected,
+            "{engine} (WJ_JIT_LOOP_HOT={loop_hot:?})"
+        );
+    }
+}
+
 /// stderr of the eager machine-code run with `WJ_JIT_DEBUG`: the `[jit]` verdicts and the counter lines.
 fn eager_report(p: &Path, arm: Arm) -> (String, String) {
     let mut c = Command::new(WJ);
