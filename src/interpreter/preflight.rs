@@ -82,6 +82,14 @@ pub fn check(
                     if crate_fn(&called) {
                         continue;
                     }
+                    // a name no `use` or item declares, reached only through a glob, is not shown to be the crate's:
+                    // say what is missing, not that it is a call into the crate
+                    if let Some((name, glob)) = only_through_glob(resolved, call, path) {
+                        return Err(at(
+                            "resolve.unresolved_name",
+                            format!("cannot find `{name}` in this scope: no `use` or item declares it, and `use {glob}::*` is the only import that could supply it; import `{name}` explicitly"),
+                        ));
+                    }
                     return Err(at(
                         "deps.rust_crate",
                         format!("call into Rust crate dependency `{}` (`{}`)", head, called),
@@ -107,4 +115,17 @@ pub fn check(
         }
     }
     Ok(())
+}
+
+/// The first name of `call`'s callee and the glob import it came through, when no `use` or item of the call's module
+/// declares that name and `path` (the external path it resolved to) is that glob's module with the name added.
+fn only_through_glob(resolved: &ResolvedProgram<'static>, call: &crate::resolve::CallResolution, path: &str) -> Option<(String, String)> {
+    use crate::resolve::Binding;
+    let name = call.callee.split("::").next()?;
+    let scope = resolved.collected.modules.get(&call.module)?;
+    if scope.items.contains_key(name) || scope.uses.iter().any(|u| u.binding == Binding::Named(name.to_string())) {
+        return None;
+    }
+    let module = path.strip_suffix(name)?.strip_suffix("::")?;
+    scope.uses.iter().find(|u| u.binding == Binding::Glob && u.segments.join("::") == module).map(|u| (name.to_string(), u.segments.join("::")))
 }

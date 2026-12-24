@@ -249,6 +249,19 @@ fn interpreter_runs_surfaced_crate_calls() {
 }
 
 #[test]
+fn interpreter_names_the_missing_import_for_a_name_only_a_glob_could_supply() {
+    // `Color` is declared by no `use` or item: the glob may not export it, so it is an unresolved name, not a call
+    // into the crate
+    let main = "use strsim::*\n\nfn main() {\n    let c = Color::rgba(1)\n    println(\"${c}\")\n}\n";
+    let p = Project::new("", main, Some(SURFACE));
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let t = text(&o);
+    assert!(t.contains("cannot find `Color` in this scope") && t.contains("use strsim::*"), "{t}");
+    assert!(!t.contains("call into Rust crate dependency"), "{t}");
+}
+
+#[test]
 fn interpreter_names_a_crate_call_it_cannot_carry_and_exits_2() {
     // a surface type the crate host cannot carry keeps the preflight report, naming the call
     let surface = "pub fn levenshtein(a: string, b: string) -> usize\npub fn tally(m: HashMap<string, int>) -> usize\n";
