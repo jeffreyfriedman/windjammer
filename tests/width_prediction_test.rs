@@ -230,7 +230,8 @@ fn predictions_across_the_corpora() {
             // `windjammer_runtime` is not linked here: its E0432/E0433 do not stop type checking, so E0308 is still reported.
             // A name defined twice in the program (E0428) would, on some rustc versions, hide it: that is a broken program.
             assert!(!err.contains("E0428"), "{rel}: the program defines a name twice, fix the program:\n{err}");
-            assert!(err.contains("E0308"), "{rel}: rustc rejects it, but not with E0308:\n{err}");
+            // A number its type does not hold has no code of its own in rustc.
+            assert!(err.contains("E0308") || err.contains("literal out of range for"), "{rel}: rustc rejects it, but not with E0308:\n{err}");
             hits.push(format!("{rel} {}", d.len()));
         }
     }
