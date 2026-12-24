@@ -66,6 +66,21 @@ impl<'ast> CodeGenerator<'ast> {
             .collect()
     }
 
+    /// `n` of `[x; n]`: a `usize`, generated as an index is (`[0; w * h]` is `vec![0; (w * h) as usize]`).
+    fn generate_repeat_count(&mut self, count: &Expression<'ast>) -> String {
+        // a written count keeps its suffix: `vec![0; 3_usize]`
+        let is_computed = !matches!(count, Expression::Literal { .. });
+        let index_context = std::mem::replace(&mut self.in_index_context, is_computed);
+        let int_target = self.assignment_int_target_type.replace(Type::Custom("usize".into()));
+        let value_targets = self.take_value_targets_for_index_position();
+        let mut text = crate::codegen::rust::solver_widths::bare_index_conversion(self.generate_expression(count));
+        self.in_index_context = index_context;
+        self.assignment_int_target_type = int_target;
+        self.restore_value_targets(value_targets);
+        self.maybe_cast_index_to_usize(&mut text, count);
+        text
+    }
+
     /// Expected element type for `vec![…]` from return type or call-arg context.
     fn vec_macro_expected_element_type(&self) -> Option<Type> {
         // `S { items: vec![..] }`: the field's declared type.
@@ -183,6 +198,8 @@ impl<'ast> CodeGenerator<'ast> {
         if args_are_values {
             self.in_expression_context = true;
         }
+        // `[x; n]` has one element, then the count
+        let elements = if is_repeat { args.len().min(1) } else { args.len() };
         let arg_strs: Vec<String> = if should_flatten {
             // Flatten format! macro arguments into the print macro
             if let Expression::MacroInvocation {
@@ -220,8 +237,12 @@ impl<'ast> CodeGenerator<'ast> {
                     out.push(self.generate_expression(e));
                 }
                 out
-            } else if name == "vec" && matches!(delimiter, MacroDelimiter::Brackets) && !is_repeat {
-                self.generate_vec_macro_arg_strings(args)
+            } else if name == "vec" && matches!(delimiter, MacroDelimiter::Brackets) {
+                let mut out = self.generate_vec_macro_arg_strings(&args[..elements]);
+                for count in &args[elements..] {
+                    out.push(self.generate_repeat_count(count));
+                }
+                out
             } else {
                 args.iter().map(|e| self.generate_expression(e)).collect()
             }
@@ -294,20 +315,20 @@ impl<'ast> CodeGenerator<'ast> {
         // string literals → `.to_string()`, ints → `.to_string()`, etc.
         // Signature/type-driven via IR `compute_coercion` (same as Vec::push).
         let final_arg_strs: Vec<String> =
-            if name == "vec" && matches!(delimiter, MacroDelimiter::Brackets) && !is_repeat {
+            if name == "vec" && matches!(delimiter, MacroDelimiter::Brackets) {
                 let expected_elem = self.vec_macro_expected_element_type();
                 arg_strs
                     .iter()
                     .enumerate()
                     .map(|(idx, s)| {
                         if let Some(ref exp_ty) = expected_elem {
-                            if idx < args.len() {
+                            if idx < elements {
                                 return self.coerce_vec_macro_element(args[idx], s, exp_ty);
                             }
                         }
                         // Untyped vec!: Windjammer text elements are owned `String`s (a string literal, or a module
                         // `const …: string`, which lowers to `&'static str`), like every other `string` value.
-                        if idx < args.len()
+                        if idx < elements
                             && (matches!(args[idx], Expression::Literal { value: Literal::String(_), .. })
                                 || self.expression_is_static_str_value(args[idx]))
                                 && !s.ends_with(".to_string()") {

@@ -1462,11 +1462,11 @@ impl<'ast> CodeGenerator<'ast> {
     /// An index (or slice bound) is a position, never the element's value: the value targets of the
     /// enclosing expression (`data.push(av[k])` expects an `f64` element) must not type the
     /// position's operands (`av[(i * cols + j) as usize]` keeps `i`, `cols`, `j` as `i64`).
-    fn take_value_targets_for_index_position(&mut self) -> (Option<Type>, Option<Type>) {
+    pub(in crate::codegen::rust) fn take_value_targets_for_index_position(&mut self) -> (Option<Type>, Option<Type>) {
         (self.assignment_float_target_type.take(), self.call_arg_expected_type.take())
     }
 
-    fn restore_value_targets(&mut self, saved: (Option<Type>, Option<Type>)) {
+    pub(in crate::codegen::rust) fn restore_value_targets(&mut self, saved: (Option<Type>, Option<Type>)) {
         self.assignment_float_target_type = saved.0;
         self.call_arg_expected_type = saved.1;
     }
