@@ -19,7 +19,7 @@ fn outer_cast(printed: &str) -> Option<&str> {
         }
         text = inner.trim();
     }
-    text.rsplit_once(" as ").map(|(_, name)| name)
+    text.rsplit_once(" as ").map(|(_, name)| name).filter(|name| name.chars().all(char::is_alphanumeric))
 }
 
 /// A number whose type no declaration and no use settles, where the build would have had to cut a value to a guess.
