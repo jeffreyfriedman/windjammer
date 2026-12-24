@@ -7,6 +7,7 @@
 //   wj run scripts/wj/arena_bench.wj --wj <path to wj binary> [--runs 11]       (run from the repository root)
 use std::env
 use std::fs
+use std::path
 use std::process
 use std::time::Instant
 use wj_cli_args::long_flag_value
@@ -81,7 +82,7 @@ fn build(wj: string, src: string, out: string, auto_arena: bool, target: string)
         },
         Err(e) => die("cannot run cargo: ${e}"),
     }
-    let base = fs.file_name(src) ?? "prog.wj"
+    let base = path::file_name(src) ?? "prog.wj"
     target + "/release/" + base[0..base.len() - 3].to_string()
 }
 

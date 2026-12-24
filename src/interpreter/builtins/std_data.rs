@@ -75,13 +75,13 @@ struct JsonObj(
 );
 native!(JsonObj, "JsonValue");
 
-/// A host `json::Value` holding `v`.
 impl IntoValue for serde_json::Value {
     fn into_value(self) -> Value {
         jv(self)
     }
 }
 
+/// A host `json::Value` holding `v`.
 pub(super) fn jv(v: serde_json::Value) -> Value {
     Value::Native(Rc::new(JsonObj(
         RefCell::new(v),
@@ -309,7 +309,6 @@ impl IntoValue for regex::Regex {
 
 fn register_regex(r: &mut Registry) {
     r.func("regex::compile", |_, a| Ok(core_value(regex_core::compile(&arg_str(&a, 0, "compile")?))));
-    r.func("regex::new", |_, a| Ok(core_value(regex_core::compile(&arg_str(&a, 0, "new")?))));
     r.func("regex::compile_case_insensitive", |_, a| Ok(core_value(regex_core::compile_case_insensitive(&arg_str(&a, 0, "compile_case_insensitive")?))));
     macro_rules! one_shot {
         ($path:literal, |$re:ident, $a:ident| $body:expr) => {

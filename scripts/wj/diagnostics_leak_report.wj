@@ -7,6 +7,7 @@
 //   baseline    = leaked errors whose rustc code the pre-change registry had no WJ code for
 use std::env
 use std::fs
+use std::path
 use std::process
 use std::strings
 use wj_json_doc::Json
@@ -91,13 +92,13 @@ fn main() {
     let mut files: Vec<string> = Vec::new()
     for e in fs.read_dir(cases) ?? Vec::new() {
         let p = e.path()
-        if p.ends_with(".wj") && !(fs.file_name(p) ?? "").starts_with(".") {
+        if p.ends_with(".wj") && !(path::file_name(p) ?? "").starts_with(".") {
             files.push(p)
         }
     }
     files.sort()
     for f in files {
-        let base = fs.file_name(f) ?? ""
+        let base = path::file_name(f) ?? ""
         let name = base[0..base.len() - 3].to_string()
         let first = strings.split_lines(fs.read_to_string(f) ?? "")
         let expect = strings.trim(strings.replace(if first.len() > 0 { first[0] } else { "" }, "// expect: ", ""))

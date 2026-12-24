@@ -36,9 +36,9 @@ fn bool() -> bool {
     false
 }
 
+/// `true` with the given probability. A value outside 0.0..=1.0 counts as the nearer end; NaN counts as 0.0 (never true).
 fn bool_with_probability(probability: float) -> bool {
     // Implementation wraps: rand::thread_rng().gen_bool(probability)
-    // probability should be 0.0 to 1.0
     false
 }
 
@@ -61,20 +61,20 @@ fn sample<T>(list: Vec<T>, count: int) -> Vec<T> {
 
 // String Generation
 
-fn alphanumeric(length: int) -> string {
+fn alphanumeric(length: usize) -> string {
     // Implementation wraps: use rand::distributions::Alphanumeric; 
     // thread_rng().sample_iter(&Alphanumeric).take(length).collect()
     ""
 }
 
-fn ascii(length: int) -> string {
+fn ascii(length: usize) -> string {
     // Implementation wraps: Generate random ASCII string
     ""
 }
 
 // Bytes
 
-fn bytes(length: int) -> Vec<u8> {
+fn bytes(length: usize) -> Vec<u8> {
     // Implementation wraps: let mut bytes = vec![0u8; length]; thread_rng().fill(&mut bytes[..])
     vec![]
 }
