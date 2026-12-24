@@ -2,13 +2,15 @@
 //! float inference share. Each alias is registered under its module-qualified path (`units::Meters`; a crate-root
 //! alias under its bare name), so two modules may each declare a `Speed`. A written path (bare `Meters`, qualified
 //! `units::Meters` or `crate::units::Meters`, or the parser's `Associated("Units", "Meters")`) resolves against the
-//! scope it is written in, the way `use` paths resolve (`struct_field_registry::resolve_use_path_to_qualified_key`):
-//! the current module first, then the file's `use` imports, then the crate root.
+//! scope it is written in, through the struct registry's resolution (`struct_field_registry`), so an alias path and a
+//! struct path mean the same declaration: the current module first, then the file's `use` imports (glob imports
+//! included), then the crate root.
 
 use std::collections::HashMap;
 
 use crate::analyzer::AnalyzedFunction;
 use crate::parser::Type;
+use crate::type_inference::struct_field_registry as registry;
 
 /// Aliases by module-qualified path: (the alias's generic parameters, its target).
 pub(crate) type AliasRegistry = HashMap<String, (Vec<String>, Type)>;
@@ -18,17 +20,17 @@ pub(crate) type AliasRegistry = HashMap<String, (Vec<String>, Type)>;
 pub(crate) struct AliasScope<'s> {
     /// The module the type is written in, keyed the way its registry keys aliases (empty at the crate root).
     pub module: &'s [String],
-    /// The file's `use` imports: bare name -> the path it names (`parser::use_imports::imported_paths`).
+    /// The aliases the file's `use` items bind: bare name -> registry key (`struct_field_registry::use_import_keys`).
     pub imports: &'s HashMap<String, String>,
 }
 
 impl<'s> AliasScope<'s> {
-    /// The scope of a function body: its inline module path and its file's imports (the analyzer keys aliases by the
-    /// inline module path, the identity `AnalyzedFunction::module_path` carries).
+    /// The scope of a function body: its inline module path and its file's alias imports (the analyzer keys aliases
+    /// by the inline module path, the identity `AnalyzedFunction::module_path` carries).
     pub(crate) fn of_function(analyzed: &'s AnalyzedFunction<'_>) -> Self {
         Self {
             module: &analyzed.module_path,
-            imports: analyzed.imported_paths.as_ref(),
+            imports: analyzed.alias_imports.as_ref(),
         }
     }
 }
@@ -105,80 +107,36 @@ fn expand_declared(
     )
 }
 
-/// The registered alias a written path names, with its registry key.
+/// The registered alias a written path names, with its registry key. A path resolves the way a `use` path does
+/// (`struct_field_registry::resolve_use_path_to_qualified_key`: anchored by `crate::`, `self::` or `super::`, else
+/// relative to the current module, then from the crate root). A bare name is the current module's alias, then the
+/// one the file's `use` items bind (glob imports included), then the crate root's, then the one alias of that name a
+/// single module declares (`struct_field_registry::unique_nested_key`, the struct registry's rule).
 fn resolve_alias<'r>(
     written: &str,
     aliases: &'r AliasRegistry,
     scope: AliasScope<'_>,
 ) -> Option<(&'r str, &'r (Vec<String>, Type))> {
-    let by_scope = candidate_paths(written, scope)
-        .into_iter()
-        .find_map(|path| aliases.get_key_value(&path).map(|(k, v)| (k.as_str(), v)));
-    by_scope.or_else(|| {
-        if written.contains("::") {
-            None
-        } else {
-            declared_once(written, aliases)
-        }
-    })
-}
-
-/// The registry keys a written path may name in `scope`, most specific first. `crate::`, `self::` and `super::`
-/// anchor the path; otherwise it is relative to the current module, then (its first segment) an import, then the
-/// crate root.
-fn candidate_paths(written: &str, scope: AliasScope<'_>) -> Vec<String> {
-    let segs: Vec<&str> = written.split("::").collect();
-    let under = |prefix: &[String], rest: &[&str]| -> String {
-        prefix
-            .iter()
-            .map(String::as_str)
-            .chain(rest.iter().copied())
-            .collect::<Vec<_>>()
-            .join("::")
-    };
-    match segs[0] {
-        "crate" => vec![segs[1..].join("::")],
-        "self" => vec![under(scope.module, &segs[1..])],
-        "super" => {
-            let ups = segs.iter().take_while(|s| **s == "super").count();
-            let parent = &scope.module[..scope.module.len().saturating_sub(ups)];
-            vec![under(parent, &segs[ups..])]
-        }
-        first => {
-            let mut out = vec![under(scope.module, &segs)];
-            // `use crate::units::Meters` binds `Meters`; `use crate::geo::units` binds `units` in `units::Meters`.
-            if let Some(path) = scope.imports.get(first) {
-                let imported: Vec<&str> =
-                    path.split("::").chain(segs[1..].iter().copied()).collect();
-                let no_imports = HashMap::new();
-                out.extend(candidate_paths(
-                    &imported.join("::"),
-                    AliasScope {
-                        module: scope.module,
-                        imports: &no_imports,
-                    },
-                ));
-            }
-            if !scope.module.is_empty() {
-                out.push(segs.join("::"));
-            }
-            out
-        }
+    let segs: Vec<String> = written.split("::").map(str::to_string).collect();
+    let found = |key: &str| aliases.get_key_value(key).map(|(k, v)| (k.as_str(), v));
+    if segs.len() > 1 {
+        let key = registry::resolve_use_path_to_qualified_key(
+            &segs,
+            scope.module,
+            aliases,
+            &HashMap::new(),
+        )?;
+        return found(key.as_str());
     }
-}
-
-/// A bare name no scope candidate reaches (a field or formal declared in another module, read where the struct or
-/// function is used): the alias declared under that name, when exactly one module declares one. This is the struct
-/// registry's `defining_paths` rule, decided by the declarations; two declarations are ambiguous and resolve to none.
-fn declared_once<'r>(
-    name: &str,
-    aliases: &'r AliasRegistry,
-) -> Option<(&'r str, &'r (Vec<String>, Type))> {
-    let mut declared = aliases
-        .iter()
-        .filter(|(key, _)| key.rsplit("::").next() == Some(name));
-    let (key, alias) = declared.next()?;
-    declared.next().is_none().then_some((key.as_str(), alias))
+    found(registry::qualify_struct_key(scope.module, written).as_str())
+        .or_else(|| {
+            scope
+                .imports
+                .get(written)
+                .and_then(|key| found(key.as_str()))
+        })
+        .or_else(|| found(written))
+        .or_else(|| registry::unique_nested_key(aliases, written).map(|(k, v)| (k.as_str(), v)))
 }
 
 fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {

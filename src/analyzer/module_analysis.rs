@@ -200,6 +200,14 @@ impl<'ast> Analyzer<'ast> {
                 _ => {}
             }
         }
+        // The aliases this file's `use` items bind, resolved like struct imports (glob imports included).
+        self.alias_imports = std::sync::Arc::new(
+            crate::type_inference::struct_field_registry::use_import_keys(
+                &program.items,
+                &[],
+                &self.type_aliases,
+            ),
+        );
 
         // PHASE 0b: Struct Copy registry — fixed-point to match codegen and main.rs PASS 0.
         // Single forward pass fails when struct A references Copy struct B but B is declared

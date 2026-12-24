@@ -94,9 +94,9 @@ pub struct FloatInference {
     /// Type alias registry: module-qualified path (`units::Meters`) → (generic params, target). Expanded by the
     /// shared, depth-bounded `expand_aliases` (the same resolver the constraint solver uses).
     type_aliases: HashMap<String, (Vec<String>, Type)>,
-    /// The `use` imports of the file being walked: bare name → the path it names (`parser::use_imports`), the scope
-    /// a written alias path resolves in.
-    imported_paths: HashMap<String, String>,
+    /// The aliases the `use` items of the file being walked bind (glob imports included): bare name → `type_aliases`
+    /// key (`struct_field_registry::use_import_keys`), the scope a written alias path resolves in.
+    alias_imports: HashMap<String, String>,
 }
 
 impl Default for FloatInference {
@@ -133,7 +133,7 @@ impl FloatInference {
             file_name_to_id: HashMap::new(),
             next_file_id: 1,
             type_aliases: HashMap::new(),
-            imported_paths: HashMap::new(),
+            alias_imports: HashMap::new(),
         };
         inference.register_stdlib_signatures();
         inference
@@ -317,7 +317,11 @@ impl FloatInference {
                 self.set_current_file(loc.file.to_string_lossy().to_string());
             }
         }
-        self.imported_paths = crate::parser::use_imports::imported_paths(&program.items);
+        self.alias_imports = struct_field_registry::use_import_keys(
+            &program.items,
+            &self.current_file_module_path,
+            &self.type_aliases,
+        );
         for item in program.items.iter() {
             self.collect_item_constraints(item);
         }

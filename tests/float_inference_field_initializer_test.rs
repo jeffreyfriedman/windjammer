@@ -525,3 +525,93 @@ pub fn half(x: Meters) -> Meters {
         "D3: no literal in this program is f64. Got:\n{rust}"
     );
 }
+
+/// ADR-0051 D3 (NUM-ALIAS): `use units::*` binds every alias `units` declares, the way it binds its structs, so a bare
+/// `Meters` is the one `units` declares in every declared position, even where another module declares a `Meters` of
+/// a different width.
+#[test]
+fn test_glob_imported_alias_takes_target_width() {
+    let source = r#"
+use units::*
+
+pub mod units {
+    pub type Meters = f32
+}
+
+pub mod wide {
+    pub type Meters = f64
+}
+
+pub const R: Meters = 2.5
+pub static S: Meters = 0.75
+
+pub struct Probe {
+    pub reach: Meters,
+}
+
+pub fn probe() -> Probe {
+    Probe { reach: 1.25 }
+}
+
+pub fn half(x: Meters) -> Meters {
+    x * 0.5
+}
+"#;
+
+    let rust = test_utils::compile_single(source);
+    for (literal, position) in [
+        ("2.5_f32", "a `const`"),
+        ("0.75_f32", "a `static`"),
+        ("reach: 1.25_f32", "a struct field"),
+        ("x * 0.5_f32", "a formal"),
+    ] {
+        assert!(
+            rust.contains(literal),
+            "D3: {position} declared as a glob-imported alias takes the imported target's f32 width. Got:\n{rust}"
+        );
+    }
+    assert!(
+        !rust.contains("_f64"),
+        "D3: no literal in this program is f64. Got:\n{rust}"
+    );
+}
+
+/// ADR-0051 D3 (NUM-ALIAS): two glob imports each bind their own module's aliases. `wide` declares both names with
+/// the opposite widths and is not imported, so each bare name follows the module its glob names.
+#[test]
+fn test_glob_imports_bind_aliases_over_same_name_in_other_module() {
+    let source = r#"
+use units::*
+use clock::*
+
+pub mod units {
+    pub type Meters = f32
+}
+
+pub mod clock {
+    pub type Seconds = f64
+}
+
+pub mod wide {
+    pub type Meters = f64
+    pub type Seconds = f32
+}
+
+pub const REACH: Meters = 1.5
+pub const DELAY: Seconds = 2.5
+"#;
+
+    let rust = test_utils::compile_single(source);
+    assert!(
+        rust.contains("1.5_f32"),
+        "D3: `Meters` is the alias `use units::*` binds (f32), not `wide::Meters`. Got:\n{rust}"
+    );
+    assert!(
+        rust.contains("2.5_f64"),
+        "D3: `Seconds` is the alias `use clock::*` binds (f64), not `wide::Seconds`. Got:\n{rust}"
+    );
+    assert!(
+        !rust.contains("1.5_f64") && !rust.contains("2.5_f32"),
+        "D3: neither constant takes `wide`'s width. Got:\n{rust}"
+    );
+}

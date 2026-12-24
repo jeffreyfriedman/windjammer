@@ -84,9 +84,11 @@ constructor arguments and the formal of an operator overload. A literal's width 
 An alias is identified by its declaration, the way every other item is. Each alias is registered under its
 module-qualified path (`units::Meters`), so two modules may each declare a `Speed` of a different width. A written
 path resolves in the scope it is written in, through one resolver (`src/ir/constraint_gen/type_alias.rs`) that the
-solver and float inference share. Resolution tries the current module first, then the file's `use` imports, then the
-crate root. It accepts a bare `Meters`, a qualified `units::Meters` and an anchored `crate::`, `self::` or `super::`
-path. A bare name that no scope reaches resolves only when exactly one module declares it.
+solver and float inference share. That resolver uses the struct registry's path resolution
+(`src/type_inference/struct_field_registry.rs`), so an alias path and a struct path name declarations the same way.
+Resolution tries the current module first, then the file's `use` imports (plain, braced and glob), then the crate
+root. It accepts a bare `Meters`, a qualified `units::Meters` and an anchored `crate::`, `self::` or `super::` path.
+A bare name that no scope reaches resolves only when exactly one module declares it.
 
 ## The tests, flipped
 

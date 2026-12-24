@@ -170,7 +170,7 @@ impl FloatInference {
     fn extract_float_type(&self, ty: &Type) -> Option<FloatType> {
         let scope = crate::ir::constraint_gen::AliasScope {
             module: &self.current_file_module_path,
-            imports: &self.imported_paths,
+            imports: &self.alias_imports,
         };
         let expanded = crate::ir::constraint_gen::expand_aliases(ty, &self.type_aliases, scope);
         Self::float_type_of_expanded(&expanded)
