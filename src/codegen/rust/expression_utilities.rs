@@ -153,6 +153,16 @@ pub fn apply_mut_borrow_prefix(expr_str: &mut String) {
     *expr_str = format!("&mut {base}");
 }
 
+/// `bump(c.clone())` where `bump` changes its parameter: the program asked for a copy (SPEC-OWN-003), so the call
+/// lends the copy, never the variable. Runs last, after the passes that peel copies the compiler added itself.
+pub fn lend_the_copy_asked_for(arguments: &[(Option<String>, &Expression<'_>)], args: &mut [String]) {
+    for ((_, expr), arg) in arguments.iter().zip(args.iter_mut()) {
+        if arg.starts_with("&mut ") && !arg.ends_with(".clone()") && super::expression_helpers::is_explicit_user_clone_call(expr) {
+            arg.push_str(".clone()");
+        }
+    }
+}
+
 // Rewrite illegal `&mut place.clone()` → `&mut place`.
 pub fn sanitize_mut_borrow_clone_temp(expr_str: &mut String) {
     if let Some(place) = expr_str.strip_prefix("&mut ") {
