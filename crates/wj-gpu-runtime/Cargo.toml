@@ -19,3 +19,8 @@ software-adapter-for-tests = ["wgpu-backend"]
 [dependencies]
 wgpu = { version = "=29.0.4", optional = true, default-features = false, features = ["std", "parking_lot", "dx12", "metal", "vulkan", "wgsl"] }
 pollster = { version = "0.3", optional = true }
+
+# OF0 feature census printer: test-only, never part of the library. Code in tests/census/mod.rs.
+[[example]]
+name = "gpu_census"
+required-features = ["wgpu-backend"]

@@ -24,7 +24,7 @@ bad=0
 # older than the mutant binary cargo already built, so cargo would not rebuild and the next run would test the
 # previous mutant. Touching makes the restored file strictly newer than every build product.
 restore() { mv "$1.mutbak" "$1" && touch "$1"; }
-trap 'rm -f "$LOG"; for f in $C/src/*.rs $C/wj_gpu.wji; do [ -e "$f.mutbak" ] && restore "$f"; done' EXIT INT TERM
+trap 'rm -f "$LOG"; for f in $C/src/*.rs $C/wj_gpu.wji $C/tests/census/mod.rs; do [ -e "$f.mutbak" ] && restore "$f"; done' EXIT INT TERM
 
 # REAL=1 while a real-path mutant runs (set by real_mutant).
 REAL=0
@@ -84,6 +84,9 @@ real_mutants() {
     # G2 on a real stack: Device::open takes the test switch (lane-only: needs a software-only machine)
     real_mutant open-admits-software $C/src/device.rs 's/Device::new\(Box::new\(crate::wgpu_backend::WgpuBackend::open\(\)\?\)\)/Ok(Device::with_backend(Box::new(crate::wgpu_backend::WgpuBackend::open_allowing_software()?)))/' \
         open_refuses_what_only_the_test_switch_admits --test conformance
+    # OF0 census: the census prints a hard-coded feature set instead of adapter.features()
+    real_mutant census-hardcoded $C/tests/census/mod.rs 's/(fn reported_features\(adapter: &wgpu::Adapter\) -> wgpu::Features \{\n)    adapter\.features\(\)\n/$1    let _ = adapter;\n    wgpu::Features::SHADER_F16 | wgpu::Features::TIMESTAMP_QUERY\n/' \
+        printed_features_equal_adapter_features --test gpu_census
 }
 
 mutants() {
@@ -151,7 +154,7 @@ if [ "${1:-}" = "--self-test" ]; then
     exit 0
 fi
 IDS="g2 g3 g4 g6 g6-backend g6-wji g6-pubmod g11 lifetime range overflow rowmul threads generation swap substring"
-REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak open-admits-software"
+REAL_IDS="lifecycle-drop lifecycle-open instance-per-open device-leak open-admits-software census-hardcoded"
 if [ "${1:-}" = "--list" ]; then echo "$IDS"; echo "$REAL_IDS"; exit 0; fi
 if [ "${1:-}" = "--real" ]; then
     WANT="$REAL_IDS"
