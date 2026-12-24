@@ -74,7 +74,7 @@ pub fn is_match(pattern: string, text: string) -> Result<bool, string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"notes_rx\"\n\n[dependencies]\nrx_pkg = {{ path = \"{}\" }}\n",
-            rx_gen.display()
+            rx_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -155,7 +155,7 @@ pub fn title_matches(pattern: string, title: string) -> Result<bool, string> {
             .collect();
         let dep = format!(
             "rx_pkg = {{ path = \"{}\", package = \"rx_src\" }}",
-            rx_gen.display()
+            rx_gen.display().to_string().replace('\\', "/")
         );
         if let Some(idx) = lines.iter().position(|l| l.trim() == "[dependencies]") {
             lines.insert(idx + 1, dep);

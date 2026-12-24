@@ -67,7 +67,7 @@ pub fn encode_text(text: string) -> string {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.b64_pkg]\npath = \"{}\"\npackage = \"b64_src\"\n",
-            pkg_gen.display()
+            pkg_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -117,7 +117,7 @@ pub fn wrap(text: string) -> string {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let dep_line = format!(
             "b64_pkg = {{ path = \"{}\", package = \"b64_src\" }}",
-            pkg_gen.display()
+            pkg_gen.display().to_string().replace('\\', "/")
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

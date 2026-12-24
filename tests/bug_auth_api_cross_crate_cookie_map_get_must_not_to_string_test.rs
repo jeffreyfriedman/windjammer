@@ -83,7 +83,7 @@ pub fn parse_cookie_header(header: string) -> Result<HashMap<string, string>, st
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"auth_cookie_abi\"\n\n[dependencies]\nwj_cookie = {{ path = \"{}\" }}\n",
-            cookie_build.display()
+            cookie_build.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

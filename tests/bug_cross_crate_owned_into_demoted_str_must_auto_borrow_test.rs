@@ -112,8 +112,8 @@ pub fn slugify(text: string) -> string {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"notes_app\"\n\n[dependencies]\nlog_pkg = {{ path = \"{}\" }}\ninflect_pkg = {{ path = \"{}\" }}\n",
-            log_gen.display(),
-            inflect_gen.display()
+            log_gen.display().to_string().replace('\\', "/"),
+            inflect_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -236,11 +236,11 @@ pub fn title_slug(title: string) -> string {
         let deps = [
             format!(
                 "log_pkg = {{ path = \"{}\", package = \"log_src\" }}",
-                log_gen.display()
+                log_gen.display().to_string().replace('\\', "/")
             ),
             format!(
                 "inflect_pkg = {{ path = \"{}\", package = \"inflect_src\" }}",
-                inflect_gen.display()
+                inflect_gen.display().to_string().replace('\\', "/")
             ),
         ];
         if let Some(idx) = lines.iter().position(|l| l.trim() == "[dependencies]") {

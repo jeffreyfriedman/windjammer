@@ -66,7 +66,7 @@ pub fn render(template: string, vars: HashMap<string, string>) -> string {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.tpl_pkg]\npath = \"{}\"\npackage = \"tpl_src\"\n",
-            tpl_gen.display()
+            tpl_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -114,7 +114,7 @@ pub fn render_document(title: string, body: string) -> string {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let dep_line = format!(
             "tpl_pkg = {{ path = \"{}\", package = \"tpl_src\" }}",
-            tpl_gen.display()
+            tpl_gen.display().to_string().replace('\\', "/")
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

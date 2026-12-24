@@ -102,7 +102,7 @@ pub fn from_toml(text: string) -> HashMap<string, string> {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read Cargo.toml");
         let dep_line = format!(
             "toml_pkg = {{ path = \"{}\", package = \"toml_src\" }}",
-            pkg_gen.display()
+            pkg_gen.display().to_string().replace('\\', "/")
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

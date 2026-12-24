@@ -63,7 +63,7 @@ fn library_bare_key_beats_dependency_homonym_on_every_run() {
         app.join("wj.toml"),
         format!(
             "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = {{ path = \"{}\" }}\n",
-            dep.display()
+            dep.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

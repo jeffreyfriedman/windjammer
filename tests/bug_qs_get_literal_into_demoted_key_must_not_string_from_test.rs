@@ -76,7 +76,7 @@ pub fn get(query: string, key: string) -> Option<string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"notes_qs\"\n\n[dependencies]\nqs_pkg = {{ path = \"{}\" }}\n",
-            qs_gen.display()
+            qs_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -144,7 +144,7 @@ pub fn query_wants_pretty(query: string) -> bool {
             .collect();
         let dep = format!(
             "qs_pkg = {{ path = \"{}\", package = \"qs_src\" }}",
-            qs_gen.display()
+            qs_gen.display().to_string().replace('\\', "/")
         );
         if let Some(idx) = lines.iter().position(|l| l.trim() == "[dependencies]") {
             lines.insert(idx + 1, dep);
@@ -207,8 +207,8 @@ pub fn get(query: String, key: &str) -> Option<String> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"notes_qs_abi\"\n\n[dependencies]\nqs_pkg = {{ path = \"{}\" }}\nmuter_pkg = {{ path = \"{}\" }}\n",
-            qs_build.display(),
-            muter_build.display()
+            qs_build.display().to_string().replace('\\', "/"),
+            muter_build.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

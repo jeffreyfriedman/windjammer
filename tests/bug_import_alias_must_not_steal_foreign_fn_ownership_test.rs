@@ -105,8 +105,8 @@ pub fn query_get(query: string, key: string) -> Option<string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.owned_pkg]\npath = \"{}\"\npackage = \"owned_src\"\n\n[dependencies.borrowed_pkg]\npath = \"{}\"\npackage = \"borrowed_src\"\n",
-            owned_gen.display(),
-            borrowed_gen.display()
+            owned_gen.display().to_string().replace('\\', "/"),
+            borrowed_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -165,11 +165,11 @@ pub fn wrap(query: string) -> Option<string> {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let owned_line = format!(
             "owned_pkg = {{ path = \"{}\", package = \"owned_src\" }}",
-            owned_gen.display()
+            owned_gen.display().to_string().replace('\\', "/")
         );
         let borrowed_line = format!(
             "borrowed_pkg = {{ path = \"{}\", package = \"borrowed_src\" }}",
-            borrowed_gen.display()
+            borrowed_gen.display().to_string().replace('\\', "/")
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

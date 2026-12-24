@@ -91,7 +91,7 @@ path = "lib.rs"
 [dependencies]
 extmetric = {{ path = "{}" }}
 "#,
-            ext.display()
+            ext.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

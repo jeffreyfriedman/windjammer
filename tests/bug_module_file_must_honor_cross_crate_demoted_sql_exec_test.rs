@@ -58,7 +58,7 @@ impl Batch {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.types_pkg]\npath = \"{}\"\npackage = \"types_src\"\n",
-            types_gen.display()
+            types_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

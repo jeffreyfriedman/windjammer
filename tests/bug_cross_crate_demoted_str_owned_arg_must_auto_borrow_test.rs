@@ -53,7 +53,7 @@ fn patch_dep(
     let cargo_toml = fs::read_to_string(cargo_toml_path).expect("read Cargo.toml");
     let dep_line = format!(
         "{dep_key} = {{ path = \"{}\", package = \"{package}\" }}",
-        pkg_gen.display()
+        pkg_gen.display().to_string().replace('\\', "/")
     );
     let mut lines: Vec<String> = cargo_toml
         .lines()
@@ -129,8 +129,8 @@ pub fn walk_files(root: string) -> Result<Vec<string>, string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.glob_pkg]\npath = \"{}\"\npackage = \"glob_src\"\n\n[dependencies.walk_pkg]\npath = \"{}\"\npackage = \"walk_src\"\n",
-            glob_gen.display(),
-            walk_gen.display()
+            glob_gen.display().to_string().replace('\\', "/"),
+            walk_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

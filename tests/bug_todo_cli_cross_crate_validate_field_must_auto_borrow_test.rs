@@ -79,7 +79,7 @@ pub fn require_max_len(field: string, value: string, max: int) -> Result<string,
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"todo_app\"\n\n[dependencies.validate_pkg]\npath = \"{}\"\npackage = \"validate_src\"\n",
-            val_gen.display()
+            val_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -153,7 +153,7 @@ pub fn add_title(title: string) -> Result<string, string> {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).unwrap();
         let dep_line = format!(
             "validate_pkg = {{ path = \"{}\", package = \"validate_src\" }}",
-            val_gen.display()
+            val_gen.display().to_string().replace('\\', "/")
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

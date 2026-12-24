@@ -157,7 +157,7 @@ fn an_absolute_or_symlinked_dependency_path_still_hits_the_cache() {
     // then holds a spelling of the path that is not the canonical one
     write(&real, "leaf/wj.toml", &toml("leaf", true, ""));
     write(&real, "leaf/src/mod.wj", "pub fn one() -> int {\n    1\n}\n");
-    write(&real, "core/wj.toml", &toml("core", true, &format!("leaf = {{ path = \"{}\" }}\n", link.join("leaf").display())));
+    write(&real, "core/wj.toml", &toml("core", true, &format!("leaf = {{ path = \"{}\" }}\n", link.join("leaf").display().to_string().replace('\\', "/"))));
     write(&real, "core/src/mod.wj", "pub mod answer\npub use answer::answer\n");
     write(&real, "core/src/answer.wj", "use leaf::one\n\npub fn answer() -> int {\n    one() + 41\n}\n");
     write(&real, "app/wj.toml", &toml("app", false, "core = { path = \"../core\" }\n"));

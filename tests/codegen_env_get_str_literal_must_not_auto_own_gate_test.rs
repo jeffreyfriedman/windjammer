@@ -106,7 +106,7 @@ windjammer-runtime = {{ path = "{}" }}
 name = "env_get_str_literal_gate"
 path = "src/main.rs"
 "#,
-            runtime.display()
+            runtime.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

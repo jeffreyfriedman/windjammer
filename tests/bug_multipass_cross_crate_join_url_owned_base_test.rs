@@ -65,7 +65,7 @@ pub fn join_url(base: string, relative: string) -> Result<string, string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.url_pkg]\npath = \"{}\"\npackage = \"url_src\"\n",
-            url_gen.display()
+            url_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -105,7 +105,7 @@ pub fn page_url(base_url: string, html_path: string) -> Result<string, string> {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let dep_line = format!(
             "url_pkg = {{ path = \"{}\", package = \"url_src\" }}",
-            url_gen.display()
+            url_gen.display().to_string().replace('\\', "/")
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

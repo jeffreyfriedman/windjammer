@@ -75,7 +75,7 @@ pub fn bump(h: Handle, delta: int) -> Handle {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.handle_pkg]\npath = \"{}\"\npackage = \"sync_src\"\n",
-            pkg_gen.display()
+            pkg_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();

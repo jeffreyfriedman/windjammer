@@ -72,7 +72,7 @@ pub fn parse_cron(expr: string) -> Result<CronExpr, string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.cron_pkg]\npath = \"{}\"\npackage = \"cron_src\"\n",
-            pkg_gen.display()
+            pkg_gen.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
@@ -115,7 +115,7 @@ pub fn check_schedule(expr: string) -> Result<string, string> {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let dep_line = format!(
             "cron_pkg = {{ path = \"{}\", package = \"cron_src\" }}",
-            pkg_gen.display()
+            pkg_gen.display().to_string().replace('\\', "/")
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()
