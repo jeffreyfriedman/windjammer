@@ -258,6 +258,15 @@ impl<'ast> CodeGenerator<'ast> {
         self.current_is_last_statement && self.in_function_body && !self.in_void_block && self.current_function_return_type.is_some()
     }
 
+    /// A field is a place of its own type, and so is an element (`toks[i]`), unless it is a reference.
+    fn is_place_of_its_own_type(&self, value: &Expression<'ast>) -> bool {
+        match value {
+            Expression::FieldAccess { .. } => true,
+            Expression::Index { .. } => !matches!(self.infer_expression_type(value), Some(Type::Reference(_) | Type::MutableReference(_))),
+            _ => false,
+        }
+    }
+
     /// Generate code for a match statement
     #[allow(clippy::too_many_lines)]
     pub(in crate::codegen::rust) fn generate_match_statement(
@@ -838,7 +847,7 @@ impl<'ast> CodeGenerator<'ast> {
                                 .unwrap_or(false)
                         };
                         if inner_type_is_copy {
-                            if matches!(value, Expression::FieldAccess { .. }) {
+                            if self.is_place_of_its_own_type(value) {
                                 value_str
                             } else {
                                 format!("*{}", value_str)
