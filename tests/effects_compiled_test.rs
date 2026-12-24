@@ -16,6 +16,9 @@ use toml_path::toml_path;
 
 #[path = "common/scratch.rs"]
 mod scratch;
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use scratch::Scratch;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

@@ -13,6 +13,10 @@
 //! See [`tests/README.md`](./README.md) for when to use these helpers vs single-string unit tests.
 #![allow(dead_code)] // not every test uses every helper; keeps the API stable
 
+#[path = "plain_paths.rs"]
+mod plain_paths;
+use plain_paths::path_to_toml_string;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -274,12 +278,6 @@ fn write_flat_lib_rs(build_dir: &Path) -> io::Result<()> {
         .map(|s| format!("pub mod {};\n", s))
         .collect();
     fs::write(build_dir.join("lib.rs"), body)
-}
-
-fn path_to_toml_string(path: &Path) -> String {
-    let s = path.display().to_string();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    s.replace('\\', "/")
 }
 
 fn write_verify_cargo_toml(build_dir: &Path, runtime_features: &[String]) -> io::Result<()> {

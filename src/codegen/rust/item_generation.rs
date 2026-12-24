@@ -455,6 +455,17 @@ impl<'ast> CodeGenerator<'ast> {
         .to_string()
     }
 
+    /// The Rust text of an impl's target type: the head as `rust_impl_target_name` maps it, and the parsed type
+    /// arguments (`Reg<int, Map<string, int>>`) rendered by the same mapper as every other type.
+    pub(super) fn rust_impl_target(&self, impl_block: &ImplBlock) -> String {
+        if impl_block.target_type_args.is_empty() {
+            return Self::rust_impl_target_name(&impl_block.type_name);
+        }
+        let head = impl_block.type_name.split('<').next().unwrap_or(&impl_block.type_name);
+        let args: Vec<String> = impl_block.target_type_args.iter().map(|t| self.type_to_rust(t)).collect();
+        format!("{}<{}>", Self::rust_impl_target_name(head), args.join(", "))
+    }
+
     pub(super) fn generate_enum(&mut self, e: &EnumDecl) -> String {
         let mut output = String::new();
 
@@ -891,10 +902,10 @@ impl<'ast> CodeGenerator<'ast> {
                 output.push('>');
             }
 
-            output.push_str(&format!(" for {}", Self::rust_impl_target_name(&impl_block.type_name)));
+            output.push_str(&format!(" for {}", self.rust_impl_target(impl_block)));
         } else {
             // Inherent implementation: impl<T> Type<T>
-            output.push_str(&Self::rust_impl_target_name(&impl_block.type_name));
+            output.push_str(&self.rust_impl_target(impl_block));
         }
 
         // Generic impl header type params (for per-method where clauses).
@@ -1091,8 +1102,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        self.current_impl_generic_type_params =
-            codegen_helpers::impl_block_type_param_names(impl_block);
+        self.note_impl_type_params(impl_block);
 
         for func in &impl_block.functions {
             self.register_impl_ast_method_formals(&impl_block.type_name, func);
@@ -1517,6 +1527,19 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// The current `impl` block's type parameters and the bounds it declares itself (`impl<T: Eq> ..`, its `where`
+    /// clause): what a method's inferred bounds are checked against. Overwritten at the next `impl`; read only while
+    /// `current_impl_generic_type_params` is not empty, which is cleared when the block ends.
+    fn note_impl_type_params(&mut self, impl_block: &ImplBlock<'_>) {
+        self.current_impl_generic_type_params = codegen_helpers::impl_block_type_param_names(impl_block);
+        self.current_impl_declared_bounds = impl_block
+            .type_params
+            .iter()
+            .map(|p| (p.name.clone(), p.bounds.clone()))
+            .chain(impl_block.where_clause.iter().cloned())
+            .collect();
+    }
+
     /// `#[..]` attributes for an impl block's decorators (Windjammer decorators mapped to Rust attributes).
     fn impl_decorator_attributes(&mut self, impl_block: &ImplBlock<'ast>) -> String {
         let mut output = String::new();

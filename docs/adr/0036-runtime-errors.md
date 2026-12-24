@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: a9bcd09a3
+last_verified: 039a2269e419
 ---
 # ADR-0036: Runtime errors that explain themselves
 

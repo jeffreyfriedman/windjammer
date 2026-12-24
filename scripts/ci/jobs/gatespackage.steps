@@ -1,0 +1,7 @@
+# one step per line: [windows:|linux:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+# The per-PR crate-size-check and publish-dryrun jobs of .github/workflows/test.yml (crate sizes use GNU stat: Linux only).
+linux:crate-size-check|bash scripts/ci/check_crate_sizes.sh
+linux:core-package-selftest|scripts/ci/check_core_package.sh --selftest
+linux:publish-script-selftest|scripts/ci/publish_crates.sh --selftest
+linux:publish-dry-run|scripts/ci/publish_crates.sh dry-run --all
+linux:changelog-publish-ready|bash scripts/ci/check_changelog.sh --publish-ready

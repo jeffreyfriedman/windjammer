@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: c1dfbcbe8493
+last_verified: 92490bad638d
 ---
 # When can the interpreter be the primary development loop?
 

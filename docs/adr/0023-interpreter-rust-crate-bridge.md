@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 5809fb56e863
+last_verified: 43c7729091b8
 ---
 # ADR-0023: Interpreter host bridge for Rust code and Rust-crate dependencies
 

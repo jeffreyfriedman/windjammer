@@ -9,6 +9,8 @@
 
 #[path = "common/plain_paths.rs"]
 mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
 #[path = "common/scratch.rs"]
 mod scratch;
 use scratch::Scratch;
@@ -68,8 +70,8 @@ fn project(s: &Scratch, case: &str, uses: &str, call: &str, dep: bool, secret: &
         write(
             &app.join("wj.toml"),
             &format!(
-                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nleaky = {{ path = \"{}\" }}\n\n[capabilities]\nfs.read = [\"./data/**\"]\n\n[capabilities.dependencies.leaky]\nfs.read = [\"./data/**\"]\n",
-                lib.display().to_string().replace('\\', "/")
+                "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nleaky = {{ path = {} }}\n\n[capabilities]\nfs.read = [\"./data/**\"]\n\n[capabilities.dependencies.leaky]\nfs.read = [\"./data/**\"]\n",
+                toml_path::toml_path(&lib)
             ),
         );
         write(&app.join("src/main.wj"), &format!("use leaky::grab\n\n{main}"));
@@ -229,8 +231,8 @@ fn every_kind_of_windjammer_dependency_is_read() {
     );
     write(&hybrid.join("src/util.wj"), &lib_src);
     deps.push(format!(
-        "leaky = {{ path = \"{}\" }}",
-        hybrid.display().to_string().replace('\\', "/")
+        "leaky = {{ path = {} }}",
+        toml_path::toml_path(&hybrid)
     ));
     // git (a local repository; skipped where git is missing)
     let repo = s.path().join("gitlib");

@@ -25,6 +25,9 @@ use toml_path::toml_path;
 #[path = "common/test_utils.rs"]
 mod test_utils;
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
