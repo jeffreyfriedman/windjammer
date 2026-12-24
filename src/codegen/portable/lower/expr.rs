@@ -78,7 +78,11 @@ impl<'e> Lowerer<'e> {
                 ..
             } => {
                 let inner = self.expr(expr, None)?;
-                if *wrapping && self.resolve(&inner.ty).int_kind().is_none() {
+                let is_integer = match self.resolve(&inner.ty) {
+                    Ty::Var(i) => self.int_vars.contains(&i),
+                    t => t.int_kind().is_some(),
+                };
+                if *wrapping && !is_integer {
                     return self.err("`wrapping_as` on a value that is not an integer");
                 }
                 let ty = from_ast(type_, &self.generics, &self.env.aliases);
