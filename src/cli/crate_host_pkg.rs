@@ -193,6 +193,75 @@ fn sibling_line(sib: &Sibling) -> Result<String, String> {
     ))
 }
 
+/// The compiled build of a hybrid package (its own Cargo.toml, a Rust half) links only what that Cargo.toml names. The
+/// error for the declared Windjammer sibling its Rust files name (`use types::Key;`) while the manifest does not,
+/// with the line to add; `None` when every such sibling is declared (under any spelling) or the package is not a
+/// hybrid one. The interpreter links such a sibling itself.
+pub(crate) fn undeclared_sibling_error(pkg_dir: &Path) -> Option<String> {
+    let cargo: toml::Value = std::fs::read_to_string(pkg_dir.join("Cargo.toml"))
+        .ok()?
+        .parse()
+        .ok()?;
+    let cfg = crate::config::WjConfig::load_from_file(&pkg_dir.join("wj.toml")).ok()?;
+    let norm = |n: &str| n.replace('-', "_");
+    let mut named: BTreeSet<String> = written_deps(pkg_dir, &cargo)
+        .keys()
+        .map(|n| norm(n))
+        .collect();
+    named.extend(
+        cargo
+            .get("dependencies")
+            .and_then(|d| d.as_table())
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, spec)| spec.get("package")?.as_str().map(norm)),
+    );
+    let lib = cargo
+        .get("lib")
+        .and_then(|l| l.get("path"))
+        .and_then(|p| p.as_str())
+        .unwrap_or("src/lib.rs");
+    let used: BTreeSet<String> = module_files(&pkg_dir.join(lib))
+        .0
+        .iter()
+        .flat_map(|(f, _)| rust_path_roots(f))
+        .collect();
+    let mut deps: Vec<_> = cfg.dependencies.iter().collect();
+    deps.sort_by(|a, b| a.0.cmp(b.0));
+    for (name, spec) in deps {
+        let crate::config::DependencySpec::Detailed {
+            path: Some(path), ..
+        } = spec
+        else {
+            continue;
+        };
+        let path = crate::package::graph::expand_path_vars(path).unwrap_or_else(|_| path.clone());
+        let dir = pkg_dir.join(&path);
+        let key = norm(name);
+        if !dir.join("wj.toml").is_file()
+            || dir.join("Cargo.toml").is_file()
+            || !used.contains(&key)
+            || named.contains(&key)
+        {
+            continue;
+        }
+        let declared = std::fs::read_to_string(dir.join("gen").join("Cargo.toml"))
+            .ok()
+            .and_then(|m| m.parse::<toml::Value>().ok())
+            .and_then(|m| m.get("package")?.get("name")?.as_str().map(str::to_string))
+            .filter(|d| *d != key);
+        let rename = declared
+            .map(|d| format!("package = {}, ", toml_str(&d)))
+            .unwrap_or_default();
+        let gen = format!("{}/gen", path.trim_end_matches('/'));
+        return Some(format!(
+            "this package's Rust code uses the Windjammer package '{key}' but its Cargo.toml does not declare it; add under [dependencies]: {key} = {{ {rename}path = {} }}",
+            toml_str(&gen)
+        ));
+    }
+    None
+}
+
 /// The packages whose Rust half the program can reach: the root package (named by its library name) and every
 /// Windjammer path dependency, `(crate name, package directory)`.
 fn packages(project_root: &Path, graph: &PackageGraph) -> Vec<(String, PathBuf)> {

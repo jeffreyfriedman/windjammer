@@ -359,6 +359,25 @@ fn a_rust_half_naming_a_sibling_packages_items_agrees_with_the_compiled_loop() {
     );
 }
 
+/// A hybrid package whose Cargo.toml does not declare the sibling its Rust half names: the compiled loop says so and
+/// names the line to add, instead of the E0432 rustc reports.
+#[test]
+fn a_hybrid_package_not_declaring_the_sibling_its_rust_names_is_told_the_line_to_add() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let app = sibling_items_package_in(tmp.path(), "types", "types", false);
+    build_sibling_gen(tmp.path(), "types");
+    let (i, c) = both_loops(&app, true);
+    assert!(i.status.success(), "interpreted\n{}", text(&i));
+    let c = c.unwrap();
+    let out = text(&c);
+    assert!(!c.status.success(), "compiled passed without the dependency\n{out}");
+    assert!(
+        out.contains("uses the Windjammer package 'types'") && out.contains("types = { path = \"../types/gen\" }"),
+        "no pointer to the missing dependency line\n{out}"
+    );
+    assert!(!out.contains("E0432"), "rustc was reached\n{out}");
+}
+
 /// `root` -> `mid` (a hybrid package whose Rust half names `leaf::Key`) -> `leaf`: `mid` is itself a dependency.
 fn nested_sibling_package(base: &Path) -> PathBuf {
     write(
