@@ -1,7 +1,7 @@
 name: Fetch the ratchet base
 description: >
-  The ratchet tests compare a change against the merge-base with the trunk . A pull request checkout
-  holds only the PR, so this fetches that one branch, commits and trees only (no file contents, no tags, no other
+  The ratchet tests compare a change against the merge-base with the base branch. A pull request checkout
+  holds only the PR, so this fetches the base branch (the PR target, or the pushed branch on a push), commits and trees only (no file contents, no tags, no other
   branches), plus enough of the PR's own history to reach the merge-base, then exports WJ_RATCHET_BASE.
   The step fails if no merge-base is found, so the ratchets can never be skipped silently.
 runs:
