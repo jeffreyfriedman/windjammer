@@ -83,12 +83,38 @@ fn expr_needs_borrow_parentheses(expr_str: &str) -> bool {
         || (!t.starts_with("move ||") && !t.starts_with("||") && t.contains(" || "))
 }
 
-/// True when `expr_str` is a Rust string literal (`"…"`, `r"…"`, `r#"…"#`).
+/// True when `expr_str` is exactly one Rust string literal (`"…"`, `r"…"`, `r#"…"#`) and nothing else.
 /// Literals are already `&str`; prefixing `&` yields `&&str`.
+///
+/// The text is read as a token: the literal ends at its closing quote (escapes and raw hashes honored), so a literal whose
+/// content looks like code stays a literal, and `"n ".to_string() + &count` (text after the closing quote) is a sum.
 pub fn is_rust_string_literal_text(expr_str: &str) -> bool {
-    // `"n ".to_string() + &count` starts with a literal and is a sum
-    let sum = || expr_str.contains(".to_string() + ");
-    (expr_str.starts_with('"') || expr_str.starts_with("r\"") || expr_str.starts_with("r#\"")) && !sum()
+    let b = expr_str.as_bytes();
+    let (hashes, mut i, raw) = if expr_str.starts_with("r\"") || expr_str.starts_with("r#") {
+        let h = b[1..].iter().take_while(|&&c| c == b'#').count();
+        if b.get(1 + h) != Some(&b'"') {
+            return false;
+        }
+        (h, 2 + h, true)
+    } else if expr_str.starts_with('"') {
+        (0, 1, false)
+    } else {
+        return false;
+    };
+    while i < b.len() {
+        match b[i] {
+            b'\\' if !raw => i += 2,
+            b'"' => {
+                let close = &b[i + 1..];
+                if close.len() >= hashes && close[..hashes].iter().all(|&c| c == b'#') {
+                    return i + 1 + hashes == b.len();
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    false
 }
 
 /// True when `expr_str` is a Rust char literal (`'…'`).
@@ -452,6 +478,9 @@ mod tests {
         assert_eq!(s, r#""</div>""#);
         assert!(is_rust_string_literal_text(r#""hi""#));
         assert!(is_rust_string_literal_text(r#"r"raw""#));
+        assert!(is_rust_string_literal_text(r##""a\" + b.to_string() + ""##));
+        assert!(!is_rust_string_literal_text(r#""n ".to_string() + &count"#));
+        assert!(!is_rust_string_literal_text(r##"r#"x"#.to_string() + &c"##));
     }
 
     #[test]

@@ -203,6 +203,9 @@ pub fn coerce_expr_to_owned_string(expr_str: &str) -> String {
 /// True when `arg` is `expr.to_string()` / `expr.string()` where `expr` is **not** already
 /// text — a genuine type conversion that must be preserved at the call site.
 ///
+/// Also true when the conversion ends the argument's text: `&expr.to_string()` (through the borrow) and
+/// `a + expr.to_string()` (the rightmost operand of a sum).
+///
 /// `"lit".to_string()` on a string literal is redundant when the callee takes `&str` and
 /// must be stripped. Due to `||` vs `&&` precedence, this must be one predicate — do not
 /// inline as `method == "to_string" || method == "string" && !literal`.
