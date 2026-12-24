@@ -227,6 +227,9 @@ impl<'ast> CodeGenerator<'ast> {
                 let mut s = self.generate_expression(e);
                 self.assignment_int_target_type = prev_int_target;
                 self.in_owned_value_context = prev_owned;
+                if !expects_ref {
+                    self.own_text_view(e, &mut s);
+                }
                 // Belt-and-suspenders: numeric inference may still stamp `_i32` on bare
                 // zeros in nested `(bool, int)` arms; rewrite when WJ int is expected.
                 if is_bare_int_lit {

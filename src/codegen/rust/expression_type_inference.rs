@@ -1202,9 +1202,27 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
-    /// `text[a..b]` on a `string` (the desugared slice form): Rust slices it to a borrowed `&str`.
+    /// A method of a text that the core surface declares to return a view of it (`o.text.trim()`: `&str`).
+    fn is_declared_text_view(&self, e: &Expression) -> bool {
+        let Expression::MethodCall { object, method, .. } = e else { return false };
+        let text = Type::String;
+        let views = |m: &str| {
+            self.core_surface().method_signature(&text, m, &[]).and_then(|s| s.ret).is_some_and(|r| matches!(r, Type::Reference(t) if crate::codegen::rust::types::is_windjammer_text_type(&t)))
+        };
+        views(method)
+            && (self.is_declared_text_view(object)
+                || self.infer_expression_type(object).is_some_and(|t| {
+                    crate::codegen::rust::types::is_windjammer_text_type(crate::codegen::rust::collection_detection::peel_type_reference(&t))
+                }))
+    }
+
+    /// `text[a..b]` on a `string` (the desugared slice form) or a declared view of it (`text.trim()`): a borrowed
+    /// `&str` in Rust.
     pub(in crate::codegen::rust) fn is_text_slice_expr(&self, e: &Expression) -> bool {
         let Expression::MethodCall { object, .. } = e else { return false };
+        if self.is_declared_text_view(e) {
+            return true;
+        }
         // a form whose declared result is an owned `string` (`s.substring(a, b)`) is lowered to an owned value already
         let declared_owned = self.infer_expression_type(e).is_some_and(|t| !matches!(t, Type::Reference(_)) && crate::codegen::rust::types::is_windjammer_text_type(&t));
         !declared_owned

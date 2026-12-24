@@ -577,7 +577,8 @@ impl<'ast> CodeGenerator<'ast> {
                     }
 
                     self.offer_arm_tuple_slots(arm.body, &sibling_tuple);
-                    let body_str = self.generate_match_value_arm_body(arm.body, &bound_vars);
+                    let mut body_str = self.generate_match_value_arm_body(arm.body, &bound_vars);
+                    self.own_text_view_arm(arms, arm.body, &mut body_str);
 
                     for (var_name, _) in &match_bound_type_entries {
                         self.local_var_types.remove(var_name);

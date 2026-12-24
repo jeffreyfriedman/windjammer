@@ -392,7 +392,9 @@ impl<'ast> CodeGenerator<'ast> {
             self.in_owned_value_context = true;
         }
         let prev_in_call_arg = std::mem::replace(&mut self.in_call_argument_generation, true);
-        let result = self.generate_value_operand(arg);
+        let mut result = self.generate_value_operand(arg);
+        // `Err(o.stderr.trim())`: the payload owns its text
+        self.own_text_view(arg, &mut result);
         self.in_call_argument_generation = prev_in_call_arg;
         self.in_owned_value_context = prev_owned_context;
         self.call_arg_expected_type = prev_expected;

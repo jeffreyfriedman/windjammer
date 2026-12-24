@@ -247,6 +247,13 @@ fn own_string_literal_args<'ast>(
             }
             continue;
         }
+        // `keep(o.text.trim())` where `keep` takes ownership of its text; a std function's text formal is a borrow
+        let owns_text = signature.as_ref().is_some_and(|sig| {
+            sig.formal_param_type(sig.arg_param_index(i)).is_some_and(crate::codegen::rust::types::is_windjammer_text_type)
+        });
+        if owns_text && crate::analyzer::SignatureRegistry::stdlib().get_signature(func_name).is_none() {
+            gen.own_text_view(arg_expr, arg_str);
+        }
         if !matches!(
             arg_expr,
             Expression::Literal {
