@@ -23,7 +23,7 @@
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
 //   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1b-m10, w1-w4) shown refused; d1 (diff_scan cache keyed by
 //        the full shas, one-pass matcher, invalid-byte fixture); pd1 (a planted term in an unpublished batch commit is refused and never pushed, the
-//        same batch without it is pushed); h2 (an unwritable WJ_CI_HOME is its own error, exit 16); hc1 (a term added then removed in the batch refuses under a
+//        same batch without it is pushed); h2 (an unwritable WJ_CI_HOME is its own error, exit 16); hc2 (an encoding header, a graft or a shallow boundary cannot hide a term from the scan); hc1 (a term added then removed in the batch refuses under a
 //        hostile global or repository git config); hs1 (the scan reads the gated sha, not the lane name)
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 gate / workflow / push refusal, 11 wrong sha, 12 zero tests or
@@ -130,14 +130,16 @@ fn git_in(dir: string, args: string) -> Out {
 //   big-file threshold, the attributes file, path quoting;
 // - --attr-source reads attributes from the empty tree, so a .gitattributes cannot pick a textconv or a binary driver (gate_scan
 //   refuses a non-empty info/attributes, which --attr-source does not cover);
-// - log, diff and show also get --no-color --no-ext-diff --no-textconv; grep gets --no-color --no-textconv.
+// - log, diff and show also get --no-color --no-ext-diff --no-textconv; grep gets --no-color --no-textconv; log and show also get
+//   --encoding=none, so a message scan reads the bytes the commit carries, not a re-encoding picked by its own `encoding` header;
+// - the environment also drops GIT_GRAFT_FILE, GIT_SHALLOW_FILE and GIT_COMMON_DIR (gate_scan refuses a shallow or grafted repository).
 const EMPTY_TREE: string = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-const GATE_GIT_ENV: string = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_EXTERNAL_DIFF -u GIT_DIFF_OPTS -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_ATTR_SOURCE -u GIT_PAGER GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 "
+const GATE_GIT_ENV: string = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_EXTERNAL_DIFF -u GIT_DIFF_OPTS -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_ATTR_SOURCE -u GIT_PAGER -u GIT_GRAFT_FILE -u GIT_SHALLOW_FILE -u GIT_COMMON_DIR GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 "
 const GATE_GIT_PINS: string = " -c color.ui=never -c color.diff=never -c color.grep=never -c core.pager=cat -c log.showSignature=false -c log.mailmap=false -c log.diffMerges=separate -c log.showRoot=true -c core.bigFileThreshold=512m -c core.attributesFile=/dev/null -c core.quotePath=true -c diff.relative=false -c grep.fallbackToNoIndex=false"
 
 // `git <sub> <rest>` in repo, hardened as above
 fn gate_git(repo: string, sub: string, rest: string) -> string {
-    let flags = if sub == "log" || sub == "diff" || sub == "show" { " --no-color --no-ext-diff --no-textconv" } else if sub == "grep" { " --no-color --no-textconv" } else { "" }
+    let flags = if sub == "log" || sub == "show" { " --no-color --no-ext-diff --no-textconv --encoding=none" } else if sub == "diff" { " --no-color --no-ext-diff --no-textconv" } else if sub == "grep" { " --no-color --no-textconv" } else { "" }
     GATE_GIT_ENV + "git --no-pager --attr-source=" + EMPTY_TREE + " -C " + quote(repo) + GATE_GIT_PINS + " " + sub + flags + (if rest == "" { "" } else { " " + rest })
 }
 
@@ -456,7 +458,7 @@ fn diff_scan_key(head: string, shas: Vec<string>, re: string, binary: bool) -> s
         return ""
     }
     let pub_list = strings.join(shas, "\n")
-    out_of("{ printf '%s\\n' scan-v5 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
+    out_of("{ printf '%s\\n' scan-v6 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
 }
 
 // short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (PCRE, case-insensitive).
@@ -503,6 +505,16 @@ fn gate_scan(cfg: Cfg, lane: string, head: string) -> Gate {
     let ia = out_of(gate_git(cfg.repo, "rev-parse", "--path-format=absolute --git-path info/attributes"))
     if ia == "" || run("test -s " + quote(ia)).status == 0 {
         return refuse(10, "G1c: " + (if ia == "" { "the repository's info/attributes could not be located" } else { ia + " is not empty; attributes there can hide diff lines from the scan, so move it aside" }))
+    }
+    // a shallow or grafted repository shows a cut history: the scan would read (and cache) fewer commits than a later push sends
+    // once the clone is deepened or the graft removed, so refuse before any scan or cache lookup
+    let shallow = out_of(gate_git(cfg.repo, "rev-parse", "--is-shallow-repository"))
+    if shallow != "false" {
+        return refuse(10, "G1c: the repository is shallow (or that could not be read); the scan needs its full history, so unshallow it first")
+    }
+    let gf = out_of(gate_git(cfg.repo, "rev-parse", "--path-format=absolute --git-path info/grafts"))
+    if gf == "" || run("test -e " + quote(gf)).status == 0 {
+        return refuse(10, "G1c: " + (if gf == "" { "the repository's info/grafts could not be located" } else { gf + " exists; grafts change the history the scan reads, so move it aside" }))
     }
     let shas = match public_shas(cfg) {
         Ok(v) => v,
@@ -2287,7 +2299,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
     if name == "g8i" || name == "g8j" || name == "g8k" || name == "g8m" || name == "g8p" || name == "g8q" {
         return g8_scan_case(real, name)
     }
-    if name == "hc1" || name == "hs1" {
+    if name == "hc1" || name == "hc2" || name == "hs1" {
         return hostile_case(real, name)
     }
     say("unknown gap case " + name)
@@ -2310,6 +2322,9 @@ fn hostile_case(real: Cfg, name: string) -> bool {
         ok = gate_case(name, "a lane name instead of a full sha is refused", Gated { gate: gate_scan(w.cfg, w.lane, w.lane), tested: "", job_commit: "" }, 10, "full sha") && ok
         drop_world(w)
         return ok
+    }
+    if name == "hc2" {
+        return history_view_case(real, name, two)
     }
     let w = g8_world(real, name, two)
     let d = w.dir
@@ -2351,6 +2366,41 @@ fn hostile_case(real: Cfg, name: string) -> bool {
     run("git -C " + quote(w.cfg.repo) + " replace -d $(git -C " + quote(w.cfg.repo) + " replace -l)")
     run("ia=$(git -C " + quote(w.cfg.repo) + " rev-parse --path-format=absolute --git-path info/attributes) && mkdir -p \"$(dirname \"$ia\")\" && printf '* -diff\\n' > \"$ia\"")
     ok = gate_case(name, "a non-empty info/attributes (which --attr-source does not replace) refuses", g8_gate(w), 10, "info/attributes") && ok
+    drop_world(w)
+    ok
+}
+
+// hc2: the scan reads the history the push sends, whatever the repository's view of it:
+// - a commit whose `encoding` header names UTF-16LE carries the term in its (ASCII) message; re-encoded for display, the message
+//   no longer matches, so the message scans read the raw bytes and refuse;
+// - a graft (info/grafts) or a shallow boundary hides the commit that adds the term: the gate refuses the cut view, and once the
+//   view is whole again the scan runs afresh (no clean result was cached from the cut view) and refuses on the term.
+// The scan cache is cleared before each row, so no row replays another's result.
+fn history_view_case(real: Cfg, name: string, two: string) -> bool {
+    let we = g8_world(real, name, "git read-tree $L0; TOP=$(git -c i18n.commitEncoding=UTF-16LE commit-tree $(git write-tree) -p $L0 -m 'notes zz-forbidden-zz')")
+    let er = run("cd " + quote(we.cfg.repo) + " && git cat-file commit refs/heads/" + we.lane + " | grep -ac '^encoding UTF-16LE' && git log -1 -P -i --format=%h --grep=zz-forbidden-zz refs/heads/" + we.lane + " | wc -l")
+    let ev = strings.replace(strings.trim(er.out), " ", "")
+    let mut ok = show(name, "fixture: the commit has an encoding UTF-16LE header and a plain git log --grep does not match its message", 1, if ev == "1\n0" { 1 } else { 0 }, "header,grep=" + strings.replace(ev, "\n", ","))
+    run("rm -rf " + quote(we.cfg.home + "/scan-cache"))
+    ok = gate_case(name, "a message with an encoding header and the term refuses", g8_gate(we), 10, "a forbidden pattern in --grep") && ok
+    drop_world(we)
+    let w = g8_world(real, name, two)
+    let r = w.cfg.repo
+    let lane = "refs/heads/" + w.lane
+    let top = out_of("git -C " + quote(r) + " rev-parse " + lane)
+    let l0 = out_of("git -C " + quote(r) + " rev-parse " + lane + "~2")
+    let gfile = out_of("git -C " + quote(r) + " rev-parse --path-format=absolute --git-path info/grafts")
+    let sfile = out_of("git -C " + quote(r) + " rev-parse --path-format=absolute --git-path shallow")
+    let views = [["graft", gfile, top + " " + l0, "info/grafts exists"], ["shallow boundary", sfile, top, "is shallow"]]
+    for v in views {
+        run("mkdir -p \"$(dirname " + quote(v[1]) + ")\" && printf '%s\\n' " + quote(v[2]) + " > " + quote(v[1]))
+        let shown = out_of("git -C " + quote(r) + " log -p " + lane + " | grep -c zz-forbidden-zz")
+        ok = show(name, "fixture: with a " + v[0] + " a plain git log -p shows the term nowhere", 1, if shown == "0" { 1 } else { 0 }, "lines=" + shown) && ok
+        run("rm -rf " + quote(w.cfg.home + "/scan-cache"))
+        ok = gate_case(name, "a repository with a " + v[0] + " refuses", g8_gate(w), 10, v[3]) && ok
+        run("rm -f " + quote(v[1]))
+        ok = gate_case(name, "and with the " + v[0] + " removed, the term refuses (no clean result was cached from the cut history)", g8_gate(w), 10, "a forbidden pattern in a blob changed by commit") && ok
+    }
     drop_world(w)
     ok
 }
@@ -2613,7 +2663,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "e1" || name == "m13" || name == "a1" || name == "r2" || name == "r3" || name.starts_with("g8") || name == "hc1" || name == "hs1" {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "e1" || name == "m13" || name == "a1" || name == "r2" || name == "r3" || name.starts_with("g8") || name == "hc1" || name == "hc2" || name == "hs1" {
         return gap_case(real, name)
     }
     if name == "z1" {
@@ -3447,7 +3497,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "h2", "pd1", "pm1", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "bwg6", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8l", "g8n", "g8o", "g8i", "g8j", "g8k", "g8m", "g8p", "g8q", "hc1", "hs1", "o1", "o3", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "sc1", "z1", "e2", "e3", "e4"]
+    ["e1", "b0", "h2", "pd1", "pm1", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "bwg6", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8l", "g8n", "g8o", "g8i", "g8j", "g8k", "g8m", "g8p", "g8q", "hc1", "hc2", "hs1", "o1", "o3", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "sc1", "z1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
