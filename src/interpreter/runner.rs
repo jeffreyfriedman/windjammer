@@ -77,6 +77,8 @@ struct Shares {
     fast: std::cell::RefCell<super::engine::FastHits>,
     /// `wj test --interpret --timeout`: the running test, watched by the timeout thread.
     watch: Option<Watch>,
+    /// `wj test --interpret --limits`: the resource limits every test's interpreter runs under.
+    limits: Option<super::limits::LimitSpec>,
 }
 use super::engine::Interpreter;
 
@@ -578,6 +580,8 @@ pub struct TestResult {
     pub name: String,
     pub passed: bool,
     pub message: String,
+    /// The `--limits` limit the test exceeded (`fuel`, `wall`, `mem`, `calls`, `output`).
+    pub limit: Option<String>,
 }
 
 /// One test to run, as discovered by `wj test`'s shared discovery (`test_runner::test_discovery`).
@@ -605,7 +609,7 @@ pub fn run_specs_simulated(specs: Vec<TestSpec>, sim: Option<SimRun>) -> Vec<Tes
 /// `run_specs_simulated` with the crate host for the project's Rust crate calls (ADR-0031): one host process
 /// serves every test of the run.
 pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<super::crate_host::CrateHost>, switches: JitSwitches) -> Vec<TestResult> {
-    run_specs_debugged(specs, sim, crates, switches, None)
+    run_specs_debugged(specs, sim, crates, switches, None, None)
 }
 
 /// `run_specs_with`, with `timeout`: a test still running after it stops the run, naming the test and its file
@@ -618,9 +622,10 @@ pub fn run_specs_watched(
     switches: JitSwitches,
     timeout: Option<std::time::Duration>,
     json: bool,
+    limits: Option<super::limits::LimitSpec>,
 ) -> (Vec<TestResult>, Option<super::test_watchdog::TimeoutReport>) {
     let watchdog = timeout.map(|t| super::test_watchdog::Watchdog::start(t, json));
-    let results = run_specs_debugged(specs, sim, crates, switches, watchdog.as_ref().map(|w| w.tracker()));
+    let results = run_specs_debugged(specs, sim, crates, switches, watchdog.as_ref().map(|w| w.tracker()), limits);
     let timed_out = watchdog.as_ref().and_then(|w| w.tracker().fired());
     (results, timed_out)
 }
@@ -632,11 +637,12 @@ fn run_specs_debugged(
     crates: Option<super::crate_host::CrateHost>,
     switches: JitSwitches,
     watch: Option<Watch>,
+    limits: Option<super::limits::LimitSpec>,
 ) -> Vec<TestResult> {
     let share = std::sync::Arc::new(WidthShare::new());
     let parse = std::sync::Arc::new(ParseShare::new());
     let debug = switches.jit_debug || crate::debug_env::enabled("WJ_JIT_DEBUG");
-    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches, watch);
+    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches, watch, limits);
     if debug {
         eprintln!("{}", fast.line());
         eprintln!("{}", parse.line());
@@ -658,8 +664,9 @@ fn run_specs_core(
     parse: Option<std::sync::Arc<ParseShare>>,
     switches: JitSwitches,
     watch: Option<Watch>,
+    limits: Option<super::limits::LimitSpec>,
 ) -> (Vec<TestResult>, super::engine::FastHits) {
-    let shares = Shares { width, parse, switches, fast: Default::default(), watch };
+    let shares = Shares { width, parse, switches, fast: Default::default(), watch, limits };
     with_big_stack(move || {
         let crates = crates.map(std::rc::Rc::new);
         let share = &shares;
@@ -669,6 +676,8 @@ fn run_specs_core(
             if share.watch.as_ref().is_some_and(|w| w.fired().is_some()) {
                 break;
             }
+            // a test that ran past `--limits` fails; the others still run (each starts its own count) and the caller
+            // exits 124 at the end (`TestResult::limit`)
             results.push(match &sim {
                 None => run_one_test(&spec, None, crates.as_ref(), share),
                 Some(s) => run_seeds(&spec, s, crates.as_ref(), share),
@@ -701,7 +710,7 @@ fn run_seeds(spec: &TestSpec, s: &SimRun, crates: Option<&std::rc::Rc<super::cra
             return TestResult { message, ..r };
         }
     }
-    TestResult { file: spec.file.clone(), name: spec.display_name.clone(), passed: true, message: String::new() }
+    TestResult { file: spec.file.clone(), name: spec.display_name.clone(), passed: true, message: String::new(), limit: None }
 }
 
 fn run_one_test(
@@ -731,6 +740,12 @@ fn run_one_test(
     it.guard_stack();
     // the resolved engine, as `wj run` (ADR-0020); the walker runs what it does not compile
     it.set_engine_resolved(!walker);
+    if let Some(l) = &share.limits {
+        // as `wj run --limits`: fuel and wall are ticked by the tree walker, each test starting its own count
+        it.set_limits(l.clone());
+        it.limit_mem_from_here();
+        it.set_engine_resolved(false);
+    }
     // tests are sandboxed like `wj run` (ADR-0021): the project's [capabilities], else the local profile
     let scratch = super::caps::Scratch::new();
     match super::caps::gate_for_run(&spec.file, false, &[], false, "") {
@@ -741,7 +756,7 @@ fn run_one_test(
                 None => g,
             }
         })),
-        Err(m) => return TestResult { file: spec.file, name: spec.display_name, passed: false, message: m },
+        Err(m) => return TestResult { file: spec.file, name: spec.display_name, passed: false, message: m, limit: None },
     }
     if !spec.durable_sites.is_empty() {
         it.enable_durable(spec.durable_sites.clone(), Default::default());
@@ -765,11 +780,12 @@ fn run_one_test(
         w.end(matches!(&outcome, Err(e) if e.kind == ErrorKind::Limit && e.message == super::limits::STOPPED));
     }
     share.fast.borrow_mut().merge(&it.fast);
+    let limit = outcome.as_ref().err().and_then(super::limits::limit_name).map(str::to_string);
     let (passed, message) = match outcome {
         Ok(()) => (true, String::new()),
         Err(e) => (false, e.render()),
     };
-    TestResult { file: spec.file, name: spec.display_name, passed, message }
+    TestResult { file: spec.file, name: spec.display_name, passed, message, limit }
 }
 
 /// The project root of `file` when the process's working directory is not inside it (a test of a nested project run

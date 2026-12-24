@@ -442,6 +442,12 @@ pub enum Commands {
         /// With --interpret: stop the run when one test runs longer than SECS seconds, naming the test and its file (exit status 124)
         #[arg(long, value_name = "SECS", requires = "interpret", value_parser = clap::value_parser!(u64).range(1..))]
         timeout: Option<u64>,
+        /// With --interpret: resource limits for each test `fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB`; a test that exceeds one
+        /// fails with the limit's message, the other tests still run, and the run exits 124 at the end. `mem` is the growth of the
+        /// process's peak resident memory during the test: it can undercount after a larger earlier test, and never over-reports.
+        /// Limits force the tree-walking engine
+        #[arg(long, value_name = "LIMITS", requires = "interpret")]
+        limits: Option<String>,
         /// Re-run the tests on every source change
         #[arg(long)]
         watch: bool,

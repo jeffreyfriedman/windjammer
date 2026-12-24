@@ -4,7 +4,9 @@
 //! * `wall`   seconds of real time, polled every 1024 steps
 //! * `output` bytes written to standard output and error
 //! * `calls`  gated effect calls (console output is not counted)
-//! * `mem`    resident memory of the process in MiB, polled every 8192 steps (a coarse bound meant for a one-shot sandbox process)
+//! * `mem`    resident memory of the process in MiB, polled every 8192 steps (a coarse bound meant for a one-shot sandbox process).
+//!   Under `wj test`, the growth of the process's peak resident memory during the test: it can undercount after a larger
+//!   earlier test (the test may reuse that headroom without moving the peak), and it never over-reports.
 //!
 //! Exceeding one stops the run with exit status 124 and a message naming the limit. The error is not catchable by the program.
 
@@ -49,6 +51,9 @@ pub struct Limits {
     pub out_bytes: usize,
     pub calls_made: usize,
     exceeded: Option<String>,
+    /// Peak resident MiB when the count of `mem` started: the process peak never goes down, so a test is charged only
+    /// for the growth above it (0 = the whole peak, as `wj run`).
+    rss_base_mb: u64,
 }
 
 /// Linear memory of the WebAssembly instance in MiB (the browser playground, ADR-0034).
@@ -70,10 +75,30 @@ fn limit_error(msg: String) -> Ctl {
     Ctl::Err(Box::new(RuntimeError::new(ErrorKind::Limit, msg)))
 }
 
+/// The limit a `ErrorKind::Limit` error stopped the run on (`fuel`, `wall`, `mem`, `calls`, `output`), `None` for the
+/// `--timeout` stop.
+pub fn limit_name(e: &RuntimeError) -> Option<&'static str> {
+    if e.kind != ErrorKind::Limit || e.message == STOPPED {
+        return None;
+    }
+    let m = e.message.strip_prefix("limit exceeded: ")?;
+    [("fuel", "fuel"), ("wall time", "wall"), ("memory", "mem"), ("effect calls", "calls"), ("output", "output")]
+        .into_iter()
+        .find(|(prefix, _)| m.starts_with(prefix))
+        .map(|(_, name)| name)
+}
+
 impl Interpreter {
+    /// Count `mem` from the process's peak resident size now (a test run after others starts from their peak).
+    pub fn limit_mem_from_here(&mut self) {
+        if let Some(l) = self.limits.as_mut() {
+            l.rss_base_mb = rss_mb();
+        }
+    }
+
     pub fn set_limits(&mut self, spec: LimitSpec) {
         let started = spec.wall.map(|_| Instant::now());
-        self.limits = Some(Box::new(Limits { spec, started, steps: 0, out_bytes: 0, calls_made: 0, exceeded: None }));
+        self.limits = Some(Box::new(Limits { spec, started, steps: 0, out_bytes: 0, calls_made: 0, exceeded: None, rss_base_mb: 0 }));
     }
 
     /// Stop the run, cooperatively, once `flag` is set. The one stop contract of both engines: the tree walker polls
@@ -136,7 +161,7 @@ impl Interpreter {
         }
         if l.steps % 8192 == 0 {
             if let Some(m) = l.spec.mem_mb {
-                if rss_mb() > m {
+                if rss_mb().saturating_sub(l.rss_base_mb) > m {
                     return Err(limit_error(format!("limit exceeded: memory ({m} MiB); raise it with --limits mem=MIB")));
                 }
             }
