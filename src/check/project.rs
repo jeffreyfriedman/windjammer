@@ -513,7 +513,15 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
     if root.is_file() {
         for m in crate::module_system::script_modules::missing_crate_modules(root) {
             let mut d = Diagnostic::error("WJ0006", m.message());
-            d = d.with_note(format!("written at {}:{}:{}", m.file.display(), m.location.line, m.location.column));
+            let at = Some(crate::source_map::Location { file: m.file.clone(), line: m.location.line, column: m.location.column });
+            let sp = span_for(&at, &m.name).or_else(|| {
+                let p = by_file.values().find(|p| crate::module_system::script_modules::same_file(Path::new(&p.file), &m.file))?;
+                let ix = SourceIndex::new(p.file.clone(), &p.text);
+                Locator::new(&ix).first_use(&m.name)
+            });
+            if let Some(sp) = sp {
+                d = d.at(sp.with_label("no module or item of this name beside the file"));
+            }
             out.push(d.with_help(m.help()));
         }
     }

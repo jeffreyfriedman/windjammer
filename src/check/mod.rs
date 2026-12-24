@@ -402,6 +402,6 @@ fn finish(mut out: Vec<Diagnostic>) -> Vec<Diagnostic> {
             .unwrap_or_default()
     };
     out.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.code.cmp(&b.code)));
-    out.dedup_by(|a, b| a.code == b.code && key(a) == key(b));
+    out.dedup_by(|a, b| a.code == b.code && key(a) == key(b) && a.message == b.message);
     out
 }

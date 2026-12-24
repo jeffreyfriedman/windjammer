@@ -67,3 +67,13 @@ fn a_crate_path_to_a_sibling_file_or_a_root_item_is_not_reported() {
     let (_, text) = run(d.path(), &["check"]);
     assert!(!text.contains("no wj.toml marks the crate root"), "{text}");
 }
+
+#[test]
+fn two_missing_modules_are_two_diagnostics() {
+    let d = tempfile::tempdir().unwrap();
+    fs::create_dir_all(d.path().join("tests")).unwrap();
+    fs::write(d.path().join("tests/cloud_test.wj"), "use crate::rendering::graph::ShaderFile\nuse crate::physics::world::World\n\npub fn test_it() {}\n").unwrap();
+    let (ok, text) = run(d.path(), &["check"]);
+    assert!(!ok, "{text}");
+    assert!(text.contains("`crate::rendering::graph::ShaderFile`") && text.contains("`crate::physics::world::World`"), "{text}");
+}
