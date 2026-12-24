@@ -1626,6 +1626,33 @@ mod tests {
         }
     }
 
+    /// A hand-written Rust crate that sits inside a Windjammer package's directory (no generator
+    /// marker in its manifest) is an ordinary Rust dependency: it stays in the generated crate's
+    /// manifest, at its absolute path.
+    #[test]
+    fn a_hand_written_crate_inside_a_package_stays_in_the_crate_manifest() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let app = app_and_sibling(tmp.path());
+        write(
+            &tmp.path().join("sib/ffi-sys/Cargo.toml"),
+            "[package]\nname = \"ffi-sys\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+        write(&tmp.path().join("sib/ffi-sys/src/lib.rs"), "");
+        write(
+            &app.join("Cargo.toml"),
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+            [lib]\npath = \"lib.rs\"\n\n[dependencies]\nffi-sys = { path = \"../sib/ffi-sys\" }\n",
+        );
+        let halves = collect(&app, &unbridged);
+        let manifest = &halves
+            .crates
+            .iter()
+            .find(|c| c.dir_name == "wj_pkg_app")
+            .unwrap()
+            .cargo_toml;
+        assert!(manifest.contains("ffi-sys = "), "{manifest}");
+    }
+
     /// A `mod.rs` as the compiled build writes it for a directory whose only module is `module`
     /// (the real writer).
     fn built_mod_rs(module: &str) -> String {
@@ -1657,8 +1684,8 @@ mod tests {
     const VERSIONING_RS: &str =
         "#[no_mangle]\npub extern \"C\" fn pkg_api_version() -> i64 {\n    7\n}\n";
 
-    /// The package of t-64cd04: `ffi/mod.rs` is checked-in build output for a module that exists
-    /// only as `.wj`.
+    /// A package whose `ffi/mod.rs` is checked-in build output for a module that exists only as
+    /// `.wj`.
     fn package_with_built_ffi() -> tempfile::TempDir {
         let tmp = package("mod ffi;\n");
         write(&tmp.path().join("src/ffi/versioning.wj"), VERSIONING_WJ);

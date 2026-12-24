@@ -55,17 +55,44 @@ pub fn windjammer_link(dir: &Path, spec: &toml::Value) -> Option<(String, PathBu
     generated_by(dir, &d).map(|root| (p.to_string(), canon(&root)))
 }
 
-/// The Windjammer package whose generated Rust crate `d` is: a Rust crate directory nested (within a few levels) in
-/// the directory of a Windjammer package, whatever the output directory is called. `None` when the dependent
-/// package `dependent` itself lives in that package: its own sub-crates are not links to it.
+/// The Windjammer package whose generated Rust crate `d` is. Decided by declaration: `d` is a generated crate only
+/// when its `Cargo.toml` carries the generator's marker (`project_paths::generated_by_wj`), or when it has no
+/// manifest yet (an output directory not built), and its package is the nearest enclosing Windjammer package, at any
+/// depth and whatever the output directory is called. A hand-written crate that sits inside a package directory is
+/// an ordinary Rust dependency. `None` as well when the dependent package `dependent` itself lives in that package:
+/// its own sub-crates are not links to it.
 fn generated_by(dependent: &Path, d: &Path) -> Option<PathBuf> {
+    if d.join("Cargo.toml").exists() && !crate::project_paths::generated_by_wj(d) {
+        return None;
+    }
+    let d = resolved(d);
     let owner = d
         .ancestors()
         .skip(1)
-        .take(3)
         .find(|a| graph::is_windjammer_path_dep(a))?;
     let (owner_c, dependent_c) = (canon(owner), canon(dependent));
     (!dependent_c.starts_with(&owner_c)).then_some(owner_c)
+}
+
+/// `p` with `.` and `..` resolved, so walking its ancestors never climbs back through the directory a `../` left:
+/// canonical when it exists, otherwise each `..` taken against the canonical path before it (an unbuilt output
+/// directory does not exist yet).
+fn resolved(p: &Path) -> PathBuf {
+    if let Ok(c) = std::fs::canonicalize(p) {
+        return c;
+    }
+    let mut out = PathBuf::new();
+    for part in p.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out = canon(&out);
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// The Windjammer packages `dir`'s parsed `Cargo.toml` links by path.
@@ -410,7 +437,7 @@ mod tests {
         );
         write(
             &tmp.path().join("sib/out/rust/Cargo.toml"),
-            "[package]\nname = \"sib\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            &generated_manifest("sib"),
         );
         write(
             &dir.join("vendored/Cargo.toml"),
@@ -420,6 +447,51 @@ mod tests {
         assert!(err.contains("`sib`") && !err.contains("`own`"), "{err}");
         let line = err.split('`').find(|p| p.starts_with("sib = ")).unwrap();
         assert_eq!(suggested_path(line), "../sib", "{err}");
+    }
+
+    /// A `Cargo.toml` as `wj build` writes it: carries the generator's marker.
+    fn generated_manifest(name: &str) -> String {
+        format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n{}",
+            crate::project_paths::generated_marker_section()
+        )
+    }
+
+    /// A generated crate is its package's link at any depth under the package: no depth cap.
+    #[test]
+    fn a_generated_crate_deep_in_a_package_is_its_packages_link() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = app(
+            tmp.path(),
+            "\n[dependencies]\nsib = { path = \"../sib/target/out/gen/rust\" }\n",
+            "",
+        );
+        write(
+            &tmp.path().join("sib/target/out/gen/rust/Cargo.toml"),
+            &generated_manifest("sib"),
+        );
+        let err = check(&dir).expect_err("undeclared");
+        let line = err.split('`').find(|p| p.starts_with("sib = ")).unwrap();
+        assert_eq!(suggested_path(line), "../sib", "{err}");
+    }
+
+    /// A hand-written Rust crate that sits inside another package's directory is an ordinary Rust dependency, not
+    /// that package's generated crate: its manifest has no generator marker.
+    #[test]
+    fn a_hand_written_crate_inside_a_package_is_not_its_link() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = app(
+            tmp.path(),
+            "\n[dependencies]\nffi-sys = { path = \"../sib/ffi-sys\" }\nx = { path = \"../sib/vendor/x\" }\n",
+            "",
+        );
+        for (krate, name) in [("sib/ffi-sys", "ffi-sys"), ("sib/vendor/x", "x")] {
+            write(
+                &tmp.path().join(krate).join("Cargo.toml"),
+                &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"),
+            );
+        }
+        assert!(check(&dir).is_ok(), "{:?}", check(&dir));
     }
 
     /// A Cargo.toml that exists but does not parse is an error naming the file, never a pass.
