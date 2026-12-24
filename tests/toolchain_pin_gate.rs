@@ -16,20 +16,32 @@ fn pin_problems(text: &str) -> Vec<String> {
         Ok(v) => v,
         Err(e) => return vec![format!("not valid TOML: {e}")],
     };
-    let Some(tc) = doc.get("toolchain") else { return vec!["no [toolchain] table".into()] };
+    let Some(tc) = doc.get("toolchain") else {
+        return vec!["no [toolchain] table".into()];
+    };
     let mut out = Vec::new();
     match tc.get("channel").and_then(|c| c.as_str()) {
         None => out.push("no channel".into()),
         Some(c) => {
             let parts: Vec<&str> = c.split('.').collect();
-            let exact = parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+            let exact = parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
             if !exact {
                 out.push(format!("channel {c:?} is not an exact stable version such as \"1.100.1\" (stable, beta, nightly and partial versions float)"));
             }
         }
     }
     let list = |key: &str| -> Vec<String> {
-        tc.get(key).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+        tc.get(key)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
     };
     for c in REQUIRED_COMPONENTS {
         if !list("components").iter().any(|x| x == c) {
@@ -47,7 +59,8 @@ fn pin_problems(text: &str) -> Vec<String> {
 #[test]
 fn the_repo_pins_an_exact_stable_toolchain() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("rust-toolchain.toml");
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{} must exist: {e}", path.display()));
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{} must exist: {e}", path.display()));
     let problems = pin_problems(&text);
     assert!(problems.is_empty(), "rust-toolchain.toml: {problems:#?}");
 }
@@ -60,7 +73,10 @@ fn the_pin_is_the_one_the_docs_state() {
     let channel = doc["toolchain"]["channel"].as_str().unwrap().to_string();
     for doc_file in ["README.md", "CONTRIBUTING.md"] {
         let body = std::fs::read_to_string(root.join(doc_file)).unwrap();
-        assert!(body.contains(&format!("Rust {channel}")), "{doc_file} must state the pinned toolchain `Rust {channel}`");
+        assert!(
+            body.contains(&format!("Rust {channel}")),
+            "{doc_file} must state the pinned toolchain `Rust {channel}`"
+        );
     }
 }
 
@@ -132,17 +148,25 @@ fn workflow_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lines: Vec<&str> = text.lines().collect();
     let is_comment = |l: &str| l.trim_start().starts_with('#');
-    let has_rustup_env = lines.iter().any(|l| !is_comment(l) && l.contains("RUSTUP_TOOLCHAIN"));
+    let has_rustup_env = lines
+        .iter()
+        .any(|l| !is_comment(l) && l.contains("RUSTUP_TOOLCHAIN"));
     for (i, l) in lines.iter().enumerate() {
         if is_comment(l) {
             continue;
         }
         let at = format!("{name}:{}", i + 1);
         if l.contains("rustup override set") || l.contains("rustup default") {
-            out.push(format!("{at}: `{}` overrides rust-toolchain.toml", l.trim()));
+            out.push(format!(
+                "{at}: `{}` overrides rust-toolchain.toml",
+                l.trim()
+            ));
         }
         if l.contains("cargo +") {
-            out.push(format!("{at}: `{}` overrides rust-toolchain.toml", l.trim()));
+            out.push(format!(
+                "{at}: `{}` overrides rust-toolchain.toml",
+                l.trim()
+            ));
         }
         if l.contains("actions-rust-lang/setup-rust-toolchain") {
             let mut ok = false;
@@ -169,16 +193,16 @@ fn workflow_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
                 out.push(format!("{at}: RUSTUP_TOOLCHAIN={v} overrides rust-toolchain.toml (only the pin {pin} or a matrix leg's channel may be set)"));
             }
         }
-        for key in ["toolchain:"] {
-            if let Some(v) = l.trim_start().strip_prefix(key) {
-                let v = v.trim().trim_matches('"').trim_matches('\'');
-                let looks_versioned = v.split('.').count() == 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-                if looks_versioned && v != pin {
-                    out.push(format!("{at}: hardcoded {key} {v} is not the pin {pin}"));
-                }
-                if key == "toolchain:" && v.contains("matrix.") && !has_rustup_env {
-                    out.push(format!("{at}: `toolchain: {v}` installs a channel but cargo keeps running the pin unless the file sets RUSTUP_TOOLCHAIN"));
-                }
+        let key = "toolchain:";
+        if let Some(v) = l.trim_start().strip_prefix(key) {
+            let v = v.trim().trim_matches('"').trim_matches('\'');
+            let looks_versioned =
+                v.split('.').count() == 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+            if looks_versioned && v != pin {
+                out.push(format!("{at}: hardcoded {key} {v} is not the pin {pin}"));
+            }
+            if v.contains("matrix.") && !has_rustup_env {
+                out.push(format!("{at}: `toolchain: {v}` installs a channel but cargo keeps running the pin unless the file sets RUSTUP_TOOLCHAIN"));
             }
         }
     }
@@ -190,11 +214,17 @@ fn workflow_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
 fn rustup_toolchain_value(line: &str) -> Option<String> {
     let at = line.find("RUSTUP_TOOLCHAIN")?;
     let rest = line[at + "RUSTUP_TOOLCHAIN".len()..].trim_start();
-    let rest = rest.strip_prefix(':').or_else(|| rest.strip_prefix('='))?.trim_start().trim_start_matches(['"', '\'']);
+    let rest = rest
+        .strip_prefix(':')
+        .or_else(|| rest.strip_prefix('='))?
+        .trim_start()
+        .trim_start_matches(['"', '\'']);
     let v = if rest.starts_with("${{") {
         rest.find("}}").map_or(rest, |e| &rest[..e + 2])
     } else {
-        rest.split(|c: char| c.is_whitespace() || c == '"' || c == '\'').next().unwrap_or("")
+        rest.split(|c: char| c.is_whitespace() || c == '"' || c == '\'')
+            .next()
+            .unwrap_or("")
     };
     Some(v.to_string())
 }
@@ -226,12 +256,23 @@ fn scan_ci_files(root: &std::path::Path, pin: &str) -> Vec<String> {
         .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("yml" | "yaml")))
         .collect();
     files.sort();
-    assert!(!files.is_empty(), "no workflows found under .github/workflows");
+    assert!(
+        !files.is_empty(),
+        "no workflows found under .github/workflows"
+    );
     for f in files {
-        let name = format!(".github/workflows/{}", f.file_name().unwrap().to_string_lossy());
-        out.extend(workflow_problems(&name, &std::fs::read_to_string(&f).unwrap(), pin));
+        let name = format!(
+            ".github/workflows/{}",
+            f.file_name().unwrap().to_string_lossy()
+        );
+        out.extend(workflow_problems(
+            &name,
+            &std::fs::read_to_string(&f).unwrap(),
+            pin,
+        ));
     }
-    let dockerfile = std::fs::read_to_string(root.join("Dockerfile")).expect("Dockerfile must exist");
+    let dockerfile =
+        std::fs::read_to_string(root.join("Dockerfile")).expect("Dockerfile must exist");
     out.extend(dockerfile_problems("Dockerfile", &dockerfile, pin));
     out
 }
@@ -240,7 +281,10 @@ fn scan_ci_files(root: &std::path::Path, pin: &str) -> Vec<String> {
 fn workflows_and_dockerfile_run_the_pinned_toolchain() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let problems = scan_ci_files(&root, &pinned_channel());
-    assert!(problems.is_empty(), "CI files contradict rust-toolchain.toml: {problems:#?}");
+    assert!(
+        problems.is_empty(),
+        "CI files contradict rust-toolchain.toml: {problems:#?}"
+    );
 }
 
 // Must-fail fixtures: each bad pin has to be refused, or the gate checks nothing.
@@ -254,9 +298,22 @@ fn fixture_good_pin_passes() {
 
 #[test]
 fn fixture_floating_or_partial_channels_fail() {
-    for bad in ["stable", "beta", "nightly", "nightly-2026-09-01", "1.100", "1", "1.100.1-beta", "1.100.x", ""] {
+    for bad in [
+        "stable",
+        "beta",
+        "nightly",
+        "nightly-2026-09-01",
+        "1.100",
+        "1",
+        "1.100.1-beta",
+        "1.100.x",
+        "",
+    ] {
         let text = GOOD.replace("1.100.1", bad);
-        assert!(!pin_problems(&text).is_empty(), "channel {bad:?} must be refused");
+        assert!(
+            !pin_problems(&text).is_empty(),
+            "channel {bad:?} must be refused"
+        );
     }
 }
 
@@ -264,10 +321,22 @@ fn fixture_floating_or_partial_channels_fail() {
 fn fixture_missing_pieces_fail() {
     assert!(!pin_problems("").is_empty(), "empty file");
     assert!(!pin_problems("[toolchain]\n").is_empty(), "no channel");
-    assert!(!pin_problems("[toolchain\nchannel =").is_empty(), "invalid TOML");
-    assert!(!pin_problems(&GOOD.replace("\"clippy\", ", "")).is_empty(), "no clippy");
-    assert!(!pin_problems(&GOOD.replace(", \"rustfmt\"", "")).is_empty(), "no rustfmt");
-    assert!(!pin_problems(&GOOD.replace("\"wasm32-wasip1\"", "")).is_empty(), "no wasip1 target");
+    assert!(
+        !pin_problems("[toolchain\nchannel =").is_empty(),
+        "invalid TOML"
+    );
+    assert!(
+        !pin_problems(&GOOD.replace("\"clippy\", ", "")).is_empty(),
+        "no clippy"
+    );
+    assert!(
+        !pin_problems(&GOOD.replace(", \"rustfmt\"", "")).is_empty(),
+        "no rustfmt"
+    );
+    assert!(
+        !pin_problems(&GOOD.replace("\"wasm32-wasip1\"", "")).is_empty(),
+        "no wasip1 target"
+    );
 }
 
 const PIN: &str = "1.100.1";
@@ -334,10 +403,25 @@ fn fixture_workflow_good_shapes_pass() {
 
 #[test]
 fn fixture_dockerfile_must_build_on_the_pin() {
-    for bad in ["FROM rust:1.90 AS builder\n", "FROM rust:latest\n", "FROM rust:1.100 AS b\n", "from rust:1.99.0-bookworm\n"] {
-        assert!(!dockerfile_problems("Dockerfile", bad, PIN).is_empty(), "must be refused: {bad}");
+    for bad in [
+        "FROM rust:1.90 AS builder\n",
+        "FROM rust:latest\n",
+        "FROM rust:1.100 AS b\n",
+        "from rust:1.99.0-bookworm\n",
+    ] {
+        assert!(
+            !dockerfile_problems("Dockerfile", bad, PIN).is_empty(),
+            "must be refused: {bad}"
+        );
     }
-    for good in ["FROM rust:1.100.1 AS builder\n", "FROM rust:1.100.1-bookworm\nFROM debian:bookworm-slim\n"] {
-        assert_eq!(dockerfile_problems("Dockerfile", good, PIN), Vec::<String>::new(), "must pass: {good}");
+    for good in [
+        "FROM rust:1.100.1 AS builder\n",
+        "FROM rust:1.100.1-bookworm\nFROM debian:bookworm-slim\n",
+    ] {
+        assert_eq!(
+            dockerfile_problems("Dockerfile", good, PIN),
+            Vec::<String>::new(),
+            "must pass: {good}"
+        );
     }
 }
