@@ -53,6 +53,7 @@ pub struct CodeGenerator<'ast> {
     pub(crate) needs_hashmap_import: bool, // Auto-detect HashMap usage
     pub(crate) needs_hashset_import: bool, // Auto-detect HashSet usage
     pub(crate) uses_enumerable: bool, // ADR-0018: a surface call needs the inlined `mod wj_enumerable`
+    pub(crate) uses_float_sum: bool, // `sum()` lowered to `wj_sum`: needs the inlined `mod wj_float_sum`
     pub(crate) target: CompilationTarget,
     pub(crate) is_module: bool, // true if generating code for a reusable module (not main file)
     pub(crate) current_output_file: std::path::PathBuf, // Path to the Rust file being generated
@@ -479,6 +480,7 @@ impl<'ast> CodeGenerator<'ast> {
             needs_hashmap_import: false,
             needs_hashset_import: false,
             uses_enumerable: false,
+            uses_float_sum: false,
             target,
             is_module: false,
             current_output_file: std::path::PathBuf::new(),

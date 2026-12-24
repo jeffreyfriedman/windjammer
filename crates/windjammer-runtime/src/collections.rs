@@ -303,11 +303,12 @@ where
 /// let numbers = vec![1, 2, 3, 4, 5]
 /// let total = sum(numbers)  // 15
 /// ```
+/// Floats: the correctly rounded exact sum (`crate::float_sum`).
 pub fn sum<T>(vec: Vec<T>) -> T
 where
-    T: std::iter::Sum,
+    T: crate::float_sum::WjSum<T>,
 {
-    vec.into_iter().sum()
+    T::wj_sum_of(vec.into_iter())
 }
 
 /// Product of all elements

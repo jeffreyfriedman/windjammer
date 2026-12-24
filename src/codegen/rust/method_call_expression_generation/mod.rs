@@ -161,7 +161,11 @@ impl<'ast> CodeGenerator<'ast> {
             type_name,
         );
         let args = self.copy_receiver_borrows_into_mut_call(object, effective_method, arguments, &method_signature, args);
-        self.mc_finalize_method_call_expression(
+        // The std float `sum()` is the correctly rounded exact sum (`float_sum.rs`), not Rust's left-to-right `Sum`.
+        let float_sum = self.float_sum_applies(receiver_type_name.as_deref(), effective_method, type_args, arguments.len());
+        let no_type_args: Option<Vec<Type>> = None;
+        let type_args = if float_sum { &no_type_args } else { type_args };
+        let emitted = self.mc_finalize_method_call_expression(
             object,
             effective_method,
             type_args,
@@ -170,6 +174,11 @@ impl<'ast> CodeGenerator<'ast> {
             obj_str,
             args,
             prev_float,
-        )
+        );
+        if float_sum {
+            self.wrap_float_sum(emitted)
+        } else {
+            emitted
+        }
     }
 }

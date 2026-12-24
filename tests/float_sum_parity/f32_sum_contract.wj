@@ -1,0 +1,80 @@
+// The std `sum()` of f32 elements rounds the exact sum to f32 once (no f64 accumulation): every case prints the
+// result's bits, and every engine and the compiled Rust program must agree with the `.expected` file.
+fn s(b: u32) -> f32 {
+    f32::from_bits(b)
+}
+
+fn show(tag: string, v: f32) {
+    println("${tag} ${v.to_bits():08x}")
+}
+
+fn main() {
+    let a3: Vec<f32> = [1e8, 1.0, -1e8]
+    let s3: f32 = a3.iter().sum()
+    show("len3", s3)
+    let a4: Vec<f32> = [3e38, 1.0, -3e38, 2.0]
+    let s4: f32 = a4.iter().sum()
+    show("len4", s4)
+    let a5: Vec<f32> = [1e20, 3.0, -1e20, 1e-20, -3.0]
+    let s5: f32 = a5.iter().sum()
+    show("len5", s5)
+    let a8: Vec<f32> = [1073741824.0, 1.0, 1.0, -1073741824.0, 0.5, -1e7, 1e7, 0.25]
+    let s8: f32 = a8.iter().sum()
+    show("len8", s8)
+    let mut a17: Vec<f32> = Vec::new()
+    let mut i = 0
+    while i < 8 {
+        a17.push(1e30)
+        a17.push(-1e30)
+        i += 1
+    }
+    a17.insert(5, 1e-30)
+    let s17: f32 = a17.iter().sum()
+    show("len17", s17)
+    let max = s(0x7f7fffff)
+    let m1: Vec<f32> = [max, max, -max]
+    let sm1: f32 = m1.iter().sum()
+    show("max_max_negmax", sm1)
+    let m2: Vec<f32> = [max, max]
+    let sm2: f32 = m2.iter().sum()
+    show("max_max", sm2)
+    let inf = s(0x7f800000)
+    let ninf = s(0xff800000)
+    let i1: Vec<f32> = [1.0, inf, ninf]
+    let si1: f32 = i1.iter().sum()
+    show("inf_neginf", si1)
+    let i2: Vec<f32> = [ninf, max]
+    let si2: f32 = i2.iter().sum()
+    show("neginf", si2)
+    let n1: Vec<f32> = [1.0, s(0x7fc00011), inf, s(0x7fc00022)]
+    let sn1: f32 = n1.iter().sum()
+    show("first_nan", sn1)
+    let z0: Vec<f32> = Vec::new()
+    let sz0: f32 = z0.iter().sum()
+    show("empty", sz0)
+    let z1: Vec<f32> = [-0.0, -0.0]
+    let sz1: f32 = z1.iter().sum()
+    show("all_negzero", sz1)
+    let z2: Vec<f32> = [0.0, -0.0]
+    let sz2: f32 = z2.iter().sum()
+    show("mixed_zero", sz2)
+    let t1: Vec<f32> = [s(1), s(1), s(3)]
+    let st1: f32 = t1.iter().sum()
+    show("subnormal", st1)
+    // f64 accumulation then a cast rounds twice and lands on the even neighbor; one rounding goes up
+    let h1: Vec<f32> = [1.0, s(0x33800000), s(0x21800000)]
+    let sh1: f32 = h1.iter().sum()
+    show("double_rounding", sh1)
+    let h2: Vec<f32> = [1.0, s(0x33800000)]
+    let sh2: f32 = h2.iter().sum()
+    show("tie_even", sh2)
+    let h3: Vec<f32> = [0.1, 0.2, 0.3]
+    let sh3: f32 = h3.iter().sum()
+    show("tenths", sh3)
+    let sh4 = h1.iter().sum::<f32>()
+    show("turbofish", sh4)
+    let sh5: f32 = h1.iter().map(|x| *x).sum()
+    show("map", sh5)
+    let sh6 = h1.sum_by(|x| *x)
+    show("sum_by", sh6)
+}

@@ -174,7 +174,8 @@ fn method_call_generic(
         }
         it.mark(loc);
         it.type_hint = hint.clone();
-        if method == "into" && hint.is_none() {
+        if matches!(method, "into" | "sum") && hint.is_none() {
+            // the declared type: which `From` impl for `into`, the float width for `sum` (walker: call.rs)
             it.type_hint = it.take_expected(whole);
         }
         match user {

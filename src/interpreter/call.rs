@@ -1090,8 +1090,9 @@ impl Interpreter {
         let args = self.eval_args(arguments, user.as_ref(), true)?;
         self.mark(loc);
         self.type_hint = type_args.and_then(|t| t.first().cloned());
-        if method == "into" && self.type_hint.is_none() {
-            // `let e: AppErr = x.into()`: the declared type picks the `From` impl
+        if matches!(method, "into" | "sum") && self.type_hint.is_none() {
+            // `let e: AppErr = x.into()`: the declared type picks the `From` impl; `let s: f32 = xs.iter().sum()`:
+            // the declared type is the sum's width, which an empty sum (-0.0) has no element to tell
             self.type_hint = self.take_expected(whole);
         }
         if let Some(f) = user {
