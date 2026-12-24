@@ -174,7 +174,7 @@ fn method_call_generic(
         }
         it.mark(loc);
         it.type_hint = hint.clone();
-        if method == "into" && hint.is_none() {
+        if Interpreter::typed_by_destination(method) && hint.is_none() {
             it.type_hint = it.take_expected(whole);
         }
         match user {
