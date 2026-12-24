@@ -11,7 +11,7 @@ use crate::cli::run::Output;
 use crate::package::graph::{BuildStep, DepNode, PackageGraph};
 use crate::interpreter::crate_host::sig::{crate_fn_sig_in, CrateFnSig, Opaque, Pass};
 use crate::package::own_rust::{
-    crate_modules_used, module_files, root_uses, rust_declared_mods, rust_mods, rust_path_roots,
+    crate_modules_used, module_files, root_uses, rust_absolute_roots, rust_declared_mods, rust_mods, rust_path_roots,
     wj_files, wj_use_module, RootUse, RustMod,
 };
 use crate::package::rust_surface_gen::cfg::{self, Cfg, Env, HostTarget};
@@ -581,10 +581,12 @@ fn rust_siblings(
     is_local: &dyn Fn(&str) -> bool,
 ) -> Vec<Sibling> {
     let declared: BTreeSet<String> = inputs.iter().flat_map(|f| rust_declared_mods(f)).collect();
+    // an absolute path (`::types::Key`) names a crate whatever modules the package declares
     let used: BTreeSet<String> = inputs
         .iter()
         .flat_map(|f| rust_path_roots(f))
         .filter(|r| !declared.contains(r) && !is_local(r))
+        .chain(inputs.iter().flat_map(|f| rust_absolute_roots(f)))
         .collect();
     let mut out: Vec<Sibling> = Vec::new();
     for n in declares
@@ -2645,6 +2647,43 @@ mod tests {
             "{:?}",
             halves.crates[0].siblings
         );
+    }
+
+    #[test]
+    fn an_absolute_path_names_the_sibling_even_beside_a_local_module_of_the_same_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        sibling(tmp.path(), "types");
+        let app = app_with(
+            tmp.path(),
+            &["types"],
+            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = ::types::Key { id };\n    k.id + 1\n}\n",
+        );
+        let halves = collect(&app);
+        assert_eq!(halves.crates.len(), 1, "{:?}", halves.notes);
+        let keys: Vec<&str> = halves.crates[0]
+            .siblings
+            .iter()
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(keys, vec!["types"], "{:?}", halves.notes);
+    }
+
+    #[test]
+    fn a_use_with_a_leading_colon_names_the_sibling_beside_a_local_module() {
+        let tmp = tempfile::tempdir().unwrap();
+        sibling(tmp.path(), "types");
+        let app = app_with(
+            tmp.path(),
+            &["types"],
+            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\nuse ::types::Key as Other;\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = Other { id };\n    k.id + 1\n}\n",
+        );
+        let halves = collect(&app);
+        let keys: Vec<&str> = halves.crates[0]
+            .siblings
+            .iter()
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(keys, vec!["types"], "{:?}", halves.notes);
     }
 
     #[test]

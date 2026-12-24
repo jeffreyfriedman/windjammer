@@ -277,6 +277,10 @@ trait Collect {
     fn use_tree(&mut self, t: &syn::UseTree);
     fn path(&mut self, p: &syn::Path);
     fn tokens(&mut self, ts: proc_macro2::TokenStream);
+    /// A whole `use` item; by default its tree.
+    fn use_item(&mut self, i: &syn::ItemUse) {
+        self.use_tree(&i.tree);
+    }
     /// An inline `mod { .. }` is entered (`true`) or left (`false`).
     fn inline_mod(&mut self, _enter: bool) {}
 }
@@ -348,7 +352,7 @@ impl<'ast, C: Collect> syn::visit::Visit<'ast> for Walk<C> {
         }
     }
     fn visit_item_use(&mut self, i: &'ast syn::ItemUse) {
-        self.0.use_tree(&i.tree);
+        self.0.use_item(i);
     }
     fn visit_path(&mut self, p: &'ast syn::Path) {
         self.0.path(p);
@@ -495,6 +499,50 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
     v.0.names
 }
 
+/// The first segment of every path of a `use` tree.
+fn use_tree_roots(t: &syn::UseTree, out: &mut BTreeSet<String>) {
+    match t {
+        syn::UseTree::Path(p) => {
+            out.insert(p.ident.to_string());
+        }
+        syn::UseTree::Name(n) => {
+            out.insert(n.ident.to_string());
+        }
+        syn::UseTree::Rename(r) => {
+            out.insert(r.ident.to_string());
+        }
+        syn::UseTree::Group(g) => g.items.iter().for_each(|t| use_tree_roots(t, out)),
+        syn::UseTree::Glob(_) => {}
+    }
+}
+
+/// The first path segment of every path and `use` that starts with `::` (`::types::Key`, `use ::types::Key;`): in
+/// edition 2018 and later that names an extern crate, never a module of the file's own crate, so a local `mod types`
+/// does not hide it from `rust_path_roots`'s callers. Same walk as `rust_path_roots` (test-only items are skipped).
+pub(crate) fn rust_absolute_roots(file: &Path) -> BTreeSet<String> {
+    use syn::visit::Visit;
+    struct Abs(BTreeSet<String>);
+    impl Collect for Abs {
+        fn use_tree(&mut self, _: &syn::UseTree) {}
+        fn use_item(&mut self, i: &syn::ItemUse) {
+            if i.leading_colon.is_some() {
+                use_tree_roots(&i.tree, &mut self.0);
+            }
+        }
+        fn path(&mut self, p: &syn::Path) {
+            if p.leading_colon.is_some() && p.segments.len() >= 2 {
+                self.0.insert(p.segments[0].ident.to_string());
+            }
+        }
+        fn tokens(&mut self, _: proc_macro2::TokenStream) {}
+    }
+    let mut v = Walk(Abs(BTreeSet::new()));
+    if let Some(parsed) = parse_rs(file) {
+        v.visit_file(&parsed);
+    }
+    v.0 .0
+}
+
 /// The names of the modules a Rust file declares (`mod x;` and `mod x { .. }`, at any depth, test-only ones too): a path
 /// whose first segment is one of them names that module, not a crate. A file that does not parse declares none.
 pub(crate) fn rust_declared_mods(file: &Path) -> BTreeSet<String> {
@@ -521,19 +569,7 @@ pub(crate) fn rust_path_roots(file: &Path) -> BTreeSet<String> {
     struct Roots(BTreeSet<String>);
     impl Collect for Roots {
         fn use_tree(&mut self, t: &syn::UseTree) {
-            match t {
-                syn::UseTree::Path(p) => {
-                    self.0.insert(p.ident.to_string());
-                }
-                syn::UseTree::Name(n) => {
-                    self.0.insert(n.ident.to_string());
-                }
-                syn::UseTree::Rename(r) => {
-                    self.0.insert(r.ident.to_string());
-                }
-                syn::UseTree::Group(g) => g.items.iter().for_each(|t| self.use_tree(t)),
-                syn::UseTree::Glob(_) => {}
-            }
+            use_tree_roots(t, &mut self.0);
         }
         fn path(&mut self, p: &syn::Path) {
             if p.segments.len() >= 2 {
