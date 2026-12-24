@@ -29,6 +29,8 @@ pub mod fs;
 pub mod http;
 #[cfg(feature = "base")]
 pub mod json;
+#[cfg(feature = "base")]
+mod json_core;
 #[cfg(feature = "jwt")]
 pub mod jwt;
 #[cfg(feature = "base")]
@@ -83,6 +85,8 @@ pub mod process;
 pub mod property;
 #[cfg(feature = "base")]
 pub mod random;
+#[cfg(feature = "regex")]
+mod regex_core;
 #[cfg(feature = "regex")]
 pub mod regex_mod;
 pub mod setup_teardown;

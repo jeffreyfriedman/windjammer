@@ -15,7 +15,12 @@ pub fn new(pattern: &str) -> Result<Regex, String> {
 
 /// Compile a regex pattern (alias for new)
 pub fn compile(pattern: &str) -> Result<Regex, String> {
-    RegexImpl::new(pattern).map_err(|e| e.to_string())
+    crate::regex_core::compile(pattern)
+}
+
+/// Compile a regex pattern that matches letters of either case
+pub fn compile_case_insensitive(pattern: &str) -> Result<Regex, String> {
+    crate::regex_core::compile_case_insensitive(pattern)
 }
 
 /// Compile a regex pattern with flags

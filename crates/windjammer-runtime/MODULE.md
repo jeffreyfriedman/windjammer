@@ -30,4 +30,4 @@ Third-party crates only; must not import `windjammer`.
 `durable_core` (shared with the interpreter via `#[path]`): journal file format, run identity, `RunJournal`; `durable`: `Journalable` encodings and `run`/`step` for compiled `durable fn` (ADR-0021 E4b; vectors in `tests/effects/durable_*vectors.json`).
 `net_core` (shared with the interpreter via `#[path]`, ADR-0032): the only code behind `std::net` `TcpStream`/`TcpListener`/`UdpSocket` (buffering, timeouts, one resolution per connect, the error vocabulary); `platform::native::net` wraps it with `caps::` checks.
 `csv_core` (shared with the interpreter via `#[path]`): the rows, header split and error texts of `std::csv`; `csv_mod` and the interpreter builtins only convert values around it.
-`strings_core` and `path_core` (shared the same way): `std::strings` functions and the path text functions of `std::fs` that both engines run.
+`strings_core`, `path_core`, `regex_core` and `json_core` (shared the same way): functions of `std::strings`, `std::regex` and `std::json`, and the path text functions of `std::fs`, that both engines run.

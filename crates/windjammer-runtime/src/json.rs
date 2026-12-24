@@ -101,6 +101,11 @@ pub fn string(s: &str) -> Value {
     Value::String(s.to_string())
 }
 
+/// Create JSON string value (the name `std/json.wj` declares)
+pub fn json_string(s: &str) -> Value {
+    crate::json_core::json_string(s)
+}
+
 /// Get value from object by key (owned; matches WJ `Option<Value>`).
 pub fn get(value: &Value, key: &str) -> Option<Value> {
     value.get(key).cloned()
