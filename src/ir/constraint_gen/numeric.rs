@@ -582,15 +582,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             let name = path.rsplit("::").next().filter(|name| is_type(name))?;
             fields.get(&format!("{path}::{variant}")).or_else(|| fields.get(&format!("{name}::{variant}")))
         };
-        if let Some(payload) = globs.iter().find_map(of_enum) {
-            return Some(payload.clone());
-        }
-        let mut named = fields.iter().filter_map(|(key, payload)| {
-            let (owner, _) = key.rsplit_once("::").filter(|(_, last)| *last == variant)?;
-            Some((owner.rsplit("::").next().unwrap_or(owner), payload))
-        });
-        let (owner, payload) = named.next()?;
-        (is_type(owner) && named.all(|(other, p)| other == owner && p == payload)).then(|| payload.clone())
+        let one_named = || crate::type_inference::struct_field_registry::only_variant_named(fields, variant);
+        globs.iter().find_map(of_enum).or_else(one_named).cloned()
     }
 
     /// The declared payload types of a variant a pattern or constructor names, by its path: as written, without
