@@ -117,6 +117,7 @@ macro_rules! atomic_ctor {
             Ok(Value::Cell(CellKind::Atomic, Rc::new(RefCell::new(v)), Rc::new(CellState::default())))
         });
         $r.type_name($name);
+        $r.shape($name, Shape::Cell(CellKind::Atomic));
     };
 }
 
@@ -159,6 +160,7 @@ pub fn register(r: &mut Registry) {
     atomic_ctor!(r, "AtomicI32", IntTy::I32);
     atomic_ctor!(r, "AtomicI64", IntTy::I64);
     r.type_name("AtomicBool");
+    r.shape("AtomicBool", Shape::Cell(CellKind::Atomic));
     r.func("AtomicBool::new", |_, a| {
         Ok(Value::Cell(CellKind::Atomic, Rc::new(RefCell::new(arg(&a, 0, "new")?)), Rc::new(CellState::default())))
     });

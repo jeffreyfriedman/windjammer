@@ -1,48 +1,44 @@
 //! `Type::m(x, ..)` on a built-in type: `m` is a function of the type the path names, as in Rust. It is never looked up on
 //! the type of the first argument: `String::len(xs)` is a type mismatch, not the length of the list, and a name `String`
 //! does not have is reported on `String`.
+//!
+//! Which types have such paths, what their values are and which methods they declare all come from the registry
+//! ([`Shape`], declared where each type is registered), never from the spelling of the type's name.
 
 use super::*;
-use crate::interpreter::place::deref_value;
+use crate::interpreter::place::{deref_value, strip_refs};
 use crate::parser::Expression;
 use crate::stdlib_surface::removed_names;
 
-/// The kind whose methods the core type `ty` has. `None`: a host type (`Duration`, `Router`), whose values carry its name.
-fn kind_of_type(ty: &str) -> Option<Kind> {
-    Some(match ty {
-        "String" | "str" => Kind::Str,
-        "Vec" | "VecDeque" => Kind::Vec,
-        "HashMap" | "BTreeMap" => Kind::Map,
-        "HashSet" | "BTreeSet" => Kind::Set,
-        "Option" => Kind::Option,
-        "Result" => Kind::Result,
-        "char" => Kind::Char,
-        "bool" => Kind::Bool,
-        "f32" | "f64" | "float" => Kind::Float,
-        _ if IntTy::from_name(ty).is_some() => Kind::Int,
-        _ if ty.starts_with("Atomic") => Kind::Cell,
-        _ => return None,
-    })
+/// The trait methods `Box<T>`, `Rc<T>` and `Arc<T>` implement by forwarding to `T` (`Clone`, `ToString` through
+/// `Display`, `PartialEq`, `Ord`, `AsRef`). Every other name on a pointer's path is a function of the pointer itself
+/// (`Rc::strong_count`), registered as such, or is not there: a compiled build refuses `Box::len(xs)` (E0599), since
+/// a path does not look through `Deref` as a method call does.
+const POINTER_TRAIT_METHODS: [&str; 5] = ["clone", "to_string", "eq", "cmp", "as_ref"];
+
+/// `Type::method` of a built-in type, as [`Interpreter::builtin_type_path`] finds it.
+#[derive(Clone, Copy)]
+pub(crate) struct TypePath<'p> {
+    ty: &'p str,
+    method: &'p str,
+    shape: Shape,
 }
 
-/// `Box`, `Rc` and `Arc` are transparent to a method call: the receiver is the value they hold.
-fn is_pointer(ty: &str) -> bool {
-    matches!(ty, "Box" | "Rc" | "Arc")
-}
-
-/// Is `v` (references and shared pointers already followed) a value of the type `ty`?
-fn is_value_of(ty: &str, v: &Value) -> bool {
-    if is_pointer(ty) {
-        return true;
-    }
-    match kind_of_type(ty) {
-        Some(Kind::Cell) => matches!(v, Value::Cell(CellKind::Atomic, ..)),
-        Some(k) => Kind::of(v) == k,
-        None => {
-            let name = v.type_name();
-            // a capability's value is named `CapNet`, its type `Net`
-            name.rsplit("::").next() == Some(ty) || name.strip_prefix("Cap") == Some(ty)
-        }
+/// Is `v` a value of a type of shape `shape`? `v` has its references followed; an `Rc` is followed too, except for
+/// [`Shape::Shared`] (a `&Rc<String>` is a `&String` to a function that takes one, as deref coercion makes it).
+fn holds(shape: Shape, v: &Value) -> bool {
+    match shape {
+        Shape::Kind(k) => Kind::of(v) == k,
+        Shape::Cell(c) => matches!(v, Value::Cell(k, ..) if *k == c),
+        Shape::Weak => matches!(v, Value::Weak(_)),
+        Shape::Shared => matches!(v, Value::Rc(_)),
+        // a box is the value it holds: nothing at run time tells the two apart
+        Shape::Box => true,
+        Shape::Native(name) => match v {
+            Value::Native(n) => n.type_name() == name,
+            Value::Struct(s) => &*s.name == name,
+            _ => false,
+        },
     }
 }
 
@@ -53,12 +49,18 @@ impl Registry {
         self.funcs.contains_key(format!("{ty}::{method}").as_str())
     }
 
-    /// The method `method` of the type `ty`, as `x.method()` finds it on a value of that type.
-    fn type_method(&self, ty: &str, method: &str) -> Option<MethodImpl> {
-        match kind_of_type(ty) {
-            Some(k) => self.method(k, method),
-            None => self
-                .native_method(ty, method)
+    /// The method `method` a type of shape `shape` declares, as `x.method()` finds it on a value of that type.
+    fn type_method(&self, shape: Shape, method: &str) -> Option<MethodImpl> {
+        match shape {
+            Shape::Kind(k) => self.method(k, method),
+            Shape::Cell(_) => self.method(Kind::Cell, method),
+            Shape::Weak => self.method(Kind::Rc, method),
+            Shape::Box | Shape::Shared => POINTER_TRAIT_METHODS
+                .contains(&method)
+                .then(|| self.method(Kind::Any, method))
+                .flatten(),
+            Shape::Native(name) => self
+                .native_method(name, method)
                 .map(MethodImpl::Pure)
                 .or_else(|| self.method(Kind::Any, method)),
         }
@@ -66,29 +68,35 @@ impl Registry {
 }
 
 impl Interpreter {
-    /// The type and method of `path` when it is `Type::method` of a built-in type and no function is registered for it.
-    pub(crate) fn builtin_type_path<'p>(&self, path: &'p str) -> Option<(&'p str, &'p str)> {
+    /// `path` as `Type::method` of a built-in type the registry declares a [`Shape`] for, when no function is registered
+    /// for it and no user type has that name.
+    pub(crate) fn builtin_type_path<'p>(&self, path: &'p str) -> Option<TypePath<'p>> {
         let (owner, method) = path.rsplit_once("::")?;
         let ty = owner.rsplit("::").next().unwrap_or(owner);
-        let is_type = self.builtins.has_type(ty)
-            && (kind_of_type(ty).is_some() || ty.starts_with(|c: char| c.is_ascii_uppercase()));
-        let user_type = self.structs.contains_key(ty) || self.enums.contains_key(ty);
-        (is_type && !user_type && !self.builtins.has_type_function(ty, method))
-            .then_some((ty, method))
+        if !self.builtins.has_type(ty)
+            || self.structs.contains_key(ty)
+            || self.enums.contains_key(ty)
+            || self.builtins.has_type_function(ty, method)
+        {
+            return None;
+        }
+        let shape = self.builtins.shape_of(ty)?;
+        Some(TypePath { ty, method, shape })
     }
 
-    /// [`Self::builtin_type_path`] for a path that names an imported type (`HashMap::len(m)`): the types whose receiver a
-    /// compiled build borrows by itself. It refuses `Duration::as_secs(d)` without `&`, so that stays unimplemented here.
-    pub(crate) fn imported_type_path<'p>(&self, path: &'p str) -> Option<(&'p str, &'p str)> {
+    /// [`Self::builtin_type_path`] for a path that names an imported type (`HashMap::len(m)`): the core types and the
+    /// pointers, whose receiver a compiled build borrows by itself. It refuses `Duration::as_secs(d)` without `&`, so a
+    /// host type stays unimplemented here.
+    pub(crate) fn imported_type_path<'p>(&self, path: &'p str) -> Option<TypePath<'p>> {
         self.builtin_type_path(path)
-            .filter(|(ty, _)| !matches!(kind_of_type(ty), None | Some(Kind::Cell)))
+            .filter(|at| matches!(at.shape, Shape::Kind(_) | Shape::Box | Shape::Shared))
     }
 
     /// Call `ty::method(arguments)`, both from [`Self::builtin_type_path`], with at least one argument.
     pub(crate) fn call_type_path(
         &mut self,
         path: &str,
-        (ty, method): (&str, &str),
+        TypePath { ty, method, shape }: TypePath<'_>,
         arguments: &'static [(Option<String>, &'static Expression<'static>)],
     ) -> R {
         if ty == removed_names::STRING_DECODE_OWNER
@@ -96,7 +104,7 @@ impl Interpreter {
         {
             return Err(semantic(removed_names::removed_decode_message(method)));
         }
-        let imp = self.builtins.type_method(ty, method);
+        let imp = self.builtins.type_method(shape, method);
         // a method that writes its receiver takes `&mut T`: the place itself, so the write is the caller's
         let writes = matches!(imp, Some(MethodImpl::Mut(_) | MethodImpl::Place(_)));
         let mut args = match arguments.split_first() {
@@ -112,13 +120,35 @@ impl Interpreter {
         if let Some(r) = assoc_numeric(self, path, &args) {
             return r;
         }
+        let no_method = || {
+            semantic(format!(
+                "no method named `{method}` found for value of type `{ty}`"
+            ))
+        };
         let first = args.remove(0);
+        if matches!(shape, Shape::Box | Shape::Shared) {
+            // a pointer's path has the pointer's own functions and the trait methods it forwards, never `T`'s methods
+            if imp.is_none() {
+                return Err(no_method());
+            }
+            let held = strip_refs(first)?;
+            if !holds(shape, &held) {
+                return Err(semantic(format!(
+                    "mismatched types: expected `{ty}`, found `{}`",
+                    held.type_name()
+                )));
+            }
+            // `Rc::eq(&a, &b)`: every argument is a pointer to the value the forwarded method reads
+            let recv = deref_value(held)?;
+            let args = args.into_iter().map(deref_value).collect::<R<Vec<_>>>()?;
+            return self.call_method_value(recv, method, args, None);
+        }
         let place = match &first {
             Value::Ref(p) => Some(self.chase(*p.clone())?),
             _ => None,
         };
         let recv = deref_value(first)?;
-        if is_value_of(ty, &recv) {
+        if holds(shape, &recv) {
             if writes && place.is_none() {
                 return Err(semantic(format!(
                     "mismatched types: expected `&mut {ty}`, found `{}`",
@@ -127,12 +157,12 @@ impl Interpreter {
             }
             return self.call_method_value(recv, method, args, place);
         }
-        Err(semantic(match imp {
-            Some(_) => format!(
+        Err(match imp {
+            Some(_) => semantic(format!(
                 "mismatched types: expected `{ty}`, found `{}`",
                 recv.type_name()
-            ),
-            None => format!("no method named `{method}` found for value of type `{ty}`"),
-        }))
+            )),
+            None => no_method(),
+        })
     }
 }

@@ -76,11 +76,40 @@ pub fn register(r: &mut Registry) {
     r.func("BTreeMap::from", |it, a| super::seq::collect_into(it.to_items(arg(&a, 0, "from")?)?, Some(&crate::parser::Type::Custom("BTreeMap".into()))));
     r.func("HashSet::from", |it, a| super::seq::collect_into(it.to_items(arg(&a, 0, "from")?)?, Some(&crate::parser::Type::Custom("HashSet".into()))));
     r.func("BTreeSet::from", |it, a| super::seq::collect_into(it.to_items(arg(&a, 0, "from")?)?, Some(&crate::parser::Type::Custom("BTreeSet".into()))));
-    for t in ["Vec", "String", "HashMap", "HashSet", "BTreeMap", "BTreeSet", "VecDeque", "Option", "Result", "Box", "Rc", "Arc", "char", "bool", "str"] {
+    // the core types and the kind whose methods each has (`Type::m(x)` reads them here: `type_path.rs`)
+    for (t, k) in [
+        ("Vec", Kind::Vec),
+        ("VecDeque", Kind::Vec),
+        ("String", Kind::Str),
+        ("str", Kind::Str),
+        ("HashMap", Kind::Map),
+        ("BTreeMap", Kind::Map),
+        ("HashSet", Kind::Set),
+        ("BTreeSet", Kind::Set),
+        ("Option", Kind::Option),
+        ("Result", Kind::Result),
+        ("char", Kind::Char),
+        ("bool", Kind::Bool),
+    ] {
         r.type_name(t);
+        r.shape(t, Shape::Kind(k));
     }
-    for t in ["i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize", "f32", "f64", "int", "uint", "float"] {
+    r.type_name("Box");
+    r.shape("Box", Shape::Box);
+    for t in ["Rc", "Arc"] {
         r.type_name(t);
+        r.shape(t, Shape::Shared);
+    }
+    for t in [
+        "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128", "usize",
+        "int", "uint",
+    ] {
+        r.type_name(t);
+        r.shape(t, Shape::Kind(Kind::Int));
+    }
+    for t in ["f32", "f64", "float"] {
+        r.type_name(t);
+        r.shape(t, Shape::Kind(Kind::Float));
     }
 
     // ----- std::cmp / std::mem -----
