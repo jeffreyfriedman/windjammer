@@ -5,6 +5,7 @@
 //! adapters on iterators, so we insert `.iter()` (borrowing, element type unchanged)
 //! when the receiver's static type is a collection. Pure and type-driven.
 
+use crate::codegen::rust::expression_utilities::shared_borrow;
 use crate::codegen::rust::CodeGenerator;
 use crate::parser::{Expression, Type};
 
@@ -271,7 +272,7 @@ impl<'ast> CodeGenerator<'ast> {
             _ => false,
         };
         if matches!(method, "cmp" | "partial_cmp") && args.len() == 1 && !args[0].starts_with('&') && !own_method {
-            args[0] = format!("&{}", args[0]);
+            args[0] = shared_borrow(&args[0]);
         }
         // `r ?? default` desugars to `unwrap_or_else(|| default)`; a `Result` passes the error to the closure.
         if args.len() == 1

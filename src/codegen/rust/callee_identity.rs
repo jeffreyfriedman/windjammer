@@ -55,7 +55,7 @@ impl<'ast> CodeGenerator<'ast> {
             own.is_none_or(|o| o.declares_same_function(&r.sig))
         };
         let owned_name = self.imported_runtime_qualified_callee(func_name);
-        let import_qualified = self.import_fn_alias_map.get(func_name).cloned();
+        let import_qualified = self.import_fn_alias_map.get(func_name).cloned().or_else(|| self.module_alias_callee_key(func_name));
         let resolved_callee = import_qualified
             .or(owned_name)
             .unwrap_or_else(|| func_name.to_string());

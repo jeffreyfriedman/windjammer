@@ -24,7 +24,7 @@ impl<'ast> CodeGenerator<'ast> {
         &self,
         struct_name: &str,
     ) -> Option<&std::collections::HashMap<String, Type>> {
-        if let Some(fields) = self.struct_field_types.get(struct_name) {
+        if let Some(fields) = self.fields_in_own_module(struct_name).or_else(|| self.struct_field_types.get(struct_name)) {
             return Some(fields);
         }
         // impl `ObjectPool<T>` uses parent_type `ObjectPool<T>` but struct

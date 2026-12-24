@@ -36,8 +36,8 @@ fn passing<'a>(p: &'a crate::parser::Parameter<'_>) -> (&'a crate::parser::Type,
     }
 }
 
-/// The metadata that describes `surface` to the ownership pipeline: free functions under their name, and the
-/// methods of opaque crate types (ADR-0031) under `Type::method`, as path dependencies publish theirs.
+/// The metadata that describes `surface` to the ownership pipeline: free functions under their name (those of a module
+/// under `crate::module::name`), and the methods of opaque crate types (ADR-0031) under `Type::method`, as path dependencies publish theirs.
 pub(crate) fn surface_metadata(surface: &Surface) -> CrateMetadata {
     let mut meta = CrateMetadata::new();
     add_surface(&mut meta, surface, "");
@@ -46,8 +46,9 @@ pub(crate) fn surface_metadata(surface: &Surface) -> CrateMetadata {
 
 /// Add `surface`'s functions to `meta`, each key prefixed with `prefix` (`"shout_ffi::"` for a module of the package).
 fn add_surface(meta: &mut CrateMetadata, surface: &Surface, prefix: &str) {
-    let all = surface.fns.iter().map(|f| (None, *f)).chain(surface.methods.iter().map(|(t, f)| (Some(t.as_str()), *f)));
-    for (ty, f) in all {
+    let methods = surface.methods.iter().map(|(t, f)| (Some(t.as_str()), format!("{t}::{}", f.name), *f));
+    let all = surface.free_fns().map(|(path, f)| (None, path.to_string(), f)).chain(methods);
+    for (ty, path, f) in all {
         let passed: Vec<_> = f.parameters.iter().filter(|p| p.name != "self").map(|p| passing(p)).collect();
         let sig = FunctionSignature {
             params: passed.iter().map(|(t, _, _)| ModuleMetadata::serialize_type(t)).collect(),
@@ -63,11 +64,9 @@ fn add_surface(meta: &mut CrateMetadata, surface: &Surface, prefix: &str) {
             is_extern: false,
             is_trait_method: false,
         };
-        let key = match ty {
-            Some(t) => format!("{prefix}{t}::{}", f.name),
-            None => format!("{prefix}{}", f.name),
-        };
-        meta.functions.insert(key, sig);
+        // a function of a module is keyed by its whole path: `deep::low` alone can be the program's own
+        let scope = if prefix.is_empty() && ty.is_none() && path.contains("::") { format!("{}::", surface.crate_name) } else { prefix.to_string() };
+        meta.functions.insert(format!("{scope}{path}"), sig);
     }
 }
 
@@ -124,6 +123,14 @@ mod tests {
         assert_eq!(back.param_types.len(), 3);
         assert_eq!(back.return_type, Some(crate::parser::Type::Custom("usize".into())));
         assert!(m.functions["g"].params.is_empty() && m.functions["g"].return_type.is_none());
+    }
+
+    #[test]
+    fn a_function_of_a_module_is_keyed_by_its_whole_path() {
+        let s = rust_surface::parse_surface("demo", PathBuf::from("rust/demo.wji"), "pub fn f()\npub mod deep {\n    pub fn low(s: string)\n}\n".to_string());
+        let m = surface_metadata(&s);
+        assert_eq!(m.functions["demo::deep::low"].param_ownership, ["Borrowed"]);
+        assert!(m.functions.contains_key("f") && !m.functions.contains_key("deep::low"));
     }
 
     #[test]

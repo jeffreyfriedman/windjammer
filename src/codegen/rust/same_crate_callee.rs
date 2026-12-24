@@ -3,6 +3,7 @@
 //! name-based fallbacks it replaces, kept until every pipeline installs the table.
 
 use super::CodeGenerator;
+use crate::analyzer::SignatureRegistry;
 use crate::parser::{Expression, Program};
 
 impl<'ast> CodeGenerator<'ast> {
@@ -11,6 +12,21 @@ impl<'ast> CodeGenerator<'ast> {
     /// path resolver. `None` for external or unqualified callees.
     pub(crate) fn same_crate_callee_key(&self, callee_name: &str) -> Option<String> {
         crate::resolve::same_crate_callee_key(&self.import_fn_alias_map, callee_name)
+    }
+
+    /// The registry key of a call through the alias of a module or crate (`use one as o`, `use vs as v`: `o::f` is
+    /// `one::f`; with `use std::math as m`, `m::f` is `std::math::f`). `None` when the first segment is no alias, or
+    /// nothing is registered under the path it stands for.
+    pub(crate) fn module_alias_callee_key(&self, callee_name: &str) -> Option<String> {
+        let (first, rest) = callee_name.split_once("::")?;
+        let path = self.import_fn_alias_map.get(first)?;
+        let key = format!("{}::{rest}", path.strip_prefix("crate::").unwrap_or(path));
+        if let Some(in_std) = key.strip_prefix("std::") {
+            // `use std::math as m`: a call is `std::math::sqrt`, as when it is written in full
+            return SignatureRegistry::stdlib().signature_declared_at(in_std).is_some().then_some(key);
+        }
+        let mut registries = std::iter::once(&self.signature_registry).chain(self.global_signature_registry.as_deref());
+        registries.any(|r| r.signature_declared_at(&key).is_some()).then_some(key)
     }
 
     /// True when a path call `m::f(..)` goes through this file's `use crate::m` (or `self::` / `super::`): it names
@@ -90,7 +106,7 @@ impl<'ast> CodeGenerator<'ast> {
         }
         if callee_name.contains("::") {
             let same_crate = self.same_crate_callee_key(callee_name).filter(|k| !callee_name.starts_with("crate::") && k.contains("::"));
-            if let Some(key) = same_crate {
+            if let Some(key) = same_crate.or_else(|| self.module_alias_callee_key(callee_name)) {
                 return std::borrow::Cow::Owned(key);
             }
             return std::borrow::Cow::Borrowed(callee_name);

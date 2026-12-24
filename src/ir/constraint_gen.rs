@@ -19,6 +19,7 @@ pub(crate) mod numeric;
 mod stored;
 mod call_result;
 mod opaque_receiver;
+mod type_scope;
 mod structure;
 pub(crate) mod text_formals;
 use numeric::{emit_numeric_class_constraint, is_int_literal_tree, literal_rule, literal_to_base_type};
@@ -1106,7 +1107,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 for (field_name, field_expr) in fields {
                     self.emit_owned_for_stored_param_identifiers_inner(field_expr, true);
                     let v = self.walk_expression(field_expr);
-                    self.type_struct_literal_field(name, field_name, v);
+                    self.type_struct_literal_field(&self.name_in_own_module(name), field_name, v);
                 }
                 self.cs
                     .add_because(Constraint::OwnershipIs(result, OwnedType::Owned), tagged("VAL-OWNED"));

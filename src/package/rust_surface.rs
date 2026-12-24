@@ -31,6 +31,9 @@ pub struct Surface {
     pub path: PathBuf,
     pub text: String,
     pub fns: Vec<&'static FunctionDecl<'static>>,
+    /// Functions of the crate's public modules (`pub mod deep { pub fn low(..) }`), by their path below the crate
+    /// (`deep::low`).
+    pub nested: Vec<(String, &'static FunctionDecl<'static>)>,
     /// Opaque crate types (`pub struct Regex {}`: no fields; values live in the crate, ADR-0031 handles).
     pub types: Vec<String>,
     /// Methods and associated functions of those types (`impl Regex { pub fn new(..) -> .. }`): `(type, decl)`.
@@ -43,10 +46,18 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// A free function (`levenshtein`) or a method of an opaque type (`Regex::new`).
+    /// Every free function by its path below the crate: `levenshtein`, `deep::low`.
+    pub fn free_fns(&self) -> impl Iterator<Item = (&str, &'static FunctionDecl<'static>)> {
+        self.fns.iter().map(|f| (f.name.as_str(), *f)).chain(self.nested.iter().map(|(path, f)| (path.as_str(), *f)))
+    }
+
+    /// A free function (`levenshtein`, `deep::low`) or a method of an opaque type (`Regex::new`).
     pub fn get(&self, name: &str) -> Option<&'static FunctionDecl<'static>> {
         match name.split_once("::") {
-            Some((ty, m)) => self.methods.iter().find(|(t, f)| t == ty && f.name == m).map(|(_, f)| *f),
+            Some((ty, m)) => {
+                let method = self.methods.iter().find(|(t, f)| t == ty && f.name == m).map(|(_, f)| *f);
+                method.or_else(|| self.nested.iter().find(|(path, _)| path == name).map(|(_, f)| *f))
+            }
             None => self.fns.iter().copied().find(|f| f.name == name),
         }
     }
@@ -164,10 +175,37 @@ fn is_windjammer_path(manifest_dir: &Path, spec: &toml::Value) -> bool {
     spec.get("path").and_then(|p| p.as_str()).is_some_and(|p| super::graph::is_windjammer_path_dep(&super::graph::dep_path(manifest_dir, p)))
 }
 
+/// Why `decl` is not a signature a surface can declare.
+fn signature_problem(decl: &FunctionDecl<'_>, location: &crate::parser::ast::types::SourceLocation) -> Option<SurfaceProblem> {
+    let message = if !decl.body.is_empty() {
+        format!("`fn {}` has a body: a surface only declares signatures (the implementation is the Rust crate)", decl.name)
+    } else if !decl.type_params.is_empty() {
+        format!("`fn {}` is generic: declare a concrete signature (generic crate APIs are not supported, ADR-0026)", decl.name)
+    } else {
+        return None;
+    };
+    Some(SurfaceProblem { line: location.as_ref().map(|l| l.line).unwrap_or(0), message })
+}
+
+/// The functions `pub mod module { .. }` declares, under their path below the crate.
+fn module_fns(module: &str, items: &'static [Item<'static>], out: &mut Vec<(String, &'static FunctionDecl<'static>)>, problems: &mut Vec<SurfaceProblem>) {
+    for item in items {
+        match item {
+            Item::Function { decl, location } => match signature_problem(decl, location) {
+                Some(problem) => problems.push(problem),
+                None => out.push((format!("{module}::{}", decl.name), decl)),
+            },
+            Item::Mod { name, items, .. } => module_fns(&format!("{module}::{name}"), items, out, problems),
+            _ => problems.push(SurfaceProblem { line: 0, message: format!("`mod {module}` may only contain `fn` declarations and modules (ADR-0026)") }),
+        }
+    }
+}
+
 /// Parse and validate one surface.
 pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
     let mut problems = Vec::new();
     let mut fns = Vec::new();
+    let mut nested = Vec::new();
     let mut types: Vec<String> = Vec::new();
     let mut methods = Vec::new();
     let mut lexer = crate::lexer::Lexer::new(&text);
@@ -178,22 +216,11 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
             let program: &'static Program<'static> = Box::leak(Box::new(program));
             for item in &program.items {
                 match item {
-                    Item::Function { decl, location } => {
-                        let line = location.as_ref().map(|l| l.line).unwrap_or(0);
-                        if !decl.body.is_empty() {
-                            problems.push(SurfaceProblem {
-                                line,
-                                message: format!("`fn {}` has a body: a surface only declares signatures (the implementation is the Rust crate)", decl.name),
-                            });
-                        } else if !decl.type_params.is_empty() {
-                            problems.push(SurfaceProblem {
-                                line,
-                                message: format!("`fn {}` is generic: declare a concrete signature (generic crate APIs are not supported, ADR-0026)", decl.name),
-                            });
-                        } else {
-                            fns.push(decl);
-                        }
-                    }
+                    Item::Function { decl, location } => match signature_problem(decl, location) {
+                        Some(problem) => problems.push(problem),
+                        None => fns.push(decl),
+                    },
+                    Item::Mod { name, items, .. } => module_fns(name, items, &mut nested, &mut problems),
                     Item::Use { .. } => {}
                     Item::Struct { decl, location } if decl.fields.is_empty() && decl.tuple_fields.is_none() && decl.type_params.is_empty() => {
                         let _ = location;
@@ -218,7 +245,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
                     }
                     _ => problems.push(SurfaceProblem {
                         line: 0,
-                        message: "a surface may only contain `fn` declarations, opaque types (`pub struct T {}`) and their `impl` blocks (ADR-0026, ADR-0031)".to_string(),
+                        message: "a surface may only contain `fn` declarations (of the crate, or of its modules in `pub mod m { .. }`), opaque types (`pub struct T {}`) and their `impl` blocks (ADR-0026, ADR-0031)".to_string(),
                     }),
                 }
             }
@@ -232,7 +259,7 @@ pub fn parse_surface(crate_name: &str, path: PathBuf, text: String) -> Surface {
             problems.push(SurfaceProblem { line: 0, message: format!("`impl {t}` for `{t}::{}`: declare the type first (`pub struct {t} {{}}`)", f.name) });
         }
     }
-    Surface { crate_name: crate_name.to_string(), path, text, fns, types, methods, problems, generated, skipped }
+    Surface { crate_name: crate_name.to_string(), path, text, fns, nested, types, methods, problems, generated, skipped }
 }
 
 #[cfg(test)]
@@ -250,6 +277,17 @@ mod tests {
         assert_eq!(s.fns.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["f", "g"]);
         assert_eq!(s.get("f").unwrap().parameters.len(), 1);
         assert!(s.get("h").is_none());
+    }
+
+    #[test]
+    fn functions_of_a_module_are_declared_under_its_path() {
+        let s = surface("pub fn f()\npub mod deep {\n    pub fn low(s: string) -> string\n    pub mod er {\n        pub fn low() -> int\n    }\n}\n");
+        assert!(s.problems.is_empty(), "{:?}", s.problems);
+        assert_eq!(s.free_fns().map(|(path, _)| path).collect::<Vec<_>>(), ["f", "deep::low", "deep::er::low"]);
+        assert_eq!(s.get("deep::low").unwrap().parameters.len(), 1);
+        assert!(s.get("deep::er::low").unwrap().parameters.is_empty() && s.get("low").is_none() && s.get("deep::f").is_none());
+        let bad = surface("pub mod deep {\n    pub struct P {}\n    pub fn g<T>(x: T)\n}\n");
+        assert_eq!(bad.problems.len(), 2, "{:?}", bad.problems);
     }
 
     #[test]

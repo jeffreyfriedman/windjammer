@@ -41,6 +41,7 @@ mod self_mutating_calls;
 mod field_cloneability;
 mod implicit_self;
 mod self_return_and_consumption;
+pub(crate) use self_return_and_consumption::list_or_tuple_holds_self;
 mod signature_registry;
 mod trait_key_set;
 pub(crate) mod trait_receivers;
@@ -53,6 +54,7 @@ pub mod type_collector;
 mod usage_tracking;
 pub(crate) mod written_params;
 
+pub use signature_registry::type_scopes::TypeScopes;
 pub use signature_registry::{install_layer_store, shared_entry, FunctionSignature, LayerStore, SignatureRegistry};
 
 pub use cache_locality::{

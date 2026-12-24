@@ -4,6 +4,7 @@
 //! (`dependency_resolution`), incremental output handling (`cache_management`), Copy registry
 //! (`library_copy_registry`), and the large multipass library path (`library_multipass`).
 
+mod bin_main;
 pub mod cache_management;
 mod compilation_pipeline;
 mod converged_module_signatures;
@@ -13,6 +14,7 @@ mod path_dep_metadata;
 pub mod incremental;
 mod library_codegen_inputs;
 mod library_copy_registry;
+mod library_type_scopes;
 mod lone_script_modules;
 mod module_reexports;
 mod restored_module_signatures;
@@ -241,8 +243,7 @@ fn attach_ir_module_if_missing<'ast>(
         return;
     }
     // Field types for the solver: cross-module structs (already on the generator) plus this file's own.
-    let mut fields = codegen.struct_field_types.clone();
-    fields.extend(crate::type_inference::struct_field_registry::local_struct_field_table(program));
+    let fields = library_type_scopes::one_file_fields(codegen, program);
     // In rounds, as a library build: callers read their callees' solved value-formal and receiver modes.
     let copy_types = codegen.copy_types_registry.clone();
     let ir_module =

@@ -4,6 +4,19 @@ use std::collections::HashSet;
 use crate::parser::*;
 
 use super::Analyzer;
+
+/// Is `self` itself an element of a list or tuple that `expr` writes out (`[self, other]`, `vec![self]`, `(self, 1)`)?
+/// The list owns its elements, so the method takes `self` by value.
+pub(crate) fn list_or_tuple_holds_self(expr: &Expression) -> bool {
+    let elements = match expr {
+        Expression::Array { elements, .. } | Expression::Tuple { elements, .. } => elements,
+        Expression::MacroInvocation { name, args, .. } if name == "vec" => args,
+        _ => return false,
+    };
+    let is_self = |e: &Expression| matches!(e, Expression::Identifier { name, .. } if name == "self");
+    elements.iter().any(|e| is_self(e) || list_or_tuple_holds_self(e))
+}
+
 impl<'ast> Analyzer<'ast> {
     /// Check if a function returns Self (for builder pattern detection)
     pub(super) fn function_returns_self(&self, func: &FunctionDecl) -> bool {
@@ -103,7 +116,7 @@ impl<'ast> Analyzer<'ast> {
             Expression::StructLiteral { fields, .. } => fields
                 .iter()
                 .any(|(_, v)| matches!(v, Expression::Identifier { name, .. } if name == "self")),
-            _ => false,
+            _ => list_or_tuple_holds_self(expr),
         }
     }
 
@@ -118,7 +131,7 @@ impl<'ast> Analyzer<'ast> {
     fn statement_consumes_bare_self(&self, stmt: &Statement) -> bool {
         match stmt {
             Statement::Let { value, .. } => {
-                matches!(value, Expression::Identifier { name, .. } if name == "self")
+                matches!(value, Expression::Identifier { name, .. } if name == "self") || list_or_tuple_holds_self(value)
             }
             Statement::Return {
                 value: Some(expr), ..
@@ -132,6 +145,7 @@ impl<'ast> Analyzer<'ast> {
                                 matches!(v, Expression::Identifier { name, .. } if name == "self")
                             })
                     )
+                    || list_or_tuple_holds_self(expr)
             }
             Statement::If {
                 then_block,

@@ -171,12 +171,8 @@ pub(crate) fn generate_main_rust_code<'ast>(
 
     let mut generator_signatures = module_compiler.global_signatures.clone();
     generator_signatures.merge(signatures);
-    let import_aliases =
-        crate::codegen::rust::program_generation::collect_import_fn_alias_map(program);
-    crate::codegen::rust::program_generation::install_import_alias_path_dep_signatures(
-        &mut generator_signatures,
-        &import_aliases,
-    );
+    let crates = crate::module_system::project::dependency_crates_of(input_path);
+    crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut generator_signatures, program, &crates);
     let is_crate_root_main = is_bin_entry(input_path, source_root, source);
     let mut generator = if is_multi_file_project && !is_crate_root_main {
         codegen::CodeGenerator::new_for_module(generator_signatures, target)
@@ -190,10 +186,7 @@ pub(crate) fn generate_main_rust_code<'ast>(
     generator.set_global_struct_field_types(module_compiler.global_struct_field_types.clone());
     generator.set_copy_types_registry(module_compiler.copy_structs_registry.clone());
     let mut global_with_aliases = module_compiler.global_signatures.clone();
-    crate::codegen::rust::program_generation::install_import_alias_path_dep_signatures(
-        &mut global_with_aliases,
-        &import_aliases,
-    );
+    crate::codegen::rust::program_generation::install_program_import_alias_signatures(&mut global_with_aliases, program, &crates);
     generator.set_global_signature_registry(std::sync::Arc::new(global_with_aliases));
 
     // IR cutover: when any cutover flag is enabled, run the IR pipeline and

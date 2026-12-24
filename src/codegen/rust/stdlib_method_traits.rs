@@ -1004,18 +1004,18 @@ fn append_runtime_exported_type_uses(out: &mut String, rust_import: &str, lookup
 /// Rust `use` line for a scanned runtime stem (`csv` → `csv_mod`, `log` → `log_mod`,
 /// `net` → `platform::native::net`).
 ///
-/// Item paths (`async_runtime::sleep_ms_blocking`) import the item directly.
+/// Item paths (`async_runtime::sleep_ms_blocking`) import the item directly, also under another name.
 /// Bare `_mod`/`_runtime` stems alias to the WJ name unless that name is a Rust keyword
 /// (`async_runtime` → never `as async`; use a glob so item names stay in scope).
 pub fn format_runtime_std_use(module_name: &str, rust_stem: &str, alias: Option<&str>) -> String {
     let rust_import = format!("windjammer_runtime::{rust_stem}");
-    if let Some(alias_name) = alias {
-        return format!("use {rust_import} as {alias_name};\n");
-    }
     let is_glob = module_name.ends_with("::*");
     let stripped = module_name.strip_suffix("::*").unwrap_or(module_name);
     let wj_first = stripped.split("::").next().unwrap_or(stripped);
     let rest = stripped.strip_prefix(wj_first).unwrap_or("");
+    if let Some(alias_name) = alias {
+        return format!("use {rust_import}{rest} as {alias_name};\n");
+    }
     if is_glob {
         return format!("use {rust_import}::*;\n");
     }

@@ -69,7 +69,8 @@ pub fn collapse_redundant_clones(arg_str: &mut String) {
 fn expr_needs_borrow_parentheses(expr_str: &str) -> bool {
     let t = expr_str.trim();
     if t.starts_with('(') {
-        return false;
+        // `(a + b)` is one operand, `(a + b) * k` is not
+        return has_operator_outside_brackets(t);
     }
     if t.starts_with("move ||") || t.starts_with("||") {
         return true;
@@ -81,6 +82,45 @@ fn expr_needs_borrow_parentheses(expr_str: &str) -> bool {
     .iter()
     .any(|op| t.contains(op))
         || (!t.starts_with("move ||") && !t.starts_with("||") && t.contains(" || "))
+}
+
+/// Does an operator of `expr` stand outside of its brackets and text literals (`(a + b) * k`, `x.at as f64`), so that a
+/// prefix in front of `expr` would apply to the first operand alone?
+fn has_operator_outside_brackets(expr: &str) -> bool {
+    const OPERATORS: &str = "+ - * / % == != < > <= >= && || & | ^ << >> as";
+    let (mut depth, mut in_text, mut escaped) = (0i32, false, false);
+    // `'"'` opens no text and `'('` no bracket
+    let characters = ["'\"'", "'\\\"'", "'('", "')'", "'['", "']'", "'{'", "'}'"];
+    let expr = characters.iter().fold(expr.to_string(), |e, c| e.replace(c, "' '"));
+    for (i, c) in expr.char_indices() {
+        if in_text {
+            in_text = escaped || c != '"';
+            escaped = c == '\\' && !escaped;
+            continue;
+        }
+        match c {
+            '"' => in_text = true,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ' ' if depth == 0 => {
+                let word = expr[i + 1..].split(' ').next().unwrap_or("");
+                if !word.is_empty() && OPERATORS.split(' ').any(|o| o == word) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// `&expr`, with brackets where the borrow would apply to the first operand of `expr` alone.
+pub fn shared_borrow(expr: &str) -> String {
+    if expr_needs_borrow_parentheses(expr) || has_operator_outside_brackets(expr) {
+        format!("&({expr})")
+    } else {
+        format!("&{expr}")
+    }
 }
 
 /// True when `expr_str` is a Rust string literal (`"…"`, `r"…"`, `r#"…"#`).
@@ -120,11 +160,7 @@ pub fn apply_shared_borrow_prefix(expr_str: &mut String) {
     {
         return;
     }
-    if expr_needs_borrow_parentheses(expr_str) {
-        *expr_str = format!("&({expr_str})");
-    } else {
-        *expr_str = format!("&{expr_str}");
-    }
+    *expr_str = shared_borrow(expr_str);
 }
 
 /// Strip leading Rust borrow prefixes without turning `&mut x` into the invalid `mut x`.
@@ -424,6 +460,19 @@ mod tests {
         let mut s = "prev_hash_hex + &canonical_payload".to_string();
         apply_shared_borrow_prefix(&mut s);
         assert_eq!(s, "&(prev_hash_hex + &canonical_payload)");
+    }
+
+    #[test]
+    fn a_shared_borrow_covers_the_whole_expression() {
+        for compound in ["a.at * k", "(a + b) * k", "(a.at) as f64", "bits & 7", "a << 2", "n as f64 * 2.0"] {
+            assert_eq!(shared_borrow(compound), format!("&({compound})"));
+        }
+        for compound in ["(\"(\") + tail", "f('\"') + n", "f('(') * n"] {
+            assert_eq!(shared_borrow(compound), format!("&({compound})"));
+        }
+        for operand in ["(a + b)", "a.at", "f(a, b)", "xs[i]", "\"a\"", "Some(3)", "(a, b)"] {
+            assert_eq!(shared_borrow(operand), format!("&{operand}"));
+        }
     }
 
     #[test]

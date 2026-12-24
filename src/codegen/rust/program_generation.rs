@@ -168,12 +168,15 @@ pub fn install_import_alias_path_dep_signatures(
     }
 }
 
-/// Collect `use dep::fn as alias` from `program` and overwrite analyzer stubs.
+/// Collect `use dep::fn as alias` (and what `use dep::module::*` brings in; `crates` are the dependencies) from `program`
+/// and overwrite analyzer stubs.
 pub fn install_program_import_alias_signatures(
     registry: &mut SignatureRegistry,
     program: &Program<'_>,
+    crates: &std::collections::HashSet<String>,
 ) {
-    let aliases = collect_import_fn_alias_map(program);
+    let mut aliases = super::crate_glob_functions::functions_of_crate_globs(program, crates, &[&*registry]);
+    aliases.extend(collect_import_fn_alias_map(program));
     install_import_alias_path_dep_signatures(registry, &aliases);
 }
 
@@ -493,10 +496,8 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
         }
-        install_import_alias_path_dep_signatures(
-            &mut self.signature_registry,
-            &self.import_fn_alias_map,
-        );
+        self.import_functions_of_crate_globs(program);
+        install_import_alias_path_dep_signatures(&mut self.signature_registry, &self.import_fn_alias_map);
 
         // Check for stdlib modules that need special imports
         for item in &program.items {
@@ -604,7 +605,7 @@ impl<'ast> CodeGenerator<'ast> {
                 if *is_pub {
                     has_explicit_pub_use = true;
                 }
-                let use_stmt = self.generate_use(path, alias.as_deref(), *is_pub);
+                let use_stmt = self.without_own_modules(self.generate_use(path, alias.as_deref(), *is_pub));
                 if !use_stmt.trim().is_empty() {
                     // Don't prepend pub - it's already in use_stmt
                     imports.push_str(&use_stmt);

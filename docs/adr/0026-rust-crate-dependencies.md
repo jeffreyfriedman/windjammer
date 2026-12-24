@@ -123,7 +123,9 @@ Hand-writing surfaces was the cost of option A. The generator removes it:
   limits are handled explicitly rather than guessed: `#[cfg]` is evaluated for the enabled features (defaults expanded
   plus `wj.toml` `features`); target-dependent predicates (`unix`, `target_os`) make the function *skipped* with the
   predicate as the reason; `pub use` re-exports from the crate's own modules are followed (inline modules, `m.rs`,
-  `m/mod.rs`, `#[path]`), re-exports from other crates are skipped; functions a macro defines are invisible and the
+  `m/mod.rs`, `#[path]`), re-exports from other crates are skipped; the functions of public modules are declared in
+  nested `pub mod m { .. }` blocks, so `vs::deep::low` is the same path in the surface, in the program and in Rust (a
+  private or `#[doc(hidden)]` module is left out, one behind a target predicate is named in a note); functions a macro defines are invisible and the
   surface says how many top-level macro invocations exist. rustdoc JSON stays a possible upgrade for crates whose
   API is mostly macro-generated; it is not needed for the first rungs.
 - **What maps.** Non-generic free functions over scalars (`i8`..`u64`, `isize`, `usize`, `f32`, `f64`, `bool`,

@@ -647,7 +647,7 @@ fn expression_consumes_self(expr: &Expression) -> bool {
         Expression::Unary { operand, .. } | Expression::TryOp { expr: operand, .. } => {
             expression_consumes_self(operand) || expression_moves_self_field_value(operand)
         }
-        _ => false,
+        _ => crate::analyzer::list_or_tuple_holds_self(expr),
     }
 }
 
