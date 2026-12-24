@@ -158,10 +158,15 @@ fn is_full_sha(s: &str) -> bool {
     (s.len() == 40 || s.len() == 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+/// Suffix of the exported tree's directory. Change it whenever an export's bytes change, so that a tree exported by
+/// an older version is never reused (no suffix: exports that could carry CRLF line ends or converted content).
+const EXPORT_FORMAT: &str = "-e2";
+
 /// Pin the export so the exported tree is byte-identical to the locked tree on every machine: no `$Format$`
-/// expansion and no ignored paths, whatever the repository's own `.gitattributes` says.
+/// expansion, no ignored paths and no content conversion (line ends, `$Id$`, filter drivers, encodings), whatever
+/// the repository's own `.gitattributes` says. git refuses `-working-tree-encoding`; `!` resets it.
 fn write_export_attributes(bare: &Path) -> Result<(), String> {
-    let want = "* -export-subst -export-ignore\n";
+    let want = "* -export-subst -export-ignore -text -ident -filter !working-tree-encoding\n";
     let f = bare.join("info").join("attributes");
     if std::fs::read_to_string(&f).is_ok_and(|c| c == want) {
         return Ok(());
@@ -177,7 +182,7 @@ fn write_export_attributes(bare: &Path) -> Result<(), String> {
 ///
 /// The Mac sandbox refuses writes to any directory named `.git` below the project, and to git's template hook
 /// samples. So the cache holds a bare repo (`<key>.git`, cloned with an empty template: no hooks) and the source
-/// tree is exported with `git archive` into `.wj-cache/git-src/<key>-<shortrev>/`, which contains no `.git` at all.
+/// tree is exported with `git archive` into `.wj-cache/git-src/<key>-<shortrev><EXPORT_FORMAT>/`, which contains no `.git` at all.
 fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, allow_local: bool) -> Result<(PathBuf, String, PathBuf), String> {
     refuse_option_like("url", url)?;
     if let Some(b) = branch {
@@ -285,7 +290,7 @@ fn checkout(root: &Path, url: &str, branch: Option<&str>, rev: Option<&str>, all
         }
     }
     let src_root = root.join(".wj-cache").join("git-src");
-    let dest = src_root.join(format!("{key}-{}", &full[..12]));
+    let dest = src_root.join(format!("{key}-{}{EXPORT_FORMAT}", &full[..12]));
     if dest.is_dir() {
         // a cached export is not trusted: someone may have planted a link in it since it was checked
         refuse_escaping_symlinks(&dest)?;
