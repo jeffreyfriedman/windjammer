@@ -165,13 +165,13 @@ exit = 2
 name = "cache path prints the shared target dir"
 polarity = "positive"
 args = ["cache", "path"]
-stdout_has = ["cargo-target/shared"]
+stdout_has = [{ path = "cargo-target/shared" }]
 
 [[case]]
 name = "cache path --verify prints the verify target dir"
 polarity = "positive"
 args = ["cache", "path", "--verify"]
-stdout_has = ["cargo-target/verify"]
+stdout_has = [{ path = "cargo-target/verify" }]
 
 [[case]]
 name = "cache status reports sizes"
@@ -284,7 +284,7 @@ output_has = ["path not found"]
 name = "self-install installs wj into ~/.wj/bin"
 polarity = "positive"
 args = ["self-install"]
-output_has = [".wj/bin"]
+output_has = [{ path = ".wj/bin" }]
 
 [[case]]
 name = "self-install rejects arguments"
