@@ -254,6 +254,8 @@ pub struct Interpreter {
     pub(crate) epoch: Epoch,
     /// Global random generator (`std::random`), seeded from entropy unless time is deterministic.
     pub(crate) rng: Option<rand::rngs::StdRng>,
+    /// Cases the last `@property_test` ran (reported next to the test's result).
+    pub property_cases: Option<usize>,
     /// The working directory the program set with `fs::set_current_dir` (the process keeps its own; see `virtual_cwd.rs`).
     pub(crate) virtual_cwd: Option<std::path::PathBuf>,
     /// `std::log` threshold (0 = error .. 4 = trace); `None` until `log::init`.
@@ -428,6 +430,7 @@ impl Interpreter {
             #[cfg(target_arch = "wasm32")]
             epoch: Epoch,
             rng: None,
+            property_cases: None,
             virtual_cwd: None,
             log_level: None,
             http: Default::default(),
