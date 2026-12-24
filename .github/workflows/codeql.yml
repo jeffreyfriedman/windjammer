@@ -19,6 +19,8 @@ concurrency:
 
 jobs:
   analyze:
+    # Slim PR CI: skipped for pull requests into next/v0.50.0 (the ci/lane-* batch runs it) unless the PR has the full-ci label.
+    if: github.event_name != 'pull_request' || github.base_ref != 'next/v0.50.0' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     name: Analyze
     runs-on: ubuntu-latest
     timeout-minutes: 360
