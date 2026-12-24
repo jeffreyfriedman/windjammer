@@ -1,20 +1,24 @@
 name: Fetch the ratchet base
 description: >
-  The ratchet tests compare a change against the merge-base with the trunk (next/v0.50.0). A pull request checkout
+  The ratchet tests compare a change against the merge-base with the trunk . A pull request checkout
   holds only the PR, so this fetches that one branch, commits and trees only (no file contents, no tags, no other
   branches), plus enough of the PR's own history to reach the merge-base, then exports WJ_RATCHET_BASE.
   The step fails if no merge-base is found, so the ratchets can never be skipped silently.
 runs:
   using: composite
   steps:
-    - name: Fetch next/v0.50.0 and compute the merge-base
+    - name: Fetch the base branch and compute the merge-base
       shell: bash
+      env:
+        BASE_REF: ${{ github.base_ref }}
+        REF_NAME: ${{ github.ref_name }}
       run: |
         set -euo pipefail
-        git fetch --no-tags --filter=blob:none origin '+refs/heads/next/v0.50.0:refs/remotes/origin/next/v0.50.0'
+        branch="${BASE_REF:-$REF_NAME}"
+        git fetch --no-tags --filter=blob:none origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"
         if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
           git fetch --no-tags --filter=blob:none --unshallow origin
         fi
-        base=$(git merge-base HEAD origin/next/v0.50.0) || { echo "::error::no merge-base between HEAD and origin/next/v0.50.0: the ratchet base guard cannot run"; exit 1; }
-        echo "ratchet base: $base"
+        base=$(git merge-base HEAD "origin/${branch}") || { echo "::error::no merge-base between HEAD and origin/${branch}: the ratchet base guard cannot run"; exit 1; }
+        echo "ratchet base: ${branch} ${base}"
         echo "WJ_RATCHET_BASE=$base" >> "$GITHUB_ENV"
