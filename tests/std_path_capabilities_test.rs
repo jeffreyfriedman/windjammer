@@ -587,3 +587,25 @@ fn undeclared_std_paths_in_a_dependency_are_refused() {
         assert_eq!(o.status.code(), Some(0), "a dependency within std, {args:?}: {}", text(&o));
     }
 }
+
+/// A glob of a std module (`use std::http::*`) leaves that module's own name pointing at the module: `http::serve` is
+/// `std::http::serve`, once. It was `std::http::http::serve`, refused with "`std::http` declares no `http`".
+#[test]
+fn a_module_name_after_a_glob_of_that_module_is_resolved_once() {
+    let serve = |p: &str| format!("match {p}::serve(\"127.0.0.1:0\", 1) {{\n        Ok(_) => println(\"ok\"),\n        Err(_) => println(\"err\"),\n    }}\n");
+    let cases = [
+        ("glob_module_level", format!("use std::http::*\n\nfn main() {{\n    {}}}\n", serve("http")), "http"),
+        ("glob_in_block", format!("fn main() {{\n    use std::http::*\n    {}}}\n", serve("http")), "http"),
+        ("glob_in_nested_module", format!("mod inner {{\n    use std::http::*\n\n    pub fn go() {{\n        {}    }}\n}}\n\nfn main() {{\n    inner::go()\n}}\n", serve("http")), "http"),
+        ("module_alias_member", format!("use std::http as h\n\nfn main() {{\n    {}}}\n", serve("h")), "h"),
+    ];
+    every_case(&cases, |(name, main, module)| {
+        let d = project(main);
+        let t = text(&wj(&d, &["check", "main.wj"]));
+        let doubled = format!("{module}::{module}");
+        assert!(!t.contains(&doubled), "{name}: the module name was joined on twice: {t}");
+        assert!(!t.contains(&format!("declares no `{module}`")), "{name}: the module was refused as a member of itself: {t}");
+        assert!(!t.contains("WJ0006"), "{name}: a declared std path was refused: {t}");
+        assert!(!d.join("made.txt").exists(), "{name}: reached the file system");
+    });
+}
