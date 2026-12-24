@@ -124,6 +124,13 @@ conformance corpus).
 * Not yet: `param_mode`/`receiver_mode` from the solver (the portable layer still reads the analyzer registry until
   convergence-plan C5), `mutated`, `escapes`, `lent_mut`, `consumed`, `needs_copy` per site (C6).
 
+## Implementation acceptance
+The contract is accepted; the implementation is accepted when the interpreter, like every backend, reads the facts
+and decides nothing itself. The criteria and the ranked list of facts the interpreter still derives on its own are
+in [semantic facts in the interpreter](../design/semantic-facts-interpreter-gaps.md).
+[ADR-0051](0051-call-site-ownership-ffi-and-alias-widths.md) decides how a call site realizes `param_mode`,
+`consumed` and `last_use`, the extern boundary, and `type` aliases for `width`.
+
 ## Consequences
 * `src/codegen/portable/env.rs` stops reading parameter modes from the analyzer registry and reads the facts.
 * The analyzer becomes fact collection only (ADR-0001 option A); fitness tests forbid decision writers outside `src/ir`.

@@ -186,37 +186,54 @@ pub fn default_keyframe() -> Keyframe {
     );
 }
 
-/// TDD E0308: Type alias Quat = (f32, f32, f32, f32) in struct field
-/// Bug: rotation: Quat with type alias generates f64 when alias not resolved
+/// ADR-0051 D3 (NUM-ALIAS): a `type` alias is a synonym, so a literal takes the width of the alias's target in
+/// every position: a struct field, a scalar field and a function argument.
 #[test]
 fn test_struct_tuple_field_with_type_alias() {
     let source = r#"
 pub type Quat = (f32, f32, f32, f32)
+pub type Speed = f32
 
 pub struct Keyframe {
     pub rotation: Quat,
     pub scale: (f32, f32, f32),
+    pub speed: Speed,
 }
 
 pub fn default_keyframe() -> Keyframe {
     Keyframe {
         rotation: (0.0, 0.0, 0.0, 1.0),
         scale: (1.0, 1.0, 1.0),
+        speed: 2.5,
     }
+}
+
+pub fn spin(q: Quat) -> f32 {
+    q.3
+}
+
+pub fn spin_identity() -> f32 {
+    spin((0.0, 0.0, 0.0, 1.0))
 }
 "#;
 
     let rust = test_utils::compile_single(source);
     assert!(
-        !rust.contains("_f64"),
-        "Tuple fields with type alias Quat should infer f32. Got:\n{}",
+        rust.contains("rotation: (0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32)"),
+        "D3: a tuple field declared through an alias takes the target's f32 width. Got:\n{}",
         rust
     );
     assert!(
-        rust.contains("0.0_f32") || rust.contains("0.0f32"),
-        "Expected f32 literals in rotation tuple. Got:\n{}",
+        rust.contains("speed: 2.5_f32"),
+        "D3: a scalar field declared through an alias takes the target's f32 width. Got:\n{}",
         rust
     );
+    assert!(
+        rust.contains("spin((0.0_f32, 0.0_f32, 0.0_f32, 1.0_f32))"),
+        "D3: an argument for a formal declared through an alias takes the target's f32 width. Got:\n{}",
+        rust
+    );
+    assert!(!rust.contains("_f64"), "D3: no literal in this program is f64. Got:\n{}", rust);
 }
 
 /// Unconstrained literal (no struct context) defaults to f64

@@ -89,6 +89,7 @@ rule; it exists because the solver's own body walk is incomplete. Status: Diverg
 stores its argument (`push`, `insert`), or used to initialize a mutable local (`let mut out = state`), is owned:
 the local is the parameter's value, changed in place, so a borrow would need a copy inside.
 **Example.** `fn wrap(b: Bag, t: string) -> Holder { Holder { bag: b, tag: t } }` emits both parameters owned.
+A field assignment (`h.tag = n`) stores too: ADR-0051 D1 decides D-OWN-STORE-ASSIGN in favor of owned.
 **Status.** Diverges in one shape (D-OWN-STORE-ASSIGN): storing through a field assignment, `h.tag = n`, demotes `n`
 to `&str` and copies inside, while `push(n)` keeps `n` owned and moves.
 
@@ -209,6 +210,9 @@ query (`codegen/rust/move_at_last_use.rs`), so no statement-index heuristic can 
 **Status.** Conforms for bare owned bindings (`tests/inference_corpus/move_at_last_use.wj`: `wrap(b, ..)`
 after `push_bag(&mut b, ..)`, `self.touch(k)` after `self.order.push(k.clone())`). Mutation check: a
 liveness that marks every read last is rejected by rustc (`mutation_always_move_liveness_is_rejected`).
+Open (ADR-0051 D1.3): the arms of an `if`/`match` are separate paths, so a read in an earlier arm is that arm's
+last use, but the fact counts only the textually last read and copies there; and a binding whose initializer reads
+the value (`let s = if v.len() > 0 { f(v) } else { .. }`) is treated as a possible borrower of it.
 Open: a clone of an element or field (`svo[0].clone()`) is a place clone, not a last-use decision
 (CLONE-BORROWED-TO-OWNED); `explain` still reports it as D-CLONE-LASTUSE.
 
@@ -322,7 +326,10 @@ Widths are decided by the numeric solver in principle (WP 8). Today four compone
 (D-NUM-OWNERS). The rules below are ADR-0015's.
 
 ### NUM-DECLARED
-**Rule.** A declared type (`x: u8`, `-> i32`, a struct field type) is exact. It is never widened or narrowed.
+**Rule.** A declared type (`x: u8`, `-> i32`, a struct field type) is exact. It is never widened or narrowed. A type
+written through a `type` alias is the alias's target in every position (SPEC-ITEM-006, ADR-0051 D3): with
+`type Quat = (f32, f32, f32, f32)`, a `rotation: Quat` field initialized with `(0.0, 0.0, 0.0, 1.0)` emits four `f32`
+literals.
 **Status.** Conforms.
 
 ### NUM-FIELD-DECLARED

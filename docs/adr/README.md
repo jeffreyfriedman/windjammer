@@ -56,6 +56,7 @@ owner edits its status and adds the date and any amendments; until then its reco
 | [0044](0044-sequences-return-lists-with-fusion.md) | Sequence methods return lists; `.lazy()` opts in; fusion ships with them | Accepted |
 | [0049](0049-for-loop-writes-and-copies.md) | `for` loops: `in mut v` writes the elements, a changed copy is an error | Accepted |
 | [0050](0050-contract-semantics.md) | Contract semantics: names, spec integers, loop decorators and the contracts level | Proposed |
+| [0051](0051-call-site-ownership-ffi-and-alias-widths.md) | Call-site ownership, the extern boundary and `type` alias widths | Proposed |
 <!-- wj:end -->
 
 ## Template

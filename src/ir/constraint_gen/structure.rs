@@ -553,7 +553,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
     /// `S { f: v }`: `v` has field `f`'s declared type; a field of a struct the walk cannot see is opaque.
     pub(super) fn type_struct_literal_field(&mut self, struct_name: &str, field: &str, v: ConstraintVar) {
-        let declared = self.struct_field_types.and_then(|f| f.get(struct_name)).and_then(|fs| fs.get(field)).map(parser_type_to_base_type);
+        // A `type` alias is a synonym (SPEC-ITEM-006, ADR-0051 D3): the field's width is its target's.
+        let declared = self
+            .struct_field_types
+            .and_then(|f| f.get(struct_name))
+            .and_then(|fs| fs.get(field))
+            .map(|ty| parser_type_to_base_type(&expand_aliases(ty, &self.analyzed.type_aliases)));
         match declared {
             Some(base) if base != BaseType::Inferred => {
                 self.note_opaque_formal(&base, v);
