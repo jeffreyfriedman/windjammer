@@ -46,16 +46,17 @@ fn main() {
 #[test]
 fn fs_path_functions_run_in_both_engines() {
     let program = r#"use std::fs
+use std::path
 
 fn main() {
     for p in ["dir/sub/file.tar.gz", "file", ".hidden", "dir/", "..", "", "/", "/abs/x.txt"] {
-        println("${p} ${fs.file_name(p):?} ${fs.file_stem(p):?} ${fs.extension(p):?} ${fs.parent(p):?} ${fs.is_absolute(p)} ${fs.is_relative(p)}")
+        println("${p} ${path::file_name(p):?} ${fs.file_stem(p):?} ${fs.extension(p):?} ${fs.parent(p):?} ${fs.is_absolute(p)} ${fs.is_relative(p)}")
     }
-    println("${fs.join("dir", "file.txt")} ${fs::join("dir", "/abs")} ${fs.join("", "x")}")
-    let name = fs.file_name("a/b.txt") ?? "none"
+    println("${path::join("dir", "file.txt")} ${path::join("dir", "/abs")} ${path::join("", "x")}")
+    let name = path::file_name("a/b.txt") ?? "none"
     println(name)
     match fs.current_dir() {
-        Ok(d) => println("${fs.is_absolute(d)} ${fs.file_name(d) == fs.file_name(fs.join(d, ""))}"),
+        Ok(d) => println("${fs.is_absolute(d)} ${path::file_name(d) == path::file_name(path::join(d, ""))}"),
         Err(e) => println(e),
     }
 }
@@ -71,4 +72,17 @@ fn main() {
     let join = |a: &str, b: &str| std::path::Path::new(a).join(b).to_string_lossy().into_owned();
     expected += &format!("{} {} {}\nb.txt\ntrue true\n", join("dir", "file.txt"), join("dir", "/abs"), join("", "x"));
     assert_eq!(verified("fs-paths", program), expected);
+}
+
+/// `join` and `file_name` have one spelling, `std::path`: the `std::fs` forms are gone and `wj check` says so.
+#[test]
+fn join_and_file_name_have_one_spelling_under_path() {
+    for call in ["fs::join(\"a\", \"b\")", "fs.join(\"a\", \"b\")", "fs::file_name(\"a/b\")", "fs.file_name(\"a/b\")"] {
+        let dir = Scratch::new("fs-join-gone");
+        let file = dir.join("prog.wj");
+        std::fs::write(&file, format!("use std::fs\n\nfn main() {{\n    println(\"${{{call}}}\")\n}}\n")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_wj")).arg("check").arg(&file).current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
+        let t = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        assert!(!o.status.success() && t.contains("WJ0002"), "`{call}` must be refused with WJ0002:\n{t}");
+    }
 }

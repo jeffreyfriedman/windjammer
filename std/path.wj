@@ -1,11 +1,12 @@
 // std::path — string-oriented path helpers (implementation: windjammer_runtime::path)
 
-/// Join two path segments; returns a normalized path string.
+/// Join two path segments with the platform separator. No normalization: `..` and `.` stay as written, and an
+/// absolute `b` replaces `a`.
 fn join(a: string, b: string) -> string {
     Err("import std::path — maps to windjammer_runtime::path")
 }
 
-/// Final path component, or empty when none.
+/// The final path component, or `None` when the path ends in `..` or is a root (or empty).
 fn file_name(path: string) -> Option<string> {
     None
 }
