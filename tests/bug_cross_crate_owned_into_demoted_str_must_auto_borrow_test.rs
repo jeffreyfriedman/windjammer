@@ -18,6 +18,9 @@
 //! Inverse of `bug_todo_cli_cross_crate_validate_field_must_auto_borrow_test`
 //! (mixed formals: borrow field, keep owned value).
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -112,8 +115,8 @@ pub fn slugify(text: string) -> string {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"notes_app\"\n\n[dependencies]\nlog_pkg = {{ path = \"{}\" }}\ninflect_pkg = {{ path = \"{}\" }}\n",
-            log_gen.display().to_string().replace('\\', "/"),
-            inflect_gen.display().to_string().replace('\\', "/")
+            plain_paths::path_to_toml_string(&log_gen),
+            plain_paths::path_to_toml_string(&inflect_gen)
         ),
     )
     .unwrap();
@@ -236,11 +239,11 @@ pub fn title_slug(title: string) -> string {
         let deps = [
             format!(
                 "log_pkg = {{ path = \"{}\", package = \"log_src\" }}",
-                log_gen.display().to_string().replace('\\', "/")
+                plain_paths::path_to_toml_string(&log_gen)
             ),
             format!(
                 "inflect_pkg = {{ path = \"{}\", package = \"inflect_src\" }}",
-                inflect_gen.display().to_string().replace('\\', "/")
+                plain_paths::path_to_toml_string(&inflect_gen)
             ),
         ];
         if let Some(idx) = lines.iter().position(|l| l.trim() == "[dependencies]") {

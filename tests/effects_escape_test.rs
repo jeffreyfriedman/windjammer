@@ -13,6 +13,9 @@
 
 #[path = "common/scratch.rs"]
 mod scratch;
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use scratch::Scratch;
 use windjammer::interpreter::caps::{CapGate, CapMode};
 use windjammer::interpreter::runner::{exit_code_for, with_big_stack};
@@ -295,7 +298,7 @@ fn fixture() -> Scratch {
 fn run_case(c: &Case) -> (i32, String, String, Scratch) {
     windjammer::ir::effect_facts::reset_decision_cache();
     let root = fixture();
-    let subst = |s: &str| s.replace("$ROOT", &root.display().to_string().replace('\\', "/"));
+    let subst = |s: &str| s.replace("$ROOT", &plain_paths::path_to_toml_string(&root));
     let program = format!("{}\nfn main() {{\n    {}\n}}\n", c.uses, subst(c.body));
     let grant = subst(c.grant);
     let r2 = root.to_path_buf();

@@ -97,3 +97,11 @@ pub fn file_url(path: &Path) -> String {
     }
     url
 }
+
+/// `path` spelled for a TOML basic string ("...") in a generated `wj.toml` or `Cargo.toml`: forward slashes and no verbatim
+/// prefix. A Windows `C:\Users\...` path written raw makes `\U` an escape, so the manifest fails to parse or points elsewhere.
+/// A no-op on Unix.
+pub fn path_to_toml_string(path: &Path) -> String {
+    let text = path.display().to_string();
+    text.strip_prefix(r"\\?\").unwrap_or(&text).replace('\\', "/")
+}

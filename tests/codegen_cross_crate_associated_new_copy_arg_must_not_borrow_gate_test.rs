@@ -23,6 +23,9 @@
 //!
 //! Language-only; no product/repo names in asserts beyond the pattern.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -91,7 +94,7 @@ path = "lib.rs"
 [dependencies]
 extmetric = {{ path = "{}" }}
 "#,
-            ext.display().to_string().replace('\\', "/")
+            plain_paths::path_to_toml_string(&ext)
         ),
     )
     .unwrap();

@@ -9,6 +9,9 @@
 
 //! Regression: module file must honor cross crate demoted sql exec.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -58,7 +61,7 @@ impl Batch {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.types_pkg]\npath = \"{}\"\npackage = \"types_src\"\n",
-            types_gen.display().to_string().replace('\\', "/")
+            plain_paths::path_to_toml_string(&types_gen)
         ),
     )
     .unwrap();

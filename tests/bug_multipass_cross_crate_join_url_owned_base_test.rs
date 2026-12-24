@@ -17,6 +17,9 @@
 //! Bug: codegen passes owned `String` local for first param where crate metadata expects `&str`.
 //! Workaround in ecosystem: local `join_page_url` instead of dogfooding `wj-url`.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -65,7 +68,7 @@ pub fn join_url(base: string, relative: string) -> Result<string, string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"app_src\"\n\n[dependencies.url_pkg]\npath = \"{}\"\npackage = \"url_src\"\n",
-            url_gen.display().to_string().replace('\\', "/")
+            plain_paths::path_to_toml_string(&url_gen)
         ),
     )
     .unwrap();
@@ -105,7 +108,7 @@ pub fn page_url(base_url: string, html_path: string) -> Result<string, string> {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let dep_line = format!(
             "url_pkg = {{ path = \"{}\", package = \"url_src\" }}",
-            url_gen.display().to_string().replace('\\', "/")
+            plain_paths::path_to_toml_string(&url_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()
