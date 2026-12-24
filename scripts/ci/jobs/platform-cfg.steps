@@ -1,3 +1,5 @@
 # one step per line: [windows:|linux:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
 # The platform-cfg gate's merge-base check: the baseline may never be longer than the merge base's. A shallow lane checkout cannot see the base, so the step fetches it and requires it.
 linux:platform-cfg-merge-base|bash scripts/ci/platform-cfg-merge-base.sh
+# The windjammer-mcp crate's tests: `--test all` holds only the compiler's own tests, so nothing else on a lane runs them. They spawn `wj`: WJ_BIN names this tree's build. No --no-fail-fast: shard.wj reads a step's results up to the first `failures:` list, so a later binary's would be counted and not named.
+linux:windjammer-mcp-tests|cargo build --release --locked --bin wj && WJ_BIN="$PWD/target/release/wj" cargo test --release --locked -p windjammer-mcp

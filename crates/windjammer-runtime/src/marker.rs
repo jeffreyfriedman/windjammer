@@ -27,11 +27,14 @@ use std::marker::PhantomData as StdPhantomData;
 ///     _phantom: PhantomData<T>,
 /// }
 ///
+/// struct CameraUniforms;
+///
 /// // Compiler knows this BufferId is for CameraUniforms
 /// let camera_buffer: BufferId<CameraUniforms> = BufferId {
 ///     id: 42,
-///     _phantom: PhantomData,
+///     _phantom: PhantomData::new(),
 /// };
+/// assert_eq!(camera_buffer.id, 42);
 /// ```
 #[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct PhantomData<T: ?Sized>(StdPhantomData<T>);
