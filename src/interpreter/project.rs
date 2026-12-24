@@ -238,7 +238,10 @@ impl Interpreter {
             let crates = root.map(|r| crate::package::rust_surface::load(&r));
             match crates.as_ref().and_then(|c| c.surfaces.iter().find(|s| s.crate_name == krate)) {
                 None => Surface::NoSurface,
-                Some(s) if s.fns.iter().any(|f| f.name == name) || s.types.iter().any(|t| t == name) => Surface::Declared,
+                // an invalid surface (WJ0050) may be missing names it meant to declare: no verdict from it
+                Some(s) if !s.problems.is_empty() => Surface::NoSurface,
+                // `skipped` lists the functions a generated surface could not map: they exist (as `wj check` also counts them)
+                Some(s) if s.fns.iter().any(|f| f.name == name) || s.types.iter().any(|t| t == name) || s.skipped.iter().any(|(n, _)| n == name) => Surface::Declared,
                 Some(_) => Surface::Absent,
             }
         };
