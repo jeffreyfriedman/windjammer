@@ -86,6 +86,37 @@ pub(super) fn add_ints(a: &Value, b: &Value) -> R {
     }
 }
 
+/// The std float `sum()` of `xs` at width `t`: the correctly rounded exact sum (`interpreter::float_sum`, the
+/// same source the compiled program runs). An `f32` sum rounds to `f32` directly. An integer item (an untyped
+/// literal) counts as its float value.
+pub(super) fn sum_floats(xs: impl IntoIterator<Item = Value>, t: FloatTy) -> R {
+    use crate::interpreter::float_sum::{F32Sum, F64Sum};
+    let item = |x: Value| match x {
+        Value::Float(f, _) => Ok(f),
+        Value::Int(i, _) => Ok(i as f64),
+        _ => Err(semantic("cannot sum these values")),
+    };
+    Ok(Value::Float(
+        match t {
+            FloatTy::F32 => {
+                let mut s = F32Sum::new();
+                for x in xs {
+                    s.add(item(x)? as f32);
+                }
+                s.finish() as f64
+            }
+            _ => {
+                let mut s = F64Sum::new();
+                for x in xs {
+                    s.add(item(x)?);
+                }
+                s.finish()
+            }
+        },
+        t,
+    ))
+}
+
 pub(super) fn mul_ints(a: &Value, b: &Value) -> R {
     match (a, b) {
         (Value::Int(x, xt), Value::Int(y, yt)) => crate::interpreter::ops::int_binary(crate::parser::BinaryOp::Mul, *x, *xt, *y, *yt),

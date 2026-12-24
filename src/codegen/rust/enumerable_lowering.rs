@@ -10,18 +10,26 @@ use crate::parser::{Expression, Type};
 use crate::stdlib_surface::enumerable::{self, Ret};
 
 const RUNTIME_SOURCE: &str = include_str!("../../../crates/windjammer-runtime/src/enumerable.rs");
+/// The std float `sum()` (one implementation, also included by the interpreter): `iter.sum()` is
+/// `WjSumProbe(iter).wj_sum()`.
+const FLOAT_SUM_SOURCE: &str = include_str!("../../../crates/windjammer-runtime/src/float_sum.rs");
+/// The module name of `FLOAT_SUM_SOURCE` in a generated crate (the enumerable runtime refers to it as a sibling).
+pub(super) const FLOAT_SUM_MODULE: &str = "wj_float_sum";
+
+/// `#[allow(..)] mod NAME { .. }`: a runtime source without its unit tests.
+fn inline_source(name: &str, source: &str) -> String {
+    let src = source.split("#[cfg(test)]").next().unwrap_or(source);
+    format!("#[allow(dead_code, clippy::all)]\nmod {name} {{\n{src}}}\n")
+}
 
 /// `mod wj_enumerable { .. }`: the runtime source without its unit tests.
 pub(super) fn inline_module() -> String {
-    let src = RUNTIME_SOURCE
-        .split("#[cfg(test)]")
-        .next()
-        .unwrap_or(RUNTIME_SOURCE);
-    format!(
-        "#[allow(dead_code, clippy::all)]\nmod {} {{\n{}}}\n",
-        enumerable::RUST_MODULE,
-        src
-    )
+    inline_source(enumerable::RUST_MODULE, RUNTIME_SOURCE)
+}
+
+/// `mod wj_float_sum { .. }`: the correctly rounded float sum.
+pub(super) fn inline_float_sum_module() -> String {
+    inline_source(FLOAT_SUM_MODULE, FLOAT_SUM_SOURCE)
 }
 
 fn element_type(recv: &Type) -> Option<Type> {
@@ -78,20 +86,66 @@ impl<'ast> CodeGenerator<'ast> {
         Some(m.rust)
     }
 
-    /// Append the inlined enumerable runtime (and its `use`) when this file called a surface method.
+    /// Append the inlined enumerable runtime (and its `use`) when this file called a surface method, and the float
+    /// sum runtime when it called `sum()` or the enumerable runtime (whose `sum_by` adds through it).
     pub(in crate::codegen::rust) fn with_enumerable_runtime(
         &self,
-        body: String,
+        mut body: String,
         imports: &mut String,
     ) -> String {
-        if !self.uses_enumerable {
-            return body;
+        if self.uses_enumerable {
+            imports.push_str(&format!(
+                "#[allow(unused_imports)]\nuse self::{}::*;\n",
+                enumerable::RUST_MODULE
+            ));
+            body = format!("{body}\n{}", inline_module());
         }
-        imports.push_str(&format!(
-            "#[allow(unused_imports)]\nuse self::{}::*;\n",
-            enumerable::RUST_MODULE
-        ));
-        format!("{body}\n{}", inline_module())
+        if self.uses_enumerable || self.uses_float_sum {
+            imports.push_str(&format!(
+                "#[allow(unused_imports)]\nuse self::{FLOAT_SUM_MODULE}::{{WjSumFloat, WjSumProbe, WjSumStd}};\n"
+            ));
+            body = format!("{body}\n{}", inline_float_sum_module());
+        }
+        body
+    }
+
+    /// Whether `recv.sum()` / `recv.sum::<T>()` goes through the std float sum (`float_sum.rs`): any receiver whose
+    /// own type does not define `sum`, unless a turbofish names a type that is not a float. The emitted call is
+    /// [`Self::wrap_float_sum`]; rustc then picks the correctly rounded sum when the items are floats and Rust's own
+    /// `Sum` otherwise (integers, durations, user types).
+    pub(in crate::codegen::rust) fn float_sum_applies(
+        &self,
+        receiver_type: Option<&str>,
+        method: &str,
+        type_args: &Option<Vec<Type>>,
+        argc: usize,
+    ) -> bool {
+        if method != enumerable::SUM_METHOD || argc != 0 || self.receiver_defines_method(receiver_type, method) {
+            return false;
+        }
+        if receiver_type.is_some_and(|t| self.lookup_struct_field_types(t).is_some()) {
+            return false;
+        }
+        match type_args {
+            None => true,
+            Some(ts) => matches!(ts.as_slice(), [t] if crate::codegen::rust::type_classification_utilities::is_float_type(t)),
+        }
+    }
+
+    /// `ITER.sum()` (as emitted) is `WjSumProbe(ITER).wj_sum()`: the float items' sum is decided by the item type
+    /// (`float_sum.rs`, "Compiled programs"), so a float turbofish is dropped. Any other shape is left as emitted.
+    pub(in crate::codegen::rust) fn wrap_float_sum(&mut self, emitted: String) -> String {
+        let Some(open) = emitted.strip_suffix("()") else { return emitted };
+        let dot_sum = format!(".{}", enumerable::SUM_METHOD);
+        let recv = match open.rfind(&dot_sum) {
+            Some(i) if open[i + dot_sum.len()..].is_empty() => &open[..i],
+            _ => return emitted,
+        };
+        if recv.is_empty() {
+            return emitted;
+        }
+        self.uses_float_sum = true;
+        format!("WjSumProbe({recv}).wj_sum()")
     }
 
     /// `a?.b` on the Rust backend: the Option-or-Result choice needs the IR solver's receiver type (ADR-0018 status,
@@ -172,6 +226,14 @@ mod tests {
         let m = super::inline_module();
         assert!(m.starts_with("#[allow(dead_code, clippy::all)]\nmod wj_enumerable {"));
         assert!(m.contains("pub trait WjIterExt") && m.contains("pub trait WjCollExt"));
+        assert!(!m.contains("mod tests"));
+    }
+
+    #[test]
+    fn inlined_float_sum_has_the_iterator_trait_and_no_tests() {
+        let m = super::inline_float_sum_module();
+        assert!(m.starts_with("#[allow(dead_code, clippy::all)]\nmod wj_float_sum {"));
+        assert!(m.contains("pub struct WjSumProbe") && m.contains("pub trait WjSumStd") && m.contains("pub fn sum_f64") && m.contains("pub fn sum_f32"));
         assert!(!m.contains("mod tests"));
     }
 }

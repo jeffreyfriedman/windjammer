@@ -123,6 +123,10 @@ pub fn is_surface_name(name: &str) -> bool {
 /// Name of the inlined Rust module holding the implementations.
 pub const RUST_MODULE: &str = "wj_enumerable";
 
+/// The std `sum()` of a sequence (std/rust_core.wji). On floats it is the correctly rounded exact sum of
+/// `crates/windjammer-runtime/src/float_sum.rs`, which the Rust backend inlines as `mod wj_float_sum`.
+pub const SUM_METHOD: &str = "sum";
+
 #[cfg(test)]
 mod tests {
     use super::*;

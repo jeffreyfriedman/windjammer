@@ -66,6 +66,10 @@ pub mod enumerable;
 pub mod env;
 pub mod ffi;
 pub mod fixtures;
+pub mod float_sum;
+/// The name the enumerable runtime uses for `float_sum` (generated crates inline it as `mod wj_float_sum`).
+#[doc(hidden)]
+pub use float_sum as wj_float_sum;
 pub mod io;
 #[cfg(feature = "log")]
 pub mod log_mod;

@@ -3,7 +3,8 @@
 //! The Windjammer names (`group_by`, `count_by`, ...) are declared once in the compiler's surface table
 //! (`src/stdlib_surface/enumerable.rs`); the Rust backend renames a call `xs.group_by(f)` to
 //! `xs.wj_group_by(f)` and inlines THIS FILE (std-only, no dependencies) as `mod wj_enumerable` into the
-//! generated crate, so programs do not pay for the rest of the runtime. Keep it dependency-free.
+//! generated crate, next to its one sibling `float_sum.rs` (`mod wj_float_sum`), so programs do not pay for the
+//! rest of the runtime. Keep it dependency-free.
 //!
 //! Two receivers:
 //! * collections (`Vec`, slices, arrays, `HashSet`, ...; anything whose `&C` iterates `&T`): elements in
@@ -45,8 +46,9 @@ pub trait WjIterExt: Iterator + Sized {
         }
         out
     }
-    fn wj_sum_by<N: std::iter::Sum<N>, F: FnMut(&Self::Item) -> N>(self, mut f: F) -> N {
-        self.map(|x| f(&x)).sum()
+    /// `sum_by` is `map` then `sum()`: floats add exactly and round once (`float_sum.rs`).
+    fn wj_sum_by<N: super::wj_float_sum::WjSum<N>, F: FnMut(&Self::Item) -> N>(self, mut f: F) -> N {
+        N::wj_sum_of(self.map(|x| f(&x)))
     }
     fn wj_unique(self) -> Vec<Self::Item>
     where
@@ -167,7 +169,7 @@ pub trait WjCollExt<T: Clone> {
     {
         self.wj_items().wj_tally()
     }
-    fn wj_sum_by<N: std::iter::Sum<N>, F: FnMut(&T) -> N>(&self, f: F) -> N {
+    fn wj_sum_by<N: super::wj_float_sum::WjSum<N>, F: FnMut(&T) -> N>(&self, f: F) -> N {
         self.wj_items().wj_sum_by(f)
     }
     fn wj_unique(&self) -> Vec<T>

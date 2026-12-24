@@ -105,7 +105,7 @@ methods = [
   { type = "seq", name = "count_by", sig = "xs.count_by(|x| key) -> HashMap<K, int>", summary = "number of elements per key", kind = "enumerable" },
   { type = "seq", name = "tally", sig = "xs.tally() -> HashMap<T, int>", summary = "number of occurrences of each distinct element", kind = "enumerable" },
   { type = "seq", name = "fold", sig = "xs.fold(init, |acc, x| expr) -> A", summary = "reduce to one value" },
-  { type = "seq", name = "sum", sig = "xs.sum() -> T", summary = "sum of the elements (0 when empty)" },
+  { type = "seq", name = "sum", sig = "xs.sum() -> T", summary = "sum of the elements (0 when empty); floats: the exact sum rounded once, -0.0 when empty" },
   { type = "seq", name = "sum_by", sig = "xs.sum_by(|x| n) -> N", summary = "sum of f(x)", kind = "enumerable" },
   { type = "seq", name = "product", sig = "xs.product() -> T", summary = "product of the elements (1 when empty)" },
   { type = "seq", name = "min", sig = "xs.min() -> T?", summary = "smallest element, None when empty: `xs.min() ?? 0`", lower = "iter().min().cloned() on a list" },

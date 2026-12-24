@@ -344,6 +344,10 @@ pub trait Iterator<T> {
     @go(emit = "uint(len({self}))")
     @example(given = "let v: Vec<i32> = [1, 2]", src = "v.iter().count()", expect = "2")
     fn count(self) -> usize;
+    // On floats, `sum()` is the exact mathematical sum of the elements rounded once to the element type (round to
+    // nearest, ties to even), whatever their order. An empty sum is -0.0; an exact zero is +0.0 unless every element
+    // is -0.0. The first NaN wins with its payload, +inf with -inf gives the quiet NaN, a lone infinity wins, and an
+    // exact sum past the largest float rounds to infinity. Left-to-right addition is written as `fold`.
     @js(emit = "{self}.reduce((a, x) => {R.chk}(a + x), {R.zero})", when = "r_int")
     @js(emit = "{self}.reduce((a, x) => a + x, 0)", when = "r_float")
     @js(unsupported = "`sum()` needs an integer or float result")
