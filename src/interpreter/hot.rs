@@ -84,8 +84,8 @@ fn meta_of(p: &PathBuf) -> Option<(SystemTime, u64)> {
 }
 
 thread_local! {
-    /// Stamps of the sources read while loading, when the run asked for hot reload (`record_loads`).
-    static LOADED: std::cell::RefCell<Option<HashMap<PathBuf, Stamp>>> = const { std::cell::RefCell::new(None) };
+    /// Stamps and text of the sources read while loading, when the run asked for hot reload (`record_loads`).
+    static LOADED: std::cell::RefCell<Option<HashMap<PathBuf, (Stamp, String)>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Start (or stop) recording each source's stamp as the loader reads it, so `enable_hot_reload` can baseline against what
@@ -114,7 +114,7 @@ pub(crate) fn read_source(p: &std::path::Path) -> std::io::Result<String> {
         LOADED.with(|l| {
             l.borrow_mut()
                 .as_mut()
-                .map(|m| m.insert(p.to_path_buf(), stamp))
+                .map(|m| m.insert(p.to_path_buf(), (stamp, text.clone())))
         });
     }
     Ok(text)
@@ -170,14 +170,19 @@ impl Interpreter {
             .map(|f| {
                 loaded
                     .get(f)
-                    .copied()
+                    .map(|(s, _)| *s)
                     .or_else(|| Stamp::of(f).map(|(s, _)| s))
             })
             .collect();
         let shapes = files
             .iter()
             .filter_map(|f| {
-                let src = std::fs::read_to_string(f).ok()?;
+                // The text the loader kept, not the file as it is now: an edit made since the load must still be
+                // reported (as a changed shape) when the watcher sees it.
+                let src = match loaded.get(f) {
+                    Some((_, text)) => text.clone(),
+                    None => std::fs::read_to_string(f).ok()?,
+                };
                 let p = super::loader::parse_source(&src, &f.to_string_lossy()).ok()?;
                 Some((f.clone(), shape(&p.items)))
             })
@@ -424,6 +429,29 @@ mod tests {
             }
             it.hot_safe_point();
             assert_eq!(run(&mut it), NEW);
+        });
+    }
+
+    /// The shapes are those of the program the loader kept, not of the file when hot reload starts: a type added between
+    /// load and enable is a shape change the reload reports (a restart is needed), so the baseline must not contain it.
+    /// (Reading the shapes from disk makes the two equal and this goes red.)
+    #[test]
+    fn the_shape_baseline_is_the_loaded_program_not_the_file_now() {
+        in_a_big_stack(|| {
+            let dir = tempfile::tempdir().unwrap();
+            record_loads(true);
+            let (mut it, file) = loaded(dir.path(), true);
+            let edited = format!("{V1}\nstruct AddedAfterLoad {{\n    x: int,\n}}\n");
+            std::fs::write(&file, &edited).unwrap();
+            it.enable_hot_reload();
+            record_loads(false);
+            let shape_of = |src: &str| {
+                let p = super::super::loader::parse_source(src, "main.wj").unwrap();
+                shape(&p.items)
+            };
+            let base = it.hot.as_ref().unwrap().shapes.get(&file).cloned();
+            assert_eq!(base, Some(shape_of(V1)), "the baseline is the loaded text");
+            assert_ne!(shape_of(V1), shape_of(&edited), "the edit changes the shape");
         });
     }
 
