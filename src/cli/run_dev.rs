@@ -106,7 +106,7 @@ fn execute_path(opts: &RunOptions) -> i32 {
                     return 2;
                 }
             };
-            let crates = match crate_host(&target) {
+            let crates = match crate_host(&target, opts.output) {
                 Ok(c) => c,
                 Err(m) if auto => {
                     crate::neprintln!("wj: running compiled (cargo): {}; use `wj run --compiled` to skip this check", m);
@@ -167,11 +167,20 @@ fn host_bridge(t: &RunTarget) -> Result<Option<(PathBuf, Vec<crate::interpreter:
 
 /// Build (or reuse) the crate host when the program names a Rust crate dependency that has a signature
 /// surface (ADR-0031). `Err` is a failed host build.
-fn crate_host(t: &RunTarget) -> Result<Option<crate::interpreter::crate_host::CrateHost>, String> {
-    let Some(root) = t.project_root.clone() else { return Ok(None) };
+fn crate_host(
+    t: &RunTarget,
+    out: super::run::Output,
+) -> Result<Option<crate::interpreter::crate_host::CrateHost>, String> {
+    let Some(root) = t.project_root.clone() else {
+        return Ok(None);
+    };
     let files = crate::interpreter::loader::program_files(&t.entry, None).map_err(|e| e.message)?;
-    let texts: Vec<String> = files.iter().filter_map(|f| std::fs::read_to_string(&f.file).ok()).collect();
-    let p = super::crate_host_build::ensure(&root, &texts, &mut |m| crate::neprintln!("{}", m))?;
+    let texts: Vec<String> = files
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(&f.file).ok())
+        .collect();
+    let p =
+        super::crate_host_build::ensure(&root, &texts, out, &mut |m| crate::neprintln!("{}", m))?;
     Ok(p.map(super::crate_host_build::Prepared::into_host))
 }
 

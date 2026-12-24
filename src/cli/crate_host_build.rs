@@ -102,7 +102,12 @@ fn stubs(project_root: &Path) -> Result<std::collections::HashMap<String, serde_
 }
 
 /// Ensure the host for the crates the program at `entry_files` calls; `None` when it names no surfaced crate.
-pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) -> Result<Option<Prepared>, String> {
+pub fn ensure(
+    project_root: &Path,
+    texts: &[String],
+    out: super::run::Output,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<Prepared>, String> {
     // the Rust half of the program's own packages (`ffi/` externs, `crate::<rust module>` paths)
     let pkgs = super::crate_host_pkg::collect(project_root);
     for note in &pkgs.notes {
@@ -144,6 +149,7 @@ pub fn ensure(project_root: &Path, texts: &[String], log: &mut dyn FnMut(&str)) 
     };
     log(&format!("wj: building the crate host for {} ({} function(s); once, cached in {})", crates.join(", "), sigs.len(), dir.display()));
     std::fs::create_dir_all(dir.join("src")).map_err(|e| e.to_string())?;
+    pkgs.build_siblings(out, log)?;
     let mut manifest = format!(
         "[package]\nname = \"{key}\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[[bin]]\nname = \"{key}\"\npath = \"src/main.rs\"\n\n[dependencies]\n"
     );
@@ -210,16 +216,29 @@ fn project_texts(root: &Path) -> Vec<String> {
 /// The crate host for whatever project contains `path` (a file or directory), for `wj test --interpret`: the
 /// surfaced crates the project's `.wj` files name. `None` outside a project or when none is named. Attach it with
 /// `Interpreter::attach_crate_host` before loading the program.
-pub fn host_for_path(path: &Path, log: &mut dyn FnMut(&str)) -> Result<Option<CrateHost>, String> {
-    host_near(path, false, log)
+pub fn host_for_path(
+    path: &Path,
+    out: super::run::Output,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<CrateHost>, String> {
+    host_near(path, false, out, log)
 }
 
 /// The same for `wj repl`, where the program is typed later: every surfaced crate of the project.
-pub fn host_for_repl(path: &Path, log: &mut dyn FnMut(&str)) -> Result<Option<CrateHost>, String> {
-    host_near(path, true, log)
+pub fn host_for_repl(
+    path: &Path,
+    out: super::run::Output,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<CrateHost>, String> {
+    host_near(path, true, out, log)
 }
 
-fn host_near(path: &Path, every_crate: bool, log: &mut dyn FnMut(&str)) -> Result<Option<CrateHost>, String> {
+fn host_near(
+    path: &Path,
+    every_crate: bool,
+    out: super::run::Output,
+    log: &mut dyn FnMut(&str),
+) -> Result<Option<CrateHost>, String> {
     let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let start = if abs.is_file() { abs.parent().unwrap_or(&abs) } else { &abs };
     let Some(root) = crate::module_system::project::find_manifest_dir(start) else { return Ok(None) };
@@ -228,7 +247,7 @@ fn host_near(path: &Path, every_crate: bool, log: &mut dyn FnMut(&str)) -> Resul
     } else {
         project_texts(&root)
     };
-    let p = ensure(&root, &texts, log)?;
+    let p = ensure(&root, &texts, out, log)?;
     Ok(p.map(Prepared::into_host))
 }
 

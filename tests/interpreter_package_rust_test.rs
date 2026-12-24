@@ -266,3 +266,156 @@ fn a_rust_fn_taking_string_by_value_compiles() {
     owned_string_package(&dir);
     parity(&dir, "loud_test.wj", "\"hey!\"", "\"hey?\"", true);
 }
+
+// ---- a Rust half that names items of a sibling Windjammer package ----
+
+/// `app` (a hybrid package) and a Windjammer-only package in directory `dir` (a path dependency): `app`'s `ffi` builds
+/// a `Key`, which only the sibling's generated Rust defines, named `krate` (the directory's name with `-` as `_`).
+/// `declared`: `app`'s Cargo.toml names the sibling's `gen/` crate itself (what the compiled loop needs, where the host
+/// then takes the line from Cargo.toml); otherwise only the Rust names it, and the host links the sibling.
+fn sibling_items_package_in(root: &Path, dir: &str, krate: &str, declared: bool) -> PathBuf {
+    write(
+        &root.join(dir).join("wj.toml"),
+        &format!("[package]\nname = \"{dir}\"\nversion = \"0.1.0\"\n"),
+    );
+    write(
+        &root.join(dir).join("src/lib.wj"),
+        "pub struct Key {\n    pub id: u32,\n}\n",
+    );
+    let app = root.join("app");
+    let cargo_dep = if declared {
+        format!("\n[dependencies]\n{krate} = {{ path = \"../{dir}/gen\" }}\n")
+    } else {
+        String::new()
+    };
+    write(&app.join("wj.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\n\n[dependencies]\n{dir} = {{ path = \"../{dir}\" }}\n\n[capabilities]\nffi = [\"next_id\"]\n"));
+    write(&app.join("Cargo.toml"), &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n{cargo_dep}"));
+    write(&app.join("lib.rs"), "mod ffi;\ninclude!(\"gen/mod.rs\");\n");
+    write(&app.join("ffi/mod.rs"), "pub mod store;\n");
+    write(&app.join("ffi/store.rs"), &format!("use {krate}::Key;\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {{\n    let k = Key {{ id }};\n    k.id + 1\n}}\n"));
+    write(&app.join("src/mod.wj"), "pub mod store\n");
+    write(&app.join("src/store.wj"), &format!("use {krate}::Key\n\nextern fn next_id(id: u32) -> u32\n\npub fn bump(k: Key) -> Key {{\n    Key {{ id: next_id(k.id) }}\n}}\n"));
+    write(&app.join("tests/store_test.wj"), &format!("use std::test\nuse {krate}::Key\nuse crate::store::bump\n\n@test\nfn bump_goes_through_the_rust_half() {{\n    assert_eq(bump(Key {{ id: 4 }}).id, 5)\n}}\n"));
+    app
+}
+
+/// The sibling's generated crate, where the compiled loop's Cargo.toml expects it.
+fn build_sibling_gen(root: &Path, dir: &str) {
+    let t = wj(
+        &root.join(dir),
+        &[
+            "build",
+            "src",
+            "-o",
+            "gen",
+            "--library",
+            "--no-cargo",
+            "--no-lint",
+        ],
+    );
+    assert!(
+        t.status.success(),
+        "building {dir}/gen failed\n{}",
+        text(&t)
+    );
+}
+
+/// `wj test --interpret` on the sibling fixture, then with the mutated expectation (which must fail).
+fn sibling_interpreted(dir: &str, krate: &str) {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let app = sibling_items_package_in(tmp.path(), dir, krate, false);
+    parity(
+        &app,
+        "store_test.wj",
+        "assert_eq(bump(Key { id: 4 }).id, 5)",
+        "assert_eq(bump(Key { id: 4 }).id, 6)",
+        false,
+    );
+}
+
+#[test]
+fn a_rust_half_naming_a_sibling_packages_items_runs_interpreted() {
+    sibling_interpreted("types", "types");
+}
+
+#[test]
+fn a_rust_half_naming_a_hyphenated_sibling_packages_items_runs_interpreted() {
+    sibling_interpreted("key-types", "key_types");
+}
+
+/// The compiled loop cannot build a hybrid package whose Cargo.toml does not name the sibling's `gen/` crate, so the
+/// parity case declares it there (the sibling's `gen/` built first, as a hybrid package's build does).
+#[test]
+fn a_rust_half_naming_a_sibling_packages_items_agrees_with_the_compiled_loop() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let app = sibling_items_package_in(tmp.path(), "types", "types", true);
+    build_sibling_gen(tmp.path(), "types");
+    parity(
+        &app,
+        "store_test.wj",
+        "assert_eq(bump(Key { id: 4 }).id, 5)",
+        "assert_eq(bump(Key { id: 4 }).id, 6)",
+        true,
+    );
+}
+
+/// A hybrid package whose Cargo.toml does not declare the sibling its Rust half names: the compiled loop says so and
+/// names the line to add, instead of the E0432 rustc reports.
+#[test]
+fn a_hybrid_package_not_declaring_the_sibling_its_rust_names_is_told_the_line_to_add() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let app = sibling_items_package_in(tmp.path(), "types", "types", false);
+    build_sibling_gen(tmp.path(), "types");
+    let (i, c) = both_loops(&app, true);
+    assert!(i.status.success(), "interpreted\n{}", text(&i));
+    let c = c.unwrap();
+    let out = text(&c);
+    assert!(!c.status.success(), "compiled passed without the dependency\n{out}");
+    assert!(
+        out.contains("uses the Windjammer package 'types'") && out.contains("types = { path = \"../types/gen\" }"),
+        "no pointer to the missing dependency line\n{out}"
+    );
+    assert!(!out.contains("E0432"), "rustc was reached\n{out}");
+}
+
+/// `root` -> `mid` (a hybrid package whose Rust half names `leaf::Key`) -> `leaf`: `mid` is itself a dependency.
+fn nested_sibling_package(base: &Path) -> PathBuf {
+    write(
+        &base.join("leaf/wj.toml"),
+        "[package]\nname = \"leaf\"\nversion = \"0.1.0\"\n",
+    );
+    write(
+        &base.join("leaf/src/lib.wj"),
+        "pub struct Key {\n    pub id: u32,\n}\n",
+    );
+    let mid = base.join("mid");
+    write(&mid.join("wj.toml"), "[package]\nname = \"mid\"\nversion = \"0.1.0\"\n\n[lib]\n\n[dependencies]\nleaf = { path = \"../leaf\" }\n\n[capabilities]\nffi = [\"next_id\"]\n");
+    write(&mid.join("Cargo.toml"), "[package]\nname = \"mid\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[lib]\npath = \"lib.rs\"\n");
+    write(&mid.join("lib.rs"), "mod ffi;\ninclude!(\"gen/mod.rs\");\n");
+    write(&mid.join("ffi/mod.rs"), "pub mod store;\n");
+    write(&mid.join("ffi/store.rs"), "use leaf::Key;\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = Key { id };\n    k.id + 1\n}\n");
+    write(&mid.join("src/mod.wj"), "pub mod store\n");
+    write(&mid.join("src/store.wj"), "use leaf::Key\n\nextern fn next_id(id: u32) -> u32\n\npub fn bump_id(id: u32) -> u32 {\n    let k = Key { id: id }\n    next_id(k.id)\n}\n");
+    let root = base.join("root");
+    write(&root.join("wj.toml"), "[package]\nname = \"root\"\nversion = \"0.1.0\"\n\n[dependencies]\nmid = { path = \"../mid\" }\n\n[capabilities]\nffi = [\"next_id\"]\n\n[capabilities.dependencies.mid]\nffi = [\"next_id\"]\n");
+    write(&root.join("src/main.wj"), "fn main() {}\n");
+    write(&root.join("tests/bump_test.wj"), "use std::test\nuse mid::store::bump_id\n\n@test\nfn bump_goes_through_the_middle_package() {\n    assert_eq(bump_id(4), 5)\n}\n");
+    root
+}
+
+#[test]
+fn a_dependency_naming_its_own_sibling_runs_interpreted_without_writing_into_the_dependency() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let root = nested_sibling_package(tmp.path());
+    let o = wj(&root, &["test", "--interpret", "tests"]);
+    assert!(o.status.success(), "{}", text(&o));
+    let mid = tmp.path().join("mid");
+    assert!(
+        !mid.join(".wj-cache").exists() && !mid.join("wj.lock").exists(),
+        "mid was written into"
+    );
+    assert!(
+        tmp.path().join("leaf/gen/Cargo.toml").is_file(),
+        "leaf/gen was not generated"
+    );
+}

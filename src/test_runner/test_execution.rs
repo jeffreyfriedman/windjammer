@@ -123,6 +123,11 @@ fn resolve_prebuilt_library(
     let build_cargo = build_dir.join("Cargo.toml");
     let project_cargo = project_root.join("Cargo.toml");
 
+    // the project manifest links the crates the Rust half names: say so instead of leaving rustc to report E0432
+    if let Some(why) = crate::cli::crate_host_pkg::undeclared_sibling_error(project_root) {
+        anyhow::bail!(why);
+    }
+
     // Dogfood layout: project root Cargo.toml is source of truth for crate identity;
     // [lib].path often points at `build/lib.rs`.
     let lib_name = read_cargo_lib_name(&project_cargo)
