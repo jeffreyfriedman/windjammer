@@ -5789,6 +5789,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wj-float"
+version = "0.50.0"
+
+[[package]]
 name = "wj-gpu-worker"
 version = "0.50.0"
 dependencies = [
