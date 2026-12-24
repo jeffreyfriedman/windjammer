@@ -22,7 +22,7 @@ algo_primes_sieve.wj	3efc319cdbaf332c
 algo_roman_numerals.wj	bc2d3802bf646930
 algo_stack_calculator.wj	3b2451487988b13d
 algo_state_machine.wj	c81fe621b051378c
-algo_statistics.wj	aae8958c60f9e4e8
+algo_statistics.wj	07c4a230f89f20ce
 algo_temperature_table.wj	bf618d7dbcf5f4c5
 algo_tokenizer.wj	8dce30646415ba35
 algo_word_frequency.wj	044bf6fd3935459a
@@ -77,7 +77,7 @@ iter_collect_hashmap.wj	c948148686b40079
 iter_enumerate_zip.wj	8f234736347ed928
 iter_filter_map_flat.wj	0f741df26fd45bee
 iter_flat_map_chain.wj	730c30a6a7da630a
-iter_fold_sum.wj	06e17e5f72cd14b0
+iter_fold_sum.wj	9fad2d2b2f98c1fd
 iter_group_by_manual.wj	187c644f1ce15ee2
 iter_map_filter.wj	aaad820d156bed62
 iter_min_max_by.wj	94abe852f490ffce
@@ -110,7 +110,7 @@ pipe_basics.wj	fabe7255daab6550
 pipe_method_stage.wj	4b8f0c39c73fe5b3
 pipe_result_question.wj	6874afaa8d0ac113
 prog_bit_counting.wj	0f989f7900226b59
-prog_csv_parse.wj	e6fa8999a0fbc585
+prog_csv_parse.wj	567fdd617b4b4767
 prog_event_handlers.wj	05de9c2b964036c3
 prog_game_of_life.wj	783bb8f8ab2d5e6d
 prog_lru_cache.wj	8a4cb217a4c05046
@@ -146,7 +146,7 @@ struct_derive_debug_eq.wj	349c06404fd521c5
 struct_method_chain_mut.wj	cd82e1d38a503106
 struct_nested.wj	6adc2a0f7a255073
 struct_update_copy.wj	e6ff0f3eaabfab4d
-struct_with_vec_field.wj	11e5878584e875dc
+struct_with_vec_field.wj	ba56272ff7c73504
 testing_basic_test.wj	5a284e166eb86f6f
 testing_cases_test.wj	93a1ba08b2f23816
 testing_collections_test.wj	a608afbd58ebf101
