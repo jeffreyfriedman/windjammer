@@ -31,6 +31,8 @@ pub(crate) struct IdiomScratch {
     /// Parameters of an iterator adapter's closure, with the reference depth of their type from the adapter's
     /// declaration (`v.filter(|n| ..)`: `&&T`, `v.map(|x| ..)`: `&T`); operators dereference them to the value.
     pub(crate) adapter_closure_param_depth: std::collections::HashMap<String, usize>,
+    /// Closure parameters an adapter passes by reference (`filter(|p| ..)`: `&T`) over an item type that is not known.
+    pub(crate) adapter_closure_item_refs: Vec<String>,
     /// Names a type annotation in this file can refer to: items declared here and `use` imports.
     pub(crate) file_scope_type_names: HashSet<String>,
     /// True when the file has a glob import or nested `mod` (name scope is not tracked precisely).

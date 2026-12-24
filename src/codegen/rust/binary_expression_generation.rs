@@ -1385,6 +1385,32 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// The parameter `w` of an adapter's closure over text, compared with a text literal or a `&str`. The item is a
+    /// `&str` (`t.split(" ")`) or a `String` (`names.iter()`), and `*w` (one reference left at the most) compares with a
+    /// `&str` for both, where `**w` of a `&&str` is a `str` that does not. An ordering takes a view of the whole text.
+    fn text_view_of_closure_param(&self, op: &BinaryOp, expr: &Expression<'ast>, peer: &Expression<'ast>, generated: &str) -> Option<String> {
+        let Expression::Identifier { name, .. } = expr else { return None };
+        let peer_is_view = matches!(peer, Expression::Literal { value: Literal::String(_), .. })
+            || matches!(peer, Expression::Identifier { name: p, .. } if self.str_ref_optimized_params.contains(p.as_str()));
+        if !peer_is_view || generated.trim_start_matches('*') != name.as_str() {
+            return None;
+        }
+        let depth = match self.idiom.adapter_closure_param_depth.get(name.as_str()) {
+            Some(&depth) => {
+                let (declared, value) = crate::codegen::rust::method_call_expression_generation::reference_depth(self.local_var_types.get(name.as_str())?);
+                (declared == depth && crate::codegen::rust::types::is_windjammer_text_type(value)).then_some(depth)?
+            }
+            None if self.idiom.adapter_closure_item_refs.contains(name) => 2,
+            None => return None,
+        };
+        match op {
+            _ if depth < 2 => None,
+            BinaryOp::Eq | BinaryOp::Ne => Some(format!("{}{name}", "*".repeat(depth - 1))),
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => Some(format!("&{name}[..]")),
+            _ => None,
+        }
+    }
+
     /// An operand whose declared or inferred type is owned text (`String`, not a reference to one).
     fn owned_text_value(&self, e: &Expression<'ast>) -> bool {
         self.infer_expression_type(e)
@@ -1415,8 +1441,12 @@ impl<'ast> CodeGenerator<'ast> {
         (is_arithmetic, is_comparison): (bool, bool),
     ) -> (String, String) {
         if is_arithmetic || is_comparison {
-            left_str = self.deref_adapter_closure_param(left, right, left_str, is_comparison);
-            right_str = self.deref_adapter_closure_param(right, left, right_str, is_comparison);
+            (left_str, right_str) = (
+                self.text_view_of_closure_param(op, left, right, &left_str)
+                    .unwrap_or_else(|| self.deref_adapter_closure_param(left, right, left_str, is_comparison)),
+                self.text_view_of_closure_param(op, right, left, &right_str)
+                    .unwrap_or_else(|| self.deref_adapter_closure_param(right, left, right_str, is_comparison)),
+            );
         }
         if matches!(op, BinaryOp::Add)
             && (self.is_text_slice_expr(left) || self.is_str_slice_local(left))
