@@ -697,8 +697,8 @@ impl<'ast> CodeGenerator<'ast> {
                             && left_ty == IntType::I64
                             && right_ty == IntType::I64
                             && (left_is_int_literal || right_is_int_literal)
-                            && (self.wj_int_coord_builder_operand(left)
-                                || self.wj_int_coord_builder_operand(right)
+                            && (self.i32_coord_operand_beside(left, right)
+                                || self.i32_coord_operand_beside(right, left)
                                 || self.arithmetic_prefers_i32_ambiguous_int_local(left)
                                 || self.arithmetic_prefers_i32_ambiguous_int_local(right)
                                 || self.expression_is_codegen_i32(left)
@@ -832,9 +832,9 @@ impl<'ast> CodeGenerator<'ast> {
                                     // Unit/i32 builders demote bare `int` arith to i32 — but not
                                     // when an i64 local (channel job payload) is the non-literal.
                                     let left_is_payload = !left_is_int_literal
-                                        && !self.wj_int_coord_builder_operand(left);
+                                        && !self.i32_coord_operand_beside(left, right);
                                     let right_is_payload = !right_is_int_literal
-                                        && !self.wj_int_coord_builder_operand(right);
+                                        && !self.i32_coord_operand_beside(right, left);
                                     let i64_entity_peer = is_comparison
                                         && ((left_is_int_literal
                                             && self.comparison_should_prefer_i64_over_i32(
@@ -853,14 +853,14 @@ impl<'ast> CodeGenerator<'ast> {
                                     && self.function_prefers_i32_coord_locals()
                                     && left_ty == IntType::I64
                                     && right_ty == IntType::I32
-                                    && self.wj_int_coord_builder_operand(left)
+                                    && self.i32_coord_operand_beside(left, right)
                                 {
                                     promoted = IntType::I32;
                                 } else if is_arithmetic
                                     && self.function_prefers_i32_coord_locals()
                                     && left_ty == IntType::I32
                                     && right_ty == IntType::I64
-                                    && self.wj_int_coord_builder_operand(right)
+                                    && self.i32_coord_operand_beside(right, left)
                                 {
                                     promoted = IntType::I32;
                                 }
