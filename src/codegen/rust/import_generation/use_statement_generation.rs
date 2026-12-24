@@ -103,17 +103,21 @@ impl CodeGenerator<'_> {
                 .replace('.', "::")
                 .trim_end_matches("::")
                 .to_string();
-            return format!("{}use {}::*;\n", pub_prefix, rust_path);
+            let module = self.sibling_module_path(&rust_path).unwrap_or(rust_path);
+            return format!("{}use {}::*;\n", pub_prefix, module);
         }
 
         // Handle braced imports: module::{A, B, C} or module.{A, B, C}
         if (full_path.contains("::{") || full_path.contains(".{")) && full_path.contains('}') {
             // Try :: separator first, then . separator
             if let Some((base, items)) = full_path.split_once("::{") {
-                return format!("{}use {}::{{{};\n", pub_prefix, base, items);
+                let base = base.replace('.', "::");
+                let module = self.sibling_module_path(&base).unwrap_or(base);
+                return format!("{}use {}::{{{};\n", pub_prefix, module, items);
             } else if let Some((base, items)) = full_path.split_once(".{") {
                 let rust_base = base.replace('.', "::");
-                return format!("{}use {}::{{{};\n", pub_prefix, rust_base, items);
+                let module = self.sibling_module_path(&rust_base).unwrap_or(rust_base);
+                return format!("{}use {}::{{{};\n", pub_prefix, module, items);
             }
         }
 
@@ -272,21 +276,7 @@ impl CodeGenerator<'_> {
         }
 
         // TDD FIX: Detect sibling modules dynamically by checking file existence
-        let is_sibling_module_file = if is_in_subdirectory {
-            if let Some(parent_dir) = self.current_wj_file.parent() {
-                let potential_wj_file = parent_dir.join(format!("{}.wj", first_segment));
-                let potential_rs_file = parent_dir.join(format!("{}.rs", first_segment));
-                let potential_subdir = parent_dir.join(first_segment);
-
-                potential_wj_file.exists()
-                    || potential_rs_file.exists()
-                    || potential_subdir.is_dir()
-            } else {
-                false
-            }
-        } else {
-            false
-        };
+        let is_sibling_module_file = is_in_subdirectory && self.is_module_beside(first_segment);
 
         let is_actual_module_file = if is_sibling_module_file {
             !is_directory_prefix && first_segment != "super" && first_segment != "self"
@@ -297,16 +287,7 @@ impl CodeGenerator<'_> {
         let _is_sibling_module =
             is_directory_prefix || is_actual_module_file || first_segment == "super";
 
-        // Calculate import prefix for nested output structures
-        let import_prefix = if self.is_module {
-            if let Some(nesting_level) = self.get_import_prefix_for_nested_output() {
-                "super::".repeat(nesting_level)
-            } else {
-                "crate::".to_string()
-            }
-        } else {
-            "crate::".to_string()
-        };
+        let import_prefix = self.import_prefix();
 
         if let Some(alias_name) = alias {
             if is_directory_prefix {
@@ -387,6 +368,43 @@ impl CodeGenerator<'_> {
 }
 
 impl CodeGenerator<'_> {
+    /// The path from the file being generated to the root of the generated modules, nested output included.
+    fn import_prefix(&self) -> String {
+        match self.get_import_prefix_for_nested_output().filter(|_| self.is_module) {
+            Some(nesting_level) => "super::".repeat(nesting_level),
+            None => "crate::".to_string(),
+        }
+    }
+
+    /// `module` (`model`, `shapes::round`) as a glob or a group import has to name it (`use model::*`, `use model::{P, one}`)
+    /// when its first name is a module beside this file: where the import of one item of it starts, too. `None` when the
+    /// path stands as it is written.
+    fn sibling_module_path(&self, module: &str) -> Option<String> {
+        let first = module.split("::").next().unwrap_or("");
+        let named_from_a_root = matches!(first, "crate" | "self" | "super" | "std");
+        if named_from_a_root || self.idiom.dependency_crates.contains(first) || self.inline_module_names.contains(first) {
+            return None;
+        }
+        let is_folder = !self.is_child_module_of_mod_rs_dir(first)
+            && self.output_module_dirs().is_some_and(|dirs| {
+                self.source_module_has_dir_child(&dirs[..dirs.len().saturating_sub(1)], first)
+            });
+        if is_folder {
+            let member = format!("{module}::*");
+            let from_here = self.rust_use_path_from_current_file(&member);
+            let path = from_here.unwrap_or_else(|| self.import_prefix() + &member);
+            return path.strip_suffix("::*").map(str::to_string);
+        }
+        self.is_module_beside(first).then(|| format!("{}::{module}", self.sibling_module_scope()))
+    }
+
+    /// Does the module `name` stand beside this file, as a file or as a folder?
+    fn is_module_beside(&self, name: &str) -> bool {
+        self.current_wj_file.parent().is_some_and(|folder| {
+            folder.join(format!("{name}.wj")).exists() || folder.join(format!("{name}.rs")).exists() || folder.join(name).is_dir()
+        })
+    }
+
     /// Path root under which a sibling `.wj` module file is reachable from the file being generated:
     /// the crate root for `main.wj` (a sibling is a crate-level module, never `super::`), `self` from a
     /// `mod.rs`, `super` from any other module file.
