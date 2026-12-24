@@ -194,6 +194,23 @@ fn only_the_five_newest_backups_are_kept() {
     assert_eq!(baks.len(), 5, "{baks:?}");
 }
 
+/// t-410da3: with no `--to`, install-dev installs into `$CARGO_HOME/bin` under the platform's executable name
+/// (`wj.exe` on Windows; it used to write an extension-less `wj` there, which PATH lookup never finds).
+#[test]
+fn the_default_destination_uses_the_platform_executable_name() {
+    let cargo_home = tempfile::tempdir().unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .arg("install-dev")
+        .env("CARGO_HOME", cargo_home.path())
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    let want = format!("wj{}", std::env::consts::EXE_SUFFIX);
+    assert_eq!(entries(&cargo_home.path().join("bin")), vec![want.clone()]);
+    let v = Command::new(cargo_home.path().join("bin").join(&want)).arg("--version").output().unwrap();
+    assert!(v.status.success(), "the installed {want} must run");
+}
+
 #[test]
 fn the_running_binary_installs_and_the_copy_reports_the_same_identity() {
     let dst = tempfile::tempdir().unwrap();

@@ -42,7 +42,7 @@ The filter `architecture` matches every test in `tests/architecture.rs` and the 
 
 ## Ratchets are inequalities
 
-Design: `[consumer]/design/generated-files-out-of-git.md`, step 3. Ceiling files stay in git; the gate asks `measured <= ceiling` and nothing else. Being below a ceiling prints a `can tighten` note and never fails a PR.
+Design: `internal-docs/design/generated-files-out-of-git.md`, step 3. Ceiling files stay in git; the gate asks `measured <= ceiling` and nothing else. Being below a ceiling prints a `can tighten` note and never fails a PR.
 
 - **Guard.** With `WJ_RATCHET_BASE=<merge-base sha>` (exported by `scripts/lib/ratchet-base.sh`, which `scripts/merge_gate.sh` sources) each ceiling file is compared row by row with `git show <base>:<path>`, and each family's measurement at HEAD is compared with its measurement at the base (`git archive` into a scratch tree). A row may not rise above its base value, and measured may not rise above the base measurement, so slack left by an improvement cannot be reused. Without the variable the guards print `ratchet note: no merge-base` and the ceiling files alone gate. Code: `tests/common/ratchet.rs`, `tests/ratchet_guard_test.rs`.
 - **Raising on purpose.** Put `# ratchet-raise <value>: <reason>` on the line above the row. The marker must be new relative to the base and its value must cover the row.

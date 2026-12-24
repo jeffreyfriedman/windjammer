@@ -42,6 +42,8 @@ pub struct FuncDef {
 }
 
 pub struct StructDef {
+    /// The module that declares it: its field types are names written there.
+    pub module: usize,
     pub fields: Rc<[(&'static str, Type)]>,
     /// The type and field names, interned: every instance built from a literal shares them.
     pub rc_name: Rc<str>,
@@ -65,6 +67,8 @@ pub enum VariantKind {
 }
 
 pub struct EnumDef {
+    /// The module that declares it: its payload types are names written there.
+    pub module: usize,
     pub variants: Vec<VariantDef>,
     /// The type and variant names, interned: every value built by `make_variant` shares them.
     pub rc_name: Rc<str>,

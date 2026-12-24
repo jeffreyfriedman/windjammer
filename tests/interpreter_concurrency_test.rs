@@ -19,7 +19,8 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
@@ -312,4 +313,115 @@ fn main() {
 "#;
     let o = run(src, &[]);
     assert_eq!(o.stdout, "6 15\n", "{}", o.stderr);
+}
+
+/// The program's output, or `None` when it is still running after a minute (it is stopped then).
+fn run_unless_hung(src: &str, seed: u64) -> Option<String> {
+    let dir = TempDir::new().unwrap();
+    let f = dir.path().join("prog.wj");
+    fs::write(&f, src).unwrap();
+    let mut child = Command::new(WJ)
+        .args([
+            "run",
+            "--interpret",
+            "--no-lint",
+            "--sched-seed",
+            &seed.to_string(),
+        ])
+        .arg(&f)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(60) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let o = child.wait_with_output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    Some(String::from_utf8_lossy(&o.stdout).into())
+}
+
+/// A loop that polls a lock or an atomic for another thread's work ends, as it does compiled: the polling thread gives
+/// the others a turn, and time passes for a holder that sleeps.
+#[test]
+fn a_polling_loop_lets_the_thread_it_waits_for_run() {
+    let program = |before: &str, work: &str, poll: &str| {
+        format!(
+            "use std::sync\nuse std::sync::atomic::{{AtomicBool, Ordering}}\nuse std::sync::{{Arc, Mutex}}\nuse std::thread\nuse std::time::Duration\n\n\
+             fn main() {{\n    {before}\n    let h = thread::spawn(move || {{\n        {work}\n    }})\n    \
+             loop {{\n        let mut done = false\n        {poll}\n        if done {{ break }}\n    }}\n    \
+             println(\"done\")\n}}\n"
+        )
+    };
+    let lock = "let m = sync::arc_mutex(0 as int)\n    let c = m.clone()";
+    let set = "let mut g = sync::lock(c)\n        *g = 5";
+    let slow = "let mut g = sync::lock(c)\n        thread::sleep(Duration::from_millis(20))\n        *g = 5";
+    let late = "thread::sleep(Duration::from_millis(20))\n        let mut g = sync::lock(c)\n        *g = 5";
+    let try_fn = "match sync::try_lock(m) {\n            Some(g) => { done = *g == 5 },\n            None => {},\n        }";
+    let try_method = "match m.try_lock() {\n            Ok(g) => { done = *g == 5 },\n            Err(_) => {},\n        }";
+    let lock_fn = "done = *sync::lock(m) == 5";
+    let flag = "let m = Arc::new(AtomicBool::new(false))\n    let c = m.clone()";
+    let store = "thread::sleep(Duration::from_millis(20))\n        c.store(true, Ordering::SeqCst)";
+    let load = "done = m.load(Ordering::SeqCst)";
+    let cases = [
+        ("sync::try_lock", lock, set, try_fn),
+        ("sync::try_lock, the holder sleeps", lock, slow, try_fn),
+        (
+            "sync::try_lock, the other thread sleeps first",
+            lock,
+            late,
+            try_fn,
+        ),
+        ("Mutex::try_lock", lock, slow, try_method),
+        ("sync::lock", lock, set, lock_fn),
+        (
+            "sync::lock, the other thread sleeps first",
+            lock,
+            late,
+            lock_fn,
+        ),
+        ("AtomicBool::load", flag, store, load),
+    ];
+    // side by side, so that a failure takes a minute, not one for each case
+    let hung: Vec<String> = std::thread::scope(|s| {
+        let runs: Vec<_> = cases
+            .iter()
+            .flat_map(|case| [(case, 0), (case, 3)])
+            .map(|(&(name, before, work, poll), seed)| {
+                let src = program(before, work, poll);
+                (
+                    format!("{name}, seed {seed}"),
+                    s.spawn(move || run_unless_hung(&src, seed)),
+                )
+            })
+            .collect();
+        runs.into_iter()
+            .filter_map(|(case, run)| match run.join().unwrap() {
+                Some(out) => {
+                    assert_eq!(out, "done\n", "{case}");
+                    None
+                }
+                None => Some(case),
+            })
+            .collect()
+    });
+    assert!(hung.is_empty(), "never ended: {hung:?}");
+}
+
+/// Locking a lot is not polling: up to `POLLS_PER_TURN` (`sched.rs`) synchronization points in a row, `main` still runs
+/// on before the threads it started.
+#[test]
+fn a_thread_that_locks_a_lot_keeps_its_turn() {
+    let src = "use std::sync\nuse std::thread\n\nfn main() {\n    let m = sync::arc_mutex(0 as int)\n    let h = thread::spawn(move || println(\"thread\"))\n    for i in 0..5000 {\n        let mut g = sync::lock(m)\n        *g += 1\n    }\n    println(\"main ${*sync::lock(m)}\")\n    h.join().unwrap()\n}\n";
+    assert_eq!(
+        run_unless_hung(src, 0).as_deref(),
+        Some("main 5000\nthread\n")
+    );
 }

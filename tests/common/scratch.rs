@@ -9,6 +9,9 @@
 //! per-process scratch directory.
 #![allow(dead_code)]
 
+#[path = "plain_paths.rs"]
+mod plain_paths;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -26,8 +29,9 @@ impl Scratch {
         let path = std::env::temp_dir().join(format!("wj-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).expect("create scratch dir");
-        // Canonical (macOS: /var -> /private/var) so callers never need to shadow it with a plain PathBuf.
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        // Canonical (macOS: /var -> /private/var) so callers never need to shadow it with a plain PathBuf, and without
+        // the `\\?\` prefix that Windows adds, which git, node and other child processes do not read as a path.
+        let path = plain_paths::plain(std::fs::canonicalize(&path).unwrap_or(path));
         Scratch { path }
     }
 
@@ -37,6 +41,11 @@ impl Scratch {
 
     pub fn join(&self, p: impl AsRef<Path>) -> PathBuf {
         self.path.join(p)
+    }
+
+    /// The `file://` URL of the directory, right on every OS.
+    pub fn file_url(&self) -> String {
+        plain_paths::file_url(&self.path)
     }
 
     pub fn keep_requested() -> bool {

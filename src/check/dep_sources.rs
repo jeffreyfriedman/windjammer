@@ -56,9 +56,41 @@ fn dependency_files(manifest_dir: &Path) -> Vec<(graph::DepNode, Vec<SourceFile>
     out
 }
 
+/// The root folder and the source files of each Windjammer dependency.
+pub fn source_files(manifest_dir: &Path) -> Vec<(PathBuf, Vec<SourceFile>)> {
+    dependency_files(manifest_dir).into_iter().filter_map(|(n, files)| Some((n.root?, files))).collect()
+}
+
 /// Paths of every dependency source file plus its `wj.toml` (inputs of the check cache key).
 pub fn input_paths(manifest_dir: &Path) -> Vec<PathBuf> {
     dependency_files(manifest_dir).into_iter().flat_map(|(_, fs)| fs.into_iter().map(|f| f.file)).collect()
+}
+
+/// Every Windjammer source file of every Windjammer dependency (reachable from its entry or not, tests left out) and
+/// every Rust crate surface (`.wji`) it carries: what `check::internal_std` reads, and inputs of the check cache key.
+pub fn all_source_paths(manifest_dir: &Path) -> Vec<PathBuf> {
+    let Ok(nodes) = graph::resolve(manifest_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for n in nodes.into_iter().filter(|n| n.kind == DepKind::Windjammer) {
+        if let Some(src) = n.source_root() {
+            let files = wj_files_under(&src).unwrap_or_default();
+            out.extend(files.into_iter().filter(|f| {
+                !crate::test_module_gate::is_test_source_path(f.strip_prefix(&src).unwrap_or(f))
+            }));
+        }
+        if let Some(root) = &n.root {
+            out.extend(
+                crate::package::rust_surface::surface_files(root)
+                    .into_iter()
+                    .filter(|p| p.extension().is_some_and(|e| e == "wji")),
+            );
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 pub fn load(manifest_dir: &Path) -> Vec<DepSource> {

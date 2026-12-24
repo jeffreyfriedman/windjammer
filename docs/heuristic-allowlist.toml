@@ -41,7 +41,7 @@
 
 "src/analyzer/self_dispatch_for_loops.rs" = 2
 
-"src/analyzer/signature_registry.rs" = 14
+"src/analyzer/signature_registry.rs" = 6
 
 "src/analyzer/spawn_capture.rs" = 4
 
@@ -172,8 +172,6 @@
 "src/codegen/rust/macro_conversion.rs" = 7
 
 "src/codegen/rust/match_statement_generation.rs" = 1
-
-"src/codegen/rust/method_call_analyzer/mod.rs" = 1
 
 "src/codegen/rust/method_call_expression_generation/arguments.rs" = 4
 

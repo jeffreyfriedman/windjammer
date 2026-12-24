@@ -126,7 +126,7 @@ impl Device {
         self.backend.caps().shader_f16
     }
 
-    /// `shader-f16` is required by axiom v0.1: an `Err` naming the adapter when it is missing.
+    /// `shader-f16` is required by downstream compute projects: an `Err` naming the adapter when it is missing.
     pub fn require_shader_f16(&self) -> Result<(), String> {
         if self.supports_shader_f16() {
             Ok(())
