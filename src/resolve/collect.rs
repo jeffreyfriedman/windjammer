@@ -83,8 +83,9 @@ pub struct Collected<'a> {
     pub script_root: bool,
     /// While set, lookups skip the implicit child re-export rule (ADR-0040); `reexports.rs` flips it to find reliance.
     pub(crate) explicit_only: std::cell::Cell<bool>,
-    /// `lookup_in_module` answers, solved per strongly connected component of the glob graph (see `lookup.rs` and
-    /// docs/design/resolve-lookup-memo.md): each (module, name, namespace, `explicit_only`) is computed once.
+    /// `lookup_in_module` answers, solved per strongly connected component of the keys that read each other (see
+    /// `lookup.rs` and docs/design/resolve-lookup-memo.md): each (module, name, namespace, `explicit_only`) is filed
+    /// once, with the one answer of its component.
     pub(crate) lookup_memo: super::lookup::LookupMemo,
 }
 

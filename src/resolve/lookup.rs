@@ -1,6 +1,8 @@
 //! Scope lookup: items, imports (explicit, aliased, glob, re-exported) and `crate`/`self`/`super`.
 //!
-//! Lookup is lazy and cycle-guarded; it never consults methods (those live in impls).
+//! Lookup is lazy; it never consults methods (those live in impls). Lookups that read each other in a cycle are
+//! answered together, as one strongly connected component (`Collected::visit`,
+//! docs/design/resolve-lookup-memo.md).
 
 use super::collect::{base_type_name, Collected};
 use super::def::{Def, DefId, DefKind};
@@ -21,224 +23,246 @@ pub enum Found {
     External(Vec<String>),
 }
 
-type Guard = Vec<(DefId, String, Ns)>;
+/// The keys being answered, oldest first: the solver's stack (`Collected::visit`). A lookup from outside starts an
+/// empty one.
+type Guard = Vec<Open>;
 
 /// A lookup answer per name, keyed by (module, namespace, `explicit_only`): a hit borrows the name and allocates nothing.
 type ByName<T> = HashMap<String, HashMap<(DefId, Ns, bool), T>>;
 
-/// The guard positions a computation cut at (read a key on the guard as empty) or leaned on through an answer it read
-/// that did: sorted, without repeats. Positions are only compared with the guard as it stands; a position whose frame
-/// has closed is never read as a live one (`Reuse`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct Cuts(Vec<usize>);
-
-impl Cuts {
-    fn add(&mut self, at: usize) {
-        if let Err(i) = self.0.binary_search(&at) {
-            self.0.insert(i, at);
-        }
-    }
-
-    fn join(&mut self, other: &Cuts) {
-        for &at in &other.0 {
-            self.add(at);
-        }
-    }
-
-    /// The cuts at frames below `slot`.
-    fn below(&self, slot: usize) -> Cuts {
-        Cuts(self.0.iter().copied().take_while(|&at| at < slot).collect())
-    }
-
-    fn lowest(&self) -> Option<usize> {
-        self.0.first().copied()
-    }
-
-    fn highest(&self) -> Option<usize> {
-        self.0.last().copied()
-    }
+/// What an open key waits on after an evaluation: a rule for "nothing found" that cannot be applied while the keys it
+/// read may still grow (`LookupMemo::empty_is_certain`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Wait {
+    No,
+    /// Only "no glob finds the name": if the key is still empty when its component settles, its fallback applies (with
+    /// this external glob path). That needs no evaluation.
+    Fallback(Option<Vec<String>>),
+    /// Any other rule (a named import or a path segment that found nothing): when its component settles, the key is
+    /// evaluated again with what is empty taken as empty.
+    Decide,
 }
 
-/// When an answer may be read again instead of computed: recorded with the answer when its component is answered,
-/// and changed only when a frame it leans on closes. Nothing is inferred later from guard positions whose frames have
-/// closed and been reused.
+/// One read of an open key: its stack position, whether a glob read it (the reader's answer then includes the key's
+/// whole answer), and how many answers of the key the reader has taken into account (answers only grow, so the count
+/// is a version).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Read {
+    node: usize,
+    glob: bool,
+    len: usize,
+}
+
+/// A key (module, name, namespace) whose answer is not final: one entry of the solver's stack. As in Tarjan's
+/// algorithm, a key stays on the stack until its strongly connected component is answered.
+pub(crate) struct Open {
+    module: DefId,
+    name: String,
+    ns: Ns,
+    /// The lowest stack position this key is known to reach (Tarjan's low link).
+    low: usize,
+    /// The answer so far. It only grows.
+    value: Vec<Found>,
+    /// What the latest strict evaluation waits on.
+    wait: Wait,
+    /// The open keys it reads, sorted by (position, glob).
+    reads: Vec<Read>,
+    /// The open keys that read it, as (position, glob).
+    readers: Vec<(usize, bool)>,
+    /// Its answer grew and its readers have not been told.
+    grew: bool,
+    /// A key it read by name grew: it is evaluated again.
+    dirty: bool,
+    /// Its fallback has been applied (`Wait::Fallback`).
+    fell_back: bool,
+    /// The keys its latest decision read by name, as (position, answers seen). `None` until it is decided.
+    decided: Option<Vec<(usize, usize)>>,
+}
+
+/// What one evaluation of a key has seen so far (`Collected::evaluate`).
+#[derive(Default)]
+struct Scope {
+    /// The open keys read.
+    reads: Vec<Read>,
+    /// An open key was read since the innermost `LookupMemo::window` opened: an empty result may still grow.
+    unsettled: bool,
+    /// A rule for "nothing found" was held back (`LookupMemo::empty_is_certain`).
+    held: bool,
+    /// A decision: an empty result is taken as empty even when it read open keys.
+    decide: bool,
+    /// The lookups being made find the front of a longer path (`LookupMemo::path_front`).
+    front: bool,
+}
+
+/// Which evaluation an `Eval` comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reuse {
-    /// Not answered yet: the module is on the solve's stack (Tarjan), its key on the guard.
-    Open,
-    /// No cut: the same from any guard.
-    Always,
-    /// Cut only at its own frames (a cycle back to one of its keys): what a fresh lookup computes. A caller with keys
-    /// on the guard may stand on that cycle and see it cut elsewhere, so it is read only from an empty guard.
-    FromEmptyGuard,
-    /// Cut only at frames still open below its own, the highest at this guard position: read while that frame (and so
-    /// every frame below it) is open, and the reader inherits the cuts.
-    WhileOpen(usize),
-    /// Never read again: it cut at an open ancestor and at its own frames (once those close, no guard state matches
-    /// the one it was computed under), or a frame it leaned on has closed.
-    Never,
+enum Pass {
+    /// Rules for "nothing found" apply only to results that cannot grow.
+    Strict,
+    /// A decision of a settled component: what is empty is taken as empty.
+    Decide,
+    /// The fallback of a key that only waited on "no glob finds the name".
+    Fallback,
 }
 
-impl Reuse {
-    /// The reuse of an answer computed with its key at guard position `slot` and cut at `cuts`.
-    fn of(cuts: &Cuts, slot: usize) -> Reuse {
-        match (cuts.lowest(), cuts.highest()) {
-            (Some(low), _) if low >= slot => Reuse::FromEmptyGuard,
-            (_, Some(high)) if high < slot => Reuse::WhileOpen(high),
-            (Some(_), _) => Reuse::Never,
-            (None, _) => Reuse::Always,
-        }
-    }
+/// The result of one evaluation of a key.
+struct Eval {
+    pass: Pass,
+    out: Vec<Found>,
+    reads: Vec<Read>,
+    wait: Wait,
 }
 
-/// The memo of `lookup_in_module` (docs/design/resolve-lookup-memo.md). Glob imports are solved per strongly connected
-/// component of the glob graph, so each (module, name, namespace) is computed once.
+/// The memo of `lookup_in_module` and the state of its solver (docs/design/resolve-lookup-memo.md). Lookups are
+/// solved per strongly connected component of the keys that read each other, so every answer is final when it is
+/// filed and is the same whichever key of its component was asked first.
+#[derive(Default)]
 pub(crate) struct LookupMemo {
-    /// Answers kept for good (`Reuse::Always`, `cyclic` false; `Reuse::FromEmptyGuard`, `cyclic` true). An acyclic
-    /// answer is the same from any caller; a cyclic one is read only from an empty guard, and other callers compute it
-    /// again.
-    done: RefCell<ByName<(Vec<Found>, bool)>>,
-    /// Answers that lean on cuts at open frames below their own (`Reuse::WhileOpen`): valid while the highest of those
-    /// frames is open, dropped when it closes. A lookup that reads one inherits its cuts.
-    provisional: RefCell<ByName<(Vec<Found>, Cuts)>>,
-    /// The cuts of the current measurement (`cuts_of`).
-    cuts: RefCell<Cuts>,
-    /// Lookups computed (not answered from the memo): the bound the must-fail test pins.
+    /// Final answers, filed a whole component at a time.
+    done: RefCell<ByName<Vec<Found>>>,
+    /// The stack position of each open key, by name, then (module, namespace).
+    open: RefCell<HashMap<String, HashMap<(DefId, Ns), usize>>>,
+    /// Stack positions of the open keys with `grew` or `dirty` set, in the order they were set.
+    work: RefCell<Vec<usize>>,
+    /// The evaluation in progress.
+    scope: RefCell<Scope>,
+    /// Evaluations of a key: every lookup not answered from the memo, and every repeat while its component is
+    /// solved. The work the bound tests pin.
     pub(crate) computed: Cell<u64>,
-}
-
-impl Default for LookupMemo {
-    fn default() -> Self {
-        LookupMemo {
-            done: Default::default(),
-            provisional: Default::default(),
-            cuts: Default::default(),
-            computed: Cell::new(0),
-        }
-    }
 }
 
 impl LookupMemo {
     pub(crate) fn clear(&self) {
         self.done.borrow_mut().clear();
-        self.provisional.borrow_mut().clear();
+        self.open.borrow_mut().clear();
+        self.work.borrow_mut().clear();
     }
 
-    fn cut_at(&self, cuts: &Cuts) {
-        self.cuts.borrow_mut().join(cuts);
-    }
-
-    /// Run `f` and return the cuts it made. The enclosing measurement still sees them.
-    fn cuts_of<T>(&self, f: impl FnOnce() -> T) -> (T, Cuts) {
-        let outer = self.cuts.replace(Cuts::default());
-        let out = f();
-        let inner = self.cuts.replace(outer);
-        self.cut_at(&inner);
-        (out, inner)
-    }
-
-    /// Drop the provisional answers that lean on guard position `from` or above: those frames are gone.
-    fn drop_provisional_from(&self, from: usize) {
-        let mut prov = self.provisional.borrow_mut();
-        if !prov.is_empty() {
-            for by_key in prov.values_mut() {
-                by_key.retain(|_, (_, cuts)| cuts.highest().is_some_and(|high| high < from));
-            }
-            prov.retain(|_, by_key| !by_key.is_empty());
-        }
-    }
-
-    /// Keep the answers of a component as its `reuse` allows: for good (`Always`, `FromEmptyGuard`), provisional at
-    /// its `cuts` (`WhileOpen`), or not at all (`Never`).
-    fn keep(
-        &self,
-        name: &str,
-        ns: Ns,
-        explicit_only: bool,
-        reuse: Reuse,
-        cuts: &Cuts,
-        answers: impl Iterator<Item = (DefId, Vec<Found>)>,
-    ) {
-        match reuse {
-            Reuse::Always | Reuse::FromEmptyGuard => {
-                let cyclic = reuse == Reuse::FromEmptyGuard;
-                let mut done = self.done.borrow_mut();
-                let by_key = done.entry(name.to_string()).or_default();
-                for (module, answer) in answers {
-                    by_key.insert((module, ns, explicit_only), (answer, cyclic));
-                }
-            }
-            Reuse::WhileOpen(_) => {
-                let mut prov = self.provisional.borrow_mut();
-                let by_key = prov.entry(name.to_string()).or_default();
-                for (module, answer) in answers {
-                    by_key.insert((module, ns, explicit_only), (answer, cuts.clone()));
-                }
-            }
-            Reuse::Open | Reuse::Never => {}
-        }
-    }
-
-    /// A known answer for the key, or `None` when it must be computed. A key on the guard is a cycle cut: empty.
-    fn known(
-        &self,
-        module: DefId,
-        name: &str,
-        ns: Ns,
-        explicit_only: bool,
-        guard: &Guard,
-    ) -> Option<Vec<Found>> {
-        let k = (module, ns, explicit_only);
-        if let Some((hit, cyclic)) = self.done.borrow().get(name).and_then(|m| m.get(&k)) {
-            if !*cyclic || guard.is_empty() {
-                return Some(hit.clone());
-            }
-        }
-        let prov = self
-            .provisional
+    fn done(&self, module: DefId, name: &str, ns: Ns, explicit_only: bool) -> Option<Vec<Found>> {
+        self.done
             .borrow()
             .get(name)
-            .and_then(|m| m.get(&k))
-            .cloned();
-        if let Some((hit, cuts)) = prov {
-            self.cut_at(&cuts);
-            return Some(hit);
+            .and_then(|by_key| by_key.get(&(module, ns, explicit_only)))
+            .cloned()
+    }
+
+    /// The stack position of the key when it is open.
+    fn open_at(&self, module: DefId, name: &str, ns: Ns, guard: &Guard) -> Option<usize> {
+        let at = *self.open.borrow().get(name)?.get(&(module, ns))?;
+        let node = guard.get(at)?;
+        (node.module == module && node.ns == ns && node.name == name).then_some(at)
+    }
+
+    fn set_open(&self, module: DefId, name: &str, ns: Ns, at: usize) {
+        let mut open = self.open.borrow_mut();
+        match open.get_mut(name) {
+            Some(by_key) => {
+                by_key.insert((module, ns), at);
+            }
+            None => {
+                open.insert(name.to_string(), HashMap::from([((module, ns), at)]));
+            }
         }
-        let at = guard
-            .iter()
-            .position(|(m, n, s)| *m == module && *s == ns && n == name)?;
-        self.cuts.borrow_mut().add(at);
-        Some(Vec::new())
+    }
+
+    /// File the final answer of a key and take it off the open index.
+    fn file(&self, key: (DefId, &str, Ns), explicit_only: bool, answer: Vec<Found>) {
+        let (module, name, ns) = key;
+        let mut open = self.open.borrow_mut();
+        let emptied = open.get_mut(name).is_some_and(|by_key| {
+            by_key.remove(&(module, ns));
+            by_key.is_empty()
+        });
+        if emptied {
+            open.remove(name);
+        }
+        let mut done = self.done.borrow_mut();
+        match done.get_mut(name) {
+            Some(by_key) => {
+                by_key.insert((module, ns, explicit_only), answer);
+            }
+            None => {
+                let by_key = HashMap::from([((module, ns, explicit_only), answer)]);
+                done.insert(name.to_string(), by_key);
+            }
+        }
+    }
+
+    /// The evaluation in progress read the open key at `node`, which had `len` answers.
+    fn note_read(&self, node: usize, glob: bool, len: usize) {
+        let mut scope = self.scope.borrow_mut();
+        scope.reads.push(Read { node, glob, len });
+        scope.unsettled = true;
+    }
+
+    /// Say whether the lookups that follow find the front of a longer path: what they answer is not an answer of the
+    /// key being evaluated, but gets more segments (`a` in `use a::b`, or the target of `use a::*`). Returns the
+    /// state to restore.
+    ///
+    /// For the front of a path, an open key answers with its program definitions only (`Collected::read_key`). An
+    /// outside path with more segments is a longer outside path, so a component that fed its own outside answers
+    /// back as path fronts would never stop growing (`use a::a` would answer `a::a`, `a::a::a`, ...). The front then
+    /// reads as not found, as it did when the walk cut every cycle. An outside answer that is read whole (the `g` of
+    /// `use a::g`) passes through unchanged, so the answers a component can hold are a fixed, finite set.
+    fn path_front(&self, on: bool) -> bool {
+        std::mem::replace(&mut self.scope.borrow_mut().front, on)
+    }
+
+    fn at_path_front(&self) -> bool {
+        self.scope.borrow().front
+    }
+
+    /// Open a window: `Scope::unsettled` then tells whether the lookups made since read an open key. Returns the
+    /// enclosing window's state, for `close_window`.
+    fn window(&self) -> bool {
+        std::mem::replace(&mut self.scope.borrow_mut().unsettled, false)
+    }
+
+    /// Close a window: what it read, the enclosing window read too.
+    fn close_window(&self, outer: bool) {
+        self.scope.borrow_mut().unsettled |= outer;
+    }
+
+    /// The result of the current window is empty: may the rule for "nothing found" be applied? Yes when the window
+    /// read no open key (the result is final), and in a decision. Otherwise the rule is held back: the caller answers
+    /// nothing for now, and the key waits (`Wait::Decide`).
+    fn empty_is_certain(&self) -> bool {
+        let mut scope = self.scope.borrow_mut();
+        if !scope.unsettled || scope.decide {
+            return true;
+        }
+        scope.held = true;
+        false
+    }
+
+    /// Like `empty_is_certain`, for "no glob finds the name": holding it back is not recorded, because the key's
+    /// fallback can be applied later without evaluating it again (`Wait::Fallback`).
+    fn no_glob_is_certain(&self) -> bool {
+        let scope = self.scope.borrow();
+        !scope.unsettled || scope.decide
     }
 }
 
-/// One module of a glob-component solve (`Collected::solve_globs`).
-struct GlobNode {
-    module: DefId,
-    /// The guard position of this node's key while its component is unanswered.
-    slot: usize,
-    /// The cuts of its own visit and glob steps; once answered, its component's cuts.
-    cuts: Cuts,
-    /// Whether a later glob step of the same solve may read this node's answer (`Open` until it is answered).
-    reuse: Reuse,
-    /// Items and named imports: when any, they shadow every glob and the node has no glob edges.
-    direct: Vec<Found>,
-    /// What each glob target gives, in `use` order.
-    steps: Vec<Step>,
-    /// The last glob of an external crate (`use std::*`), the fallback when no glob finds the name in the program.
-    external: Option<Vec<String>>,
-    low: usize,
-    component: usize,
-    answer: Vec<Found>,
+/// Add to `value` the answers of `more` it does not have. True when it grew.
+fn merge(value: &mut Vec<Found>, more: Vec<Found>) -> bool {
+    let before = value.len();
+    for f in more {
+        if !value.contains(&f) {
+            value.push(f);
+        }
+    }
+    value.len() > before
 }
 
-enum Step {
-    /// A glob of a module not yet visited by the solve.
-    Module(DefId),
-    /// A glob of a module in the solve.
-    Node(usize),
-    /// What a glob gave directly (an enum's variants, an alias's target members, a known or cut answer).
-    Found(Vec<Found>),
+/// The order answers of a cyclic component are filed in: definitions by id, then outside paths. It makes the filed
+/// answer independent of the order the component was walked in.
+fn canonical(value: &mut [Found]) {
+    value.sort_by(|a, b| match (a, b) {
+        (Found::Def(x), Found::Def(y)) => x.cmp(y),
+        (Found::Def(_), Found::External(_)) => std::cmp::Ordering::Less,
+        (Found::External(_), Found::Def(_)) => std::cmp::Ordering::Greater,
+        (Found::External(x), Found::External(y)) => x.cmp(y),
+    });
 }
 
 const MAX_ALIAS_DEPTH: u8 = 8;
@@ -285,243 +309,396 @@ impl<'a> Collected<'a> {
         ns: Ns,
         guard: &mut Guard,
     ) -> Vec<Found> {
-        if let Some(special) = self.special_segment(module, name) {
-            return if ns == Ns::Type { special } else { Vec::new() };
-        }
-        if let Some(known) =
-            self.lookup_memo
-                .known(module, name, ns, self.explicit_only.get(), guard)
-        {
-            return known;
-        }
-        self.solve_globs(module, name, ns, guard)
+        self.read_key(module, name, ns, guard, false)
     }
 
-    /// Answer `name` for `module` and every module its globs reach, one strongly connected component of the glob graph
-    /// at a time (Tarjan, iterative), successors first. A module's items and named imports shadow its globs; every
-    /// module of a component sees the same glob answer: what the component's globs reach outside it. When that is
-    /// empty, each member's fallback (an external glob, then the implicit child re-exports, then the package's own
-    /// name) is the component's answer. Each module is computed once per (name, namespace): the work is linear in the
-    /// glob graph, where a guard-only walk is once per path through it.
-    fn solve_globs(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
-        let memo = &self.lookup_memo;
-        let explicit_only = self.explicit_only.get();
-        let here = guard.len();
-        let outer = memo.cuts.replace(Cuts::default());
-        let mut nodes: Vec<GlobNode> = Vec::new();
-        let mut index_of: HashMap<DefId, usize> = HashMap::new();
-        let mut stack: Vec<usize> = Vec::new();
-        let mut components = 0usize;
-        // answered nodes whose answer leans on open frames (`Reuse::WhileOpen`): they expire when those frames close
-        let mut leaning: Vec<usize> = Vec::new();
-        let root = self.glob_node(
-            module,
-            name,
-            ns,
-            guard,
-            &mut nodes,
-            &mut index_of,
-            &mut stack,
-        );
-        let mut dfs: Vec<(usize, usize)> = vec![(root, 0)];
-        while let Some(&(v, next)) = dfs.last() {
-            if next < nodes[v].steps.len() {
-                dfs.last_mut().expect("dfs top").1 += 1;
-                let Step::Module(t) = nodes[v].steps[next] else {
-                    continue;
-                };
-                if let Some(&w) = index_of.get(&t) {
-                    // A node of this solve: on the stack, it is the same component (Tarjan); answered, its answer is
-                    // read only when its recorded reuse holds for the guard as it stands. A cyclic answer, or one whose
-                    // frames have closed, is computed again under this guard, like a memo entry `known` refuses.
-                    let reuse = nodes[w].reuse;
-                    match reuse {
-                        Reuse::Open => {
-                            nodes[v].steps[next] = Step::Node(w);
-                            nodes[v].low = nodes[v].low.min(w);
-                            continue;
-                        }
-                        Reuse::Always | Reuse::WhileOpen(_) => {
-                            nodes[v].steps[next] = Step::Node(w);
-                            continue;
-                        }
-                        Reuse::FromEmptyGuard | Reuse::Never => {}
-                    }
-                }
-                let (known, cuts) = memo.cuts_of(|| memo.known(t, name, ns, explicit_only, guard));
-                if let Some(found) = known {
-                    nodes[v].cuts.join(&cuts);
-                    nodes[v].steps[next] = Step::Found(found);
-                } else {
-                    let w =
-                        self.glob_node(t, name, ns, guard, &mut nodes, &mut index_of, &mut stack);
-                    nodes[v].steps[next] = Step::Node(w);
-                    dfs.push((w, 0));
-                }
-                continue;
-            }
-            dfs.pop();
-            if let Some(&(parent, _)) = dfs.last() {
-                nodes[parent].low = nodes[parent].low.min(nodes[v].low);
-            }
-            if nodes[v].low != v {
-                continue;
-            }
-            // `v` roots a component: its members are on the stack above it, every successor component is answered
-            let at = stack
-                .iter()
-                .rposition(|&x| x == v)
-                .expect("component root on the stack");
-            let mut members = stack.split_off(at);
-            members.sort_unstable();
-            let id = components;
-            components += 1;
-            for &m in &members {
-                nodes[m].component = id;
-            }
-            let (answer, mut cuts) =
-                memo.cuts_of(|| self.component_answer(&nodes, &members, id, name, ns, guard));
-            // The component's cuts: its members' own and those of the answers its globs read. Every one of those
-            // answers was valid for the guard when it was read: a tree edge's was computed right there, and a later
-            // edge reads only an answer whose reuse held.
-            for &m in &members {
-                cuts.join(&nodes[m].cuts);
-                for step in &nodes[m].steps {
-                    if let Step::Node(w) = step {
-                        if nodes[*w].component != id {
-                            cuts.join(&nodes[*w].cuts);
-                        }
-                    }
-                }
-            }
-            // Its reuse is decided now, against its own slot: a cut at or above it is at one of its own frames (or a
-            // frame of a lookup it made), a cut below it at a frame still open under it.
-            let slot = nodes[v].slot;
-            let reuse = Reuse::of(&cuts, slot);
-            for &m in &members {
-                nodes[m].answer = answer.clone();
-                nodes[m].cuts = cuts.clone();
-                nodes[m].reuse = reuse;
-            }
-            // The component is answered, and so is every node visited after its root: their keys leave the guard, so
-            // a later named import back to one (a sibling's `use crate::b::g`) is no cycle and reads the kept answer
-            // instead of a cut. Answers that leaned on those frames expire with them, in the memo and in this solve.
-            guard.truncate(slot);
-            memo.drop_provisional_from(slot);
-            leaning.retain(|&n| {
-                let expired = matches!(nodes[n].reuse, Reuse::WhileOpen(high) if high >= slot);
-                if expired {
-                    nodes[n].reuse = Reuse::Never;
-                }
-                !expired
-            });
-            if let Reuse::WhileOpen(_) = reuse {
-                leaning.extend(members.iter().copied());
-            }
-            memo.keep(
-                name,
-                ns,
-                explicit_only,
-                reuse,
-                &cuts,
-                members.iter().map(|&m| (nodes[m].module, answer.clone())),
-            );
-        }
-        guard.truncate(here);
-        // answers that leaned on this solve's guard frames are stale now
-        memo.drop_provisional_from(here);
-        // the caller depends on the guard below this solve only through the root's component
-        let below = nodes[root].cuts.below(here);
-        *memo.cuts.borrow_mut() = outer;
-        memo.cut_at(&below);
-        nodes.swap_remove(root).answer
-    }
-
-    /// Visit `module` in a glob-component solve: put its key on the guard, find its items and named imports, and,
-    /// when there are none, what each of its globs targets.
-    #[allow(clippy::too_many_arguments)]
-    fn glob_node(
+    /// The answer for a key: from the memo when it is final, else as far as it is known. A key not seen yet is
+    /// answered first (`visit`). When the answer is not final (the key is open: it is in a component still being
+    /// solved), the evaluation in progress is recorded as its reader, through a glob import (`glob`) or by name.
+    ///
+    /// For the front of a longer path, an open key answers with its program definitions only
+    /// (`LookupMemo::path_front`).
+    fn read_key(
         &self,
         module: DefId,
         name: &str,
         ns: Ns,
         guard: &mut Guard,
-        nodes: &mut Vec<GlobNode>,
-        index_of: &mut HashMap<DefId, usize>,
-        stack: &mut Vec<usize>,
-    ) -> usize {
+        glob: bool,
+    ) -> Vec<Found> {
+        if let Some(special) = self.special_segment(module, name) {
+            return if ns == Ns::Type { special } else { Vec::new() };
+        }
         let memo = &self.lookup_memo;
-        memo.computed.set(memo.computed.get() + 1);
-        let slot = guard.len();
-        guard.push((module, name.to_string(), ns));
-        let ((direct, steps, external), cuts) = memo.cuts_of(|| {
-            let direct = self.lookup_direct(module, name, ns, guard);
-            let (steps, external) = if direct.is_empty() {
-                self.glob_steps(module, name, ns, guard)
-            } else {
-                (Vec::new(), None)
-            };
-            (direct, steps, external)
-        });
-        let i = nodes.len();
-        nodes.push(GlobNode {
-            module,
-            slot,
-            direct,
-            steps,
-            external,
-            cuts,
-            reuse: Reuse::Open,
-            low: i,
-            component: usize::MAX,
-            answer: Vec::new(),
-        });
-        index_of.insert(module, i);
-        stack.push(i);
-        i
+        let explicit_only = self.explicit_only.get();
+        if let Some(done) = memo.done(module, name, ns, explicit_only) {
+            return done;
+        }
+        let at = match memo.open_at(module, name, ns, guard) {
+            Some(at) => at,
+            None => {
+                let at = self.visit(module, name, ns, guard);
+                if at >= guard.len() {
+                    return memo
+                        .done(module, name, ns, explicit_only)
+                        .unwrap_or_default();
+                }
+                at
+            }
+        };
+        let mut value = guard[at].value.clone();
+        if !glob && memo.at_path_front() {
+            value.retain(|f| matches!(f, Found::Def(_)));
+        }
+        memo.note_read(at, glob, guard[at].value.len());
+        value
     }
 
-    /// The answer shared by the members of one component (`solve_globs`).
-    fn component_answer(
+    /// Answer a key not seen yet: one step of Tarjan's algorithm over the keys that read each other (a key reads the
+    /// keys its named imports, its path segments and its glob imports look up). The key goes on the stack and is
+    /// evaluated, which visits the keys it reads first. A key that read no open key is final at once. Otherwise it
+    /// stays open, and when it is the root of its strongly connected component, the whole component is solved and
+    /// filed (`solve`). Returns its stack position: it is still open when the stack is longer than that.
+    fn visit(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> usize {
+        let memo = &self.lookup_memo;
+        let at = guard.len();
+        let base = memo.work.borrow().len();
+        guard.push(Open {
+            module,
+            name: name.to_string(),
+            ns,
+            low: at,
+            value: Vec::new(),
+            wait: Wait::No,
+            reads: Vec::new(),
+            readers: Vec::new(),
+            grew: false,
+            dirty: false,
+            fell_back: false,
+            decided: None,
+        });
+        memo.set_open(module, name, ns, at);
+        let ev = self.evaluate(at, guard, Pass::Strict);
+        if ev.reads.is_empty() {
+            // It read only final answers: it is a component of its own, and what it found is final. Its answer keeps
+            // the order of its `use` lines.
+            guard.truncate(at);
+            memo.file((module, name, ns), self.explicit_only.get(), ev.out);
+            return at;
+        }
+        self.absorb(at, ev, guard);
+        if guard[at].low == at {
+            self.solve(at, base, guard);
+        }
+        at
+    }
+
+    /// Evaluate the open key at `at` once, against the answers as they stand.
+    fn evaluate(&self, at: usize, guard: &mut Guard, pass: Pass) -> Eval {
+        let memo = &self.lookup_memo;
+        memo.computed.set(memo.computed.get() + 1);
+        let (module, name, ns) = (guard[at].module, guard[at].name.clone(), guard[at].ns);
+        let outer = memo.scope.replace(Scope {
+            decide: pass == Pass::Decide,
+            ..Scope::default()
+        });
+        let (out, no_glob) = self.answer_key(module, &name, ns, guard);
+        let scope = memo.scope.replace(outer);
+        let wait = match no_glob {
+            _ if scope.held => Wait::Decide,
+            Some(external) => Wait::Fallback(external),
+            None => Wait::No,
+        };
+        Eval {
+            pass,
+            out,
+            reads: scope.reads,
+            wait,
+        }
+    }
+
+    /// What `name` means in `module`, from the answers as they stand: its items and named imports, which shadow its
+    /// globs; else what its globs find; else its fallback (`glob_fallback`). Each "else" is a rule for "nothing
+    /// found": it applies only when that is certain (`LookupMemo::empty_is_certain`), and otherwise the key answers
+    /// nothing for now. The second value is set when only "no glob finds the name" was held back: the external glob
+    /// path for the fallback.
+    #[allow(clippy::type_complexity)]
+    fn answer_key(
         &self,
-        nodes: &[GlobNode],
-        members: &[usize],
-        id: usize,
+        module: DefId,
         name: &str,
         ns: Ns,
         guard: &mut Guard,
-    ) -> Vec<Found> {
-        if let [only] = members {
-            if !nodes[*only].direct.is_empty() {
-                // items and named imports shadow globs (a node with them has no glob edges, so it is alone)
-                return dedupe(nodes[*only].direct.clone());
-            }
+    ) -> (Vec<Found>, Option<Option<Vec<String>>>) {
+        let memo = &self.lookup_memo;
+        let outer = memo.window();
+        let direct = self.lookup_direct(module, name, ns, guard);
+        let certain = !direct.is_empty() || memo.empty_is_certain();
+        memo.close_window(outer);
+        if !direct.is_empty() {
+            return (dedupe(direct), None);
         }
-        let mut found = Vec::new();
-        for &m in members {
-            for step in &nodes[m].steps {
-                match step {
-                    Step::Node(w) if nodes[*w].component == id => {}
-                    Step::Node(w) => found.extend(nodes[*w].answer.iter().cloned()),
-                    Step::Found(f) => found.extend(f.iter().cloned()),
-                    Step::Module(_) => {
-                        unreachable!("every glob step is visited before its component is answered")
-                    }
+        if !certain {
+            return (Vec::new(), None);
+        }
+        let outer = memo.window();
+        let (found, external) = self.glob_answers(module, name, ns, guard);
+        let certain = !found.is_empty() || memo.no_glob_is_certain();
+        memo.close_window(outer);
+        if !found.is_empty() {
+            return (dedupe(found), None);
+        }
+        if !certain {
+            return (Vec::new(), Some(external));
+        }
+        (self.glob_fallback(module, external, name, ns, guard), None)
+    }
+
+    /// Take the result of an evaluation of the open key at `at`: its answers, the keys it read (as edges, so their
+    /// later answers reach it) and its low link.
+    fn absorb(&self, at: usize, ev: Eval, guard: &mut Guard) {
+        let Eval {
+            pass,
+            out,
+            mut reads,
+            wait,
+        } = ev;
+        let mut grew = merge(&mut guard[at].value, out);
+        let mut dirty = false;
+        let mut low = guard[at].low;
+        // one read per (key, glob), with the fewest answers it saw
+        reads.sort_unstable();
+        reads.dedup_by_key(|r| (r.node, r.glob));
+        let mut by_name = Vec::new();
+        for r in reads {
+            low = low.min(guard[r.node].low);
+            if !r.glob && pass != Pass::Strict {
+                // a decision is not evaluated again when a key it read by name grows: the next round of decisions
+                // compares what it saw (`pending_rule`)
+                by_name.push((r.node, r.len));
+                continue;
+            }
+            if r.glob && r.node == at {
+                continue;
+            }
+            let known = guard[at]
+                .reads
+                .binary_search_by_key(&(r.node, r.glob), |e| (e.node, e.glob));
+            let i = match known {
+                Ok(i) => {
+                    let seen = &mut guard[at].reads[i].len;
+                    *seen = (*seen).max(r.len);
+                    i
+                }
+                Err(i) => {
+                    guard[at].reads.insert(i, r);
+                    guard[r.node].readers.push((at, r.glob));
+                    i
+                }
+            };
+            // the key has grown since it was read
+            let now = guard[r.node].value.len();
+            if now > guard[at].reads[i].len {
+                guard[at].reads[i].len = now;
+                if r.glob {
+                    let more = guard[r.node].value.clone();
+                    grew |= merge(&mut guard[at].value, more);
+                } else {
+                    dirty = true;
                 }
             }
         }
-        if found.is_empty() {
-            for &m in members {
-                found.extend(self.glob_fallback(
-                    nodes[m].module,
-                    nodes[m].external.clone(),
-                    name,
-                    ns,
-                    guard,
-                ));
+        let node = &mut guard[at];
+        node.low = low;
+        match pass {
+            Pass::Strict => node.wait = wait,
+            Pass::Decide => node.decided = Some(by_name),
+            Pass::Fallback => node.fell_back = true,
+        }
+        self.mark(at, guard, grew, dirty);
+    }
+
+    /// Queue the open key at `at`: its answer grew, or a key it read by name did.
+    fn mark(&self, at: usize, guard: &mut Guard, grew: bool, dirty: bool) {
+        if !grew && !dirty {
+            return;
+        }
+        let node = &mut guard[at];
+        if !node.grew && !node.dirty {
+            self.lookup_memo.work.borrow_mut().push(at);
+        }
+        node.grew |= grew;
+        node.dirty |= dirty;
+    }
+
+    /// Bring the open keys from `root` up to their least fixed point under strict evaluation: until no answer grows.
+    /// A grown answer goes to its glob readers as it is (a glob reader's answer includes it, so nothing is evaluated:
+    /// a ring of globs costs one evaluation per module), and a reader by name is evaluated again. Strict evaluation
+    /// only adds answers when answers are added, so the fixed point does not depend on the order of the work.
+    /// `base` is the length of the work list when `root` was visited: everything above it belongs to keys from
+    /// `root` up. True when a key below `limit` changed.
+    fn settle(&self, root: usize, base: usize, limit: usize, guard: &mut Guard) -> bool {
+        let memo = &self.lookup_memo;
+        let mut below = false;
+        loop {
+            let next = {
+                let mut work = memo.work.borrow_mut();
+                if work.len() > base {
+                    work.pop()
+                } else {
+                    None
+                }
+            };
+            let Some(x) = next else {
+                return below;
+            };
+            if guard[x].grew {
+                guard[x].grew = false;
+                below |= x < limit;
+                let value = guard[x].value.clone();
+                for (r, glob) in guard[x].readers.clone() {
+                    let Ok(i) = guard[r]
+                        .reads
+                        .binary_search_by_key(&(x, glob), |e| (e.node, e.glob))
+                    else {
+                        continue;
+                    };
+                    if guard[r].reads[i].len >= value.len() {
+                        continue;
+                    }
+                    guard[r].reads[i].len = value.len();
+                    if glob {
+                        let grew = merge(&mut guard[r].value, value.clone());
+                        self.mark(r, guard, grew, false);
+                    } else {
+                        self.mark(r, guard, false, true);
+                    }
+                }
+            }
+            if guard[x].dirty {
+                guard[x].dirty = false;
+                below |= x < limit;
+                let ev = self.evaluate(x, guard, Pass::Strict);
+                self.absorb(x, ev, guard);
+                // an evaluation can reach a key open below the root: then the root is no root (`solve`)
+                if guard[x].low < guard[root].low {
+                    guard[root].low = guard[x].low;
+                }
             }
         }
-        dedupe(found)
+    }
+
+    /// The rule the open key at `at` still waits on, now that its component has settled.
+    fn pending_rule(&self, at: usize, guard: &Guard) -> Wait {
+        let node = &guard[at];
+        match &node.wait {
+            Wait::No => Wait::No,
+            Wait::Fallback(external) => {
+                if node.value.is_empty() && !node.fell_back {
+                    Wait::Fallback(external.clone())
+                } else {
+                    Wait::No
+                }
+            }
+            Wait::Decide => {
+                // decided already, and nothing its decision read by name has grown since: it stands
+                let stands = node
+                    .decided
+                    .as_ref()
+                    .is_some_and(|seen| seen.iter().all(|&(x, len)| guard[x].value.len() <= len));
+                if stands {
+                    Wait::No
+                } else {
+                    Wait::Decide
+                }
+            }
+        }
+    }
+
+    /// Answer the strongly connected component rooted at stack position `root`: every open key from there up. The
+    /// answer is a property of the component, not of the key the lookup entered it by.
+    ///
+    /// 1. Settle: the least fixed point of strict evaluation (`settle`). Strict evaluation never applies a rule for
+    ///    "nothing found" to a result that read an open key, so it has one least fixed point.
+    /// 2. Decide: the keys still waiting on such a rule are all decided against that fixed point, at once: each is
+    ///    evaluated with what is empty taken as empty (or given its fallback), and no result is taken in before all
+    ///    are computed. So no decision sees another decision of its round.
+    /// 3. The decisions are taken in, and the two steps repeat until a round decides nothing new.
+    ///
+    /// A decision can read a key not seen before that reads back into the component. That key joins it: it is
+    /// settled, and the decision that reached it is made again. A decision can also reach a key open below `root`:
+    /// then this is no component yet, and it is left open for the root below to solve.
+    fn solve(&self, root: usize, base: usize, guard: &mut Guard) {
+        let memo = &self.lookup_memo;
+        loop {
+            self.settle(root, base, root, guard);
+            if guard[root].low < root {
+                return;
+            }
+            let mut decisions: Vec<(usize, Eval)> = Vec::new();
+            let mut at = root;
+            while at < guard.len() {
+                let ev = match self.pending_rule(at, guard) {
+                    Wait::No => {
+                        at += 1;
+                        continue;
+                    }
+                    Wait::Fallback(external) => {
+                        let (module, name, ns) =
+                            (guard[at].module, guard[at].name.clone(), guard[at].ns);
+                        Eval {
+                            pass: Pass::Fallback,
+                            out: self.glob_fallback(module, external, &name, ns, guard),
+                            reads: Vec::new(),
+                            wait: Wait::No,
+                        }
+                    }
+                    Wait::Decide => {
+                        let before = guard.len();
+                        let ev = self.evaluate(at, guard, Pass::Decide);
+                        for r in &ev.reads {
+                            if guard[r.node].low < guard[root].low {
+                                guard[root].low = guard[r.node].low;
+                            }
+                        }
+                        if guard[root].low < root {
+                            return;
+                        }
+                        if guard.len() > before {
+                            // keys joined: settle them, and decide this key again. The earlier decisions of the round
+                            // stand unless a key they could have read changed.
+                            if self.settle(root, base, before, guard) {
+                                decisions.clear();
+                                at = root;
+                            }
+                            if guard[root].low < root {
+                                return;
+                            }
+                            continue;
+                        }
+                        ev
+                    }
+                };
+                decisions.push((at, ev));
+                at += 1;
+            }
+            if decisions.is_empty() {
+                break;
+            }
+            for (at, ev) in decisions {
+                self.absorb(at, ev, guard);
+            }
+        }
+        let explicit_only = self.explicit_only.get();
+        memo.work.borrow_mut().truncate(base);
+        for mut node in guard.split_off(root) {
+            canonical(&mut node.value);
+            memo.file(
+                (node.module, &node.name, node.ns),
+                explicit_only,
+                node.value,
+            );
+        }
     }
 
     /// What `module` answers when no glob finds the name in the program: the last external glob (`use std::*` binds
@@ -661,27 +838,27 @@ impl<'a> Collected<'a> {
         out
     }
 
-    /// What each glob of `module` gives for `name`: a module target is a graph edge (`solve_globs`), an enum or alias
-    /// target its member now; also the last external crate glob, for the fallback.
-    fn glob_steps(
+    /// What the globs of `module` find for `name`: a module target gives its answer for the name (a glob read:
+    /// `read_key`), an enum or alias target its member; also the last external crate glob, for the fallback.
+    fn glob_answers(
         &self,
         module: DefId,
         name: &str,
         ns: Ns,
         guard: &mut Guard,
-    ) -> (Vec<Step>, Option<Vec<String>>) {
-        let mut steps = Vec::new();
+    ) -> (Vec<Found>, Option<Vec<String>>) {
+        let mut found = Vec::new();
         let mut external_glob: Option<Vec<String>> = None;
         for u in &self.modules[&module].uses {
             if u.binding != Binding::Glob {
                 continue;
             }
-            for target in self.resolve_use_path(module, &u.segments, Ns::Type, guard) {
+            for target in self.path_front(module, &u.segments, guard) {
                 match target {
                     Found::Def(d) if self.defs.get(d).kind == DefKind::Module => {
-                        steps.push(Step::Module(d))
+                        found.extend(self.read_key(d, name, ns, guard, true))
                     }
-                    Found::Def(d) => steps.push(Step::Found(self.member(d, name, ns, guard, 0))),
+                    Found::Def(d) => found.extend(self.member(d, name, ns, guard, 0)),
                     // an external crate does not export the extern prelude's crate roots: `use std::*` binds `fs`, never
                     // `std` itself (else the glob's own head would resolve through it, to `std::std`)
                     Found::External(p) if !EXTERN_ROOTS.contains(&name) => external_glob = Some(p),
@@ -689,7 +866,17 @@ impl<'a> Collected<'a> {
                 }
             }
         }
-        (steps, external_glob)
+        (found, external_glob)
+    }
+
+    /// Resolve `segs` as a type path whose result gets more segments: the target of a glob import or of an alias
+    /// (`LookupMemo::path_front`).
+    fn path_front(&self, module: DefId, segs: &[String], guard: &mut Guard) -> Vec<Found> {
+        let memo = &self.lookup_memo;
+        let outer = memo.path_front(true);
+        let found = self.resolve_use_path(module, segs, Ns::Type, guard);
+        memo.path_front(outer);
+        found
     }
 
     /// Resolve `segs` starting from `module`'s scope; the final segment is looked up in `ns`.
@@ -700,23 +887,45 @@ impl<'a> Collected<'a> {
         ns: Ns,
         guard: &mut Guard,
     ) -> Vec<Found> {
+        // the path is one window: whether a segment found nothing for good depends on every lookup made so far
+        let memo = &self.lookup_memo;
+        let outer = memo.window();
+        let found = self.use_path(module, segs, ns, guard);
+        memo.close_window(outer);
+        found
+    }
+
+    fn use_path(&self, module: DefId, segs: &[String], ns: Ns, guard: &mut Guard) -> Vec<Found> {
         let Some((first, rest)) = segs.split_first() else {
             return Vec::new();
         };
+        let memo = &self.lookup_memo;
         let first_ns = if rest.is_empty() { ns } else { Ns::Type };
+        // every segment but the last is the front of a longer path, and so is the last when the whole path is
+        let whole = memo.at_path_front();
+        memo.path_front(whole || !rest.is_empty());
         let mut cur = self.lookup_in_module(module, first, first_ns, guard);
-        if cur.is_empty() && module != self.root {
+        if cur.is_empty() && module != self.root && memo.empty_is_certain() {
             cur = self.lookup_in_module(self.root, first, first_ns, guard);
         }
+        memo.path_front(whole);
         if cur.is_empty() {
+            if !memo.empty_is_certain() {
+                return Vec::new();
+            }
             return vec![Found::External(segs.to_vec())];
         }
         for (i, seg) in rest.iter().enumerate() {
             let is_last = i + 1 == rest.len();
             let seg_ns = if is_last { ns } else { Ns::Type };
             let was_root = cur.contains(&Found::Def(self.root));
+            memo.path_front(whole || !is_last);
             cur = self.step(cur, seg, seg_ns, guard);
+            memo.path_front(whole);
             if cur.is_empty() && (!is_last || was_root) {
+                if !memo.empty_is_certain() {
+                    return Vec::new();
+                }
                 // A module (file) we were not given: outside the program, not a typo.
                 return vec![Found::External(segs[..=i + 1].to_vec())];
             }
@@ -759,7 +968,7 @@ impl<'a> Collected<'a> {
                 };
                 let segs: Vec<String> = target.split("::").map(str::to_string).collect();
                 let mut out = Vec::new();
-                for t in self.resolve_use_path(d.module, &segs, Ns::Type, guard) {
+                for t in self.path_front(d.module, &segs, guard) {
                     match t {
                         Found::Def(t) => out.extend(self.member(t, name, ns, guard, depth + 1)),
                         Found::External(mut p) => {
@@ -1126,27 +1335,24 @@ mod memo_tests {
         )
     }
 
-    // Must-fail: keep a component cut at an open ancestor (the root, still on the guard when a's `use crate::g` looks
-    // `g` up there) and a's cut answer `crate::g` is kept for good, so `g` from a no longer finds b's `g`.
+    // Must-fail: answer by entry point (cut the cycle where the walk happens to meet it) and the root, looked up first,
+    // also answers the outside path `crate::g` for a's import, which a lookup from a never does.
     #[test]
     fn a_named_import_cycle_through_the_root_answers_the_same_when_the_root_is_looked_up_first() {
-        // From the root, a's import of `crate::g` is the cycle back to the root: cut, it names the outside path, as
-        // the guard walk does. From a, the root is not open, so the import reaches b's `g` through the root's glob.
+        // The root's `g` and a's `g` are one component: a's `use crate::g` reads the root, whose glob of a reads a.
+        // Its least fixed point is b's `g` for both (the root's glob of b finds it, and a's import reads the root),
+        // which is also what rustc resolves. No rule for "nothing found" applies to a result that is not empty, so
+        // the outside path `crate::g` is never an answer.
         let (root, a) = named_import_cycle_answers(true);
-        assert_eq!(
-            root,
-            ["b::g", "crate::g"],
-            "`g` from the root, looked up first"
-        );
+        assert_eq!(root, ["b::g"], "`g` from the root, looked up first");
         assert_eq!(a, ["b::g"], "`g` from a, after the root");
     }
 
-    // Must-fail: read a's answer (computed with a at the bottom of the guard, its cycle through the root closed at a)
-    // inside the root's solve, and the root loses the cut view of a that a fresh root lookup has.
+    // Must-fail: as above, with the entry at a.
     #[test]
     fn a_named_import_cycle_through_the_root_answers_the_same_when_the_module_is_looked_up_first() {
         let (root, a) = named_import_cycle_answers(false);
-        assert_eq!(root, ["b::g", "crate::g"], "`g` from the root, after a");
+        assert_eq!(root, ["b::g"], "`g` from the root, after a");
         assert_eq!(a, ["b::g"], "`g` from a, looked up first");
     }
 
@@ -1177,18 +1383,15 @@ mod memo_tests {
         mods
     }
 
-    // Must-fail (at d6119c0, the `Step::Node` arm of `solve_globs` read an answered node and folded its floor, a guard
-    // position whose frame had closed): from t, d is answered first, cut at its own frame while k's nested solve
-    // stood on it, and filed cyclic `[f::g]`. s then visits k, whose glob of d read that answer and folded d's stale
-    // floor 2 against k's own slot 2: k was filed for good as `[f::g]`, where a fresh lookup of k cuts d's import at
-    // k and finds `[e::g, f::g]`. A cyclic answer is valid only for the guard it was computed under, so k must compute
-    // d again.
+    // Must-fail: answer by entry point and k depends on where its cycle with d is cut: entered at k, d's import of
+    // `crate::k::g` is cut (empty), d falls to its glob of e, and k answers `[e::g, f::g]`; entered at d, k answers
+    // `[f::g]`. The component has one answer: d's `g` is k's `g` (a named import shadows d's glob of e, so e's `g`
+    // never enters), and k's `g` is what its globs of d and f find: f's `g`.
     #[test]
     fn a_cyclic_answer_from_earlier_in_a_solve_is_computed_again_by_a_module_on_its_cycle() {
         let rp = resolve_program(&named_import_cycle_behind_globs());
         let c = &rp.collected;
         let k = c.defs.find_one("k").expect("k");
-        let k_fresh = ["e::g", "f::g"];
         for (label, order) in [
             ("k alone", vec![k]),
             ("t, then k", vec![c.root, k]),
@@ -1199,24 +1402,25 @@ mod memo_tests {
             for m in order {
                 last = paths(c, &c.lookup(m, "g", Ns::Value));
             }
-            assert_eq!(last, k_fresh, "`g` from k, lookup order: {label}");
+            assert_eq!(last, ["f::g"], "`g` from k, lookup order: {label}");
         }
         c.lookup_memo.clear();
         assert_eq!(
             paths(c, &c.lookup(c.root, "g", Ns::Value)),
-            ["e::g", "f::g"],
+            ["f::g"],
             "`g` from t"
         );
     }
 
-    // Must-fail as above: with the stale floor fold, t's solve files k and s as `[f::g]` for good, so in every order
-    // k and s answer `[f::g]` once t has been looked up (at the latest on the repeated pass), not `[e::g, f::g]`.
+    // Must-fail: any answer that depends on the entry point (a cut at the first key met again, or an answer kept
+    // with the guard it was computed under) differs between some of the 5040 orders, or between the first and the
+    // repeated lookup.
     #[test]
     fn a_named_import_cycle_behind_globs_answers_every_module_the_same_in_every_lookup_order() {
         let rp = resolve_program(&named_import_cycle_behind_globs());
         let c = &rp.collected;
         let mods = behind_globs_modules(c);
-        // each module looked up alone, from an empty memo: what the guard walk answers
+        // each module looked up alone, from an empty memo
         let fresh: Vec<Vec<String>> = mods
             .iter()
             .map(|&(_, m)| {
@@ -1225,11 +1429,12 @@ mod memo_tests {
             })
             .collect();
         let at = |name: &str| mods.iter().position(|(m, _)| *m == name).expect("module");
-        assert_eq!(fresh[at("k")], ["e::g", "f::g"], "`g` from k alone");
-        assert_eq!(fresh[at("s")], ["e::g", "f::g"], "`g` from s alone");
-        assert_eq!(fresh[at("d")], ["f::g"], "`g` from d alone");
-        assert_eq!(fresh[at("n")], ["f::g"], "`g` from n alone");
-        assert_eq!(fresh[at("t")], ["e::g", "f::g"], "`g` from t alone");
+        // d's `g` is k's (its named import), k's is f's (its globs of d and f); n, s and t reach only those
+        for m in ["k", "s", "d", "n", "t"] {
+            assert_eq!(fresh[at(m)], ["f::g"], "`g` from {m} alone");
+        }
+        assert_eq!(fresh[at("e")], ["e::g"], "`g` from e alone");
+        assert_eq!(fresh[at("f")], ["f::g"], "`g` from f alone");
         // every order of the seven lookups (Heap's algorithm), each from an empty memo, then each again from the memo
         let mut order: Vec<usize> = (0..mods.len()).collect();
         let mut counters = vec![0usize; order.len()];
@@ -1262,6 +1467,224 @@ mod memo_tests {
             } else {
                 counters[i] = 0;
                 i += 1;
+            }
+        }
+    }
+
+    // Must-fail: judge every member of a component by the root's guard position (b's `use crate::a::g` is cut when
+    // the walk enters at b, and read when it enters at a) and b alone answers `[e::g, f::g]` while b after a answers
+    // `[f::g]`.
+    #[test]
+    fn a_named_import_and_a_glob_of_the_same_module_answer_the_same_from_either_entry() {
+        // a globs b, then f; b imports `crate::a::g` by name, and globs a, then e; e and f define `g`. b's `g` is
+        // a's `g` (its named import shadows its globs, so e's `g` never enters), and a's `g` is what its globs of b
+        // and f find: f's `g`. One component, one answer, whichever module the lookup enters by.
+        let rp = resolve_program(&program(&[
+            ("a", "use crate::b::*\nuse crate::f::*\n"),
+            ("b", "use crate::a::g\nuse crate::a::*\nuse crate::e::*\n"),
+            ("e", "pub fn g() { }\n"),
+            ("f", "pub fn g() { }\n"),
+        ]));
+        let c = &rp.collected;
+        let (a, b) = (
+            c.defs.find_one("a").expect("a"),
+            c.defs.find_one("b").expect("b"),
+        );
+        for (label, order) in [
+            ("b alone", vec![b]),
+            ("a, then b", vec![a, b]),
+            ("b, then a, then b", vec![b, a, b]),
+            ("a alone", vec![a]),
+            ("b, then a", vec![b, a]),
+            ("a, then b, then a", vec![a, b, a]),
+        ] {
+            c.lookup_memo.clear();
+            let mut last = Vec::new();
+            for m in order {
+                last = paths(c, &c.lookup(m, "g", Ns::Value));
+            }
+            assert_eq!(last, ["f::g"], "`g`, lookup order: {label}");
+        }
+    }
+
+    /// A chain of `levels` diamonds under a top module t: level i has a and b, which both glob c; c imports `g` by
+    /// name from h, which globs c back (a cycle at every level), and c globs the a and b of the next level. The last
+    /// c globs z, which defines `g`. There are 2^levels paths from t to z.
+    fn diamond_chain(levels: usize) -> Vec<ParsedFile<'static>> {
+        let mut mods: Vec<(String, String)> = vec![(
+            "t".to_string(),
+            "use crate::a1::*\nuse crate::b1::*\n".to_string(),
+        )];
+        for i in 1..=levels {
+            let below = if i == levels {
+                "use crate::z::*\n".to_string()
+            } else {
+                format!("use crate::a{0}::*\nuse crate::b{0}::*\n", i + 1)
+            };
+            mods.push((format!("a{i}"), format!("use crate::c{i}::*\n")));
+            mods.push((format!("b{i}"), format!("use crate::c{i}::*\n")));
+            mods.push((format!("c{i}"), format!("use crate::h{i}::g\n{below}")));
+            mods.push((format!("h{i}"), format!("use crate::c{i}::*\n")));
+        }
+        mods.push(("z".to_string(), "pub fn g() { }\n".to_string()));
+        let mut root = String::new();
+        for (m, _) in &mods {
+            root.push_str(&format!("mod {m}\n"));
+        }
+        root.push_str("fn main() { }\n");
+        let mut files = vec![parsed(&[], Box::leak(root.into_boxed_str()))];
+        for (m, src) in &mods {
+            files.push(parsed(
+                &[m.as_str()],
+                Box::leak(src.clone().into_boxed_str()),
+            ));
+        }
+        files
+    }
+
+    /// The evaluations one lookup of `g` from t costs on a chain of `levels` diamonds, from an empty memo.
+    fn diamond_chain_work(levels: usize) -> u64 {
+        let rp = resolve_program(&diamond_chain(levels));
+        let c = &rp.collected;
+        let t = c.defs.find_one("t").expect("t");
+        c.lookup_memo.clear();
+        let before = c.lookup_memo.computed.get();
+        assert_eq!(
+            paths(c, &c.lookup(t, "g", Ns::Value)),
+            ["z::g"],
+            "`g` from t through {levels} diamonds"
+        );
+        let work = c.lookup_memo.computed.get() - before;
+        // every module of the chain has the one answer, and reads it from the memo
+        for i in 1..=levels {
+            for m in ["a", "b", "c", "h"] {
+                let d = c.defs.find_one(&format!("{m}{i}")).expect("module");
+                assert_eq!(
+                    paths(c, &c.lookup(d, "g", Ns::Value)),
+                    ["z::g"],
+                    "`g` from {m}{i}"
+                );
+            }
+        }
+        assert_eq!(
+            c.lookup_memo.computed.get() - before,
+            work,
+            "the lookup from t answered every module of the chain"
+        );
+        work
+    }
+
+    // Must-fail: compute a cyclic answer again for each guard it is reached under (c's cycle with h at every level,
+    // reached through a and through b) and the count doubles with every level: 2^20 at 20 levels, against a bound
+    // of 336.
+    #[test]
+    fn a_chain_of_diamonds_with_a_cycle_at_every_level_is_resolved_in_linear_work() {
+        // Each level has four modules and six import lines, and costs a fixed number of evaluations: one per key,
+        // plus the repeats and decisions of its cycle (about ten).
+        let (ten, twenty) = (diamond_chain_work(10), diamond_chain_work(20));
+        let bound = |levels: usize| (16 * levels + 16) as u64;
+        eprintln!("lookups computed: 10 diamonds: {ten}, 20 diamonds: {twenty}");
+        assert!(
+            ten <= bound(10),
+            "{ten} lookups computed for a chain of 10 diamonds (bound {})",
+            bound(10)
+        );
+        assert!(
+            twenty <= bound(20),
+            "{twenty} lookups computed for a chain of 20 diamonds (bound {})",
+            bound(20)
+        );
+        // doubling the chain doubles the work (linear, not 2^levels); the slack is for the fixed cost of the root
+        assert!(
+            twenty <= 2 * ten + 16,
+            "20 diamonds: {twenty} lookups, 10 diamonds: {ten}; the work grows faster than the chain"
+        );
+    }
+
+    /// A small program from a seed: up to six modules with glob imports, named imports and paths through each
+    /// other, through the root and through an outside crate, in cycles more often than not.
+    fn seeded_program(state: &mut u64) -> Vec<(String, String)> {
+        let mut below = |n: usize| {
+            *state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((*state >> 33) % n as u64) as usize
+        };
+        let n = 2 + below(5);
+        let mut mods = Vec::new();
+        for i in 0..n {
+            let mut src = String::new();
+            for _ in 0..below(4) {
+                let (m, o) = (below(n), below(n));
+                src.push_str(&match below(12) {
+                    0..=3 => format!("use crate::m{m}::*\n"),
+                    4 => format!("use m{m}::*\n"),
+                    5..=6 => format!("use crate::m{m}::g\n"),
+                    7 => "use crate::g\n".to_string(),
+                    8 => "use std::q::*\n".to_string(),
+                    9 => format!("use crate::m{m}::m{o}::g\n"),
+                    10 => format!("use m{m}::m{o}::*\n"),
+                    _ => "use crate::*\n".to_string(),
+                });
+            }
+            if below(4) == 0 {
+                src.push_str("pub fn g() { }\n");
+            }
+            mods.push((format!("m{i}"), src));
+        }
+        mods
+    }
+
+    // Must-fail: any answer that depends on the entry point differs between two orders on some of these programs
+    // (most of them have an import cycle through `g`).
+    #[test]
+    fn seeded_programs_answer_every_module_the_same_in_every_lookup_order() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        for round in 0..300 {
+            let mods = seeded_program(&mut state);
+            let mut root = String::new();
+            for (m, _) in &mods {
+                root.push_str(&format!("mod {m}\n"));
+            }
+            root.push_str("fn main() { }\n");
+            let mut files = vec![parsed(&[], Box::leak(root.into_boxed_str()))];
+            for (m, src) in &mods {
+                files.push(parsed(
+                    &[m.as_str()],
+                    Box::leak(src.clone().into_boxed_str()),
+                ));
+            }
+            let rp = resolve_program(&files);
+            let c = &rp.collected;
+            let mut keys = vec![c.root];
+            for (m, _) in &mods {
+                keys.push(c.defs.find_one(m).expect("module"));
+            }
+            // each module alone, from an empty memo
+            let fresh: Vec<Vec<Found>> = keys
+                .iter()
+                .map(|&m| {
+                    c.lookup_memo.clear();
+                    c.lookup(m, "g", Ns::Value)
+                })
+                .collect();
+            // then in rotated and reversed orders, each from an empty memo, and each again from the memo
+            for turn in 0..2 * keys.len() {
+                let mut order: Vec<usize> = (0..keys.len()).collect();
+                order.rotate_left(turn % keys.len());
+                if turn >= keys.len() {
+                    order.reverse();
+                }
+                c.lookup_memo.clear();
+                for pass in ["first", "repeated"] {
+                    for &i in &order {
+                        assert_eq!(
+                            c.lookup(keys[i], "g", Ns::Value),
+                            fresh[i],
+                            "program {round}, module {i}, {pass} lookup, order {order:?}: {mods:?}"
+                        );
+                    }
+                }
             }
         }
     }
