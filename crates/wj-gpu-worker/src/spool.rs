@@ -148,10 +148,13 @@ pub fn take_file(dir: &Fd, name: &str, max: u64) -> io::Result<Result<Vec<u8>, R
     // SAFETY: `dir` is open, `c` a valid C string.
     let r = unsafe { libc::openat(dir.0, c.as_ptr(), libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC) };
     let opened = check(r).map(Fd);
-    // whatever it was, it leaves the queue (an empty directory too: `AT_REMOVEDIR` never follows a link)
-    unsafe {
-        if libc::unlinkat(dir.0, c.as_ptr(), 0) < 0 {
-            libc::unlinkat(dir.0, c.as_ptr(), libc::AT_REMOVEDIR);
+    // whatever it was, it leaves the queue (an empty directory too: `AT_REMOVEDIR` never follows a link). An absent
+    // name is left alone: a poller would otherwise delete a result renamed into place since its open failed.
+    if !matches!(&opened, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+        unsafe {
+            if libc::unlinkat(dir.0, c.as_ptr(), 0) < 0 {
+                libc::unlinkat(dir.0, c.as_ptr(), libc::AT_REMOVEDIR);
+            }
         }
     }
     let fd = match opened {
@@ -345,6 +348,41 @@ pub fn lock(dir: &Fd, name: &str) -> io::Result<Option<Fd>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The client polls for a result while the worker renames it into place: a poll that finds nothing removes nothing.
+    #[test]
+    fn polling_for_a_result_never_deletes_it() {
+        let base = std::fs::canonicalize(std::env::temp_dir()).expect("temp dir");
+        let p = base.join(format!("wjgw-poll-{}", std::process::id()));
+        std::fs::create_dir_all(&p).expect("dir");
+        let dir = open_dir(&p).expect("open");
+        let (taken, next) = std::sync::mpsc::channel::<()>();
+        std::thread::scope(|s| {
+            let taken = taken; // dropped on a failed assertion, which ends the writer
+            let dir = &dir;
+            s.spawn(move || {
+                for i in 0..2_000 {
+                    write_file(dir, &format!("a-{i}.res"), b"x").expect("write");
+                    if next.recv().is_err() {
+                        break;
+                    }
+                }
+            });
+            for i in 0..2_000 {
+                let name = format!("a-{i}.res");
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                loop {
+                    match take_file(dir, &name, 16) {
+                        Ok(got) => break assert_eq!(got, Ok(b"x".to_vec())),
+                        Err(e) => assert_eq!(e.kind(), io::ErrorKind::NotFound),
+                    }
+                    assert!(std::time::Instant::now() < until, "{name} was deleted by a poll that did not read it");
+                }
+                taken.send(()).expect("writer");
+            }
+        });
+        std::fs::remove_dir_all(&p).ok();
+    }
 
     #[test]
     fn names_follow_the_grammar() {

@@ -10,6 +10,7 @@
 //! - `proto`: the job and result files.
 //! - `spool`: descriptor-relative file and FIFO primitives.
 //! - `worker`: the `serve` loop and the `Device` trait.
+//! - `residency`: which client holds which buffer on the device, and the caps on that.
 //! - `fake`: a CPU-backed device with fault modes (tests, and every machine without a GPU route).
 //! - `client`: connect, submit, wait.
 //! - `caps`: the limits.
@@ -22,6 +23,8 @@ pub mod proto;
 pub mod client;
 #[cfg(unix)]
 pub mod fake;
+#[cfg(unix)]
+pub(crate) mod residency;
 #[cfg(unix)]
 pub mod home;
 #[cfg(unix)]

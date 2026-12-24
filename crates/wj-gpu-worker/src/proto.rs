@@ -2,11 +2,11 @@
 //! against the bytes left before it allocates, rejects unknown codes and nonzero padding, and rejects trailing bytes.
 
 use crate::caps::Caps;
-use crate::kir::{Buf, CmpOp, Data, FOp, Kernel, Op, Uni, Width};
+use crate::kir::{Buf, BufKind, CmpOp, Data, FOp, Kernel, Op, Uni, Width};
 
 pub const JOB_MAGIC: &[u8; 4] = b"WJGJ";
 pub const RES_MAGIC: &[u8; 4] = b"WJGR";
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 
 /// What a job asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,14 +14,70 @@ pub enum Kind {
     Compute = 1,
     /// A panel render (the panel slice; refused with `Unsupported` until it lands).
     Panel = 2,
+    /// Keep a buffer on the device.
+    Upload = 3,
+    /// Free resident buffers.
+    Release = 4,
+    /// Read a range of a resident buffer back.
+    Read = 5,
 }
 
-/// A compute job.
+/// A buffer for the worker to keep on the device under `name`, a number the client chooses. Names are the client's own:
+/// no other client can reach them. An upload under a name already held replaces that buffer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Upload {
+    pub name: u64,
+    /// Inline elements (never `Data::Resident`), at least one.
+    pub data: Data,
+}
+
+/// What a job asks the worker to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Request {
+    /// Keep `uploads`, then run `kernel`, whose `Data::Resident` buffers name held buffers (`uploads` included). All of
+    /// it is checked before anything is kept. A run that fails drops what it uploaded and the resident buffers it was
+    /// to write (their contents are unknown).
+    Run { uploads: Vec<Upload>, kernel: Kernel },
+    /// Keep one buffer (floats at `width`).
+    Upload { width: Width, upload: Upload },
+    /// Free these names. The client's own are freed; a name it does not hold is answered `UnknownBuffer`.
+    Release { names: Vec<u64> },
+    /// Elements `lo..lo + n` of a held buffer.
+    Read { name: u64, lo: u64, n: u64 },
+}
+
+/// A job.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Job {
     /// The client's deadline for this job, in milliseconds.
     pub deadline_ms: u32,
-    pub kernel: Kernel,
+    pub request: Request,
+}
+
+/// The shape of the reply that answers a job (an error answers any job).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expect {
+    /// `Reply::Ok` at this width with `n` lanes per written buffer.
+    Run { width: Width, n: u32 },
+    /// `Reply::Done`.
+    Done,
+    /// `Reply::Data` of `n` elements.
+    Read { n: u64 },
+}
+
+impl Job {
+    /// A run with nothing to upload.
+    pub fn run(deadline_ms: u32, kernel: Kernel) -> Job {
+        Job { deadline_ms, request: Request::Run { uploads: Vec::new(), kernel } }
+    }
+
+    pub fn expect(&self) -> Expect {
+        match &self.request {
+            Request::Run { kernel, .. } => Expect::Run { width: kernel.width, n: kernel.n },
+            Request::Upload { .. } | Request::Release { .. } => Expect::Done,
+            Request::Read { n, .. } => Expect::Read { n: *n },
+        }
+    }
 }
 
 /// The error codes of a result. The text of each is fixed (T9).
@@ -37,10 +93,12 @@ pub enum Code {
     Timeout = 8,
     OutOfMemory = 9,
     Busy = 10,
+    /// The client holds no buffer of that name (never uploaded, released, or dropped with the device).
+    UnknownBuffer = 11,
 }
 
 impl Code {
-    const ALL: [Code; 10] = [
+    const ALL: [Code; 11] = [
         Code::Malformed,
         Code::Version,
         Code::Unsupported,
@@ -51,6 +109,7 @@ impl Code {
         Code::Timeout,
         Code::OutOfMemory,
         Code::Busy,
+        Code::UnknownBuffer,
     ];
     pub fn text(self) -> &'static str {
         match self {
@@ -64,6 +123,7 @@ impl Code {
             Code::Timeout => "deadline passed",
             Code::OutOfMemory => "device out of memory",
             Code::Busy => "too many jobs queued",
+            Code::UnknownBuffer => "no such resident buffer",
         }
     }
     fn from(x: u16) -> Option<Code> {
@@ -71,10 +131,15 @@ impl Code {
     }
 }
 
-/// A result: the written buffers' lanes `lo..lo+n` (in buffer order), and the lanes the device flagged.
+/// A result.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
+    /// A run: the written buffers' lanes `lo..lo+n` (in buffer order), and the lanes the device flagged.
     Ok { outs: Vec<Vec<f64>>, flagged: u32, flags: Vec<u32> },
+    /// An upload or a release is done.
+    Done,
+    /// The elements a read asked for (floats at `width`; never `Data::Resident`).
+    Data { width: Width, data: Data },
     Err(Code),
 }
 
@@ -220,28 +285,54 @@ fn op_of(code: u8, a: u32, b: u32, c: u32, imm: u64) -> Result<Op, Bad> {
     }
 }
 
-/// The bytes of a compute job.
-pub fn encode_job(j: &Job) -> Vec<u8> {
-    let k = &j.kernel;
-    let mut o = Vec::new();
-    o.extend_from_slice(JOB_MAGIC);
-    o.extend_from_slice(&VERSION.to_le_bytes());
-    o.push(Kind::Compute as u8);
-    o.push(width_code(k.width));
-    o.extend_from_slice(&j.deadline_ms.to_le_bytes());
+fn kind_code(k: BufKind) -> u8 {
+    match k {
+        BufKind::Float => 0,
+        BufKind::Int => 1,
+    }
+}
+
+fn kind_of(code: u8) -> Result<BufKind, Bad> {
+    match code {
+        0 => Ok(BufKind::Float),
+        1 => Ok(BufKind::Int),
+        _ => Err(Bad(Code::Malformed)),
+    }
+}
+
+/// The `u8` of a resident buffer reference (inline buffers carry their kind code).
+const RESIDENT: u8 = 2;
+
+/// Inline elements as `len, elements` (a reference has none: it is written by the caller).
+fn put_elems(o: &mut Vec<u8>, w: Width, data: &Data) {
+    o.extend_from_slice(&(data.len() as u64).to_le_bytes());
+    match data {
+        Data::Float(v) => put_floats(o, w, v),
+        Data::Int(v) => v.iter().for_each(|x| o.extend_from_slice(&x.to_le_bytes())),
+        Data::Resident { .. } => {}
+    }
+}
+
+fn put_upload(o: &mut Vec<u8>, w: Width, u: &Upload) {
+    o.extend_from_slice(&u.name.to_le_bytes());
+    o.push(kind_code(u.data.kind()));
+    put_elems(o, w, &u.data);
+}
+
+fn put_kernel(o: &mut Vec<u8>, k: &Kernel) {
     o.extend_from_slice(&k.lo.to_le_bytes());
     o.extend_from_slice(&k.n.to_le_bytes());
     o.extend_from_slice(&(k.bufs.len() as u16).to_le_bytes());
     for b in &k.bufs {
-        o.push(match b.data {
-            Data::Float(_) => 0,
-            Data::Int(_) => 1,
-        });
+        let resident = matches!(b.data, Data::Resident { .. });
+        o.push(if resident { RESIDENT } else { kind_code(b.data.kind()) });
         o.push(b.written as u8);
-        o.extend_from_slice(&(b.data.len() as u64).to_le_bytes());
-        match &b.data {
-            Data::Float(v) => put_floats(&mut o, k.width, v),
-            Data::Int(v) => v.iter().for_each(|x| o.extend_from_slice(&x.to_le_bytes())),
+        if let Data::Resident { name, kind, len } = b.data {
+            o.extend_from_slice(&name.to_le_bytes());
+            o.push(kind_code(kind));
+            o.extend_from_slice(&len.to_le_bytes());
+        } else {
+            put_elems(o, k.width, &b.data);
         }
     }
     o.extend_from_slice(&(k.unis.len() as u16).to_le_bytes());
@@ -263,6 +354,35 @@ pub fn encode_job(j: &Job) -> Vec<u8> {
         o.extend_from_slice(&c.to_le_bytes());
         o.extend_from_slice(&imm.to_le_bytes());
     }
+}
+
+/// The bytes of a job.
+pub fn encode_job(j: &Job) -> Vec<u8> {
+    let (kind, width) = match &j.request {
+        Request::Run { kernel, .. } => (Kind::Compute, kernel.width),
+        Request::Upload { width, .. } => (Kind::Upload, *width),
+        Request::Release { .. } => (Kind::Release, Width::F32),
+        Request::Read { .. } => (Kind::Read, Width::F32),
+    };
+    let mut o = Vec::new();
+    o.extend_from_slice(JOB_MAGIC);
+    o.extend_from_slice(&VERSION.to_le_bytes());
+    o.push(kind as u8);
+    o.push(width_code(width));
+    o.extend_from_slice(&j.deadline_ms.to_le_bytes());
+    match &j.request {
+        Request::Run { uploads, kernel } => {
+            put_kernel(&mut o, kernel);
+            o.extend_from_slice(&(uploads.len() as u16).to_le_bytes());
+            uploads.iter().for_each(|u| put_upload(&mut o, width, u));
+        }
+        Request::Upload { upload, .. } => put_upload(&mut o, width, upload),
+        Request::Release { names } => {
+            o.extend_from_slice(&(names.len() as u32).to_le_bytes());
+            names.iter().for_each(|n| o.extend_from_slice(&n.to_le_bytes()));
+        }
+        Request::Read { name, lo, n } => [name, lo, n].iter().for_each(|x| o.extend_from_slice(&x.to_le_bytes())),
+    }
     o
 }
 
@@ -278,13 +398,41 @@ pub fn job_kind(bytes: &[u8]) -> Result<Kind, Bad> {
     match r.u8()? {
         1 => Ok(Kind::Compute),
         2 => Ok(Kind::Panel),
+        3 => Ok(Kind::Upload),
+        4 => Ok(Kind::Release),
+        5 => Ok(Kind::Read),
         _ => Err(Bad(Code::Unsupported)),
     }
 }
 
-/// Decode a compute job strictly, under the worker's limits.
+/// `len, elements` of an inline buffer, under the element cap.
+fn get_elems(r: &mut Rd, w: Width, kind: BufKind, len: u64, caps: &Caps) -> Result<Data, Bad> {
+    if len > caps.max_elems {
+        return Err(Bad(Code::Cap));
+    }
+    Ok(match kind {
+        BufKind::Float => Data::Float(get_floats(r, w, len)?),
+        BufKind::Int => {
+            let len = r.room(len, 8)?;
+            Data::Int((0..len).map(|_| r.i64()).collect::<Result<_, _>>()?)
+        }
+    })
+}
+
+fn get_upload(r: &mut Rd, w: Width, caps: &Caps) -> Result<Upload, Bad> {
+    let name = r.u64()?;
+    let kind = kind_of(r.u8()?)?;
+    let len = r.u64()?;
+    if len == 0 {
+        return Err(Bad(Code::Malformed));
+    }
+    Ok(Upload { name, data: get_elems(r, w, kind, len, caps)? })
+}
+
+/// Decode a job strictly, under the worker's limits.
 pub fn decode_job(bytes: &[u8], caps: &Caps) -> Result<Job, Bad> {
-    if job_kind(bytes)? != Kind::Compute {
+    let job = job_kind(bytes)?;
+    if job == Kind::Panel {
         return Err(Bad(Code::Unsupported));
     }
     let mut r = Rd { b: &bytes[7..] };
@@ -294,6 +442,36 @@ pub fn decode_job(bytes: &[u8], caps: &Caps) -> Result<Job, Bad> {
         _ => return Err(Bad(Code::Malformed)),
     };
     let deadline_ms = r.u32()?;
+    if matches!(job, Kind::Release | Kind::Read) && width != Width::F32 {
+        return Err(Bad(Code::Malformed));
+    }
+    let request = match job {
+        Kind::Compute => {
+            let kernel = get_kernel(&mut r, width, caps)?;
+            let n = r.u16()? as usize;
+            if n > caps.max_bufs {
+                return Err(Bad(Code::Cap));
+            }
+            let uploads = (0..n).map(|_| get_upload(&mut r, width, caps)).collect::<Result<_, _>>()?;
+            Request::Run { uploads, kernel }
+        }
+        Kind::Upload => Request::Upload { width, upload: get_upload(&mut r, width, caps)? },
+        Kind::Release => {
+            let n = r.u32()? as u64;
+            if n > caps.max_resident_bufs as u64 {
+                return Err(Bad(Code::Cap));
+            }
+            let n = r.room(n, 8)?;
+            Request::Release { names: (0..n).map(|_| r.u64()).collect::<Result<_, _>>()? }
+        }
+        Kind::Read => Request::Read { name: r.u64()?, lo: r.u64()?, n: r.u64()? },
+        Kind::Panel => return Err(Bad(Code::Unsupported)),
+    };
+    r.end()?;
+    Ok(Job { deadline_ms, request })
+}
+
+fn get_kernel(r: &mut Rd, width: Width, caps: &Caps) -> Result<Kernel, Bad> {
     let lo = r.i64()?;
     let n = r.u32()?;
     let nbufs = r.u16()? as usize;
@@ -308,17 +486,18 @@ pub fn decode_job(bytes: &[u8], caps: &Caps) -> Result<Job, Bad> {
             1 => true,
             _ => return Err(Bad(Code::Malformed)),
         };
-        let len = r.u64()?;
-        if len > caps.max_elems {
-            return Err(Bad(Code::Cap));
-        }
-        let data = match kind {
-            0 => Data::Float(get_floats(&mut r, width, len)?),
-            1 => {
-                let len = r.room(len, 8)?;
-                Data::Int((0..len).map(|_| r.i64()).collect::<Result<_, _>>()?)
+        let data = if kind == RESIDENT {
+            let name = r.u64()?;
+            let kind = kind_of(r.u8()?)?;
+            let len = r.u64()?;
+            if len > caps.max_elems {
+                return Err(Bad(Code::Cap));
             }
-            _ => return Err(Bad(Code::Malformed)),
+            Data::Resident { name, kind, len }
+        } else {
+            let kind = kind_of(kind)?;
+            let len = r.u64()?;
+            get_elems(r, width, kind, len, caps)?
         };
         bufs.push(Buf { data, written });
     }
@@ -347,19 +526,35 @@ pub fn decode_job(bytes: &[u8], caps: &Caps) -> Result<Job, Bad> {
         let (code, a, b, c, imm) = (r.u8()?, r.u32()?, r.u32()?, r.u32()?, r.u64()?);
         ops.push(op_of(code, a, b, c, imm)?);
     }
-    r.end()?;
-    Ok(Job { deadline_ms, kernel: Kernel { width, lo, n, bufs, unis, ops } })
+    Ok(Kernel { width, lo, n, bufs, unis, ops })
 }
 
-/// The bytes of a result (`w`: the kernel's width; ignored for an error).
+/// The shape codes of a successful result.
+const RAN: u8 = 0;
+const DONE: u8 = 1;
+const DATA: u8 = 2;
+
+/// The bytes of a result (`w`: the kernel's width; used by `Reply::Ok` only).
 pub fn encode_reply(rep: &Reply, w: Width) -> Vec<u8> {
     let mut o = Vec::new();
     o.extend_from_slice(RES_MAGIC);
     o.extend_from_slice(&VERSION.to_le_bytes());
     match rep {
         Reply::Err(c) => o.extend_from_slice(&(*c as u16).to_le_bytes()),
+        Reply::Done => {
+            o.extend_from_slice(&0u16.to_le_bytes());
+            o.push(DONE);
+        }
+        Reply::Data { width, data } => {
+            o.extend_from_slice(&0u16.to_le_bytes());
+            o.push(DATA);
+            o.push(width_code(*width));
+            o.push(kind_code(data.kind()));
+            put_elems(&mut o, *width, data);
+        }
         Reply::Ok { outs, flagged, flags } => {
             o.extend_from_slice(&0u16.to_le_bytes());
+            o.push(RAN);
             o.push(width_code(w));
             o.extend_from_slice(&(outs.len() as u16).to_le_bytes());
             for v in outs {
@@ -375,8 +570,8 @@ pub fn encode_reply(rep: &Reply, w: Width) -> Vec<u8> {
     o
 }
 
-/// Decode a result strictly (the client side). `expect`: the width and the lane count of the job it answers.
-pub fn decode_reply(bytes: &[u8], expect: (Width, u32)) -> Result<Reply, Bad> {
+/// Decode a result strictly (the client side). `expect`: the shape of the job it answers.
+pub fn decode_reply(bytes: &[u8], expect: Expect) -> Result<Reply, Bad> {
     let mut r = Rd { b: bytes };
     if r.take(4)? != RES_MAGIC || r.u16()? != VERSION {
         return Err(Bad(Code::Malformed));
@@ -387,19 +582,44 @@ pub fn decode_reply(bytes: &[u8], expect: (Width, u32)) -> Result<Reply, Bad> {
         r.end()?;
         return Ok(Reply::Err(c));
     }
-    let w = match r.u8()? {
-        0 => Width::F32,
-        1 => Width::F64,
+    let width_of = |code: u8| match code {
+        0 => Ok(Width::F32),
+        1 => Ok(Width::F64),
+        _ => Err(Bad(Code::Malformed)),
+    };
+    let (want_w, want_n) = match (r.u8()?, expect) {
+        (RAN, Expect::Run { width, n }) => (width, n),
+        (DONE, Expect::Done) => {
+            r.end()?;
+            return Ok(Reply::Done);
+        }
+        (DATA, Expect::Read { n }) => {
+            let width = width_of(r.u8()?)?;
+            let kind = kind_of(r.u8()?)?;
+            if r.u64()? != n {
+                return Err(Bad(Code::Malformed));
+            }
+            let data = match kind {
+                BufKind::Float => Data::Float(get_floats(&mut r, width, n)?),
+                BufKind::Int => {
+                    let n = r.room(n, 8)?;
+                    Data::Int((0..n).map(|_| r.i64()).collect::<Result<_, _>>()?)
+                }
+            };
+            r.end()?;
+            return Ok(Reply::Data { width, data });
+        }
         _ => return Err(Bad(Code::Malformed)),
     };
-    if w != expect.0 {
+    let w = width_of(r.u8()?)?;
+    if w != want_w {
         return Err(Bad(Code::Malformed));
     }
     let nout = r.u16()? as usize;
     let mut outs = Vec::with_capacity(nout.min(16));
     for _ in 0..nout {
         let n = r.u32()?;
-        if n != expect.1 {
+        if n != want_n {
             return Err(Bad(Code::Malformed));
         }
         outs.push(get_floats(&mut r, w, n as u64)?);
@@ -419,33 +639,77 @@ mod tests {
     use super::*;
 
     fn job() -> Job {
-        Job {
-            deadline_ms: 500,
-            kernel: Kernel {
-                width: Width::F32,
-                lo: 3,
-                n: 4,
-                bufs: vec![
-                    Buf { data: Data::Float(vec![1.0, 2.5, -0.0, 4.0, 5.0, 6.0, 7.0, 8.0]), written: true },
-                    Buf { data: Data::Int(vec![-1, 2, 3, 4, 5, 6, 7, 8]), written: false },
-                ],
-                unis: vec![Uni::F(0.5), Uni::I(-7), Uni::B(true)],
-                ops: vec![
-                    Op::Load(0, 0),
-                    Op::LoadInt(1, -1),
-                    Op::UniF(0),
-                    Op::F(FOp::Neg, 0, None),
-                    Op::F(FOp::Add, 0, Some(2)),
-                    Op::Cmp(CmpOp::Ge, 1, 1),
-                    Op::Select(5, 4, 3),
-                    Op::ConstF(1.5),
-                    Op::Counter(-2),
-                    Op::Lane(1),
-                    Op::ConstB(true),
-                    Op::Store(0, 6),
-                ],
-            },
+        Job::run(500, kernel())
+    }
+
+    fn kernel() -> Kernel {
+        Kernel {
+            width: Width::F32,
+            lo: 3,
+            n: 4,
+            bufs: vec![
+                Buf { data: Data::Float(vec![1.0, 2.5, -0.0, 4.0, 5.0, 6.0, 7.0, 8.0]), written: true },
+                Buf { data: Data::Int(vec![-1, 2, 3, 4, 5, 6, 7, 8]), written: false },
+            ],
+            unis: vec![Uni::F(0.5), Uni::I(-7), Uni::B(true)],
+            ops: vec![
+                Op::Load(0, 0),
+                Op::LoadInt(1, -1),
+                Op::UniF(0),
+                Op::F(FOp::Neg, 0, None),
+                Op::F(FOp::Add, 0, Some(2)),
+                Op::Cmp(CmpOp::Ge, 1, 1),
+                Op::Select(5, 4, 3),
+                Op::ConstF(1.5),
+                Op::Counter(-2),
+                Op::Lane(1),
+                Op::ConstB(true),
+                Op::Store(0, 6),
+            ],
         }
+    }
+
+    /// One job of each residency shape.
+    fn resident_jobs() -> Vec<Job> {
+        let mut k = kernel();
+        k.bufs[1].data = Data::Resident { name: 7, kind: BufKind::Int, len: 8 };
+        let upload = Upload { name: 7, data: Data::Int(vec![-1, 2, 3, 4, 5, 6, 7, 8]) };
+        let floats = Upload { name: u64::MAX, data: Data::Float(vec![-0.0, 1.5]) };
+        [
+            Request::Run { uploads: vec![upload.clone()], kernel: k },
+            Request::Upload { width: Width::F64, upload: floats },
+            Request::Release { names: vec![0, 7, u64::MAX] },
+            Request::Read { name: 7, lo: 2, n: 5 },
+        ]
+        .into_iter()
+        .map(|request| Job { deadline_ms: 500, request })
+        .collect()
+    }
+
+    #[test]
+    fn residency_jobs_round_trip_and_refuse_every_truncation() {
+        for j in resident_jobs() {
+            let b = encode_job(&j);
+            assert_eq!(decode_job(&b, &Caps::default()), Ok(j.clone()));
+            for cut in 0..b.len() {
+                assert!(decode_job(&b[..cut], &Caps::default()).is_err(), "{j:?} cut at {cut} decoded");
+            }
+            let mut long = b;
+            long.push(0);
+            assert_eq!(decode_job(&long, &Caps::default()), Err(Bad(Code::Malformed)));
+        }
+    }
+
+    #[test]
+    fn residency_jobs_are_capped_and_empty_uploads_refused() {
+        let job = |request| encode_job(&Job { deadline_ms: 1, request });
+        let release = job(Request::Release { names: vec![1, 2, 3] });
+        let caps = Caps { max_resident_bufs: 2, max_elems: 1, ..Caps::default() };
+        assert_eq!(decode_job(&release, &caps), Err(Bad(Code::Cap)));
+        let two = job(Request::Upload { width: Width::F32, upload: Upload { name: 1, data: Data::Float(vec![1.0, 2.0]) } });
+        assert_eq!(decode_job(&two, &caps), Err(Bad(Code::Cap)));
+        let none = job(Request::Upload { width: Width::F32, upload: Upload { name: 1, data: Data::Float(Vec::new()) } });
+        assert_eq!(decode_job(&none, &Caps::default()), Err(Bad(Code::Malformed)));
     }
 
     #[test]
@@ -468,7 +732,7 @@ mod tests {
     #[test]
     fn unknown_codes_and_padding_are_malformed() {
         let b = encode_job(&job());
-        let ops_at = b.len() - 12 * 21;
+        let ops_at = b.len() - 2 - 12 * 21; // the upload count follows the ops
         let mut x = b.clone();
         x[ops_at] = 99; // op code
         assert_eq!(decode_job(&x, &Caps::default()), Err(Bad(Code::Malformed)));
@@ -496,13 +760,24 @@ mod tests {
 
     #[test]
     fn results_round_trip_and_are_checked_against_the_job() {
+        let run = |width, n| Expect::Run { width, n };
         let ok = Reply::Ok { outs: vec![vec![1.0, 2.0, 3.0]], flagged: 1, flags: vec![2] };
         let b = encode_reply(&ok, Width::F32);
-        assert_eq!(decode_reply(&b, (Width::F32, 3)), Ok(ok));
-        assert!(decode_reply(&b, (Width::F32, 4)).is_err(), "a result with another lane count is malformed");
-        assert!(decode_reply(&b, (Width::F64, 3)).is_err(), "a result at another width is malformed");
+        assert_eq!(decode_reply(&b, run(Width::F32, 3)), Ok(ok));
+        assert!(decode_reply(&b, run(Width::F32, 4)).is_err(), "a result with another lane count is malformed");
+        assert!(decode_reply(&b, run(Width::F64, 3)).is_err(), "a result at another width is malformed");
+        assert!(decode_reply(&b, Expect::Done).is_err(), "a run's result does not answer an upload");
+        let done = encode_reply(&Reply::Done, Width::F32);
+        assert_eq!(decode_reply(&done, Expect::Done), Ok(Reply::Done));
+        assert!(decode_reply(&done, run(Width::F32, 3)).is_err());
+        for data in [Data::Float(vec![-0.0, 2.0]), Data::Int(vec![-1, 2])] {
+            let got = Reply::Data { width: Width::F64, data };
+            let b = encode_reply(&got, Width::F32);
+            assert_eq!(decode_reply(&b, Expect::Read { n: 2 }), Ok(got));
+            assert!(decode_reply(&b, Expect::Read { n: 3 }).is_err(), "a read of another length is malformed");
+        }
         for c in Code::ALL {
-            assert_eq!(decode_reply(&encode_reply(&Reply::Err(c), Width::F32), (Width::F32, 3)), Ok(Reply::Err(c)));
+            assert_eq!(decode_reply(&encode_reply(&Reply::Err(c), Width::F32), run(Width::F32, 3)), Ok(Reply::Err(c)));
             assert!(!c.text().is_empty());
         }
     }
