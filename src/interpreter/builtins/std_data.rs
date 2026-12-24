@@ -944,3 +944,26 @@ mod json_ops_tests {
         assert_eq!(total, 11 * n as u64);
     }
 }
+
+#[cfg(test)]
+mod json_method_table_tests {
+    use super::*;
+
+    /// `wj check` rejects a method a `json::Value` lacks from `json_receivers::JSON_VALUE_METHODS`: every method the
+    /// interpreter registers on the value is in it and every entry is registered, so a run and a check cannot drift.
+    #[test]
+    fn the_interpreters_json_value_methods_are_the_checkers_table() {
+        let mut r = Registry::default();
+        register(&mut r);
+        for m in crate::stdlib_surface::json_receivers::JSON_VALUE_METHODS {
+            assert!(r.native_method("JsonValue", m).is_some(), "`{m}` is in the table but not registered");
+        }
+        let registered: Vec<&str> = r.natives.get("JsonValue").map(|m| m.keys().copied().collect()).unwrap_or_default();
+        for m in registered {
+            assert!(
+                crate::stdlib_surface::json_receivers::is_json_value_method(m),
+                "`{m}` is registered on a json value but not in the table"
+            );
+        }
+    }
+}

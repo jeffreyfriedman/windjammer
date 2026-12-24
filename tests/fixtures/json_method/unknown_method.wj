@@ -1,0 +1,8 @@
+// `len` is a function of the json module, not a method of a json value: `wj check` must reject this with WJ0015,
+// as a run does.
+use std::json
+
+fn main() {
+    let notes = json::array()
+    println("${notes.len()}")
+}

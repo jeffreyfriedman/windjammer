@@ -187,9 +187,30 @@ impl Cx<'_, '_> {
             if let Some(t) = crate::ir::stdlib_tables::surface_type_name(&p.type_) {
                 col.surface_of.insert(p.name.clone(), t);
             }
+            if type_name(&p.type_)
+                .is_some_and(|t| col.names_json(t))
+            {
+                col.json_locals.insert(p.name.clone());
+            }
         }
         walk_block(&mut col, body);
-        let Collect { names, counts, mut let_types, scalars, iter_locals, surface_of, uses, elems, closure_args, .. } = col;
+        let Collect {
+            names,
+            counts,
+            mut let_types,
+            scalars,
+            iter_locals,
+            surface_of,
+            uses,
+            elems,
+            closure_args,
+            json_locals,
+            ..
+        } = col;
+        let json_locals: HashSet<String> = json_locals
+            .into_iter()
+            .filter(|n| counts.get(n).copied().unwrap_or(0) == 1)
+            .collect();
         // an untyped closure parameter has the type its calls give it (`let f = |a, b| ..` then `f(V { .. }, w)`)
         for (n, t) in closure_args.into_iter().filter_map(|(n, t)| Some((n, t?))) {
             let_types.entry(n).or_insert(t);
@@ -223,6 +244,7 @@ impl Cx<'_, '_> {
         ck.list_elems = list_elems;
         ck.iter_locals = iter_locals;
         ck.surface_of = surface_of;
+        ck.json_locals = json_locals;
         ck.name_uses = uses;
         walk_block(&mut ck, body);
         for (name, location) in iter_use::reuse_after_consumption(body, &ck.iter_locals) {
@@ -272,6 +294,8 @@ struct Collect<'i> {
     iter_locals: iterators::IterLocals,
     /// Bindings declared with a std surface type (`let m: HashMap<string, int>`, a `&Vec<int>` parameter).
     surface_of: HashMap<String, &'static str>,
+    /// Bindings holding a `json::Value`, by declaration (an annotation, or a `json::` function's result).
+    json_locals: HashSet<String>,
     uses: HashMap<String, usize>,
 }
 
@@ -291,7 +315,37 @@ impl<'i> Collect<'i> {
             scalars: HashMap::new(),
             iter_locals: HashMap::new(),
             surface_of: HashMap::new(),
+            json_locals: HashSet::new(),
             uses: HashMap::new(),
+        }
+    }
+
+    /// Whether an annotation names the json value type (and not a project type of the same name).
+    fn names_json(&self, t: &str) -> bool {
+        crate::stdlib_surface::json_receivers::is_json_type(t) && !self.idx.structs.contains_key(t) && !self.idx.enums.contains(t)
+    }
+
+    /// Whether `e` is a `json::Value` by declaration: `json::object()`, or `json::parse(..)?` / `.unwrap()` of a
+    /// function that wraps one.
+    fn is_json_value(&self, e: &Expression<'_>) -> bool {
+        use crate::stdlib_surface::json_receivers as j;
+        let call_of = |e: &Expression<'_>| match e {
+            Expression::Call { function, .. } => match &**function {
+                Expression::Identifier { name, .. } => j::json_fn(name).map(str::to_string),
+                _ => None,
+            },
+            _ => None,
+        };
+        match e {
+            Expression::TryOp { expr, .. } => {
+                call_of(expr).is_some_and(|f| j::WRAPPED_PRODUCERS.contains(&f.as_str()))
+            }
+            Expression::MethodCall { object, method, .. }
+                if matches!(method.as_str(), "unwrap" | "expect") =>
+            {
+                call_of(object).is_some_and(|f| j::WRAPPED_PRODUCERS.contains(&f.as_str()))
+            }
+            other => call_of(other).is_some_and(|f| j::VALUE_PRODUCERS.contains(&f.as_str())),
         }
     }
 
@@ -456,6 +510,21 @@ impl Visitor for Collect<'_> {
                 self.surface_of.insert(n.clone(), st);
             }
         }
+        if let Statement::Let {
+            pattern: Pattern::Identifier(n) | Pattern::MutBinding(n),
+            type_,
+            value,
+            ..
+        } = s
+        {
+            let annotated = type_
+                .as_ref()
+                .and_then(type_name)
+                .is_some_and(|t| self.names_json(t));
+            if annotated || (type_.is_none() && self.is_json_value(value)) {
+                self.json_locals.insert(n.clone());
+            }
+        }
         if let Statement::Let { pattern: Pattern::Identifier(n) | Pattern::MutBinding(n), type_: None, value, .. } = s {
             let recv = |e: &Expression<'_>| iterators::receiver_type(e, &self.surface_of).or_else(|| matches!(e, Expression::Identifier { name, .. } if self.scalars.get(name).is_some_and(|k| k.0 == Kind::Str)).then_some("String"));
             if let Some(root) = iterators::iterator_root(value, &recv, &self.iter_locals) {
@@ -548,6 +617,8 @@ struct Checker<'c, 'a, 'o> {
     list_elems: HashMap<String, Kind>,
     iter_locals: iterators::IterLocals,
     surface_of: HashMap<String, &'static str>,
+    /// Bindings that hold a `json::Value` (see `Collect::json_locals`).
+    json_locals: HashSet<String>,
     /// How often each name is mentioned in the function (an iterator mentioned once may take `.count()`/`.next()`).
     name_uses: HashMap<String, usize>,
     /// Iterator bindings whose `.collect()` fix was already offered by an earlier report.
@@ -575,6 +646,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             list_elems: HashMap::new(),
             iter_locals: HashMap::new(),
             surface_of: HashMap::new(),
+            json_locals: HashSet::new(),
             name_uses: HashMap::new(),
             collected: HashSet::new(),
             skip: HashSet::new(),
@@ -826,6 +898,25 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
         Some(fix)
     }
 
+    /// `v.m()` on a `json::Value`, which has no methods but `clone`: the operation is a `json::` function (WJ0015).
+    fn json_method_missing(&mut self, name: &str, method: &str, loc: &SourceLocation) {
+        let mut d = Diagnostic::error(
+            "WJ0015",
+            format!("no method `{method}` found for `json::Value`"),
+        );
+        if let Some(sp) = self
+            .cx
+            .loc
+            .word(loc, method)
+            .or_else(|| self.cx.loc.first_use(method))
+        {
+            d = d.at(sp.with_label("method not found"));
+        }
+        self.cx.out.push(d.with_help(format!(
+            "a `json::Value` has no methods: call the function, `json::{method}({name}, ..)`"
+        )));
+    }
+
     /// `x.m()` where `x` is known to be a user struct/enum: `m` must exist on it (WJ0015).
     fn method_call(&mut self, object: &Expression<'_>, method: &str, loc: &SourceLocation) {
         self.unknown_anywhere(object, method, loc);
@@ -834,7 +925,16 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
                 self.iterator_as_list(object, Use::Method(method), loc);
             }
         }
-        let Expression::Identifier { name, .. } = object else { return };
+        let Expression::Identifier { name, .. } = object else {
+            return;
+        };
+        if self.json_locals.contains(name)
+            && !crate::stdlib_surface::json_receivers::is_json_value_method(method)
+            && !UNIVERSAL.contains(&method)
+        {
+            self.json_method_missing(name, method, loc);
+            return;
+        }
         let ty = if name == "self" { self.self_ty.clone() } else { self.typed.get(name).cloned() };
         let Some(ty) = ty else { return };
         if self.int_receiver_lacks(&ty, method, loc) {
