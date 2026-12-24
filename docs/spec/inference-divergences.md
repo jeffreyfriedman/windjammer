@@ -162,6 +162,20 @@ range). `let a = 2.5` emits `2.5_f32`. The unified solver hard-codes `Literal::I
 (`constraint_gen::literal_to_base_type`, `solver::resolve_numeric_classes`), and the legacy float solver defaults to `f32`
 while the unified solver says `f64`; ADR-0015 says `int`=i64, `float`=f64.
 
+Amendment (2026-12-22): the integer half of the paragraph above is out of date. Since 01a5d76ce (2026-10-18) the
+unified solver defaults an unconstrained integer class to `i64` (`solver::resolve_numeric_classes`), and
+`let big = 3000000000` emits `3000000000_i64`: `tests/inference_corpus/default_int_literal.wj` passes, and the
+`literal_default_*` tests in `tests/inference_differential_test.rs` pin five rows compiled and interpreted. The remaining
+`i32` emissions come from integer classes that `ir::numeric_facts` withholds (`held_classes`): the backend prints those
+through the legacy `type_inference/int_inference` fallback, where `i32` is both the default and the mark of a weak
+constraint. Known open shapes, both rejected by rustc (E0308) while the solver says `i64`:
+* a trait default method body: `trait T { fn bump(self) -> int { let k = 3000000000; k + 2000000000 } }` emits
+  `3000000000_i32` in a function returning `i64`;
+* a closure local added to a typed closure parameter: `|z: int| { let w = 2000000000; w + w + z }` emits
+  `2000000000_i32`.
+Both wait on the weak-default marker design item (the legacy default cannot become `i64` while `i32` marks a weak
+constraint there).
+
 ## D-NUM-OWNERS Width has four deciders (S3, WP 8)
 Unified solver (`ir/solver.rs`), `ir/numeric_solver.rs` (not authoritative), legacy `type_inference/{int,float}_inference`,
 and codegen heuristics (`let_statement_generation.rs` `prefer_usize_over_i32`, `while_i32_peer`, `type_balancing.rs`,

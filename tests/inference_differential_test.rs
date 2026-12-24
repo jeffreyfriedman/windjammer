@@ -668,6 +668,66 @@ fn corpus_unsuffixed_integer_literal_defaults_to_int() {
     corpus_check("default_int_literal");
 }
 
+/// NUM-DEFAULT-INT (ADR-0015 section 1): an unsuffixed integer literal that no use constrains is `int`
+/// (i64). Each row passes all three oracles (rustc accepts, compiled output equals the interpreter's), prints
+/// `expected` in both builds, and emits no `i32` anywhere.
+fn literal_default_row(name: &str, body: &str, expected: &str) -> String {
+    let src = format!("fn main() {{\n{body}}}\n");
+    let dir = work_dir(name);
+    let rust = check_source_env(&src, &dir, &[], true, &[])
+        .unwrap_or_else(|f| panic!("literal default row `{name}` fails oracle {}: {:?}\n{src}", f.class(), f));
+    // check_source_env compared the two outputs with each other; this fixes the value itself.
+    let compiled = run(Command::new(dir.join("prog_bin")), Duration::from_secs(20));
+    assert!(compiled.ok, "row `{name}`: the compiled program failed: {}\n{rust}", compiled.stderr);
+    assert_eq!(compiled.stdout.trim(), expected, "row `{name}`\n{rust}");
+    assert!(!rust.contains("i32"), "row `{name}`: an unconstrained literal was emitted as i32\n{rust}");
+    rust
+}
+
+#[test]
+fn literal_default_binding_past_i32_is_i64() {
+    let rust = literal_default_row("big", "    let big = 3000000000\n    println(\"${big}\")\n", "3000000000");
+    assert!(rust.contains("3000000000_i64"), "{rust}");
+}
+
+#[test]
+fn literal_default_sum_in_interpolation_is_i64() {
+    literal_default_row("interp-sum", "    println(\"${2000000000 + 2000000000}\")\n", "4000000000");
+}
+
+#[test]
+fn literal_default_sum_bound_to_a_local_is_i64() {
+    literal_default_row("let-sum", "    let y = 2000000000 + 2000000000\n    println(\"${y}\")\n", "4000000000");
+}
+
+#[test]
+fn literal_default_local_plus_literal_is_i64() {
+    let rust = literal_default_row("local-plus", "    let x = 2000000000\n    println(\"${x + 2000000000}\")\n", "4000000000");
+    assert!(rust.contains("let x = 2000000000_i64"), "{rust}");
+}
+
+#[test]
+fn literal_default_mutable_accumulator_is_i64() {
+    let rust = literal_default_row(
+        "mut-acc",
+        "    let mut x = 2000000000\n    x = x + 2000000000\n    println(\"${x}\")\n",
+        "4000000000",
+    );
+    assert!(rust.contains("let mut x = 2000000000_i64"), "{rust}");
+}
+
+/// Context still wins over the default: a literal passed to an `i32` formal, compared with a `u8`, or bound to a
+/// declared `i32` takes that width, not `i64`.
+#[test]
+fn literal_default_does_not_override_a_constraint() {
+    let src = "fn takes(n: i32) -> i32 {\n    n + 1\n}\n\nfn small(b: u8) -> bool {\n    b == 7\n}\n\nfn main() {\n    let a = 5\n    let c: i32 = 9\n    println(\"${takes(a)} ${small(7u8)} ${c + 1}\")\n}\n";
+    let dir = work_dir("literal-constrained");
+    let rust = check_source_env(src, &dir, &[], true, &[])
+        .unwrap_or_else(|f| panic!("constrained literals fail oracle {}: {:?}", f.class(), f));
+    assert!(rust.contains("let a = 5_i32") && rust.contains("7_u8"), "{rust}");
+    assert!(!rust.contains("5_i64") && !rust.contains("7_i64") && !rust.contains("9_i64"), "{rust}");
+}
+
 #[test]
 fn corpus_call_inside_interpolation_constrains_literal_width() {
     corpus_check("interp_call_width");
