@@ -140,7 +140,7 @@ fn fill(v: &mut Value, shape: &Shape, credit: i64, tbl: &mut Vec<i64>, shared_ok
     if xs.len() as i64 > credit {
         return false;
     }
-    let Some(crate::interpreter::vecbody::VecBody::Values(items)) = Rc::get_mut(xs) else { return false };
+    let Some(items) = Rc::get_mut(xs).and_then(|b| b.values_mut()) else { return false };
     let rounding = shape.f32s && !unrounded_ok;
     for x in items.iter_mut() {
         let Value::Struct(s) = x else { return false };
@@ -211,7 +211,7 @@ fn fill_nested(v: &mut Value, plan: &RowPlan, credit: i64, tbl: &mut Vec<i64>, s
     if xs.len() as i64 * (1 + plan.used.count_ones() as i64) > credit {
         return false;
     }
-    let Some(crate::interpreter::vecbody::VecBody::Values(items)) = Rc::get_mut(xs) else { return false };
+    let Some(items) = Rc::get_mut(xs).and_then(|b| b.values_mut()) else { return false };
     for x in items.iter_mut() {
         let Value::Struct(s) = x else { return false };
         let Some(s) = Rc::get_mut(s) else { return false };

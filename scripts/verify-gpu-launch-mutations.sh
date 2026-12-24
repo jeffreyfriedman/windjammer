@@ -32,7 +32,7 @@ mutate() {
     fi
     mv "$file.mutbak" "$file"
 }
-trap 'rm -f "$TMPF"; for f in src/interpreter/resolved/jit/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
+trap 'rm -f "$TMPF"; for f in src/interpreter/resolved/jit/*.mutbak src/interpreter/*.mutbak; do [ -e "$f" ] && mv "$f" "${f%.mutbak}"; done' EXIT INT TERM
 ROUTE="--test all -- gpu_worker_route"
 # the re-run lanes: restoring the pre-launch lanes after a differing re-run lane is skipped
 mutate $F 's/(pub\(crate\) fn restore_all[^\r\n]*\r?\n    for \(slot, lanes\) in &pre\.lanes \{\r?\n)        edit_vec[^\r\n]*\r?\n/$1        let _ = (slot, lanes);\n/' $ROUTE
@@ -50,6 +50,15 @@ mutate $F 's/guards_hold\(k, &wire\) \{/guards_hold(k, \&wire).or(Ok::<(), (\&\x
 mutate $F 's/\.abs\(\) > 1 << 24 \|\| \(last/.abs() > 1 << 24 || false \&\& (last/' --lib gpu_launch::tests
 # a vector that a closure capture or a second local holds (a shared walker slot) is launched
 mutate $F 's/&& Rc::strong_count\(&p\.slot\) \+ Rc::weak_count\(&p\.slot\) == 1 =>/=>/' $ROUTE
+# residency R0, the VecBody write chokepoint (src/interpreter/vecbody.rs): every write moves the body's generation and a
+# copy-on-write split is a new identity, so a device mirror keyed by (body_id, gen) is never stale
+VB=src/interpreter/vecbody.rs
+# resnogen: an index store does not move the generation
+mutate $VB 's/(pub fn set_value\(&mut self, i: usize, x: Value\) \{\n)        self\.bump\(\);\n/$1/' --lib vecbody::tests::set_value_bumps_gen
+# resrawnogen: the raw door that machine code takes its store pointer from does not move the generation
+mutate $VB 's/(pub fn packed_mut\(&mut self\) -> Option<&mut Packed> \{\n(?:[^\n]*\n){3})        self\.bump\(\);\n/$1/' --lib resolved::jit::rt::tests::packed_set_bumps_gen_when_it_hands_out_the_pointer
+# resclonekeep: a clone keeps its source's id
+mutate $VB 's/VecBody::of\(self\.repr\.clone\(\)\)/VecBody { repr: self.repr.clone(), id: self.id.clone(), gen: self.gen }/' --lib vecbody::tests::clone_gets_a_fresh_id
 echo "survivors: $survivors  not run: $notrun"
 [ "$survivors" -eq 0 ] || exit 1
 # a mutant that never ran is not a pass: exit 3 so a gate cannot mistake "tests compiled out" for success

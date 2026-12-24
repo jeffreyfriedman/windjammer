@@ -517,7 +517,7 @@ pub(crate) unsafe extern "C" fn field_set(c: *mut Ctx, slot: i64, fp: i64, fl: i
 /// (`Packed::put` at the end, the `Value` cache dropped), after the same `Rc::make_mut`. `false`: nothing pushed (an
 /// unpacked or empty body, another type, a value the packing cannot hold) and the general helper decides.
 fn lean_push(xs: &mut Rc<crate::interpreter::vecbody::VecBody>, x: i64, xt: i64) -> bool {
-    use crate::interpreter::vecbody::{Packed, VecBody};
+    use crate::interpreter::vecbody::Packed;
     let Some(t) = from_code(xt) else { return false };
     let fits = matches!((xs.packed(), t), (Some(Packed::Bool(_)), Ty::Bool))
         || matches!((xs.packed(), t), (Some(Packed::Int(_, w)), Ty::Int(u)) if *w == u)
@@ -525,7 +525,7 @@ fn lean_push(xs: &mut Rc<crate::interpreter::vecbody::VecBody>, x: i64, xt: i64)
     if !fits {
         return false;
     }
-    let VecBody::Packed(p, cache) = Rc::make_mut(xs) else { return false };
+    let Some(p) = Rc::make_mut(xs).packed_mut() else { return false };
     match (p, t) {
         (Packed::Bool(v), _) => v.push(x != 0),
         (Packed::Int(v, _), Ty::Int(u)) => match i64::try_from(int_value(x, u)) {
@@ -535,7 +535,6 @@ fn lean_push(xs: &mut Rc<crate::interpreter::vecbody::VecBody>, x: i64, xt: i64)
         (Packed::Float(v, _), _) => v.push(f64::from_bits(x as u64)),
         _ => return false,
     }
-    cache.take();
     true
 }
 
@@ -597,7 +596,7 @@ pub(crate) unsafe extern "C" fn push(c: *mut Ctx, slot: i64, x: i64, xt: i64) ->
 /// the body is uniquely owned and packed with exactly that element type (bool, `i64`, float). The addresses are those
 /// of the buffer AS IT IS NOW (after any growth). Nothing else changes; a refusal leaves the record empty.
 unsafe fn arm_push(c: *mut Ctx, slot: i64, xt: i64) {
-    use crate::interpreter::vecbody::{Packed, VecBody};
+    use crate::interpreter::vecbody::Packed;
     // `pushflush` counts the write-backs of an armed record, so it has no switch of its own: `nofast-pushflush` refuses to arm, as `nofast-pushinl` does
     if unsafe { (*(*c).it).fast_off("pushinl") || (*(*c).it).fast_off("pushflush") } {
         return;
@@ -609,8 +608,7 @@ unsafe fn arm_push(c: *mut Ctx, slot: i64, xt: i64) {
     let got = unsafe {
         lean_value(c, slot, |v| {
             let Value::Vec(xs) = v else { return None };
-            let VecBody::Packed(p, cache) = Rc::get_mut(xs)? else { return None };
-            cache.take();
+            let p = Rc::get_mut(xs)?.packed_mut()?;
             match (p, t) {
                 (Packed::Bool(v), Ty::Bool) => Some((v.as_mut_ptr() as i64, v.len(), v.capacity(), v as *mut Vec<bool> as i64, 1)),
                 (Packed::Int(v, w), Ty::Int(u)) if *w == u => {
@@ -992,15 +990,14 @@ fn packed_get(xs: &crate::interpreter::vecbody::VecBody, k: usize, want: Ty) -> 
 /// element path decides (another type, a literal width to retag, an unpacked body).
 /// Write a packed element in place; `Some`: the storage written (its data pointer and length).
 fn packed_set(xs: &mut Rc<crate::interpreter::vecbody::VecBody>, k: usize, x: i64, xt: Ty) -> Option<(i64, i64)> {
-    use crate::interpreter::vecbody::{Packed, VecBody};
+    use crate::interpreter::vecbody::Packed;
     let fits = matches!((xs.packed(), xt), (Some(Packed::Bool(_)), Ty::Bool))
         || matches!((xs.packed(), xt), (Some(Packed::Int(_, t)), Ty::Int(w)) if *t == w)
         || matches!((xs.packed(), xt), (Some(Packed::Float(_, t)), Ty::Flt(w)) if *t == w);
     if !fits || k >= xs.len() {
         return None;
     }
-    let VecBody::Packed(p, cache) = Rc::make_mut(xs) else { return None };
-    cache.take();
+    let p = Rc::make_mut(xs).packed_mut()?;
     Some(match (p, xt) {
         (Packed::Bool(v), _) => {
             v[k] = x != 0;
@@ -1138,4 +1135,45 @@ pub(crate) unsafe extern "C" fn stop_trap(c: *mut Ctx) -> i64 {
 pub(crate) unsafe extern "C" fn bounds_trap(c: *mut Ctx) -> i64 {
     unsafe { (*c).raised = Some(crate::interpreter::error::semantic("internal: bounds: an elided row bounds check would have failed")) };
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interpreter::int::IntTy;
+    use crate::interpreter::value::FloatTy;
+    use crate::interpreter::vecbody::{Packed, VecBody};
+
+    /// Mutant `resrawnogen` (the raw door hands out the storage without a bump) turns this red: machine code stores
+    /// through the returned pointer with no further call, so the bump must happen when the pointer is handed out.
+    #[test]
+    fn packed_set_bumps_gen_when_it_hands_out_the_pointer() {
+        let mut xs = Rc::new(VecBody::from_packed(Packed::Float(vec![1.0, 2.0], FloatTy::F64)));
+        let g = xs.gen();
+        let (ptr, len) = packed_set(&mut xs, 1, 3.5f64.to_bits() as i64, Ty::Flt(FloatTy::F64)).expect("packed f64 store");
+        assert_eq!(len, 2);
+        assert_ne!(xs.gen(), g, "the pointer hand-out must move gen");
+        // a later store through the pointer (what machine code does) is covered by that bump
+        unsafe { *(ptr as *mut f64) = 4.5 };
+        assert_eq!(xs.packed().map(|p| format!("{p:?}")), Some(format!("{:?}", Packed::Float(vec![4.5, 3.5], FloatTy::F64))));
+    }
+
+    #[test]
+    fn lean_push_bumps_gen() {
+        let mut xs = Rc::new(VecBody::from_packed(Packed::Int(vec![1], IntTy::I64)));
+        let g = xs.gen();
+        assert!(lean_push(&mut xs, 2, super::super::kinds::code(Ty::Int(IntTy::I64))));
+        assert_ne!(xs.gen(), g);
+        assert_eq!(xs.len(), 2);
+    }
+
+    #[test]
+    fn packed_set_on_a_shared_body_writes_a_fresh_copy() {
+        let src = Rc::new(VecBody::from_packed(Packed::Int(vec![1, 2], IntTy::I64)));
+        let id = src.body_id();
+        let mut xs = Rc::clone(&src);
+        packed_set(&mut xs, 0, 9, Ty::Int(IntTy::I64)).expect("packed i64 store");
+        assert_ne!(xs.body_id(), id);
+        assert_eq!(src.get_value(0).map(|v| format!("{v:?}")), Some(format!("{:?}", Value::Int(1, IntTy::I64))));
+    }
 }

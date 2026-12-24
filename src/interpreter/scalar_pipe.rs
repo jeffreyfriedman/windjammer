@@ -9,7 +9,7 @@ use super::eval_expr::lead_loc;
 use super::int::IntTy;
 use super::iter::{Iter, IterSrc, MATERIALIZE_LIMIT};
 use super::value::{Callable, Value};
-use super::vecbody::{Packed, VecBody};
+use super::vecbody::Packed;
 use crate::parser::{BinaryOp, Expression, Literal, UnaryOp};
 use crate::source_map::Location;
 use std::rc::Rc;
@@ -406,14 +406,14 @@ fn plan<'a>(it: &mut Interpreter, s: &'a Iter) -> Option<Plan<'a>> {
     let (source, xt, count) = match src {
         IterSrc::Buf { items, pos, end } => {
             let (p, e) = (pos.get(), end.get());
-            match &**items {
-                VecBody::Packed(Packed::Int(v, t), _) => {
+            match (items.packed(), items.values()) {
+                (Some(Packed::Int(v, t)), _) => {
                     if p > e || e > v.len() {
                         return None;
                     }
                     (Source::Buf(&v[p..e], pos, e), *t, e - p)
                 }
-                VecBody::Values(v) => {
+                (_, Some(v)) => {
                     if p > e || e > v.len() {
                         return None;
                     }
