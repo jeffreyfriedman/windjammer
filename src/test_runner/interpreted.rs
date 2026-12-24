@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// The discovered tests as interpreter specs, filtered like the compiled run (a test is selected
 /// when its name or display path contains the filter).
-pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
+pub(super) fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
     let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<(std::path::PathBuf, usize, usize)>> = std::collections::HashMap::new();
     select_files(&discovery.files, filter)
         .into_iter()

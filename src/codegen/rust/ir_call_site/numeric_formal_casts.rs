@@ -200,7 +200,7 @@ impl<'ast> CodeGenerator<'ast> {
         let formal = cast_sig
             .formal_param_type(pidx)
             .or_else(|| cast_sig.param_types.get(pidx));
-        let mut fallback_usize_formal = None;
+        let fallback_usize_formal: Option<Type>;
         let collection_elem_usize = inferred_recv
             .as_ref()
             .and_then(|rty| Self::peeled_collection_element_type(rty))
