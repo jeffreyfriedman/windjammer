@@ -1,9 +1,11 @@
 //! Free functions, associated functions of builtin types, constants, and native `std` modules
 //! (`std::fs`, `std::env`, `std::process`, `std::io`, `std::time`, `std::mem`, `std::cmp`).
 
+use super::core_value::{core_arg, core_value};
 use super::*;
 use crate::interpreter::error::Ctl;
 use crate::interpreter::error::{ErrorKind, RuntimeError};
+use crate::interpreter::strings_core;
 use std::collections::BTreeMap;
 
 fn call(it: &mut Interpreter, f: &Value, args: Vec<Value>) -> R {
@@ -173,7 +175,7 @@ pub fn register(r: &mut Registry) {
     });
     r.func("env::home_dir", |_, _| Ok(Value::option(host_var("HOME").ok().map(Value::str))));
     // a sandboxed test/REPL session has a private scratch directory (ADR-0021); everyone else gets the system one
-    r.func("env::temp_dir", |it, _| Ok(Value::str(it.scratch_dir().unwrap_or_else(std::env::temp_dir).to_string_lossy().to_string())));
+    r.func("env::temp_dir", |it, _| Ok(Value::str(crate::ir::effect_facts::grant::temp_dir(it.cap_grant()).to_string_lossy().to_string())));
     r.func("fs::read_to_string", |it, a| {
         let p = arg_str(&a, 0, "fs::read_to_string")?;
         if crate::ir::effect_facts::grant::is_stdin(&p) {
@@ -319,14 +321,22 @@ fn register_std_modules(r: &mut Registry) {
     r.func("strings::to_lower", |_, a| Ok(Value::str(arg_str(&a, 0, "to_lower")?.to_lowercase())));
     r.func("strings::trim", |_, a| Ok(Value::str(arg_str(&a, 0, "trim")?.trim())));
     r.func("strings::len", |_, a| Ok(Value::usize(arg_str(&a, 0, "len")?.len())));
-    r.func("strings::char_count", |_, a| Ok(Value::usize(arg_str(&a, 0, "char_count")?.chars().count())));
+    r.func("strings::char_count", |_, a| Ok(core_value(strings_core::char_count(&arg_str(&a, 0, "char_count")?))));
     r.func("strings::contains", |_, a| Ok(Value::Bool(arg_str(&a, 0, "contains")?.contains(&**arg_str(&a, 1, "contains")?))));
     r.func("strings::starts_with", |_, a| Ok(Value::Bool(arg_str(&a, 0, "starts_with")?.starts_with(&**arg_str(&a, 1, "starts_with")?))));
     r.func("strings::ends_with", |_, a| Ok(Value::Bool(arg_str(&a, 0, "ends_with")?.ends_with(&**arg_str(&a, 1, "ends_with")?))));
     r.func("strings::replace", |_, a| {
         Ok(Value::str(arg_str(&a, 0, "replace")?.replace(&**arg_str(&a, 1, "replace")?, &arg_str(&a, 2, "replace")?)))
     });
-    r.func("strings::repeat", |_, a| Ok(Value::str(arg_str(&a, 0, "repeat")?.repeat(arg_usize(&a, 1, "repeat")?))));
+    r.func("strings::repeat", |it, a| Ok(core_value(strings_core::repeat(&arg_str(&a, 0, "repeat")?, core_arg::<usize>(it, &a, 1, "repeat")?))));
+    r.func("strings::replacen", |it, a| {
+        Ok(core_value(strings_core::replacen(
+            &arg_str(&a, 0, "replacen")?,
+            &arg_str(&a, 1, "replacen")?,
+            &arg_str(&a, 2, "replacen")?,
+            core_arg::<usize>(it, &a, 3, "replacen")?,
+        )))
+    });
     r.func("strings::split", |_, a| {
         let s = arg_str(&a, 0, "split")?;
         let sep = arg_str(&a, 1, "split")?;

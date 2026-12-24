@@ -11,12 +11,18 @@
 //   (b) logic beyond a leaf: counted. tests/ledgers/std_onebody_baseline.txt records every counted pair as
 //       `key | size` (interpreter body tokens + runtime body tokens). The ratchet only goes down, target 0:
 //       a counted pair that is not in the baseline, or whose size grew, fails; so does a baseline or primitives entry
-//       whose pair no longer exists (lower the ledger), and a primitives entry without a reason.
+//       whose pair no longer exists (lower the ledger), and a primitives entry without a reason;
+//   (c) every body of the key (every runtime item and every interpreter registration, in any file) is EXACTLY one call,
+//       to the SAME function of a shared module, in an allowlisted shape (see the delegation section: allowlisted
+//       arguments, tail conversions and result wrappers; no other statement, branch, closure or operator): one body,
+//       not counted. A shared module is a runtime module that the compiler compiles from the same file
+//       (`shared_modules` reads the `#[path]` declarations). Listing such a key as a primitive is an error.
 //
 //   wj run --interpret scripts/wj/std_onebody_gate.wj [--root DIR] [--baseline FILE] [--primitives FILE]
 //                                                      [--write] [--top N] [--list]
 //
 // Run from the repository root (or pass --root). --write stores the current counted pairs as the baseline.
+//
 // Keys: `mod::name` for a module function, `Type.name` for a method. Sizes count significant tokens of the body (identifiers and
 // numbers as one token each, every other character except whitespace, brackets `(){}[]`, `,` and `;` as one), never
 // physical lines: rustfmt (line breaks, trailing commas, braces around a closure body) cannot grow or shrink a body, a
@@ -30,6 +36,14 @@ struct Item {
     size: usize,
     file: string,
     line: usize,
+    // the shared function the body only calls (`csv_core::parse`), "" for a body with logic
+    core: string,
+}
+
+// A path through which code reaches a shared module, and the module's own name in the runtime.
+struct SharedModule {
+    path: string,
+    core: string,
 }
 
 fn ident_char(c: char) -> bool {
@@ -268,6 +282,532 @@ fn measure(lines: Vec<string>, line: usize, col: usize, open: char, close: char)
     n
 }
 
+// Index of the last line (for the delegation check; sizes come from `measure`) of the item that starts at (line, col): the first line where the bracket depth returns
+// to 0 after the first `open`. `lines` are comment- and literal-stripped.
+fn end_line(lines: Vec<string>, line: usize, col: usize, open: char, close: char) -> usize {
+    let mut depth = 0
+    let mut seen = false
+    let mut l = line
+    while l < lines.len() {
+        let cs: Vec<char> = lines[l].chars().collect()
+        let mut i = if l == line { col } else { 0 }
+        while i < cs.len() {
+            if cs[i] == open {
+                depth = depth + 1
+                seen = true
+            } else if cs[i] == close {
+                depth = depth - 1
+                if seen && depth <= 0 {
+                    return l
+                }
+            } else if cs[i] == ';' && !seen && open == '{' {
+                return l
+            }
+            i = i + 1
+        }
+        l = l + 1
+    }
+    lines.len() - 1
+}
+
+// ---- delegation: a body that is exactly one call into the shared core (rule (c) of the header) ----
+//
+// A body delegates only when, after comments/literals are stripped and whitespace is collapsed (so rustfmt line breaks
+// do not matter), it is ONE call whose callee is a plain path into a shared module (`shared_modules`), whose arguments are
+// each an allowed form (ARG_ACCESSORS, ARG_CONVERTERS, a path, a field access, a literal), followed only by
+// TAIL_CONVERSIONS, and for an interpreter closure wrapped only in RESULT_WRAPPERS. Everything is matched against the
+// explicit lists below; a shape that is not listed is logic and the pair is counted. Widen a list only for a real pair
+// that needs it, with a test.
+// A key delegates only when EVERY body for it calls the same shared function: every runtime item (cfg variants included)
+// and every interpreter registration in every file (`shared_function`).
+
+const RUNTIME_SRC: string = "crates/windjammer-runtime/src/"
+
+// `line` without a leading `pub` / `pub(..)`.
+fn without_visibility(line: string) -> string {
+    let t = line.trim()
+    if t.starts_with("pub ") {
+        return t[4..].trim().to_string()
+    }
+    if t.starts_with("pub(") {
+        return match t.find(") ") {
+            Some(i) => t[i + 2..].trim().to_string(),
+            None => t,
+        }
+    }
+    t
+}
+
+// The name a `mod name;` line declares, "" for any other line.
+fn declared_mod(line: string) -> string {
+    let t = without_visibility(line)
+    let name = ident_after(t, "mod ")
+    if name != "" && t == "mod ${name};" { name } else { "" }
+}
+
+// The module path of a file below `src`: `interpreter/mod.rs` and `interpreter.rs` are `crate::interpreter`.
+fn module_path(rel: string) -> string {
+    let mut p = rel[..rel.len() - 3].to_string()
+    if p == "lib" || p == "main" {
+        return "crate"
+    }
+    if p.ends_with("/mod") {
+        p = p[..p.len() - 4].to_string()
+    }
+    "crate::${p.replace("/", "::")}"
+}
+
+// Every path into a module that both sides compile from one file. The declarations decide, never a name: the runtime's
+// lib.rs has `mod X;`, and a file of the compiler has `#[path = ".../crates/windjammer-runtime/src/X/mod.rs"] mod Y;` (or `X.rs`).
+// Then `crate::X` and `X` reach it in the runtime; in the compiler the module path of Y, the items of
+// `pub use self::Y::{..}` beside it, and either one by its last two names (`effect_facts::grant`).
+fn shared_modules(root: string) -> Vec<SharedModule> {
+    let mut runtime: Vec<string> = Vec::new()
+    for line in text_of("${root}/${RUNTIME_SRC}lib.rs").lines() {
+        let m = declared_mod(line)
+        if m != "" {
+            runtime.push(m)
+        }
+    }
+    let mut out: Vec<SharedModule> = Vec::new()
+    let src = "${root}/src"
+    for f in walk(src, ".rs", Vec::new()) {
+        let text = text_of(f)
+        if !text.contains(RUNTIME_SRC) {
+            continue
+        }
+        let home = module_path(f[src.len() + 1..].to_string())
+        let parent: Vec<string> = home.split("::").collect()
+        let lines: Vec<string> = text.lines().collect()
+        let mut core = ""
+        for line in lines {
+            let t = line.trim()
+            if t.starts_with("#[path") {
+                core = shared_core_of(quoted(t, "path = "), runtime)
+                continue
+            }
+            if core == "" || t == "" || t.starts_with("#[") || t.starts_with("//") {
+                continue
+            }
+            let name = declared_mod(t)
+            if name != "" {
+                out.push(SharedModule { path: "crate::${core}", core: core })
+                out.push(SharedModule { path: core, core: core })
+                out.push(SharedModule { path: "${home}::${name}", core: core })
+                for use_line in lines {
+                    for item in reexported(use_line, name) {
+                        out.push(SharedModule { path: "${home}::${item}", core: "${core}::${item}" })
+                        out.push(SharedModule { path: "${parent[parent.len() - 1]}::${item}", core: "${core}::${item}" })
+                    }
+                }
+            }
+            core = ""
+        }
+    }
+    out
+}
+
+// `X` when `path` is `X/mod.rs` or `X.rs` in the runtime's source and the runtime declares `mod X`, else "".
+fn shared_core_of(path: string, runtime: Vec<string>) -> string {
+    match path.find(RUNTIME_SRC) {
+        Some(at) => {
+            let name = ident_after(path[at + RUNTIME_SRC.len()..].to_string(), "")
+            let file = path[at + RUNTIME_SRC.len()..].to_string()
+            if (file == "${name}/mod.rs" || file == "${name}.rs") && runtime.contains(name) { name } else { "" }
+        },
+        None => "",
+    }
+}
+
+// The names in `pub use self::module::{a, b};`.
+fn reexported(line: string, module: string) -> Vec<string> {
+    let head = "pub use self::${module}::{"
+    let mut out: Vec<string> = Vec::new()
+    let t = line.trim()
+    if t.starts_with(head) && t.ends_with("};") {
+        for name in t[head.len()..t.len() - 2].split(",") {
+            out.push(name.trim().to_string())
+        }
+    }
+    out
+}
+
+// The shared function a callee path names (`crate::interpreter::csv_core::parse` -> `csv_core::parse`), "" for another.
+fn shared_callee(callee: string, modules: Vec<SharedModule>) -> string {
+    for m in modules {
+        if callee.starts_with("${m.path}::") {
+            return "${m.core}${callee[m.path.len()..]}"
+        }
+    }
+    ""
+}
+
+// No-argument methods allowed after the call, each a pure representation conversion needed to carry the core's result
+// across the engine boundary (`PathBuf` -> `Cow<str>` -> `String`, what env::temp_dir needs). Nothing that can fail,
+// panic or rewrite the value: not `.unwrap()`, `.to_uppercase()`, `.trim()`, ...
+const TAIL_CONVERSIONS: string = "to_string_lossy to_string"
+// The only calls allowed as an argument, each exact: the installed grant as each engine holds it (interpreter
+// `it.cap_grant()`, runtime `crate::caps::installed()`). Besides these an argument may only be a path (`x`, `a::B`), a
+// field access (`s.f`), either one borrowed with `&`, or a literal. No operator, no cast, no closure, no other call.
+const ARG_ACCESSORS: string = "it.cap_grant() crate::caps::installed()"
+// An interpreter argument read as the Rust type the shared function takes: `&arg_str(&a, 0, "parse")?` or
+// `&core_arg::<Vec<String>>(it, &a, 1, "write")?`. Each converts by type alone and fails only on a value of another type
+// (builtins/mod.rs, builtins/core_value.rs). Their own arguments are `it`, `&a` and literals, nothing else.
+const ARG_CONVERTERS: string = "arg_str core_arg"
+// The only wrappers allowed around an interpreter body's call, outermost first, each at most once: `Ok(` (a native
+// returns `R<Value>`) and the `Value` constructor of the result type (env::temp_dir returns a string), or
+// `core_value(`, which picks the constructors by the result's type alone (builtins/core_value.rs). Not any
+// `Value::<fn>(`: a helper on `Value` can hold logic.
+const RESULT_WRAPPERS: string = "Ok( Value::str( core_value("
+
+fn collapse_ws(text: string) -> string {
+    let mut out = ""
+    let mut gap = false
+    for c in text.chars() {
+        if c.is_whitespace() {
+            gap = out != ""
+        } else {
+            if gap {
+                out += " "
+                gap = false
+            }
+            out += "${c}"
+        }
+    }
+    out
+}
+
+// Index of the `)` matching the `(` at `open`, or the length when unbalanced.
+fn close_of(cs: Vec<char>, open: usize) -> usize {
+    let mut depth = 0
+    let mut i = open
+    while i < cs.len() {
+        if cs[i] == '(' {
+            depth = depth + 1
+        } else if cs[i] == ')' {
+            depth = depth - 1
+            if depth == 0 {
+                return i
+            }
+        }
+        i = i + 1
+    }
+    cs.len()
+}
+
+fn has_forbidden(body: string) -> bool {
+    for ch in ["|", "=", ";", "{", "}"] {
+        if body.contains(ch) {
+            return true
+        }
+    }
+    let mut word = ""
+    let mut words: Vec<string> = Vec::new()
+    for c in body.chars() {
+        if c.is_alphanumeric() || c == '_' {
+            word += "${c}"
+        } else {
+            if word != "" {
+                words.push(word)
+            }
+            word = ""
+        }
+    }
+    if word != "" {
+        words.push(word)
+    }
+    for k in ["let", "if", "match", "for", "while", "loop", "return", "else", "move", "unsafe", "fn"] {
+        if words.contains(k) {
+            return true
+        }
+    }
+    false
+}
+
+// `s` is `seg` joined by `sep`, each segment a non-empty run of identifier characters.
+fn idents_joined(s: string, sep: string) -> bool {
+    if s == "" {
+        return false
+    }
+    let segs: Vec<string> = s.split(sep).collect()
+    for g in segs {
+        if g == "" {
+            return false
+        }
+        for c in g.chars() {
+            if !ident_char(c) {
+                return false
+            }
+        }
+    }
+    true
+}
+
+// A path (`x`, `a::b::C`) optionally followed by field accesses (`s.f.g`): no call, no operator.
+fn is_place(s: string) -> bool {
+    if s == "" {
+        return false
+    }
+    let parts: Vec<string> = s.split(".").collect()
+    if !idents_joined(parts[0], "::") {
+        return false
+    }
+    let mut k = 1
+    while k < parts.len() {
+        if !idents_joined(parts[k], "::") || parts[k].contains("::") {
+            return false
+        }
+        k = k + 1
+    }
+    true
+}
+
+// A literal as `strip` + `collapse_ws` leave it: a number, a string (`"` + `~`/spaces + `"`) or a char (`' '`).
+fn is_literal(s: string) -> bool {
+    let cs: Vec<char> = s.chars().collect()
+    if cs.len() == 0 {
+        return false
+    }
+    if cs[0].is_ascii_digit() {
+        for c in cs {
+            if !(c.is_alphanumeric() || c == '_' || c == '.') {
+                return false
+            }
+        }
+        return true
+    }
+    if s == "' '" || s == "''" {
+        return true
+    }
+    if cs.len() >= 2 && cs[0] == '"' && cs[cs.len() - 1] == '"' {
+        let mut k = 1
+        while k < cs.len() - 1 {
+            if !(cs[k] == '~' || cs[k] == ' ') {
+                return false
+            }
+            k = k + 1
+        }
+        return true
+    }
+    false
+}
+
+// `name(..)?` or `name::<Type>(..)?` with a name of ARG_CONVERTERS, given `it`, `&a` and literals only.
+fn is_converted_arg(a: string) -> bool {
+    let open = match a.find("(") {
+        Some(i) => i,
+        None => { return false },
+    }
+    if !a.ends_with(")?") {
+        return false
+    }
+    let mut name = a[..open].to_string()
+    match name.find("::<") {
+        Some(i) => {
+            let ty = name[i + 3..].to_string()
+            if !ty.ends_with(">") || !idents_joined(ty.replace("<", "").replace(">", ""), "::") {
+                return false
+            }
+            name = name[..i].to_string()
+        },
+        None => {},
+    }
+    let converters: Vec<string> = ARG_CONVERTERS.split(" ").collect()
+    if !converters.contains(name) {
+        return false
+    }
+    for part in a[open + 1..a.len() - 2].trim().trim_end_matches(",").split(",") {
+        let p = part.trim()
+        if p != "it" && p != "&a" && !is_literal(p) {
+            return false
+        }
+    }
+    true
+}
+
+// One argument of the shared call: an exact ARG_ACCESSORS entry, a literal, or a (borrowed) path / field access /
+// converted argument.
+fn is_allowed_arg(a0: string) -> bool {
+    let a = a0.trim().to_string()
+    let accessors: Vec<string> = ARG_ACCESSORS.split(" ").collect()
+    if accessors.contains(a) {
+        return true
+    }
+    if is_literal(a) {
+        return true
+    }
+    let mut p = a
+    if p.starts_with("&") {
+        p = p[1..].trim().to_string()
+    }
+    is_place(p) || is_converted_arg(p)
+}
+
+// The argument list `args` (between the call's parentheses) splits at top-level commas into allowed arguments.
+fn args_allowed(args: string) -> bool {
+    let cs: Vec<char> = args.chars().collect()
+    let mut parts: Vec<string> = Vec::new()
+    let mut cur = ""
+    let mut depth = 0
+    for c in cs {
+        if c == '(' {
+            depth = depth + 1
+        } else if c == ')' {
+            depth = depth - 1
+        }
+        if c == ',' && depth == 0 {
+            parts.push(cur)
+            cur = ""
+        } else {
+            cur += "${c}"
+        }
+    }
+    parts.push(cur)
+    // a trailing comma (rustfmt) leaves one empty last part; no arguments at all is one empty part
+    if parts.len() >= 1 && parts[parts.len() - 1].trim() == "" {
+        let _ = parts.pop()
+    }
+    for p in parts {
+        if !is_allowed_arg(p) {
+            return false
+        }
+    }
+    true
+}
+
+// The shared function that `body` (already collapsed, no outer braces) is one call to, with RESULT_WRAPPERS allowed when
+// `wrap`; "" when the body is anything else.
+fn one_shared_call(body0: string, wrap: bool, modules: Vec<SharedModule>) -> string {
+    let mut body = body0.trim().to_string()
+    if body.ends_with(";") {
+        body = body[..body.len() - 1].trim().to_string()
+    }
+    if body == "" || has_forbidden(body) {
+        return ""
+    }
+    // wrappers, outermost first, each at most once and each closing at the very end
+    if wrap {
+        let wrappers: Vec<string> = RESULT_WRAPPERS.split(" ").collect()
+        for head in wrappers {
+            if body.starts_with(head) {
+                let cs: Vec<char> = body.chars().collect()
+                if close_of(cs, head.len() - 1) != cs.len() - 1 {
+                    return ""
+                }
+                body = body[head.len()..body.len() - 1].trim().to_string()
+                if body.ends_with(",") {
+                    body = body[..body.len() - 1].trim().to_string()
+                }
+            }
+        }
+    }
+    // the callee: a plain path up to the first `(`
+    let cs: Vec<char> = body.chars().collect()
+    let mut i = 0
+    while i < cs.len() && cs[i] != '(' {
+        i = i + 1
+    }
+    if i >= cs.len() || !idents_joined(body[..i].to_string(), "::") {
+        return ""
+    }
+    let core = shared_callee(body[..i].to_string(), modules)
+    let end = close_of(cs, i)
+    if end >= cs.len() {
+        return ""
+    }
+    if !args_allowed(body[i + 1..end].to_string()) {
+        return ""
+    }
+    // then only listed no-argument conversions
+    let convs: Vec<string> = TAIL_CONVERSIONS.split(" ").collect()
+    let mut tail = body[end + 1..].trim().to_string()
+    while tail != "" {
+        if !tail.starts_with(".") {
+            return ""
+        }
+        let k = match tail.find("()") {
+            Some(k) => k,
+            None => { return "" },
+        }
+        let name = tail[1..k].to_string()
+        if !convs.contains(name) {
+            return ""
+        }
+        tail = tail[k + 2..].trim().to_string()
+    }
+    core
+}
+
+// The shared function that the whole body of a runtime fn / method (lines `from..=to`) is one call to, else "".
+fn core_of_fn(code: Vec<string>, from: usize, to: usize, modules: Vec<SharedModule>) -> string {
+    let mut text = ""
+    let mut l = from
+    while l <= to && l < code.len() {
+        text += "${code[l]}\n"
+        l = l + 1
+    }
+    let t = collapse_ws(text)
+    // the body starts at the first `{` after the signature and ends at the last `}`
+    let open = match t.find("{") {
+        Some(i) => i,
+        None => { return "" },
+    }
+    let tc: Vec<char> = t.chars().collect()
+    let mut close = tc.len()
+    let mut k = tc.len()
+    while k > 0 {
+        k = k - 1
+        if tc[k] == '}' {
+            close = k
+            break
+        }
+    }
+    if close >= tc.len() || close <= open {
+        return ""
+    }
+    one_shared_call(t[open + 1..close].to_string(), false, modules)
+}
+
+// The same for an interpreter registration (`r.func("k", |it, a| BODY)`, starting at column `col` of line `from`), where
+// the call may be wrapped in RESULT_WRAPPERS; a `{ .. }` block holding just that is the same.
+fn core_of_native(code: Vec<string>, from: usize, col: usize, to: usize, modules: Vec<SharedModule>) -> string {
+    let mut text = ""
+    let mut l = from
+    while l <= to && l < code.len() {
+        let line = code[l]
+        if l == from {
+            text += "${line[col..].to_string()}\n"
+        } else {
+            text += "${line}\n"
+        }
+        l = l + 1
+    }
+    let t = collapse_ws(text)
+    let p1 = match t.find("|") {
+        Some(i) => i,
+        None => { return "" },
+    }
+    let after1 = t[p1 + 1..].to_string()
+    let p2 = match after1.find("|") {
+        Some(i) => i,
+        None => { return "" },
+    }
+    let rest = after1[p2 + 1..].to_string().trim().to_string()
+    // drop the registration's closing `)` (and a trailing `;`)
+    let mut r = rest
+    if r.ends_with(";") {
+        r = r[..r.len() - 1].trim().to_string()
+    }
+    if !r.ends_with(")") {
+        return ""
+    }
+    r = r[..r.len() - 1].trim().to_string()
+    if r.starts_with("{") && r.ends_with("}") {
+        r = r[1..r.len() - 1].trim().to_string()
+    }
+    one_shared_call(r, true, modules)
+}
+
 // `Type` of an `impl ... Type {` / `impl Trait for Type {` header line (column 0), "" when it is not one.
 fn impl_type(line: string) -> string {
     if !line.starts_with("impl") {
@@ -318,7 +858,7 @@ fn module_of(path: string, root: string, ext: string) -> string {
 
 // Declared or implemented functions of a source tree: `mod::name` (column 0 `fn`) and `Type.name` (inside `impl`).
 // `need_pub` limits module functions to `pub fn` (runtime); methods count with or without `pub` (trait impls).
-fn scan_defs(root: string, ext: string) -> Vec<Item> {
+fn scan_defs(root: string, ext: string, modules: Vec<SharedModule>) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new()
     for f in walk(root, ext, Vec::new()) {
         let text = match fs.read_to_string(f) {
@@ -362,7 +902,8 @@ fn scan_defs(root: string, ext: string) -> Vec<Item> {
             }
             if key != "" {
                 let col = indent
-                out.push(Item { key: key, size: measure(code, l, col, '{', '}'), file: f, line: l + 1 })
+                let end = end_line(code, l, col, '{', '}')
+                out.push(Item { key: key, size: measure(code, l, col, '{', '}'), file: f, line: l + 1, core: core_of_fn(code, l, end, modules) })
             }
             l = l + 1
         }
@@ -371,7 +912,7 @@ fn scan_defs(root: string, ext: string) -> Vec<Item> {
 }
 
 // Interpreter registrations: `r.func("mod::a::name"` -> mod::name / Type.name, `r.native("Type", "method"` -> Type.method.
-fn scan_interp(root: string) -> Vec<Item> {
+fn scan_interp(root: string, modules: Vec<SharedModule>) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new()
     for f in walk(root, ".rs", Vec::new()) {
         let text = match fs.read_to_string(f) {
@@ -422,7 +963,8 @@ fn scan_interp(root: string) -> Vec<Item> {
                             }
                         }
                         if key != "" {
-                            out.push(Item { key: key, size: measure(code, l, at, '(', ')'), file: f, line: l + 1 })
+                            let end = end_line(code, l, at, '(', ')')
+                            out.push(Item { key: key, size: measure(code, l, at, '(', ')'), file: f, line: l + 1, core: core_of_native(code, l, at, end, modules) })
                         }
                     },
                     None => {},
@@ -481,6 +1023,32 @@ fn find_item(items: Vec<Item>, key: string) -> Option<Item> {
         }
     }
     best
+}
+
+// Rule (c) for one key: the shared function that EVERY body for it calls, i.e. every item with that key in both lists (all
+// runtime items, cfg variants included, not just the one `find_item` sizes; all interpreter registrations in every file,
+// not just the first). "" when one body has logic or calls another function.
+fn shared_function(runtime: Vec<Item>, interp: Vec<Item>, key: string) -> string {
+    let mut core = ""
+    for side in [runtime, interp] {
+        for it in side {
+            if it.key == key {
+                if it.core == "" || (core != "" && it.core != core) {
+                    return ""
+                }
+                core = it.core
+            }
+        }
+    }
+    core
+}
+
+// The text of a file, "" when it cannot be read.
+fn text_of(path: string) -> string {
+    match fs.read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => "",
+    }
 }
 
 // `key | value` lines of a ledger (comments and blank lines skipped).
@@ -613,15 +1181,16 @@ fn main() {
     let std_root = "${root}/std"
     let rt_root = "${root}/crates/windjammer-runtime/src"
     let in_root = "${root}/src/interpreter/builtins"
+    let modules = shared_modules(root)
     let mut declared: Vec<string> = Vec::new()
-    for d in scan_defs(std_root, ".wj") {
+    for d in scan_defs(std_root, ".wj", modules) {
         declared.push(d.key)
     }
     for k in scan_surface("${root}/docs/std_surface.toml") {
         declared.push(k)
     }
-    let runtime = scan_defs(rt_root, ".rs")
-    let interp = scan_interp(in_root)
+    let runtime = scan_defs(rt_root, ".rs", modules)
+    let interp = scan_interp(in_root, modules)
     // pairs, keyed and sorted
     let mut pairs: Vec<Item> = Vec::new()
     let mut seen: Vec<string> = Vec::new()
@@ -638,7 +1207,7 @@ fn main() {
                         size = size + other.size
                     }
                 }
-                pairs.push(Item { key: it.key, size: size + r.size, file: it.file, line: it.line })
+                pairs.push(Item { key: it.key, size: size + r.size, file: it.file, line: it.line, core: shared_function(runtime, interp, it.key) })
             },
             None => {},
         }
@@ -655,8 +1224,15 @@ fn main() {
     }
     let mut counted: Vec<Item> = Vec::new()
     let mut leaves = 0
+    let mut shared_n = 0
     for p in pairs {
-        if prim_keys.contains(p.key) {
+        if p.core != "" {
+            // both bodies are one call to the same shared function: one meaning, one implementation (no second body to drift)
+            shared_n = shared_n + 1
+            if prim_keys.contains(p.key) {
+                errors.push("primitives entry not needed: both bodies of ${p.key} only call ${p.core}; remove it from ${prims}")
+            }
+        } else if prim_keys.contains(p.key) {
             leaves = leaves + 1
         } else {
             counted.push(p)
@@ -666,13 +1242,13 @@ fn main() {
     // std declarations too; each is one counted entry (size = number of methods / distinct names).
     let cap_n = count_lines("${rt_root}/cap.rs", "    pub fn ", "")
     if cap_n > 0 {
-        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1 })
+        counted.push(Item { key: "class7::runtime_cap_methods", size: cap_n, file: "${rt_root}/cap.rs", line: 1, core: "" })
     }
     let sim_n = sim_answer_names("${root}/src/interpreter/effect_port/sim.rs")
     if sim_n > 0 {
-        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1 })
+        counted.push(Item { key: "class7::effect_port_sim_names", size: sim_n, file: "${root}/src/interpreter/effect_port/sim.rs", line: 1, core: "" })
     }
-    println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted")
+    println("std one-body gate: ${pairs.len()} pairs (declared std + runtime body + interpreter native), ${leaves} listed primitives, ${counted.len()} counted, ${shared_n} delegating to the shared core")
     // top offenders
     let mut ranked = counted
     ranked.sort_by(|a, b| b.size.cmp(a.size))

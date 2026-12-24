@@ -66,3 +66,21 @@ fn env_stays_opt_in() {
     assert!(!ok, "{out}");
     assert!(out.contains("[capabilities]"), "{out}");
 }
+
+/// One body: the interpreter's `env::temp_dir()` is `caps_core::grant::temp_dir` (the same function the compiled runtime calls).
+/// Unsandboxed, it is the system temp directory, which is also what a compiled program (no scratch dir in its grant) answers.
+#[test]
+fn unsandboxed_interpreted_temp_dir_is_the_system_one_like_compiled() {
+    let d = tempfile::tempdir().unwrap();
+    let f = d.path().join("prog.wj");
+    fs::write(&f, "use std::env\nfn main() {\n    println(env::temp_dir())\n}\n").unwrap();
+    let o = Command::new(WJ).args(["run", "--interpret", "--allow", "console"]).arg(&f).current_dir(d.path()).env_remove("WJ_CAPS").output().unwrap();
+    let out = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    assert!(o.status.success(), "{out}");
+    // the system temp directory (where `tempfile` puts this test's own dir), not a `wj-scratch-` sandbox dir
+    let got = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    // compared as paths (component-wise): `std::env::temp_dir()` keeps a trailing separator on Windows (`...\Temp\`)
+    // and on macOS (`$TMPDIR` ends in `/`), while the tempdir's parent does not; both name the same directory
+    assert_eq!(std::path::Path::new(&got), d.path().parent().unwrap(), "{out}");
+    assert!(!got.contains("wj-scratch-"), "{got}");
+}

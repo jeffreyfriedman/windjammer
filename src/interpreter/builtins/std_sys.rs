@@ -552,13 +552,6 @@ fn register_uuid_log_strings(r: &mut Registry) {
         ))
     });
     r.func("strings::is_empty", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_empty")?.is_empty())));
-    r.func("strings::replacen", |_, a| {
-        Ok(Value::str(arg_str(&a, 0, "replacen")?.replacen(
-            arg_str(&a, 1, "replacen")?.as_str(),
-            arg_str(&a, 2, "replacen")?.as_str(),
-            arg_usize(&a, 3, "replacen")?,
-        )))
-    });
 }
 
 fn uuid_text(b: &[u8; 16]) -> String {

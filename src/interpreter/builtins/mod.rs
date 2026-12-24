@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 mod arena;
+mod core_value;
 mod test_api;
 pub(crate) mod channel;
 mod enumerable;

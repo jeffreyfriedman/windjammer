@@ -123,6 +123,21 @@ pub fn replace<S: AsRef<str>>(s: S, from: &str, to: &str) -> String {
     s.as_ref().replace(from, to)
 }
 
+/// Replace the first `count` occurrences
+pub fn replacen(s: &str, from: &str, to: &str, count: usize) -> String {
+    crate::strings_core::replacen(s, from, to, count)
+}
+
+/// Count characters (`len` counts bytes)
+pub fn char_count(s: &str) -> usize {
+    crate::strings_core::char_count(s)
+}
+
+/// The string written `n` times
+pub fn repeat(s: &str, n: usize) -> String {
+    crate::strings_core::repeat(s, n)
+}
+
 /// Get substring from start to end index (exclusive)
 pub fn substring<S: AsRef<str>>(s: S, start: usize, end: usize) -> String {
     s.as_ref()

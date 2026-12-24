@@ -2,10 +2,13 @@
 //! `std::crypto` (hashes and base64) and `std::time` (`DateTime`). Backed by the same crates as
 //! `windjammer-runtime`, so results are identical to compiled programs.
 
+use super::core_value::{core_arg, core_value};
 use super::*;
+use crate::interpreter::csv_core;
 use crate::interpreter::native::{downcast, Native};
 use crate::parser::Type;
 use std::any::Any;
+use std::cell::Ref;
 
 fn s(v: &str) -> Value {
     Value::str(v.to_string())
@@ -38,10 +41,6 @@ fn field(v: &Value, name: &str) -> Option<Value> {
         Value::Struct(sv) => sv.fields.iter().find(|(n, _)| &**n == name).map(|(_, x)| x.clone()),
         _ => None,
     }
-}
-
-fn strings_of(it: &mut Interpreter, v: Value) -> R<Vec<String>> {
-    Ok(it.to_items(v)?.iter().map(|x| if let Value::Str(t) = x { (**t).clone() } else { String::new() }).collect())
 }
 
 fn bytes_of(it: &mut Interpreter, v: Value) -> R<Vec<u8>> {
@@ -85,12 +84,15 @@ pub(super) fn jv(v: serde_json::Value) -> Value {
     )))
 }
 
-/// Borrow the document behind a `json::Value` for the length of `f`. Every read accessor goes through this: copying the whole
-/// document per call made a walk over an n-element array cost O(n^2) (the `json_roundtrip` workload).
-fn json_ref<T>(v: &Value, f: impl FnOnce(&serde_json::Value) -> T) -> R<T> {
+fn json_obj(v: &Value) -> R<&JsonObj> {
     downcast::<JsonObj>(v)
-        .map(|j| f(&j.0.borrow()))
         .ok_or_else(|| semantic(format!("expected a json::Value, found {}", v.type_name())))
+}
+
+/// Borrow the document behind a `json::Value`. Every read accessor goes through this: copying the whole document per call made
+/// a walk over an n-element array cost O(n^2) (the `json_roundtrip` workload).
+fn json_ref(v: &Value) -> R<Ref<'_, serde_json::Value>> {
+    Ok(json_obj(v)?.0.borrow())
 }
 
 #[cfg(test)]
@@ -102,23 +104,22 @@ fn json_nodes(j: &serde_json::Value) -> u64 {
     }
 }
 
-/// An owned copy of a part of the document behind `v` (`pick` chooses the part; `Some` picks all of it): the only place a
-/// document is copied.
+/// An owned copy of a part of the document behind `v` (`pick` chooses the part): the only place a document is copied. `pick`
+/// runs once `v` is known to be a document, so an accessor that reads its other argument there reports a bad document first.
 fn json_copy(
     v: &Value,
-    pick: impl FnOnce(&serde_json::Value) -> Option<&serde_json::Value>,
+    pick: impl FnOnce(&serde_json::Value) -> R<Option<&serde_json::Value>>,
 ) -> R<Option<serde_json::Value>> {
-    let j = downcast::<JsonObj>(v)
-        .ok_or_else(|| semantic(format!("expected a json::Value, found {}", v.type_name())))?;
+    let j = json_obj(v)?;
     let doc = j.0.borrow();
-    let part = pick(&doc);
+    let part = pick(&doc)?;
     #[cfg(test)]
     j.1.set(j.1.get() + part.map_or(0, json_nodes));
     Ok(part.cloned())
 }
 
 fn json_of(v: &Value) -> R<serde_json::Value> {
-    Ok(json_copy(v, |j| Some(j))?.expect("the whole document is always picked"))
+    Ok(json_copy(v, |j| Ok(Some(j)))?.expect("the whole document is always picked"))
 }
 
 /// Host `json::Value` objects encode as themselves inside typed values.
@@ -166,7 +167,7 @@ fn register_json(r: &mut Registry) {
     macro_rules! pred {
         ($path:literal, $m:ident) => {
             r.func($path, |_, a| {
-                Ok(Value::Bool(json_ref(&arg(&a, 0, $path)?, |j| j.$m())?))
+                Ok(Value::Bool(json_ref(&arg(&a, 0, $path)?)?.$m()))
             });
         };
     }
@@ -177,65 +178,68 @@ fn register_json(r: &mut Registry) {
     pred!("json::is_bool", is_boolean);
     pred!("json::is_null", is_null);
     r.func("json::get", |_, a| {
-        let doc = arg(&a, 0, "get")?;
-        json_ref(&doc, |_| ())?;
-        let key = arg_str(&a, 1, "get")?;
-        let hit = json_copy(&doc, |j| j.get(key.as_str()))?;
-        Ok(Value::option(hit.map(jv)))
+        Ok(Value::option(
+            json_copy(&arg(&a, 0, "get")?, |j| {
+                Ok(j.get(arg_str(&a, 1, "get")?.as_str()))
+            })?
+            .map(jv),
+        ))
     });
     r.func("json::get_index", |_, a| {
-        let doc = arg(&a, 0, "get_index")?;
-        json_ref(&doc, |_| ())?;
-        let i = arg_usize(&a, 1, "get_index")?;
-        let hit = json_copy(&doc, |j| j.get(i))?;
-        Ok(Value::option(hit.map(jv)))
+        Ok(Value::option(
+            json_copy(&arg(&a, 0, "get_index")?, |j| {
+                Ok(j.get(arg_usize(&a, 1, "get_index")?))
+            })?
+            .map(jv),
+        ))
     });
     r.func("json::as_str", |_, a| {
-        Ok(Value::option(json_ref(&arg(&a, 0, "as_str")?, |j| {
-            j.as_str().map(s)
-        })?))
+        Ok(Value::option(
+            json_ref(&arg(&a, 0, "as_str")?)?.as_str().map(s),
+        ))
     });
     r.func("json::as_i64", |_, a| {
-        Ok(Value::option(json_ref(&arg(&a, 0, "as_i64")?, |j| {
-            j.as_i64().map(|n| Value::Int(n as i128, IntTy::I64))
-        })?))
+        Ok(Value::option(
+            json_ref(&arg(&a, 0, "as_i64")?)?
+                .as_i64()
+                .map(|n| Value::Int(n as i128, IntTy::I64)),
+        ))
     });
     r.func("json::as_f64", |_, a| {
-        Ok(Value::option(json_ref(&arg(&a, 0, "as_f64")?, |j| {
-            j.as_f64().map(Value::float)
-        })?))
+        Ok(Value::option(
+            json_ref(&arg(&a, 0, "as_f64")?)?.as_f64().map(Value::float),
+        ))
     });
     r.func("json::as_bool", |_, a| {
-        Ok(Value::option(json_ref(&arg(&a, 0, "as_bool")?, |j| {
-            j.as_bool().map(Value::Bool)
-        })?))
+        Ok(Value::option(
+            json_ref(&arg(&a, 0, "as_bool")?)?
+                .as_bool()
+                .map(Value::Bool),
+        ))
     });
     r.func("json::len", |_, a| {
-        Ok(Value::usize(json_ref(&arg(&a, 0, "len")?, |j| match j {
+        Ok(Value::usize(match &*json_ref(&arg(&a, 0, "len")?)? {
             serde_json::Value::Array(x) => x.len(),
             serde_json::Value::Object(o) => o.len(),
             serde_json::Value::String(t) => t.len(),
             _ => 0,
-        })?))
+        }))
     });
     r.func("json::is_empty", |_, a| {
-        Ok(Value::Bool(json_ref(
-            &arg(&a, 0, "is_empty")?,
-            |j| match j {
-                serde_json::Value::Array(x) => x.is_empty(),
-                serde_json::Value::Object(o) => o.is_empty(),
-                serde_json::Value::String(t) => t.is_empty(),
-                _ => true,
-            },
-        )?))
+        Ok(Value::Bool(match &*json_ref(&arg(&a, 0, "is_empty")?)? {
+            serde_json::Value::Array(x) => x.is_empty(),
+            serde_json::Value::Object(o) => o.is_empty(),
+            serde_json::Value::String(t) => t.is_empty(),
+            _ => true,
+        }))
     });
     r.func("json::keys", |_, a| {
-        let keys = json_ref(&arg(&a, 0, "keys")?, |j| {
-            j.as_object()
+        Ok(Value::vec(
+            json_ref(&arg(&a, 0, "keys")?)?
+                .as_object()
                 .map(|o| o.keys().map(|k| s(k)).collect())
-                .unwrap_or_default()
-        })?;
-        Ok(Value::vec(keys))
+                .unwrap_or_default(),
+        ))
     });
     r.func("json::set", |_, a| {
         let target = arg(&a, 0, "set")?;
@@ -409,20 +413,18 @@ fn register_csv_url_mime(r: &mut Registry) {
     r.func("csv::writer_with_delimiter", |_, _| {
         Err(unsupported("`csv::writer_with_delimiter` returns the Rust csv crate's builder, which has no Windjammer API; use `csv::write`"))
     });
-    r.func("csv::parse", |it, a| csv_parse(it, &arg_str(&a, 0, "parse")?, b',', false));
+    r.func("csv::parse", |_, a| Ok(core_value(csv_core::parse(&arg_str(&a, 0, "parse")?))));
     r.func("csv::parse_bytes", |it, a| {
         let b = bytes_of(it, arg(&a, 0, "parse_bytes")?)?;
-        csv_parse(it, &String::from_utf8_lossy(&b), b',', false)
+        Ok(core_value(csv_core::parse(&String::from_utf8_lossy(&b))))
     });
-    r.func("csv::parse_with_headers", |it, a| csv_parse(it, &arg_str(&a, 0, "parse_with_headers")?, b',', true));
-    r.func("csv::write", |it, a| {
-        let rows = rows_of(it, arg(&a, 0, "write")?)?;
-        csv_write(None, &rows)
-    });
+    r.func("csv::parse_with_headers", |_, a| Ok(core_value(csv_core::parse_with_headers(&arg_str(&a, 0, "parse_with_headers")?))));
+    r.func("csv::write", |it, a| Ok(core_value(csv_core::write(&core_arg::<Vec<Vec<String>>>(it, &a, 0, "write")?))));
     r.func("csv::write_with_headers", |it, a| {
-        let head = strings_of(it, arg(&a, 0, "write_with_headers")?)?;
-        let rows = rows_of(it, arg(&a, 1, "write_with_headers")?)?;
-        csv_write(Some(head), &rows)
+        Ok(core_value(csv_core::write_with_headers(
+            &core_arg::<Vec<String>>(it, &a, 0, "write_with_headers")?,
+            &core_arg::<Vec<Vec<String>>>(it, &a, 1, "write_with_headers")?,
+        )))
     });
 
     r.func("url::parse", |_, a| {
@@ -501,49 +503,6 @@ fn register_csv_url_mime(r: &mut Registry) {
     r.func("mime::is_image", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_image")?.starts_with("image/"))));
     r.func("mime::is_audio", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_audio")?.starts_with("audio/"))));
     r.func("mime::is_video", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_video")?.starts_with("video/"))));
-}
-
-fn rows_of(it: &mut Interpreter, v: Value) -> R<Vec<Vec<String>>> {
-    let mut out = Vec::new();
-    for row in it.to_items(v)? {
-        out.push(strings_of(it, row)?);
-    }
-    Ok(out)
-}
-
-fn csv_parse(_: &mut Interpreter, data: &str, delim: u8, with_headers: bool) -> R {
-    let mut rd = csv::ReaderBuilder::new().has_headers(false).delimiter(delim).from_reader(std::io::Cursor::new(data));
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    for rec in rd.records() {
-        match rec {
-            Ok(r) => rows.push(r.iter().map(|f| f.to_string()).collect()),
-            Err(e) => return Ok(Value::err(s(&e.to_string()))),
-        }
-    }
-    let to_val = |rows: Vec<Vec<String>>| Value::vec(rows.into_iter().map(|r| Value::vec(r.iter().map(|f| s(f)).collect())).collect());
-    if with_headers {
-        let head = if rows.is_empty() { Vec::new() } else { rows.remove(0) };
-        return Ok(Value::ok(Value::tuple(vec![Value::vec(head.iter().map(|f| s(f)).collect()), to_val(rows)])));
-    }
-    Ok(Value::ok(to_val(rows)))
-}
-
-fn csv_write(head: Option<Vec<String>>, rows: &[Vec<String>]) -> R {
-    let mut w = csv::Writer::from_writer(vec![]);
-    if let Some(h) = head {
-        if let Err(e) = w.write_record(&h) {
-            return Ok(Value::err(s(&e.to_string())));
-        }
-    }
-    for r in rows {
-        if let Err(e) = w.write_record(r) {
-            return Ok(Value::err(s(&e.to_string())));
-        }
-    }
-    Ok(match w.into_inner() {
-        Ok(d) => Value::ok(s(&String::from_utf8_lossy(&d))),
-        Err(e) => Value::err(s(&e.to_string())),
-    })
 }
 
 const MIME_CONSTS: &[(&str, &str)] = &[
@@ -885,7 +844,7 @@ mod json_ops_tests {
             Value::Enum(e) => inner(&e),
             other => panic!("parse gave {}", other.type_name()),
         };
-        assert_eq!(json_ref(&doc, json_nodes).unwrap(), 6 * n as u64 + 1);
+        assert_eq!(json_nodes(&json_ref(&doc).unwrap()), 6 * n as u64 + 1);
         let some = |v: Value| match v {
             Value::Enum(e) => inner(&e),
             other => panic!("expected Some, found {}", other.type_name()),
