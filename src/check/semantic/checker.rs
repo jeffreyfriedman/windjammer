@@ -41,7 +41,7 @@ pub fn check_file(idx: &Index, input: &FileInput<'_>, out: &mut Vec<Diagnostic>)
 
 struct Cx<'a, 'o> {
     idx: &'a Index,
-    /// The names of the file; inside a function body, with the body's own imports.
+    /// The names of the file; inside a block, with the `use`s of the blocks around it (`block_enter`).
     names: Rc<FileNames>,
     loc: Locator<'a>,
     out: &'o mut Vec<Diagnostic>,
@@ -169,10 +169,6 @@ impl Cx<'_, '_> {
         ret: Option<&Type>,
         generics: HashMap<String, Vec<String>>,
     ) {
-        let of_file = self.names.clone();
-        if let Some(names) = of_file.with_body(body) {
-            self.names = Rc::new(names);
-        }
         let mut col = Collect::new(self.idx, &self.aliases, self.idx.declared.as_ref());
         let mut typed: HashMap<String, String> = HashMap::new();
         for p in params {
@@ -251,7 +247,6 @@ impl Cx<'_, '_> {
             }
         }
         super::arms::check(params, body, ret.is_none(), &ck.cx.loc, ck.cx.out);
-        self.names = of_file;
     }
 }
 
@@ -562,6 +557,8 @@ struct Checker<'c, 'a, 'o> {
     macro_locs: Vec<SourceLocation>,
     /// The function's type parameters and their bounds (impl and method `<T: ..>` and `where` clauses).
     generics: HashMap<String, Vec<String>>,
+    /// For each block being walked, the names in scope outside it when the block has `use`s of its own.
+    outer_names: Vec<Option<Rc<FileNames>>>,
 }
 
 impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
@@ -586,6 +583,7 @@ impl<'c, 'a, 'o> Checker<'c, 'a, 'o> {
             skip: HashSet::new(),
             macro_locs: Vec::new(),
             generics: HashMap::new(),
+            outer_names: Vec::new(),
         }
     }
 
@@ -1395,6 +1393,19 @@ const PRELUDE_TYPES: &[&str] = &[
 ];
 
 impl Visitor for Checker<'_, '_, '_> {
+    /// A block's own `use`s count from the block's start to its end, in the blocks inside it too.
+    fn block_enter(&mut self, stmts: &[&Statement<'_>]) {
+        let inner = self.cx.names.with_block(stmts).map(Rc::new);
+        self.outer_names
+            .push(inner.map(|n| std::mem::replace(&mut self.cx.names, n)));
+    }
+
+    fn block_exit(&mut self) {
+        if let Some(Some(outer)) = self.outer_names.pop() {
+            self.cx.names = outer;
+        }
+    }
+
     fn expr(&mut self, e: &Expression<'_>) {
         self.list_use_in_expr(e);
         match e {

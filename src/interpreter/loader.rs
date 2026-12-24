@@ -308,6 +308,9 @@ impl Interpreter {
 
     fn import_glob(&mut self, into: usize, from: usize) {
         let in_body = self.modules[into].fallback.is_some();
+        if !self.modules[into].prog_globs.contains(&from) {
+            self.modules[into].prog_globs.push(from);
+        }
         let names: Vec<String> = self.modules[from].funcs.keys().cloned().collect();
         for n in names {
             if in_body && self.modules[from].funcs[&n].is_pub && !self.imported_in_body(into, &[n.as_str()]) {

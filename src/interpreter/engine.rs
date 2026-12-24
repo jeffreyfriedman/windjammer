@@ -108,6 +108,9 @@ pub struct Module {
     pub fallback: Option<usize>,
     /// Standard-library modules glob-imported here (`use std::log::*`), as `std::log`.
     pub std_globs: Vec<String>,
+    /// Program modules glob-imported here (`use shapes::*`) by a single-file run; a project binds each name a glob
+    /// brings in as an `Import` instead.
+    pub prog_globs: Vec<usize>,
 }
 
 pub struct Scope {
@@ -692,6 +695,7 @@ impl Module {
             const_values: HashSet::new(),
             fallback: None,
             std_globs: Vec::new(),
+            prog_globs: Vec::new(),
         }
     }
 }

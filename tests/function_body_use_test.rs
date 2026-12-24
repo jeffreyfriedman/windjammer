@@ -86,6 +86,19 @@ fn another_function_does_not_see_the_import() {
     assert_eq!(codes(&of("make(1)")), ["WJ0002"]);
 }
 
+/// A `use` counts in the block that writes it and in the blocks inside that one, not in a sibling block or after its
+/// block ends. Must fail: taking every `use` of a body for the whole body accepts the uses after the `if`.
+#[test]
+fn a_sibling_block_does_not_see_the_import() {
+    let of = |after: &str| {
+        format!("fn f() -> i64 {{\n    if true {{\n        use one::Pair\n        use one::make\n        let p: Pair = Pair {{ a: 1 }}\n        if p.a > 0 {{\n            let g = make\n        }}\n        return p.a\n    }}\n    {after}\n    0\n}}\n\nfn main() {{\n    println(\"${{f()}}\")\n}}\n")
+    };
+    assert_eq!(codes(&of("")), Vec::<String>::new());
+    assert_eq!(codes(&of("let q = Pair { a: 2 }")), ["WJ0005"]);
+    assert_eq!(codes(&of("let g = make")), ["WJ0001"]);
+    assert_eq!(codes(&of("make(1)")), ["WJ0002"]);
+}
+
 /// `@pure` is refused for a function that writes a file, wherever and under whatever name `write` is imported.
 #[test]
 fn an_effect_behind_an_import_is_seen() {

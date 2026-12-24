@@ -141,8 +141,10 @@ impl Interpreter {
     /// The functions outside the program that `written` names through the globs of `module`: `info` after
     /// `use std::log::*`, `distance` or `Counter::new` after `use strsim::*` (ADR-0031).
     pub(super) fn glob_functions(&self, module: usize, written: &str) -> Vec<String> {
-        // `Counter::new` is not the crate's when the program has a `Counter` of its own
-        let own_type = written.split_once("::").is_some_and(|(t, _)| self.structs.contains_key(t) || self.enums.contains_key(t) || self.traits.contains_key(t));
+        // `Counter::new` is not the crate's when `module`'s own scope binds a `Counter` of the program
+        let own_type = written
+            .split_once("::")
+            .is_some_and(|(t, _)| self.scope_binds_type(module, t));
         let mut out: Vec<String> = Vec::new();
         for path in self.own_globs(module).iter().filter(|_| !own_type).map(|g| format!("{g}::{written}")) {
             let there = self.is_crate_fn(&path) || (!written.contains("::") && self.builtins.has_function(&path));
@@ -151,6 +153,60 @@ impl Interpreter {
             }
         }
         out
+    }
+
+    /// Does the scope of `module` itself bind `t` to a struct, enum or trait of the program: one it declares, one a `use`
+    /// names, or one a glob of a program module brings in? Decided by declarations, as the compiled build's scope
+    /// decides it: a `Counter` declared in a module this one cannot see does not hide a crate glob's `Counter`.
+    /// The overlay of a function-body `use` answers only for what the body binds; the lookup asks the enclosing module
+    /// after it.
+    pub(super) fn scope_binds_type(&self, module: usize, t: &str) -> bool {
+        match self.modules[module].fallback {
+            Some(_) => {
+                (self.imported_in_body(module, &[t]) && self.import_binds_type(module, t, 0))
+                    || self.glob_binds_type(module, t, 0)
+            }
+            None => self.binds_type_in(module, t, 0),
+        }
+    }
+
+    fn binds_type_in(&self, m: usize, t: &str, depth: usize) -> bool {
+        self.declares_type(m, t)
+            || self.import_binds_type(m, t, depth)
+            || self.glob_binds_type(m, t, depth)
+    }
+
+    /// Is `t` a struct, enum or trait that module `m` declares?
+    fn declares_type(&self, m: usize, t: &str) -> bool {
+        let key = self.declared_type_key(m, t);
+        let home = self
+            .structs
+            .get(&key)
+            .map(|d| d.module)
+            .or_else(|| self.enums.get(&key).map(|d| d.module))
+            .or_else(|| self.trait_methods.get(&key).map(|(tm, _)| *tm));
+        home == Some(m)
+    }
+
+    /// Does a `use` of `m` name `t` as a type of the program (`use shapes::Counter`, `use shapes::Point as Counter`)?
+    fn import_binds_type(&self, m: usize, t: &str, depth: usize) -> bool {
+        match self.modules[m].imports.get(t) {
+            Some(Import::Item(m2, name) | Import::Both(_, m2, name))
+                if depth < 8 && !(*m2 == m && name == t) =>
+            {
+                self.binds_type_in(*m2, name, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// Does a glob of a program module written in `m` bring in a type `t`?
+    fn glob_binds_type(&self, m: usize, t: &str, depth: usize) -> bool {
+        depth < 8
+            && self.modules[m]
+                .prog_globs
+                .iter()
+                .any(|&g| g != m && self.binds_type_in(g, t, depth + 1))
     }
 
     /// The functions outside the program that a call written `written` in `module` can run: the one a named import or a

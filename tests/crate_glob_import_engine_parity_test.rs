@@ -177,3 +177,42 @@ fn a_crate_imported_in_a_function_body() {
         "1008 20 5 6 7\n",
     );
 }
+
+/// Only a type that the module's own scope binds hides a crate glob's `Counter::new`: a `Counter` declared in a module
+/// that `main` never imports does not. Must fail: deciding by the program-wide type table (any `Counter` anywhere) makes
+/// the interpreter reject `Counter::new` here while the compiled build runs the crate's.
+#[test]
+fn a_type_of_an_unrelated_module_does_not_hide_the_glob() {
+    both_engines_print(
+        &[
+            (
+                "main.wj",
+                "mod other\n\nuse vs::*\n\nfn main() {\n    println(\"${Counter::new(3).get()} ${other::count()}\")\n}\n",
+            ),
+            (
+                "other.wj",
+                "pub struct Counter { pub k: i64 }\n\nimpl Counter {\n    pub fn make(k: i64) -> Counter { Counter { k: k } }\n}\n\npub fn count() -> i64 { Counter::make(40).k + 2 }\n",
+            ),
+        ],
+        "3 42\n",
+    );
+}
+
+/// A `Counter` that a `use` brings into the module's scope by name still wins over the crate glob, as the program's own
+/// declaration does.
+#[test]
+fn a_type_imported_from_a_program_module_wins_over_the_glob() {
+    both_engines_print(
+        &[
+            (
+                "main.wj",
+                "mod other\n\nuse vs::*\nuse other::Counter\n\nfn main() {\n    println(\"${Counter::make(3).get()}\")\n}\n",
+            ),
+            (
+                "other.wj",
+                "pub struct Counter { pub k: i64 }\n\nimpl Counter {\n    pub fn make(k: i64) -> Counter { Counter { k: k } }\n    pub fn get(self) -> i64 { self.k + 100 }\n}\n",
+            ),
+        ],
+        "103\n",
+    );
+}

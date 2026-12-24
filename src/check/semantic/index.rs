@@ -1,6 +1,5 @@
 //! Project-wide symbol index: structs, functions and the names each file brings into scope.
 
-use super::visit::{walk_block, Visitor};
 use crate::parser::{FunctionDecl, ImplBlock, Item, Program, Statement, Type};
 use crate::resolve::{Collected, DefId, DefKind, Found};
 use std::collections::{HashMap, HashSet};
@@ -534,21 +533,20 @@ impl FileNames {
         }
     }
 
-    /// The names of a file and of the `use`s written in one function body (in any of its blocks), which are visible in no
-    /// other function. `None` when the body imports nothing.
-    pub fn with_body(&self, body: &[&Statement<'_>]) -> Option<Self> {
-        struct Imports(Vec<(Vec<String>, Option<String>)>);
-        impl Visitor for Imports {
-            fn stmt(&mut self, s: &Statement<'_>) {
-                if let Statement::Use { path, alias, .. } = s {
-                    self.0.push((path.clone(), alias.clone()));
-                }
-            }
-        }
-        let mut found = Imports(Vec::new());
-        walk_block(&mut found, body);
-        let mut names = (!found.0.is_empty()).then(|| self.clone())?;
-        for (path, alias) in &found.0 {
+    /// The names in scope inside a block: these and the `use`s written directly in the block (a `use` counts in its
+    /// block and the blocks inside it, as the interpreter and the resolver scope it). `None` when the block imports
+    /// nothing.
+    pub fn with_block(&self, stmts: &[&Statement<'_>]) -> Option<Self> {
+        let mut uses = stmts
+            .iter()
+            .filter_map(|s| match s {
+                Statement::Use { path, alias, .. } => Some((path, alias)),
+                _ => None,
+            })
+            .peekable();
+        uses.peek()?;
+        let mut names = self.clone();
+        for (path, alias) in uses {
             names.import(path, alias.as_deref());
         }
         Some(names)
