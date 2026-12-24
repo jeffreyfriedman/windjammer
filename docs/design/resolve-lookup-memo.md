@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 287b6f80
+last_verified: f5080e2b
 ---
 # Resolver lookups are solved per component of the keys they read (`lookup_in_module`)
 
@@ -34,13 +34,18 @@ first. A key whose answer is not final is *open*: it is in a component still bei
   evaluation only adds answers when the answers it reads grow, so a component has one least fixed point, and
   `Collected::settle` reaches it whatever order the work is done in. A grown answer goes to its glob importers by
   union, with no evaluation (a glob importer's answer includes it); a reader by name is evaluated again.
-- **Decide.** The keys still holding a rule back are then decided together against that fixed point: each is
-  evaluated with what is empty taken as empty, and no result is taken in before all are computed, so no decision of a
-  round sees another. A key that waits only on "no glob finds the name" gets its fallback without an evaluation: the
-  last external crate glob (`use std::collections::*` gives `std::collections::name`), else the implicit child
-  re-exports (ADR-0040, skipped with `explicit_only`), else the package's own library name. The results are taken in,
-  the component settles again, and a decision is made again only when a key it read by name has grown. Rounds repeat
-  until one decides nothing.
+- **Fall back.** A key that is empty at the fixed point and waits only on "no glob finds the name" can get nothing
+  more from the program: every source it has is in the fixed point. Its fallback applies: the last external crate
+  glob (`use std::collections::*` gives `std::collections::name`), else the implicit child re-exports (ADR-0040,
+  skipped with `explicit_only`), else the package's own library name. A fallback reads no open key, so all such keys
+  of the component get theirs at once, without an evaluation, and none sees another's. The fallback answers then
+  travel like any answer: the component settles again, and the two steps repeat until no key falls back.
+- **No other rule for "nothing found" is applied inside a cycle.** A named import or a path segment that finds
+  nothing only through its own component stays unresolved, and nothing it shadows is taken in its place. Applying
+  the rule would rest on its own result: what the import finds depends on what the rule then answers. So no answer
+  is ever taken back, and none depends on the order rules were tried in. This is the answer of a fixed-point
+  resolver such as rustc, which reports such an import as unresolved; the fallbacks are the two rules that behave
+  like low-priority globs (`use std::collections::*`, `pub use self::child::*`), which is why they do apply.
 - **Outside paths stay finite.** For the front of a longer path (`a` in `use a::b`, the target of `use a::*`), an open
   key answers with its program definitions only. A path through an outside answer is a longer outside path, so a
   component that fed its own outside answers back as path fronts would never stop growing (`use a::a`). An outside
@@ -64,13 +69,23 @@ fixed-point resolver such as rustc gives:
   `f::g`: the named import shadows `b`'s globs, so `e::g` never enters. (A walk entered at `b` cut the import, fell
   to the globs and answered `e::g` and `f::g`; entered at `a` it answered `f::g`.)
 
+- `m` has `use crate::q::g` and globs `e`, which defines `g`; `q` globs `m` and `std::collections`. Both answer
+  `std::collections::g`: `q`'s fallback fills `m`'s import, which shadows `m`'s glob of `e`. With a public child
+  module `sub` of `q` that defines `g` in place of the external glob, both answer `q::sub::g`. (A walk entered at
+  `m` cut the import and answered `e::g`.)
+- `c` has `use crate::h::g` and globs `z`, which defines `g`; `h` globs `c`. The import names nothing: `h` has `g`
+  only through `c`, and `c` only through the import. Both keys are unresolved. (A walk cut the import, fell to `c`'s
+  glob and answered `z::g`, which the import then named: an answer resting on itself.) The same holds for two
+  modules that import `g` by name from each other, and for `use crate::g` in a module the root globs when nothing
+  else gives the root a `g`.
+
 A program with no import cycle through a name is answered exactly as before.
 
 ## The bound
 
 `LookupMemo::computed` counts evaluations of a key. A key outside a cycle is evaluated once. In a component, a key is
-evaluated once when visited, once more each time a key it reads by name grows, and once per decision; glob edges
-carry answers by union and cost no evaluation. Answers are small (one definition, or the few that make an
+evaluated once when visited and once more each time a key it reads by name grows; glob edges carry answers by union
+and fallbacks are applied without an evaluation. Answers are small (one definition, or the few that make an
 ambiguity), so the work for one name is linear in the modules and import lines the lookup reaches, and a full ring of
 `n` globbing modules costs `n` evaluations per name. Nothing is computed again for a different entry point or stack.
 The lookup recurses once per key on a chain of imports, as the guard walk did.
@@ -79,8 +94,13 @@ The lookup recurses once per key on a chain of imports, as the guard walk did.
   8 globbing modules, bounds the work by `8 n^2` (modules times names), and checks that doubling the ring multiplies
   it by at most 5. A guard-only walk is factorial and fails both.
 - `a_chain_of_diamonds_with_a_cycle_at_every_level_is_resolved_in_linear_work` looks one name up through 10 and 20
-  diamonds, each with a named-import cycle: 2^levels paths, bounded by `16 levels + 16` evaluations, and doubling the
-  chain at most doubles the work.
+  diamonds, each with a cycle through a named import: 2^levels paths, bounded by `16 levels + 16` evaluations, and
+  doubling the chain at most doubles the work.
+
+The solver was checked outside the tree against a slow reference on 16,500 generated programs (five seeds; glob and
+named imports, paths through modules, the root and outside crates): the reference evaluates every key of the whole
+program from empty until nothing grows, then gives the components that read nothing unfinished their fallbacks or
+finishes them. Every answer matched, in six lookup orders per program.
 
 ## The pins
 
@@ -97,3 +117,9 @@ The lookup recurses once per key on a chain of imports, as the guard walk did.
   `an_answer_cut_by_a_cycle_is_not_kept_for_other_callers`,
   `a_named_import_back_into_an_answered_component_reads_its_answer` and
   `a_ring_with_two_external_globs_answers_both_paths_and_is_not_ambiguous`.
+- Expected answers inside a cycle, each from every entry:
+  `an_external_glob_fallback_fills_a_named_import_on_its_cycle_before_anything_it_shadows`,
+  `a_child_module_fallback_fills_a_named_import_on_its_cycle_before_anything_it_shadows`,
+  `two_named_imports_of_each_other_are_unresolved_and_take_nothing_they_shadow`,
+  `a_named_import_only_its_own_module_could_answer_is_unresolved` and
+  `a_path_whose_head_is_its_own_import_with_an_outside_answer_has_a_finite_answer` (the pin of the path-front rule).
