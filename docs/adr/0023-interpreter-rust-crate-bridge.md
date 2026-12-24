@@ -75,7 +75,7 @@ into an address, and only for the length of that call.
    pointer (a stored `*const u8`, a callback registered with it, a GPU resource built over it) reads freed memory on its
    next call. The compiled path has the same hazard only when the caller's array moves, so a retaining extern is a
    *divergence*, not parity. It is excluded by declaration, never by name or by detection: an extern whose pointer
-   parameter outlives the call must be declared `@extern(retains)` (or the equivalent in the `extern` declaration), and
+   parameter outlives the call must be declared `@retains(ptr)` (the decorator names the parameter that is kept), and
    the interpreter refuses to bridge it with a diagnostic naming the function and saying the pointer would dangle. An
    undeclared retaining extern remains the Rust author's bug and is documented as undefined behavior, as in the
    compiled path; the declaration is the only way the bridge can be told.
@@ -91,7 +91,7 @@ into an address, and only for the length of that call.
    it (the survey's `&f32` 3) must be changed to `&mut f32` / `*mut f32` in the game repository. That is filed for the
    game repo, not worked around here.
 5. **Length is declared, not inferred.** A pointer and its length are paired by declaration, never by position. The
-   `extern` declaration names the pairing, `@extern(len(ptr = n))` (parameter names, so reordering a signature cannot
+   `extern` declaration names the pairing, `@len(ptr = n)` (parameter names, so reordering a signature cannot
    break it). A pointer with no declared length passes the whole array from the token's offset and gets no length check. A
    declared `n` larger than the elements available from the offset is a runtime error naming the extern, the pointer and
    both numbers (the compiled path would read out of bounds); a smaller `n` passes the full buffer and the callee reads
@@ -121,6 +121,9 @@ into an address, and only for the length of that call.
     going through a gated extern.
 
 ### Interpreter surface this needs
+Two new decorator kinds, `@retains(ptr)` and `@len(ptr = n)`, registered with the other decorators; arguments are
+top-level `key = value` pairs or bare parameter names, never a nested call. Both are valid only on an `extern fn`, and an
+unknown parameter name is a checker error.
 `&mut x` of a place as an argument (exists for ordinary calls), `Array::as_ptr()` / `as_mut_ptr()` and `String::as_ptr()`
 returning a borrow token (known to the checker but not run by the interpreter; `String.as_ptr` is the WJ0015 gap), tuples
 of `(*const u8, usize)` as ordinary values, the `ForeignPtr` type, and raw-pointer types (`*const T`, `*mut T`) accepted
