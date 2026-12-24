@@ -2,9 +2,9 @@
 //! `std::crypto` (hashes and base64) and `std::time` (`DateTime`). Backed by the same crates as
 //! `windjammer-runtime`, so results are identical to compiled programs.
 
-use super::core_value::{core_arg, core_value};
+use super::core_value::{core_arg, core_value, IntoValue};
 use super::*;
-use crate::interpreter::csv_core;
+use crate::interpreter::{csv_core, json_core, regex_core};
 use crate::interpreter::native::{downcast, Native};
 use crate::parser::Type;
 use std::any::Any;
@@ -74,6 +74,12 @@ struct JsonObj(
     #[cfg(test)] std::cell::Cell<u64>,
 );
 native!(JsonObj, "JsonValue");
+
+impl IntoValue for serde_json::Value {
+    fn into_value(self) -> Value {
+        jv(self)
+    }
+}
 
 /// A host `json::Value` holding `v`.
 pub(super) fn jv(v: serde_json::Value) -> Value {
@@ -267,7 +273,7 @@ fn register_json(r: &mut Registry) {
         })
     });
     r.func("json::number_i64", |_, a| Ok(jv(serde_json::Value::from(arg_int(&a, 0, "number_i64")? as i64))));
-    r.func("json::json_string", |_, a| Ok(jv(serde_json::Value::String(arg_str(&a, 0, "json_string")?.to_string()))));
+    r.func("json::json_string", |_, a| Ok(core_value(json_core::json_string(&arg_str(&a, 0, "json_string")?))));
     r.native("JsonValue", "clone", |_, v, _| Ok(jv(json_of(v)?)));
 }
 
@@ -295,17 +301,15 @@ fn captures_val(re: &regex::Regex, c: &regex::Captures) -> Value {
     struct_val("Captures", vec![("groups", Value::vec(groups)), ("named", Value::btree_map(named))])
 }
 
-fn build(pattern: &str, ci: bool) -> Value {
-    match regex::RegexBuilder::new(pattern).case_insensitive(ci).build() {
-        Ok(re) => Value::ok(Value::Native(Rc::new(RegexObj(re)))),
-        Err(e) => Value::err(s(&e.to_string())),
+impl IntoValue for regex::Regex {
+    fn into_value(self) -> Value {
+        Value::Native(Rc::new(RegexObj(self)))
     }
 }
 
 fn register_regex(r: &mut Registry) {
-    r.func("regex::compile", |_, a| Ok(build(arg_str(&a, 0, "compile")?.as_str(), false)));
-    r.func("regex::new", |_, a| Ok(build(arg_str(&a, 0, "new")?.as_str(), false)));
-    r.func("regex::compile_case_insensitive", |_, a| Ok(build(arg_str(&a, 0, "compile_case_insensitive")?.as_str(), true)));
+    r.func("regex::compile", |_, a| Ok(core_value(regex_core::compile(&arg_str(&a, 0, "compile")?))));
+    r.func("regex::compile_case_insensitive", |_, a| Ok(core_value(regex_core::compile_case_insensitive(&arg_str(&a, 0, "compile_case_insensitive")?))));
     macro_rules! one_shot {
         ($path:literal, |$re:ident, $a:ident| $body:expr) => {
             r.func($path, |_, $a| {

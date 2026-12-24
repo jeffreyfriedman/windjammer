@@ -132,7 +132,6 @@ path::glob_match | 57
 random::choice | 95
 random::float_range | 60
 random::shuffle | 72
-regex::compile | 50
 strings::byte_at | 79
 strings::chars | 60
 strings::contains | 63

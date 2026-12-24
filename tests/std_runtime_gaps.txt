@@ -36,7 +36,6 @@ csv::writer_with_delimiter
 encoding::json_decode
 encoding::json_encode
 encoding::json_encode_pretty
-json::json_string
 log::debug_enabled
 log::debug_with
 log::error_enabled
@@ -93,7 +92,6 @@ random::range
 random::range_inclusive
 random::sample
 random::seeded
-regex::compile_case_insensitive
 time::duration_days
 time::duration_hours
 time::duration_minutes

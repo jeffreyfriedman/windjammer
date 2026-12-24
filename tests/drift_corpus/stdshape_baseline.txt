@@ -6,7 +6,6 @@ env::current_exe: ok
 path::current_dir: ok
 json::parse: err
 json::number_f64: ok
-regex::new: ok
 regex::compile: ok
 regex::compile_with_flags: err
 regex::is_match: ok

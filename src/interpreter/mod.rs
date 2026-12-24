@@ -22,6 +22,11 @@ pub(crate) mod strings_core;
 // The path text functions of `std::fs`, shared the same way (crates/windjammer-runtime/src/path_core.rs).
 #[path = "../../crates/windjammer-runtime/src/path_core.rs"]
 pub(crate) mod path_core;
+// `std::regex` and `std::json`, shared the same way (crates/windjammer-runtime/src/regex_core.rs and json_core.rs).
+#[path = "../../crates/windjammer-runtime/src/regex_core.rs"]
+pub(crate) mod regex_core;
+#[path = "../../crates/windjammer-runtime/src/json_core.rs"]
+pub(crate) mod json_core;
 pub mod debugger;
 pub mod durable_rt;
 pub mod limits;

@@ -74,6 +74,28 @@ fn main() {
     assert_eq!(verified("fs-paths", program), expected);
 }
 
+#[test]
+fn a_case_insensitive_regex_and_a_json_string_are_the_same_in_both_engines() {
+    let program = r#"use std::regex
+use std::json
+
+fn main() {
+    match regex.compile_case_insensitive("he(l+)o") {
+        Ok(re) => println("${regex.is_match_compiled(re, "say HeLLo")} ${regex.is_match_compiled(re, "help")}"),
+        Err(e) => println(e),
+    }
+    println("${regex.compile_case_insensitive("(").is_err()}")
+    match regex.compile("hello") {
+        Ok(re) => println("${regex.is_match_compiled(re, "HELLO")}"),
+        Err(e) => println(e),
+    }
+    let v = json.json_string("a \"quote\"\n")
+    println(json.stringify(v) ?? "error")
+}
+"#;
+    assert_eq!(verified("regex-json", program), "true false\ntrue\nfalse\n\"a \\\"quote\\\"\\n\"\n");
+}
+
 /// `join` and `file_name` have one spelling, `std::path`: the `std::fs` forms are gone and `wj check` says so.
 #[test]
 fn join_and_file_name_have_one_spelling_under_path() {

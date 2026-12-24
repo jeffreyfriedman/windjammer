@@ -96,9 +96,9 @@ pub fn number_f64(n: f64) -> Result<Value, String> {
         .ok_or_else(|| "Invalid number".to_string())
 }
 
-/// Create a JSON string value
-pub fn string(s: &str) -> Value {
-    Value::String(s.to_string())
+/// Create a JSON string value (`json::string` cannot be written in Windjammer: `string` is a type name)
+pub fn json_string(s: &str) -> Value {
+    crate::json_core::json_string(s)
 }
 
 /// Get value from object by key (owned; matches WJ `Option<Value>`).
@@ -279,7 +279,7 @@ mod tests {
     fn test_constructors() {
         assert_eq!(null(), Value::Null);
         assert_eq!(boolean(true), Value::Bool(true));
-        assert_eq!(string("test"), Value::String("test".to_string()));
+        assert_eq!(json_string("test"), Value::String("test".to_string()));
         assert!(matches!(number_i64(42), Value::Number(_)));
     }
 
@@ -316,7 +316,7 @@ mod tests {
         let json = r#"{"name": "Alice"}"#;
         let mut value = parse(json).unwrap();
 
-        let new_name = string("Bob");
+        let new_name = json_string("Bob");
         let result = set(&mut value, "name", new_name);
         assert!(result.is_ok());
         assert_eq!(get_string(&value, "name"), Some("Bob".to_string()));
