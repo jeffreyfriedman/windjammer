@@ -268,15 +268,15 @@ pub(super) fn set_file(
     path: &Path,
     wj_files: &[PathBuf],
     files: &[PathBuf],
+    peer_field_types: &std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>,
     library: bool,
 ) -> anyhow::Result<()> {
     use crate::codegen::rust::extension_trait_lowering::{
         file_extension_traits, has_inherent_impl,
     };
     codegen.set_source_file(file);
-    let peer_field_types = peer_struct_field_types(path, wj_files, files, library)?;
     if !peer_field_types.is_empty() {
-        codegen.set_global_struct_field_types(peer_field_types);
+        codegen.set_global_struct_field_types(peer_field_types.clone());
     }
     let deps = crate::module_system::project::find_manifest_dir(path)
         .map(|dir| crate::module_system::project::dependency_crate_names(&dir))

@@ -157,3 +157,24 @@ fn a_sibling_declared_with_mod_and_reached_by_a_crate_path_keeps_its_field_types
     );
     assert!(rs.contains("Bag { items: vec![1_i64] }"), "list literal was not a Vec:\n{rs}");
 }
+
+/// The library call `wj check`, the test runner and the ejector make: the single-file flag is off (`from_env`).
+#[test]
+fn a_build_without_the_single_file_flag_keeps_the_field_types_of_a_mod_sibling() {
+    let tmp = TempDir::new().expect("tempdir");
+    let src = tmp.path().join("src");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("bag.wj"), "pub struct Bag {\n    pub items: Vec<int>,\n}\n").unwrap();
+    fs::write(
+        src.join("main.wj"),
+        "mod bag\nuse crate::bag::Bag\n\nfn main() {\n    let b = Bag { items: [1] }\n    println(\"{}\", b.items.len())\n}\n",
+    )
+    .unwrap();
+    let out = tmp.path().join("out");
+    let config = windjammer::compiler_config::CompilerConfig::from_env();
+    assert!(!config.entry_use_paths_name_sibling_modules, "the flag must be off for this test");
+    windjammer::build_project_with_config(&src.join("main.wj"), &out, windjammer::CompilationTarget::Rust, false, false, &[], &config)
+        .expect("build");
+    let rs = fs::read_to_string(out.join("main.rs")).expect("main.rs");
+    assert!(rs.contains("Bag { items: vec![1_i64] }"), "list literal was not a Vec:\n{rs}");
+}

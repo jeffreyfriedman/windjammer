@@ -202,6 +202,7 @@ pub fn build_project_with_config(
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
     let lone_files = super::lone_script_modules::lone_script_files(path, &wj_files, library, config)?;
+    let peer_field_types = super::lone_script_modules::peer_struct_field_types(path, &wj_files, &lone_files, library)?;
     for file in &lone_files {
         let source = std::fs::read_to_string(file)?;
         let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
@@ -291,7 +292,7 @@ pub fn build_project_with_config(
         let mut codegen = if wj_files.contains(file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
         codegen.set_config(config.clone());
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
-        super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, &lone_files, library)?;
+        super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, &lone_files, &peer_field_types, library)?;
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
