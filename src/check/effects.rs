@@ -11,7 +11,7 @@ use crate::ir::effect_facts::violations::{self, Finding};
 use crate::ir::effect_facts::analysis::EffectFacts;
 use crate::ir::effect_facts::durable;
 use crate::ir::effect_facts::lock::LOCK_FILE;
-use crate::ir::effect_facts::{analyze_with, CapLock, PackageGrants};
+use crate::ir::effect_facts::{analyze_with, CapLock, EffectKind, PackageGrants};
 use crate::resolve::{self, ParsedFile};
 use crate::source_map::Location;
 use std::collections::HashMap;
@@ -206,20 +206,28 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
                 let via: Vec<String> = chain.iter().map(|c| c.0.clone()).chain(chain.last().map(|c| c.2.clone())).collect();
                 out.push(d.with_note(format!("reached through: {}", via.join(" -> "))).with_help(format!("add `{effect}` to @uses(..), or remove the call")));
             }
-            Finding::UndeclaredExtern { function, callee, site } => {
+            Finding::UndeclaredExtern { package, function, callee, site } => {
                 // a Rust crate call is granted per crate (ADR-0026); an `extern fn` per function
                 let head = callee.split("::").next().unwrap_or(&callee);
                 let krate = callee.contains("::") && rust_crates.iter().any(|n| n == head);
                 let what = if krate { format!("call into Rust crate `{head}` (`{callee}`)") } else { format!("extern `{callee}`") };
-                let mut d = Diagnostic::error("WJ0044", format!("{what} has no declared effects (called from `{function}`)"));
+                let owner = if package.is_empty() { String::new() } else { format!(" of dependency `{package}`") };
+                let mut d = Diagnostic::error("WJ0044", format!("{what}{owner} has no declared effects (called from `{function}`)"));
                 let last = callee.rsplit("::").next().unwrap_or(&callee);
                 if let Some(sp) = span_for(&site, &callee).or_else(|| span_for(&site, last)) {
                     d = d.at(sp.with_label(if krate { "crate call" } else { "extern call" }));
                 }
+                // each package runs under its own grant (ADR-0021): the table that would allow this call is its package's
+                let table = if package.is_empty() { "[capabilities]".to_string() } else { format!("[capabilities.dependencies.{package}]") };
+                if !package.is_empty() {
+                    let own = a.grants.grant_for("").is_some_and(|g| g.check(&EffectKind::Ffi, Some(if krate { head } else { &callee })).is_ok());
+                    let own = if own { "; the `ffi` entry there does not reach it" } else { "" };
+                    d = d.with_note(format!("`{package}` runs under its own grant: [capabilities] is for this project's code alone{own}"));
+                }
                 let help = if krate {
-                    format!("add `ffi = [\"{head}\"]` under [capabilities] in wj.toml, or declare what `{last}` does in rust/{head}.wji with `@uses(..)` / `@pure`")
+                    format!("add `ffi = [\"{head}\"]` under {table} in wj.toml, or declare what `{last}` does in rust/{head}.wji with `@uses(..)` / `@pure`")
                 } else {
-                    format!("add `ffi = [\"{callee}\"]` under [capabilities] in wj.toml, or declare what the extern does with `@uses(..)` / `@pure`")
+                    format!("add `ffi = [\"{callee}\"]` under {table} in wj.toml, or declare what the extern does with `@uses(..)` / `@pure`")
                 };
                 out.push(d.with_help(help));
             }

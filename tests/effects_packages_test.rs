@@ -71,6 +71,60 @@ fn the_applications_grant_is_not_the_dependencys() {
     assert!(out.contains("dependency `json5`"), "{out}");
 }
 
+const LIB_EXTERNS: &str = "extern fn key_open(n: int) -> int\nextern fn key_close(n: int) -> int\npub fn open(n: int) -> int {\n    key_open(n)\n}\npub fn close(n: int) -> int {\n    key_close(n)\n}\npub fn size(s: string) -> int {\n    s.len()\n}\n";
+
+/// `ffi` grants of externs, by name and by prefix: in the application's own files they are what `[capabilities]` says.
+#[test]
+fn an_extern_the_application_grants_passes_and_one_it_does_not_fails() {
+    let app = fixture("", LIB_READS, "mod keys\n\nfn main() {\n    println(\"${keys::open(1)}\")\n    println(\"${keys::close(2)}\")\n}\n");
+    std::fs::write(app.join("src/keys.wj"), LIB_EXTERNS).unwrap();
+    for (ffi, refused) in [("[\"key_*\"]", &[][..]), ("[\"key_open\", \"key_close\"]", &[]), ("true", &[]), ("[\"key_open\"]", &["key_close"]), ("[\"other_*\"]", &["key_open", "key_close"])] {
+        std::fs::write(app.join("wj.toml"), format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[capabilities]\nffi = {ffi}\n")).unwrap();
+        for args in [&["check", "."][..], &["build", "src", "-o", "gen", "--no-cargo"]] {
+            let (code, out) = wj(args, &app);
+            assert_eq!(code == 0, refused.is_empty(), "ffi = {ffi}, {args:?}: {out}");
+            for name in ["key_open", "key_close"] {
+                let reported = out.contains(&format!("error[WJ0044]: extern `{name}` has no declared effects"));
+                assert_eq!(reported, refused.contains(&name), "ffi = {ffi}, {args:?}, {name}: {out}");
+            }
+        }
+    }
+}
+
+/// The same names under `[capabilities]` do not reach a dependency's externs: the error says whose they are and which
+/// table grants them, and that table does.
+#[test]
+fn an_extern_of_a_dependency_names_the_table_that_grants_it() {
+    let own = "[capabilities]\nffi = [\"key_*\"]\n";
+    let app = fixture(own, LIB_EXTERNS, MAIN_USES_LIB);
+    let (code, out) = wj(&["check", "."], &app);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("error[WJ0044]: extern `key_open` of dependency `json5` has no declared effects"), "{out}");
+    assert!(out.contains("add `ffi = [\"key_open\"]` under [capabilities.dependencies.json5] in wj.toml"), "{out}");
+    assert!(out.contains("the `ffi` entry there does not reach it"), "the project's own entry is explained: {out}");
+
+    let manifest = std::fs::read_to_string(app.join("wj.toml")).unwrap();
+    let with = |ffi: &str| std::fs::write(app.join("wj.toml"), format!("{manifest}\n[capabilities.dependencies.json5]\nffi = {ffi}\n")).unwrap();
+    with("[\"key_*\"]");
+    let (code, out) = wj(&["check", "."], &app);
+    assert_eq!(code, 0, "{out}");
+    with("[\"key_open\"]");
+    let (code, out) = wj(&["check", "."], &app);
+    assert!(code == 1 && out.contains("extern `key_close` of dependency `json5`") && !out.contains("extern `key_open`"), "{out}");
+}
+
+#[test]
+fn explain_says_who_finds_a_capability_error() {
+    let app = fixture("", LIB_READS, MAIN_USES_LIB);
+    for code in ["WJ0040", "WJ0041", "WJ0043", "WJ0044"] {
+        let (_, out) = wj(&["explain", code], &app);
+        assert!(out.contains("no rustc needed") && !out.contains("found by rustc"), "{code}: {out}");
+    }
+    // the control: a code only rustc finds still says so
+    let (_, out) = wj(&["explain", "WJ0099"], &app);
+    assert!(out.contains("found by rustc"), "{out}");
+}
+
 #[test]
 fn approve_records_the_effects_and_a_later_escalation_is_reported() {
     let app = fixture("[capabilities]\nfs.read = [\"./**\"]\n", LIB_READS, MAIN_USES_LIB);

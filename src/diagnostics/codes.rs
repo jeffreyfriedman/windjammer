@@ -55,6 +55,8 @@ pub fn explain(code: &str) -> Option<String> {
     out.push_str(&indent(info.example_good));
     let how = if info.front_end_checked {
         "found by `wj check` (no rustc needed)"
+    } else if info.origin == Origin::FrontEnd {
+        "found by the Windjammer compiler (no rustc needed)"
     } else {
         "found by rustc and translated back to .wj source"
     };
