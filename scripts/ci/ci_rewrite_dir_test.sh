@@ -1,6 +1,6 @@
 #!/bin/sh
 # Gate for where scripts/wj/ci.wj finds the private history-rewrite directory (selftest case rw1): only WJ_CI_REWRITE names it.
-# A scratch checkout gets a planted [consumer]/history-rewrite BESIDE it whose scripts leave a mark when they run. With
+# A scratch checkout gets a planted internal-docs/history-rewrite BESIDE it whose scripts leave a mark when they run. With
 # WJ_CI_REWRITE unset, the cases that need the real scripts (m12, m12b, m14, p1-p9) must SKIP, say why and never run the
 # planted ones (a fresh clone has no sibling repos). A run where every case SKIPs has 0 PASS, so trunk's z1 rule makes ci.wj exit 1
 # with "no case passed ... 0 PASS": the all-SKIP checks below assert that nonzero exit and message, never exit 0. With WJ_CI_REWRITE naming a directory that lacks a script, they SKIP and say so;
@@ -8,15 +8,10 @@
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 wj=${WJ:-wj}
-# ci.wj imports the ecosystem packages (scripts/wj/wj.toml): without them `wj check` reports one WJ0044 per call and the interpreter refuses
-# to run it. Find them the way scripts/wj/ci.sh does (WJ_ECOSYSTEM, a checkout-root sibling dir, or beside the git common dir), else fail by name.
-if [ -z "${WJ_ECOSYSTEM:-}" ] && [ ! -d "$root/windjammer-ecosystem" ]; then
-    common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=
-    [ -n "$common" ] && [ -d "$(dirname "$(dirname "$common")")/windjammer-ecosystem" ] && WJ_ECOSYSTEM=$(dirname "$(dirname "$common")")/windjammer-ecosystem && export WJ_ECOSYSTEM
-fi
-if [ -z "${WJ_ECOSYSTEM:-}" ] && [ ! -d "$root/windjammer-ecosystem" ]; then
-    echo "FAIL no windjammer-ecosystem checkout: set WJ_ECOSYSTEM=<path> (scripts/wj/ci.wj depends on its packages)"; exit 2
-fi
+# ci.wj imports the ecosystem packages. ci.sh names them in WJ_ECOSYSTEM; run alone, this script uses the copies this repository
+# carries, so no sibling checkout is needed.
+WJ_ECOSYSTEM=${WJ_ECOSYSTEM:-$root/tests/drift_corpus/eco}
+export WJ_ECOSYSTEM
 command -v "$wj" >/dev/null 2>&1 || { echo "FAIL no wj at '$wj' (set WJ=<path>)"; exit 2; }
 d=$(mktemp -d "${TMPDIR:-/tmp}/ci-rewrite-dir.XXXXXX") || exit 2
 trap 'rm -rf "$d"' EXIT
@@ -31,7 +26,7 @@ plant() { # DIR MARK: stand-in history-rewrite scripts that write MARK when run
     done
     printf 'marker-one\nmarker-two\n' > "$1/selftest-markers.txt"
 }
-plant "$d/[consumer]/history-rewrite" "$d/sibling-used"
+plant "$d/internal-docs/history-rewrite" "$d/sibling-used"
 plant "$d/named" "$d/named-used"
 mkdir -p "$d/empty" "$d/bin"
 printf '#!/bin/sh\necho "git-filter-repo stand-in"\n' > "$d/bin/git-filter-repo" && chmod +x "$d/bin/git-filter-repo"

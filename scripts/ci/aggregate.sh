@@ -9,8 +9,10 @@
 #   - per OS the suite shards agree on listed_total, the union of their expected sets has exactly listed_total names, and
 #     every expected name was executed or ignored (a coverage hole is red); `step::` names (a suite shard's #steps, such as
 #     the per-PR #platform-cfg) are not listed tests: they must run, but do not count toward listed_total
+#   - per OS, the union of the shards' duplicate_names (a name `--list` printed twice: a doubled test attribute; a record
+#     without the field counts as none) is one finding, never one per shard: the shards stay green, the run is red (exit 12)
 #   - failures minus the known-failures file are new_failures
-# Exit: 0 green, 1 only new failures, 11 a record for another sha, 12 missing shard / zero tests / coverage hole.
+# Exit: 0 green, 1 only new failures, 11 a record for another sha, 12 missing shard / zero tests / coverage hole / duplicate test names.
 set -u
 [ $# -ge 3 ] || { echo "usage: aggregate.sh MATRIX.json SHARDS_DIR TESTED_SHA [KNOWN_FAILURES_FILE]" >&2; exit 4; }
 matrix=$1; dir=$2; sha=$3; known=${4:-}
@@ -51,8 +53,10 @@ jq -n --slurpfile m "$matrix" --slurpfile s "$tmp/shards.json" --slurpfile k "$t
          | ($o | map(.expected) | add | unique) as $exp
          | ($exp | map(select(startswith("step::") | not))) as $listed_exp
          | ($o | map(.executed + .ignored_names) | add | unique) as $ran
+         | ($o | map(.duplicate_names // []) | add | unique) as $dups
          | (if ($lt | length) != 1 then {c: 12, t: "\($os): shards disagree on listed_total \($lt)"} else empty end),
            (if ($lt | length) == 1 and ($listed_exp | length) != $lt[0] then {c: 12, t: "\($os): union of expected has \($listed_exp | length) names, listed \($lt[0]) (coverage hole)"} else empty end),
+           (if ($dups | length) > 0 then {c: 12, t: "\($os): duplicate test names in the list: \($dups | join(", ")) (each counted once for coverage)"} else empty end),
            (if ($exp - $ran | length) > 0 then {c: 12, t: "\($os): \($exp - $ran | length) expected tests never executed, first \(($exp - $ran)[0])"} else empty end) ]
     ) as $problems
   | ($shards | map(.failed_names // []) | add // [] | unique) as $failed
