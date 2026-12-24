@@ -543,7 +543,7 @@ fn needs_numeric_cast(actual: &BaseType, expected: &BaseType) -> bool {
     false
 }
 
-fn is_signed_integer_base(base: &BaseType) -> bool {
+pub(crate) fn is_signed_integer_base(base: &BaseType) -> bool {
     matches!(
         base,
         BaseType::I8 | BaseType::I16 | BaseType::I32 | BaseType::I64 | BaseType::I128 | BaseType::Isize
