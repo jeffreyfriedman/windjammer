@@ -183,7 +183,10 @@ pub fn register(r: &mut Registry) {
     });
     r.func("subprocess::try_wait", |it, a| Ok(exit_state(it.with_session(&arg(&a, 0, "try_wait")?, |s| try_wait(s)))));
     r.func("subprocess::wait_timeout", |it, a| {
-        let millis = arg_int(&a, 1, "wait_timeout")?.max(0) as u64;
+        let millis = {
+            let n = arg_int(&a, 1, "wait_timeout")?;
+            u64::try_from(n).map_err(|_| panic_ctl(format!("`wait_timeout`: value {n} is out of range for u64")))?
+        };
         let h = arg(&a, 0, "wait_timeout")?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(millis);
         loop {

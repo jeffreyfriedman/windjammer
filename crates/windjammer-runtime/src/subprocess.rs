@@ -223,8 +223,8 @@ pub fn try_wait(handle: SubprocessHandle) -> Result<Option<i32>, String> {
 }
 
 /// Wait up to `millis` for the child to exit: its exit code, or `None` when it is still running after that long.
-pub fn wait_timeout(handle: SubprocessHandle, millis: i64) -> Result<Option<i32>, String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(millis.max(0) as u64);
+pub fn wait_timeout(handle: SubprocessHandle, millis: u64) -> Result<Option<i32>, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(millis);
     loop {
         if let Some(code) = try_wait(handle)? {
             return Ok(Some(code));
