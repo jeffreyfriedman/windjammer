@@ -41,7 +41,7 @@
 
 "src/analyzer/self_dispatch_for_loops.rs" = 2
 
-"src/analyzer/signature_registry.rs" = 14
+"src/analyzer/signature_registry.rs" = 6
 
 "src/analyzer/spawn_capture.rs" = 4
 

@@ -3,6 +3,7 @@
 mod collect;
 mod def;
 mod lookup;
+mod meanings;
 mod paths;
 mod prelude;
 mod reexports;
@@ -12,9 +13,11 @@ mod visibility;
 mod walk;
 
 pub use collect::{Collected, ModuleScope};
-pub use uses::{same_crate_callee_key, Binding, UseDecl};
+pub use uses::{expand_use, same_crate_callee_key, Binding, UseDecl};
 pub use def::{Def, DefId, DefKind, DefTable};
 pub use lookup::{Found, Ns};
+pub use meanings::{Meanings, Outside};
+pub use prelude::is_prelude_type;
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
 pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUseKind};
 pub use res::{
@@ -106,6 +109,14 @@ impl<'a> ResolvedProgram<'a> {
             .filter(|c| c.enclosing.is_some_and(|e| ids.contains(&e)))
             .collect()
     }
+}
+
+/// The scopes of a multi-file program without walking any body: every module's items and imports (`use`, aliases, globs,
+/// `pub use` re-exports), for a check that resolves paths through them (`check::std_calls`). Pure: no IO, no global state.
+pub fn collect_scopes<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
+    let mut collected = collect::collect(files);
+    collected.link_impls();
+    collected
 }
 
 /// Resolve every call in a multi-file program. Pure: no IO, no global state.
