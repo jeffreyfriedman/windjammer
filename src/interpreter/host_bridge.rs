@@ -109,6 +109,14 @@ pub fn abi_of(t: Option<&Type>) -> Result<Abi, String> {
     })
 }
 
+/// The ABI of a return type: as `abi_of`, but a pointer cannot be returned yet (a returned pointer is a handle, a later step).
+pub fn ret_abi_of(t: Option<&Type>) -> Result<Abi, String> {
+    match abi_of(t)? {
+        Abi::OutInt(_) | Abi::OutFloat(_) | Abi::OutBool => Err(t.map(crate::type_display::format_wj_type).unwrap_or_default()),
+        a => Ok(a),
+    }
+}
+
 /// An `extern fn` as the bridge sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExternSig {
@@ -121,7 +129,7 @@ impl ExternSig {
     /// The signature of a declared `extern fn`; `None` when a type cannot cross the bridge (nothing can serve it by signature).
     pub(crate) fn of_def(f: &super::engine::FuncDef) -> Option<ExternSig> {
         let params = f.params.iter().map(|p| abi_of(Some(&p.type_)).ok().map(|a| (p.name.clone(), a))).collect::<Option<Vec<_>>>()?;
-        Some(ExternSig { name: f.name.clone(), params, ret: abi_of(f.ret).ok()? })
+        Some(ExternSig { name: f.name.clone(), params, ret: ret_abi_of(f.ret).ok()? })
     }
 }
 
@@ -140,7 +148,7 @@ pub fn extern_signatures(programs: &[&Program<'_>]) -> Result<Vec<ExternSig>, St
                         })?;
                         params.push((p.name.clone(), a));
                     }
-                    let ret = abi_of(decl.return_type.as_ref()).map_err(|t| {
+                    let ret = ret_abi_of(decl.return_type.as_ref()).map_err(|t| {
                         format!("extern fn `{}`: return type `{}` cannot cross the host bridge ({})", decl.name, t, SUPPORTED)
                     })?;
                     if !out.iter().any(|s| s.name == decl.name) {
@@ -331,9 +339,17 @@ impl Interpreter {
                 let Value::Ref(place) = &a else {
                     return Err(semantic(format!("extern fn `{}`: argument `{}` must be a `&mut` place (write `&mut x`)", name, pname)));
                 };
-                outs.push((idx, (**place).clone()));
+                let place = (**place).clone();
+                if let Some((other, _)) = outs.iter().find(|(_, o)| aliases(o, &place)) {
+                    return Err(semantic(format!(
+                        "extern fn `{}`: arguments `{}` and `{}` borrow the same variable mutably; pass distinct variables (ADR-0023 Amendment 1)",
+                        name, sig.params[*other].0, pname
+                    )));
+                }
+                outs.push((idx, place));
             }
             let a = super::place::deref_value(a)?;
+            check_out_type(name, pname, abi, &a)?;
             let mut v = WjVal::zero();
             match (abi, &a) {
                 (Abi::Int(_) | Abi::OutInt(_), Value::Int(n, _)) => {
@@ -392,6 +408,29 @@ impl Interpreter {
     }
 }
 
+/// An out-parameter writes back into the caller's variable, so that variable must already have the declared type.
+fn check_out_type(name: &str, pname: &str, abi: &Abi, a: &Value) -> R<()> {
+    match (abi, a) {
+        (Abi::OutInt(t), Value::Int(_, ty)) if *ty != IntTy::Lit && *ty != int_ty(t) => Err(semantic(format!(
+            "extern fn `{}`: argument `{}` is a {} variable but the parameter is `&mut {}`; declare the variable as {}",
+            name, pname, ty.name(), t, t
+        ))),
+        (Abi::OutFloat(t), Value::Float(_, fty)) if *fty != FloatTy::Lit && *fty != if *t == "f32" { FloatTy::F32 } else { FloatTy::F64 } => Err(semantic(format!(
+            "extern fn `{}`: argument `{}` is a float variable of another width than the parameter `&mut {}`; declare the variable as {}",
+            name, pname, t, t
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Two `&mut` places overlap when they share a variable and one path is a prefix of the other.
+fn aliases(a: &super::value::Place, b: &super::value::Place) -> bool {
+    if !Rc::ptr_eq(&a.slot, &b.slot) {
+        return false;
+    }
+    a.path.iter().zip(&b.path).all(|(x, y)| format!("{:?}", x) == format!("{:?}", y))
+}
+
 fn int_ty(t: &str) -> IntTy {
     match t {
         "i8" => IntTy::I8,
@@ -410,6 +449,7 @@ fn int_ty(t: &str) -> IntTy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::Type;
 
     #[test]
     fn shims_mirror_the_compiled_extern_signatures() {
@@ -435,11 +475,47 @@ mod tests {
 
     #[test]
     fn mut_and_raw_mut_scalars_map_to_out_abis_and_shared_refs_do_not() {
-        use crate::parser::Type;
         let i = Box::new(Type::Int32);
         assert_eq!(abi_of(Some(&Type::MutableReference(i.clone()))), Ok(Abi::OutInt("i32")));
         assert_eq!(abi_of(Some(&Type::RawPointer { mutable: true, pointee: i.clone() })), Ok(Abi::OutInt("i32")));
         assert!(abi_of(Some(&Type::Reference(i))).is_err());
+    }
+
+    #[test]
+    fn a_pointer_return_type_is_refused() {
+        let t = Type::MutableReference(Box::new(Type::Int32));
+        assert!(ret_abi_of(Some(&t)).is_err());
+        assert!(ret_abi_of(Some(&Type::RawPointer { mutable: true, pointee: Box::new(Type::Int32) })).is_err());
+        assert_eq!(ret_abi_of(Some(&Type::Int32)), Ok(Abi::Int("i32")));
+    }
+
+    #[test]
+    fn a_pointer_return_type_names_the_function() {
+        let src = "extern fn give(n: int) -> &mut i32\nfn main() {}\n";
+        let p = super::super::loader::parse_source(src, "t.wj").unwrap();
+        let e = extern_signatures(&[&p]).unwrap_err();
+        assert!(e.contains("extern fn `give`: return type"), "{e}");
+    }
+
+    #[test]
+    fn an_int_variable_is_refused_for_a_narrower_out_parameter() {
+        let e = check_out_type("bump", "n", &Abi::OutInt("i32"), &Value::Int(5, IntTy::I64)).unwrap_err();
+        assert!(format!("{e:?}").contains("declare the variable as i32"), "{e:?}");
+        assert!(check_out_type("bump", "n", &Abi::OutInt("i32"), &Value::Int(5, IntTy::I32)).is_ok());
+        assert!(check_out_type("bump", "n", &Abi::OutInt("i32"), &Value::Int(5, IntTy::Lit)).is_ok());
+        assert!(check_out_type("halve", "x", &Abi::OutFloat("f32"), &Value::Float(1.0, FloatTy::F64)).is_err());
+    }
+
+    #[test]
+    fn two_borrows_of_one_variable_alias_and_distinct_variables_do_not() {
+        use super::super::value::{Place, Proj};
+        use std::cell::RefCell;
+        let slot = Rc::new(RefCell::new(Value::Unit));
+        let at = |slot: &Rc<RefCell<Value>>, path: Vec<Proj>| Place { slot: slot.clone(), path, guard: None };
+        assert!(aliases(&at(&slot, vec![]), &at(&slot, vec![])));
+        assert!(aliases(&at(&slot, vec![]), &at(&slot, vec![Proj::Field("a".into())])));
+        assert!(!aliases(&at(&slot, vec![Proj::Field("a".into())]), &at(&slot, vec![Proj::Field("b".into())])));
+        assert!(!aliases(&at(&slot, vec![]), &at(&Rc::new(RefCell::new(Value::Unit)), vec![])));
     }
 
     #[test]
