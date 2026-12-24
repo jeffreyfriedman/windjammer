@@ -72,6 +72,20 @@ fn read_line(s: &mut Session) -> Result<String, String> {
 
 const AGENT_OBS_PREFIX: &str = "@AGENT OBS ";
 
+/// The exit code if the child has exited, `None` while it runs.
+fn try_wait(s: &mut Session) -> Result<Option<i32>, String> {
+    s.child.try_wait().map_err(|e| e.to_string()).map(|st| st.map(|st| st.code().unwrap_or(-1)))
+}
+
+/// `Result<Option<int>, string>` from a poll: `Ok(Some(code))` exited, `Ok(None)` still running.
+fn exit_state(state: Result<Option<i32>, String>) -> Value {
+    match state {
+        Ok(Some(code)) => Value::ok(Value::some(Value::Int(code as i128, IntTy::I32))),
+        Ok(None) => Value::ok(Value::none()),
+        Err(e) => Value::err(Value::str(e)),
+    }
+}
+
 pub fn register(r: &mut Registry) {
     r.type_name("SubprocessHandle");
     r.func("subprocess::invalid_handle", |_, _| Ok(handle(0)));
@@ -166,6 +180,19 @@ pub fn register(r: &mut Registry) {
             Ok(st) => Value::ok(Value::Int(st.code().unwrap_or(-1) as i128, IntTy::I32)),
             Err(e) => Value::err(Value::str(e)),
         })
+    });
+    r.func("subprocess::try_wait", |it, a| Ok(exit_state(it.with_session(&arg(&a, 0, "try_wait")?, |s| try_wait(s)))));
+    r.func("subprocess::wait_timeout", |it, a| {
+        let millis = arg_int(&a, 1, "wait_timeout")?.max(0) as u64;
+        let h = arg(&a, 0, "wait_timeout")?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(millis);
+        loop {
+            let state = it.with_session(&h, |s| try_wait(s));
+            if !matches!(state, Ok(None)) || std::time::Instant::now() >= deadline {
+                return Ok(exit_state(state));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     });
     r.func("subprocess::close", |it, a| {
         let id = handle_id(&arg(&a, 0, "close")?);

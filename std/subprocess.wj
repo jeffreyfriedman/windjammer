@@ -49,6 +49,14 @@ fn wait(handle: SubprocessHandle) -> Result<int, string> {
     Err("use std::subprocess import — maps to runtime")
 }
 
+fn try_wait(handle: SubprocessHandle) -> Result<Option<int>, string> {
+    Err("use std::subprocess import — maps to runtime")
+}
+
+fn wait_timeout(handle: SubprocessHandle, millis: int) -> Result<Option<int>, string> {
+    Err("use std::subprocess import — maps to runtime")
+}
+
 fn close(handle: SubprocessHandle) -> Result<(), string> {
     Err("use std::subprocess import — maps to runtime")
 }

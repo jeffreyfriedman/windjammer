@@ -198,7 +198,7 @@ pub static NOT_SINKS: &[&str] = &[
     "time::parse_rfc3339", "time::to_rfc3339", "time::parse_duration_ms", "time::format_duration_ms", "time::duration_days",
     "time::duration_hours", "time::duration_minutes", "time::duration_seconds", "subprocess::close",
     "subprocess::frames_in_agent_command", "subprocess::invalid_handle", "subprocess::is_valid", "subprocess::kill",
-    "subprocess::read_agent_obs_n", "subprocess::read_line", "subprocess::read_line_until_prefix", "subprocess::wait",
+    "subprocess::read_agent_obs_n", "subprocess::read_line", "subprocess::read_line_until_prefix", "subprocess::try_wait", "subprocess::wait", "subprocess::wait_timeout",
     "subprocess::write_line", "cli::app", "cli::args", "log::debug_enabled", "log::error_enabled", "log::info_enabled", "log::trace_enabled", "log::warn_enabled", 
 ];
 

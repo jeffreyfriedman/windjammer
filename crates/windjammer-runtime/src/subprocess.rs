@@ -212,6 +212,30 @@ pub fn wait(handle: SubprocessHandle) -> Result<i32, String> {
     })
 }
 
+/// The exit code if the child has exited, `None` if it is still running (never blocks).
+pub fn try_wait(handle: SubprocessHandle) -> Result<Option<i32>, String> {
+    with_session(handle, |s| {
+        s.child
+            .try_wait()
+            .map_err(|e| e.to_string())
+            .map(|st| st.map(|st| st.code().unwrap_or(-1)))
+    })
+}
+
+/// Wait up to `millis` for the child to exit: its exit code, or `None` when it is still running after that long.
+pub fn wait_timeout(handle: SubprocessHandle, millis: i64) -> Result<Option<i32>, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(millis.max(0) as u64);
+    loop {
+        if let Some(code) = try_wait(handle)? {
+            return Ok(Some(code));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
 pub fn close(handle: SubprocessHandle) -> Result<(), String> {
     if !handle.is_valid() {
         return Ok(());
