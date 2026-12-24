@@ -34,8 +34,11 @@ impl<'ast> Analyzer<'ast> {
                 {
                     return true;
                 }
-                crate::type_classification::is_copy_primitive(name)
-                    || crate::type_classification::is_known_copy_aggregate(name)
+                // A struct the program declares is what its declaration says; the name is a hint only for one it doesn't.
+                match self.lookup_struct_fields_for_type(name) {
+                    Some(fields) if !fields.is_empty() => fields.values().all(|t| self.is_copy_type(t)),
+                    _ => crate::type_classification::is_copy_primitive(name) || crate::type_classification::is_known_copy_aggregate(name),
+                }
             }
             _ => false,
         }

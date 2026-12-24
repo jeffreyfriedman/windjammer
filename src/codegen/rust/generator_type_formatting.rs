@@ -96,12 +96,9 @@ impl<'ast> CodeGenerator<'ast> {
                     .or_else(|| self.lookup_struct_field_types(enum_name))
                     .or_else(|| self.lookup_struct_field_types(base))
                 {
-                    if !fields.is_empty()
-                        && fields
-                            .values()
-                            .all(|ft| self.is_copy_type_with_registry(ft))
-                    {
-                        return true;
+                    // Its declaration decides: the names below are for types no file declares.
+                    if !fields.is_empty() {
+                        return fields.values().all(|ft| self.is_copy_type_with_registry(ft));
                     }
                 }
                 crate::codegen::rust::type_analysis::is_known_copy_type(name.as_str())
