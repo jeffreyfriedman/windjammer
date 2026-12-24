@@ -898,7 +898,9 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Pattern / `&str` formals: `"lit".to_string()` / `String::from("lit")` → `"lit"`.
-        let expects_str_ref = !self.preregistered_free_call_arg_emits_owned(callee_name, arg_index)
+        // An `extern fn` formal is an `FfiString` the call site converts to: never a `&str` to normalize.
+        let expects_str_ref = !text_sig.is_extern
+            && !self.preregistered_free_call_arg_emits_owned(callee_name, arg_index)
             && (crate::codegen::rust::string_utilities::method_call_arg_expects_pattern_str(
             simple,
             arg_index,

@@ -31,8 +31,8 @@ pub fn type_serde_derives_in_source(src: &str) -> Vec<(String, bool)> {
     out
 }
 
-/// [`type_serde_derives_in_source`] over every `.rs` file under `dir` (sorted, recursive).
-pub fn type_serde_derives_in_dir(dir: &Path) -> Vec<(String, bool)> {
+/// Every `.rs` file under `dir` (sorted, recursive).
+fn rust_files_in_dir(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
@@ -47,7 +47,41 @@ pub fn type_serde_derives_in_dir(dir: &Path) -> Vec<(String, bool)> {
         }
     }
     files.sort();
-    files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).flat_map(|s| type_serde_derives_in_source(&s)).collect()
+    files
+}
+
+/// [`type_serde_derives_in_source`] over every `.rs` file under `dir` (sorted, recursive).
+pub fn type_serde_derives_in_dir(dir: &Path) -> Vec<(String, bool)> {
+    rust_files_in_dir(dir).iter().filter_map(|f| std::fs::read_to_string(f).ok()).flat_map(|s| type_serde_derives_in_source(&s)).collect()
+}
+
+/// Every type name `src` declares: `struct`, `enum`, `union`, `trait` and `type` items. A glob import of the crate
+/// (`use dep::ast::*`) can name exactly these.
+pub fn declared_type_names_in_source(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in src.lines() {
+        let t = line.trim();
+        let item = t.strip_prefix("pub(crate) ").or_else(|| t.strip_prefix("pub ")).unwrap_or(t);
+        let item = item.strip_prefix("unsafe ").unwrap_or(item);
+        for kw in ["struct ", "enum ", "union ", "trait ", "type "] {
+            if let Some(rest) = item.strip_prefix(kw) {
+                let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                if !name.is_empty() {
+                    out.push(name);
+                }
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// [`declared_type_names_in_source`] over every `.rs` file under `dir`, sorted and deduplicated (the `declared_types` field).
+pub fn declared_type_names_in_dir(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = rust_files_in_dir(dir).iter().filter_map(|f| std::fs::read_to_string(f).ok()).flat_map(|s| declared_type_names_in_source(&s)).collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// The names among `derives` that derive `Serialize`, sorted and deduplicated (the `metadata.json` field).
@@ -70,5 +104,11 @@ mod tests {
             type_serde_derives_in_source(src),
             vec![("A".into(), true), ("B".into(), false), ("C".into(), false), ("D".into(), true)]
         );
+    }
+
+    #[test]
+    fn declared_names_cover_every_kind_of_type_item() {
+        let src = "pub struct A {\n}\npub(crate) enum B { X }\npub trait C {}\npub type D = A;\nfn not_a_type() {}\n";
+        assert_eq!(declared_type_names_in_source(src), vec!["A", "B", "C", "D"]);
     }
 }
