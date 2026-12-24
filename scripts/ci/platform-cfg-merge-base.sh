@@ -11,6 +11,9 @@
 # A missing, repeated or malformed trailer, or an unreachable base, fails the step; nothing is swallowed (set -e).
 # Run by the `linux:platform-cfg-merge-base` step of scripts/ci/jobs/platform-cfg.steps, which `ci.sh submit` adds to the
 # first Linux suite shard of every suite job (PER_PR_STEPS in scripts/wj/ci.wj), and by an explicit `tests:#platform-cfg` job.
+# Pull-request mode (.github/workflows/gpu-and-gates.yml): with PLATFORM_CFG_PR_BASE set to the full id of the PR's base
+# tip (github.event.pull_request.base.sha) and HEAD checked out at the PR head, the base is merge-base(HEAD, that tip) and
+# the opt-in is yes only when that tip has no baseline file, the same rule `ci.sh submit` applies. No trailers are read.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 fail() { echo "platform-cfg-merge-base: $*" >&2; exit 1; }
@@ -23,19 +26,32 @@ trailer() {
   v=$(printf '%s\n' "$msg" | sed -n "s/^$1: //p")
   printf '%s' "$v"
 }
-base=$(trailer Platform-cfg-base)
-allow=$(trailer Platform-cfg-allow-introduce)
+remote="${PLATFORM_CFG_REMOTE:-origin}"
+unshallow() {
+  if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+    git fetch --no-tags --unshallow "$remote"
+  fi
+}
+pr_base="${PLATFORM_CFG_PR_BASE:-}"
+if [ -n "$pr_base" ]; then
+  [[ "$pr_base" =~ ^[0-9a-f]{40}$ ]] || fail "PLATFORM_CFG_PR_BASE '$pr_base' is not a full commit id"
+  unshallow
+  git cat-file -e "$pr_base^{commit}" 2>/dev/null || fail "the PR base tip $pr_base is not in this repository's history"
+  base=$(git merge-base HEAD "$pr_base") || fail "HEAD and the PR base tip $pr_base have no merge base"
+  if git cat-file -e "$pr_base:scripts/ci/platform-cfg-baseline.txt" 2>/dev/null; then allow=no; else allow=yes; fi
+else
+  base=$(trailer Platform-cfg-base)
+  allow=$(trailer Platform-cfg-allow-introduce)
+  unshallow
+fi
 [[ "$base" =~ ^[0-9a-f]{40}$ ]] || fail "Platform-cfg-base '$base' is not a full commit id"
 [[ "$allow" == yes || "$allow" == no ]] || fail "Platform-cfg-allow-introduce '$allow' is not yes or no"
-remote="${PLATFORM_CFG_REMOTE:-origin}"
-if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-  git fetch --no-tags --unshallow "$remote"
-fi
 git cat-file -e "$base^{commit}" 2>/dev/null || fail "the recorded merge base $base is not in this repository's history"
 git merge-base --is-ancestor "$base" HEAD || fail "the recorded merge base $base is not an ancestor of HEAD"
 introduce=""
 if [ "$allow" = yes ]; then introduce=1; fi
-echo "platform-cfg-merge-base: base $base (recorded by ci.sh submit), allow-introduce $allow"
+if [ -n "$pr_base" ]; then from="merge base with the PR base tip $pr_base"; else from="recorded by ci.sh submit"; fi
+echo "platform-cfg-merge-base: base $base ($from), allow-introduce $allow"
 . "$(pwd)/scripts/lib/test-count.sh"
 log=$(mktemp "${TMPDIR:-/tmp}/platform-cfg-merge-base.XXXXXX")
 trap 'rm -f "$log"' EXIT

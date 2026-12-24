@@ -729,7 +729,7 @@ fn the_ci_step_hands_the_check_exactly_the_recorded_base_and_opt_in() {
         let probe = d.join("probe.txt");
         let _ = std::fs::remove_file(&probe);
         let out = Command::new("bash").arg(d.join("scripts/ci/platform-cfg-merge-base.sh")).current_dir(&d).env("PATH", &path).env("STEP_PROBE", &probe).env("PLATFORM_CFG_REMOTE", "origin")
-            .env("TMPDIR", &d).output().unwrap();
+            .env_remove("PLATFORM_CFG_PR_BASE").env("TMPDIR", &d).output().unwrap();
         (out.status.success(), std::fs::read_to_string(&probe).unwrap_or_default())
     };
     let (ok, probe) = run(&format!("Platform-cfg-base: {recorded}\nPlatform-cfg-allow-introduce: no"));
@@ -740,4 +740,21 @@ fn the_ci_step_hands_the_check_exactly_the_recorded_base_and_opt_in() {
     assert_eq!(probe, format!("BASE={recorded}\nREQUIRE=1\nALLOW=1\n"), "yes passes the opt-in");
     let (ok, probe) = run(&format!("Platform-cfg-base: {orphan}\nPlatform-cfg-allow-introduce: no"));
     assert!(!ok && probe.is_empty(), "a base that is not an ancestor of HEAD fails the step before the check runs");
+    // pull-request mode: no trailers; the base is merge-base(HEAD, PLATFORM_CFG_PR_BASE), and the opt-in is yes only when
+    // that tip has no baseline file (this scratch repo has none)
+    let run_pr = |pr_base: &str| -> (bool, String) {
+        git_in(&d, &["commit", "-q", "--allow-empty", "-m", "pr head, no trailers"]).unwrap();
+        let probe = d.join("probe.txt");
+        let _ = std::fs::remove_file(&probe);
+        let out = Command::new("bash").arg(d.join("scripts/ci/platform-cfg-merge-base.sh")).current_dir(&d).env("PATH", &path).env("STEP_PROBE", &probe).env("PLATFORM_CFG_REMOTE", "origin")
+            .env("PLATFORM_CFG_PR_BASE", pr_base).env("TMPDIR", &d).output().unwrap();
+        (out.status.success(), std::fs::read_to_string(&probe).unwrap_or_default())
+    };
+    let (ok, probe) = run_pr(&recorded);
+    assert!(ok, "a PR base tip that is an ancestor of HEAD runs the check");
+    assert_eq!(probe, format!("BASE={recorded}\nREQUIRE=1\nALLOW=1\n"), "the check gets the merge base with the PR base tip");
+    let (ok, probe) = run_pr(&orphan);
+    assert!(!ok && probe.is_empty(), "a PR base tip with no merge base fails the step before the check runs");
+    let (ok, probe) = run_pr("not-a-sha");
+    assert!(!ok && probe.is_empty(), "a malformed PR base fails the step before the check runs");
 }

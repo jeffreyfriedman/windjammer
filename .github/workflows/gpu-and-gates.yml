@@ -1,0 +1,158 @@
+name: GPU runtime and merge-base gates
+
+# The GPU runtime gates and the platform-cfg merge-base check, on every pull request. These used to run only on the
+# Offload lanes (scripts/ci/jobs/gpu.steps and platform-cfg.steps); here they run on GitHub-hosted runners with no
+# GPU and no secrets. lavapipe (Mesa's software Vulkan driver) stands in for a GPU on the real-device path.
+#
+# The GPU jobs run when anything they build from changes: the two GPU crates are leaf crates (no path dependency on any
+# other workspace member), so the `changes` job lists every input they read. Every other event runs them all.
+
+on:
+  pull_request:
+    branches: [ main, 'next/**' ]
+  workflow_dispatch:
+
+concurrency:
+  group: gpu-and-gates-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: "sccache"
+
+jobs:
+  changes:
+    name: GPU inputs changed?
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      gpu: ${{ steps.diff.outputs.gpu }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - id: diff
+        name: Compare the PR head with its merge base
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then echo "gpu=true" >> "$GITHUB_OUTPUT"; echo "not a pull request: run everything"; exit 0; fi
+          # fail closed: a diff that cannot be computed runs everything
+          if ! files=$(git diff --name-only "$BASE_SHA...$HEAD_SHA"); then echo "gpu=true" >> "$GITHUB_OUTPUT"; echo "diff failed: run everything"; exit 0; fi
+          inputs='^(crates/wj-gpu-runtime/|crates/wj-gpu-worker/|scripts/verify-wj-gpu-|scripts/verify-gpu-|scripts/lib/test-count\.sh$|Cargo\.toml$|Cargo\.lock$|rust-toolchain\.toml$|\.cargo/|clippy\.toml$|\.github/workflows/gpu-and-gates\.yml$)'
+          hits=$(printf '%s\n' "$files" | grep -E "$inputs" || true)
+          if [ -n "$hits" ]; then echo "gpu=true" >> "$GITHUB_OUTPUT"; printf 'GPU inputs changed:\n%s\n' "$hits"; else echo "gpu=false" >> "$GITHUB_OUTPUT"; echo "no GPU input changed"; fi
+
+  wj-gpu-tests:
+    # wj_gpu's gates on the fake backend (--no-default-features never compiles the wgpu backend)
+    name: wj_gpu tests (--no-default-features)
+    needs: changes
+    if: needs.changes.outputs.gpu == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.100.1
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+      - name: cargo test -p wj_gpu --no-default-features --locked
+        run: cargo test -p wj_gpu --no-default-features --locked
+
+  wj-gpu-gates:
+    # The default-feature build+clippy gate, its self-test, and every mutation script: each mutant must be killed by
+    # its named test, and each script's self-test proves the script itself can tell killed from survived.
+    name: GPU gates and mutation checks
+    needs: changes
+    if: needs.changes.outputs.gpu == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+      - name: wj_gpu default features build and lint clean (verify-wj-gpu-runtime.sh)
+        run: sh scripts/verify-wj-gpu-runtime.sh
+      - name: verify-wj-gpu-runtime.sh self-test (the planted break turns the gate red)
+        run: sh scripts/verify-wj-gpu-runtime.sh --self-test
+      - name: verify-wj-gpu-mutations.sh self-test (two mutants killed back to back, files restored)
+        run: sh scripts/verify-wj-gpu-mutations.sh --self-test
+      - name: wj_gpu fake-backend mutants (every one killed)
+        run: sh scripts/verify-wj-gpu-mutations.sh
+      - name: wj-gpu-worker mutants (the worker tests are cfg(unix))
+        run: sh scripts/verify-gpu-worker-mutations.sh
+      - name: No mutated file left behind
+        if: always()
+        run: |
+          left=$(find crates/wj-gpu-runtime crates/wj-gpu-worker -name '*.mutbak')
+          if [ -n "$left" ]; then echo "mutation backups left behind:"; echo "$left"; exit 1; fi
+          git diff --exit-code -- crates/wj-gpu-runtime crates/wj-gpu-worker
+
+  wj-gpu-lavapipe:
+    # The real wgpu path on lavapipe: WJ_REQUIRE_GPU=1 makes a missing adapter a failure, never a skip.
+    name: wj_gpu real device (lavapipe)
+    needs: changes
+    if: needs.changes.outputs.gpu == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.100.1
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+      - name: Install lavapipe (mesa-vulkan-drivers)
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mesa-vulkan-drivers
+      - name: conformance and real_lifecycle on the real backend
+        env:
+          WJ_REQUIRE_GPU: "1"
+        run: cargo test -p wj_gpu --locked --features software-adapter-for-tests --test conformance --test real_lifecycle
+      - name: Real-path mutants (every one killed)
+        run: sh scripts/verify-wj-gpu-mutations.sh --real
+
+  platform-cfg-merge-base:
+    # The platform-cfg baseline may never be longer than the merge base's (docs/design/platform-boundary.md). The
+    # in-tree test passes as a note when it cannot see the merge base; this job checks out full history at the PR head
+    # and requires it.
+    name: Platform-cfg merge-base check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.100.1
+      - uses: mozilla-actions/sccache-action@7d986dd989559c6ecdb630a3fd2557667be217ad # v0.0.9
+      - name: Free disk
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - name: platform-cfg-merge-base.sh against the PR's base tip
+        env:
+          PLATFORM_CFG_PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash scripts/ci/platform-cfg-merge-base.sh

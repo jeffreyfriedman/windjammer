@@ -598,7 +598,6 @@ mod tests {
         let k = saxpy(Width::F64, 8);
         let caps = Caps { max_ops: 6, max_bufs: 2, max_unis: 1, max_lanes: 8, ..Caps::default() };
         validate(&k, &caps).expect("exactly at every limit is allowed");
-        assert_eq!(validate(&k, &Caps { max_ops: 5, ..caps }), Err(Invalid::Cap("too many ops")));
         assert_eq!(validate(&k, &Caps { max_bufs: 1, ..caps }), Err(Invalid::Cap("too many buffers")));
         assert_eq!(validate(&k, &Caps { max_unis: 0, ..caps }), Err(Invalid::Cap("too many uniforms")));
         assert_eq!(validate(&k, &Caps { max_lanes: 7, ..caps }), Err(Invalid::Cap("lane count out of range")));

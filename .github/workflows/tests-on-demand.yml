@@ -1,0 +1,81 @@
+name: Tests on demand
+
+# Run named tests of the `all` test binary on one OS, optionally many times: the flake-hunting loop the Offload lanes
+# offered as `tests:NAMES,repeat=N,nocapture=1`. scripts/ci/shard.wj does the work (it refuses bad values and a filter
+# that matches nothing), keeps every iteration's log, and lists in shard.json each test that failed in any iteration.
+
+on:
+  workflow_dispatch:
+    inputs:
+      names:
+        description: Comma-separated test modules or full test names in the `all` binary
+        required: true
+        type: string
+      repeat:
+        description: Iterations, 1 to 100
+        required: false
+        default: '1'
+        type: string
+      nocapture:
+        description: Pass --nocapture (print test output live)
+        required: false
+        default: false
+        type: boolean
+      os:
+        description: Runner
+        required: false
+        default: ubuntu-latest
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  tests:
+    name: ${{ inputs.names }} x${{ inputs.repeat }} on ${{ inputs.os }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: 1.100.1
+      - name: Build wj and the all test binary
+        run: |
+          set -eu
+          cargo build --release --bin wj
+          cargo test --release --test all --no-run
+      - name: Run the named tests
+        env:
+          NAMES: ${{ inputs.names }}
+          REPEAT: ${{ inputs.repeat }}
+          NOCAPTURE: ${{ inputs.nocapture && '1' || '0' }}
+          OS_LABEL: ${{ inputs.os }}
+        run: |
+          ./target/release/wj run --interpret --allow process --allow fs.read --allow fs.write --allow env.read \
+            scripts/ci/shard.wj --kind tests --shard 0 --of 1 --os "$OS_LABEL" \
+            --names "$NAMES" --repeat "$REPEAT" --nocapture "$NOCAPTURE" --out shard.json
+      - name: Verdict (red if any named test failed in any iteration)
+        run: |
+          set -eu
+          jq -r '.failed_names[]' shard.json
+          jq -e '(.failed_names | length) == 0 and (.problems | length) == 0' shard.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: tests-on-demand
+          path: |
+            shard.json
+            target/shard-logs/
+          retention-days: 14
+          if-no-files-found: warn
