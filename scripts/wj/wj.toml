@@ -24,6 +24,8 @@ fs.read = ["./**", "../../**", "/tmp/**", "$TMP/**"]
 fs.write = ["./**", "../../**", "/tmp/**", "$TMP/**", "../../tests/check_negative/mutants/*.wj", "../../**/*.wj", "/tmp/**/*.wj", "/tmp/**/wj.toml", "$TMP/**/*.wj", "$TMP/**/wj.toml"]
 process = ["bash", "cargo", "sh", "git"]
 env.read = ["*"]
+# ci.wj selftest hc1 points GIT_CONFIG_GLOBAL at a hostile config around one gate call (the gates must ignore it)
+env.write = ["GIT_CONFIG_GLOBAL"]
 
 # Packages get their own, narrower grants.
 [capabilities.dependencies.wj_fs_walk]
