@@ -2702,7 +2702,7 @@ impl SceneManager {
     assert!(
         rs.contains("contains(&name)")
             // element comparison by value: no borrow of an owned String, no allocation
-            || rs.contains("iter().any(|m| *m == *name)")
+            || rs.contains("iter().zip(std::iter::repeat::<&str>(&name)).any(|(e, needle)| *e == *needle)")
             || rs.contains("contains(name.as_str())")
             || (rs.contains("contains(name)")
                 && (rs.contains("name: &String") || rs.contains("name: &str"))),

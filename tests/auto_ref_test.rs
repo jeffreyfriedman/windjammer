@@ -154,7 +154,7 @@ fn test_vec_contains_adds_ref() {
             || generated.contains("items.contains(search)")
             || generated.contains("items.contains(&search.clone())")
             // `Vec<String>.contains(&str)` compares elements by value (accepts `&str` and `&String`).
-            || generated.contains("items.iter().any(|m| *m == *search)"),
+            || generated.contains("items.iter().zip(std::iter::repeat::<&str>(&search)).any(|(e, needle)| *e == *needle)"),
         "Should auto-add & for Vec::contains (or handle borrowed search). Generated:\n{}",
         generated
     );
