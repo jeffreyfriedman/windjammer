@@ -21,6 +21,31 @@ pub enum Found {
 
 type Guard = Vec<(DefId, String, Ns)>;
 
+/// The memo of `lookup_in_module` (docs/design/resolve-lookup-memo.md). `cut_floor` is the lowest guard position a cycle
+/// cut hit while the current lookup ran: an answer is context free, and kept, when no cut reached below its own position.
+pub(crate) struct LookupMemo {
+    done: std::cell::RefCell<std::collections::HashMap<(DefId, String, Ns, bool), Vec<Found>>>,
+    cut_floor: std::cell::Cell<usize>,
+    /// Lookups computed (not answered from the memo): the bound the must-fail test pins.
+    pub(crate) computed: std::cell::Cell<u64>,
+}
+
+impl Default for LookupMemo {
+    fn default() -> Self {
+        LookupMemo {
+            done: Default::default(),
+            cut_floor: std::cell::Cell::new(usize::MAX),
+            computed: std::cell::Cell::new(0),
+        }
+    }
+}
+
+impl LookupMemo {
+    pub(crate) fn clear(&self) {
+        self.done.borrow_mut().clear();
+    }
+}
+
 const MAX_ALIAS_DEPTH: u8 = 8;
 
 /// The crate roots of the extern prelude: in scope everywhere, and members of no external module.
@@ -63,9 +88,21 @@ impl<'a> Collected<'a> {
             return if ns == Ns::Type { special } else { Vec::new() };
         }
         let key = (module, name.to_string(), ns);
-        if guard.contains(&key) {
+        let memo_key = (module, name.to_string(), ns, self.explicit_only.get());
+        if let Some(hit) = self.lookup_memo.done.borrow().get(&memo_key) {
+            return hit.clone();
+        }
+        if let Some(at) = guard.iter().position(|k| *k == key) {
+            // a cycle cut: what is found below depends on where the walk started, unless this key is inside it
+            let m = &self.lookup_memo;
+            m.cut_floor.set(m.cut_floor.get().min(at));
             return Vec::new();
         }
+        let here = guard.len();
+        let outer_floor = self.lookup_memo.cut_floor.replace(usize::MAX);
+        self.lookup_memo
+            .computed
+            .set(self.lookup_memo.computed.get() + 1);
         guard.push(key);
         let mut found = self.lookup_direct(module, name, ns, guard);
         if found.is_empty() {
@@ -80,7 +117,17 @@ impl<'a> Collected<'a> {
             found = vec![Found::Def(self.root)];
         }
         guard.pop();
-        dedupe(found)
+        let found = dedupe(found);
+        let m = &self.lookup_memo;
+        let floor = m.cut_floor.get();
+        if floor >= here {
+            // every cut inside was on this key or below it: the answer is the same from any caller
+            m.done.borrow_mut().insert(memo_key, found.clone());
+            m.cut_floor.set(outer_floor);
+        } else {
+            m.cut_floor.set(outer_floor.min(floor));
+        }
+        found
     }
 
     /// The root `crate::` names from inside `module`: its dependency crate's root, else the program root.
@@ -323,6 +370,7 @@ impl<'a> Collected<'a> {
 
     /// Phase 2: bind each `impl` to its self type / trait and index impls by type.
     pub fn link_impls(&mut self) {
+        self.lookup_memo.clear();
         let links: Vec<(Option<DefId>, Option<DefId>)> = self
             .impls
             .iter()
@@ -362,5 +410,85 @@ impl<'a> Collected<'a> {
     /// Resolve a qualified path whose last segment is in the value namespace.
     pub fn lookup_path_value(&self, module: DefId, segs: &[String]) -> Vec<Found> {
         self.resolve_use_path(module, segs, Ns::Value, &mut Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+    use crate::resolve::{resolve_program, ParsedFile};
+
+    fn parsed(path: &[&str], src: &str) -> ParsedFile<'static> {
+        let mut lexer = Lexer::new(src);
+        let tokens = lexer.tokenize_with_locations();
+        let parser = Box::leak(Box::new(Parser::new(tokens)));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let p: Vec<String> = path.iter().map(|s| s.to_string()).collect();
+        ParsedFile::new(p, format!("{}.wj", path.join("/")).into(), program)
+    }
+
+    /// A root that globs `n` modules, each of which globs every other: a lookup of a name that is in none of them
+    /// walks every path through the ring unless answers are kept.
+    fn ring(n: usize) -> Vec<ParsedFile<'static>> {
+        let names: Vec<String> = (0..n).map(|i| format!("m{i}")).collect();
+        let mut root = String::new();
+        for m in &names {
+            root.push_str(&format!("mod {m}\nuse {m}::*\n"));
+        }
+        root.push_str("fn main() { let a = only_in_last(); let b = in_nobody() }\n");
+        let mut files = vec![parsed(&[], &root)];
+        for (i, m) in names.iter().enumerate() {
+            let mut src = String::new();
+            for (j, o) in names.iter().enumerate() {
+                if j != i {
+                    src.push_str(&format!("use crate::{o}::*\n"));
+                }
+            }
+            src.push_str(&format!("pub fn f{i}() -> int {{ {i} }}\n"));
+            if i + 1 == n {
+                src.push_str("pub fn only_in_last() -> int { 1 }\n");
+            }
+            files.push(parsed(&[m.as_str()], &src));
+        }
+        files
+    }
+
+    // Must-fail: stop keeping answers (the `done.insert` in `lookup_in_module`) and the count below grows with the
+    // number of paths through the ring, past the bound, while the name is still found.
+    #[test]
+    fn a_ring_of_glob_imports_is_resolved_in_work_bounded_by_its_size() {
+        let n = 7;
+        let rp = resolve_program(&ring(n));
+        let work = rp.collected.lookup_memo.computed.get();
+        let bound = (40 * n * n) as u64;
+        assert!(
+            work <= bound,
+            "{work} lookups computed for a ring of {n} globbing modules (bound {bound})"
+        );
+        let last = format!("m{}", n - 1);
+        assert!(
+            rp.collected.lookup(rp.collected.root, "only_in_last", Ns::Value).iter().any(|f| matches!(f, Found::Def(d) if rp.collected.defs.get(*d).path.ends_with(&format!("{last}::only_in_last")))),
+            "the name must still resolve through the globs"
+        );
+    }
+
+    #[test]
+    fn an_answer_cut_by_a_cycle_is_not_kept_for_other_callers() {
+        // a globs b, b globs a: looking `g` up from `a` must find b's `g`, and from `b` must find it too
+        let files = vec![
+            parsed(&[], "mod a\nmod b\nfn main() { }\n"),
+            parsed(&["a"], "use crate::b::*\npub fn fa() -> int { 1 }\n"),
+            parsed(&["b"], "use crate::a::*\npub fn g() -> int { 2 }\n"),
+        ];
+        let rp = resolve_program(&files);
+        let c = &rp.collected;
+        let a = c.defs.find_one("a").expect("a");
+        let b = c.defs.find_one("b").expect("b");
+        assert_eq!(c.lookup(a, "g", Ns::Value).len(), 1);
+        assert_eq!(c.lookup(b, "g", Ns::Value).len(), 1);
+        assert_eq!(c.lookup(b, "fa", Ns::Value).len(), 1);
+        assert_eq!(c.lookup(a, "nope", Ns::Value).len(), 0);
     }
 }
