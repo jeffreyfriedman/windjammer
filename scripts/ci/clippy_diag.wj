@@ -1,0 +1,113 @@
+// Lists the clippy diagnostics of a `cargo clippy --message-format=json` log, one per line: `LINT<TAB>FILE:LINE:COL`
+// (the lint, then the primary span of every error-level diagnostic that carries a lint code). clippy-ratchet.sh sorts and counts
+// them; this replaces its `jq` filter, so the ratchet needs no tool that is not on every runner.
+// Usage: wj run --interpret --allow fs.read scripts/ci/clippy_diag.wj -- LOG
+// Exit: 0 listed (possibly none), 2 the log could not be read or the arguments are wrong. A line that is not JSON (cargo
+// prints some) is skipped, as `jq` would reject only that line's neighbours' worth of work: every other line still counts.
+use std::env
+use std::fs
+use std::json
+use std::process
+use std::strings
+
+fn text(v: json::Value, key: string) -> string {
+    match json::get(v, key) {
+        Some(x) => match json::as_str(x) {
+            Some(s) => s,
+            None => "null",
+        },
+        None => "null",
+    }
+}
+
+fn number(v: json::Value, key: string) -> string {
+    match json::get(v, key) {
+        Some(x) => match json::as_i64(x) {
+            Some(n) => "${n}",
+            None => "null",
+        },
+        None => "null",
+    }
+}
+
+// the first span whose `is_primary` is true, if any
+fn primary(spans: json::Value) -> Option<json::Value> {
+    let n = json::len(spans)
+    let mut i = 0
+    while i < n {
+        match json::get_index(spans, i) {
+            Some(sp) => {
+                let is_primary = match json::get(sp, "is_primary") {
+                    Some(b) => json::as_bool(b) == Some(true),
+                    None => false,
+                }
+                if is_primary {
+                    return Some(sp)
+                }
+            },
+            None => {},
+        }
+        i = i + 1
+    }
+    None
+}
+
+// `LINT<TAB>FILE:LINE:COL` for one log line, or "" when it is not an error-level diagnostic with a code
+fn diagnostic(line: string) -> string {
+    // cheap pre-filter: a real log is tens of megabytes, almost all of it other messages
+    if !strings.contains(line, "\"compiler-message\"") || !strings.contains(line, "\"error\"") {
+        return ""
+    }
+    let v = match json::parse(line) {
+        Ok(v) => v,
+        Err(_) => return "",
+    }
+    if text(v, "reason") != "compiler-message" {
+        return ""
+    }
+    let message = match json::get(v, "message") {
+        Some(m) => m,
+        None => return "",
+    }
+    if text(message, "level") != "error" {
+        return ""
+    }
+    let code = match json::get(message, "code") {
+        Some(c) => c,
+        None => return "",
+    }
+    if json::is_null(code) {
+        return ""
+    }
+    let lint = text(code, "code")
+    let spans = match json::get(message, "spans") {
+        Some(s) => s,
+        None => return "${lint}\tnull:null:null",
+    }
+    match primary(spans) {
+        Some(sp) => "${lint}\t${text(sp, "file_name")}:${number(sp, "line_start")}:${number(sp, "column_start")}",
+        None => "${lint}\tnull:null:null",
+    }
+}
+
+fn main() {
+    let args = env::args()
+    if args.len() != 2 {
+        println("usage: clippy_diag.wj LOG")
+        process.exit(2)
+    }
+    let log = match fs.read_to_string(args[1]) {
+        Ok(s) => s,
+        Err(e) => {
+            println("clippy_diag: cannot read ${args[1]}: ${e}")
+            process.exit(2)
+            ""
+        },
+    }
+    for line in strings.split_lines(log) {
+        let d = diagnostic(line)
+        if d.len() > 0 {
+            println(d)
+        }
+    }
+}
