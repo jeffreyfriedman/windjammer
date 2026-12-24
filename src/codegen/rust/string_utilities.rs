@@ -207,18 +207,16 @@ pub fn coerce_expr_to_owned_string(expr_str: &str) -> String {
 /// must be stripped. Due to `||` vs `&&` precedence, this must be one predicate — do not
 /// inline as `method == "to_string" || method == "string" && !literal`.
 pub fn is_genuine_non_literal_to_string_conversion(arg: &Expression) -> bool {
-    matches!(
-        arg,
-        Expression::MethodCall { object, method, .. }
-            if crate::type_classification::is_language_level_owned_string_convert(method)
-                && !matches!(
-                    &**object,
-                    Expression::Literal {
-                        value: Literal::String(_),
-                        ..
-                    }
-                )
-    )
+    match arg {
+        // the conversion that ends the text of `&n.to_string()` and `"n " + n.to_string()`
+        Expression::Unary { op: crate::parser::UnaryOp::Ref, operand, .. } => is_genuine_non_literal_to_string_conversion(operand),
+        Expression::Binary { op: crate::parser::BinaryOp::Add, right, .. } => is_genuine_non_literal_to_string_conversion(right),
+        Expression::MethodCall { object, method, .. } => {
+            crate::type_classification::is_language_level_owned_string_convert(method)
+                && !matches!(object, Expression::Literal { value: Literal::String(_), .. })
+        }
+        _ => false,
+    }
 }
 
 /// Parameter type is explicitly `&str` (not `&String`).
@@ -547,29 +545,14 @@ pub fn normalize_owned_string_producer_for_str_ref_param(
     {
         return;
     }
-    if crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr) {
-        // Peel `&String::from("lit")` / `"lit".to_string()` → bare `"lit"` for `&str`.
-        // Do not early-return on leading `&` — that blocked the peel and left
-        // `&String::from("…")` at method call sites (Blackboard::set_bool).
-        let mut s = arg_str.trim().to_string();
-        while s.starts_with('&') {
-            s = s[1..].trim().to_string();
+    // A text literal (also `"lit".to_string()`) for a `&str` formal is the literal itself, whatever was wrapped around its
+    // text on the way here (`&String::from("lit")`, `String::from("lit").clone()`).
+    // The conversion at an `extern` boundary is not such a wrapping: the generated declaration takes an `FfiString`.
+    if let Some(lit) = crate::codegen::rust::call_site_borrow::string_literal_of(arg_expr) {
+        if arg_str.starts_with("windjammer_runtime::ffi::string_to_ffi(") {
+            return;
         }
-        if let Some(stripped) = s.strip_suffix(".to_string()") {
-            s = stripped.trim().to_string();
-        } else if let Some(stripped) = s.strip_suffix(".to_owned()") {
-            s = stripped.trim().to_string();
-        }
-        if let Some(inner) = s
-            .strip_prefix("String::from(")
-            .and_then(|rest| rest.strip_suffix(')'))
-        {
-            let lit = inner.trim();
-            if lit.starts_with('"') {
-                s = lit.to_string();
-            }
-        }
-        *arg_str = s;
+        *arg_str = crate::codegen::rust::literals::generate_literal(lit);
         return;
     }
     if let Expression::Identifier { name, .. } = arg_expr {

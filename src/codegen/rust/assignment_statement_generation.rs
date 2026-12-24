@@ -15,7 +15,8 @@ use super::CodeGenerator;
 impl<'ast> CodeGenerator<'ast> {
     /// A declared float slot wins over an integer literal (ADR-0015: literals are untyped, a non-literal integer
     /// is a WJ0003 diagnostic and never reaches codegen): `w = 3` stores `3.0_f32`.
-    fn generate_assigned_value(&mut self, value: &Expression<'ast>, target: Option<&Type>) -> String {
+    fn generate_assigned_value(&mut self, place: &Expression<'ast>, value: &Expression<'ast>, target: Option<&Type>) -> String {
+        self.note_appended_text(place, value);
         let generated = self.generate_with_list_context(value, target);
         self.float_literal_for_declared_slot(value, target).unwrap_or(generated)
     }
@@ -510,7 +511,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         self.set_assignment_int_target_from_compound_target(target);
-        let mut value_str = self.generate_assigned_value(value, tgt_ty.as_ref());
+        let mut value_str = self.generate_assigned_value(target, value, tgt_ty.as_ref());
         self.assignment_float_target_type = prev_assign_ty;
         self.assignment_int_target_type = prev_assign_int;
         if matches!(value, Expression::Literal { value: Literal::String(_), .. })

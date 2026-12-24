@@ -15,7 +15,8 @@ fn is_spawn_callee(function: &Expression<'_>) -> bool {
     }
 }
 
-fn mentions(name: &str, expr: &Expression<'_>) -> bool {
+/// `name` occurs in `expr`.
+pub(crate) fn mentions(name: &str, expr: &Expression<'_>) -> bool {
     match expr {
         Expression::Identifier { name: n, .. } => n == name,
         Expression::Binary { left, right, .. } => mentions(name, left) || mentions(name, right),

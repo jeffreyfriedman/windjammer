@@ -130,8 +130,12 @@ impl Collector {
         mine
     }
 
-    /// Visit with derivation tracking off: the value built here owns what it reads.
+    /// Visit with derivation tracking off: the value built here owns what it reads. A closure keeps what its body
+    /// reads, whatever the body builds from it.
     fn without_sources(&mut self, f: impl FnOnce(&mut Self)) {
+        if self.closure_depth > 0 {
+            return f(self);
+        }
         let sources = self.sources.take();
         f(self);
         self.sources = sources;
@@ -342,10 +346,11 @@ impl Collector {
             }
             Expression::Block { statements, .. } => self.stmts(statements),
             Expression::Literal { .. } => {}
-            Expression::Binary { left, right, .. } => {
-                self.expr(left);
-                self.expr(right);
-            }
+            // An operator's result is a new value: it borrows from neither operand.
+            Expression::Binary { left, right, .. } => self.without_sources(|c| {
+                c.expr(left);
+                c.expr(right);
+            }),
             Expression::Unary { operand, .. } => self.expr(operand),
             Expression::Call { function, arguments, .. } => {
                 // A callee name is not a value read, unless it names a local (a closure binding).

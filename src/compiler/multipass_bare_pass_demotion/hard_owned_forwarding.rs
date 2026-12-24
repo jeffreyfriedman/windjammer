@@ -6,7 +6,7 @@ use super::callee_binding_probe::{
 use super::field_moves::{
     param_has_field_or_index_move_binding, param_has_non_let_field_or_index_move,
 };
-use super::hint_collection::{callee_name_from_expr, callee_registry_keys, is_vec_container_type};
+use super::hint_collection::{callee_name_from_expr, is_vec_container_type, Callee};
 use super::owned_callee_forwarding::{
     callee_arg_expects_shared_ref, callee_arg_registry_is_borrowed, expr_is_bare_param,
 };
@@ -156,7 +156,7 @@ fn expr_forwards_bare_into_hard_owned_callee(
             if let Some(name) = callee_name_from_expr(function) {
                 for (arg_i, (_, arg)) in arguments.iter().enumerate() {
                     if expr_is_bare_param(arg, param_name)
-                        && callee_arg_is_hard_owned(registry, programs, &name, arg_i, cache)
+                        && callee_arg_is_hard_owned(registry, programs, Callee::Function(&name), arg_i, cache)
                     {
                         return true;
                     }
@@ -178,7 +178,7 @@ fn expr_forwards_bare_into_hard_owned_callee(
         } => {
             for (arg_i, (_, arg)) in arguments.iter().enumerate() {
                 if expr_is_bare_param(arg, param_name)
-                    && callee_arg_is_hard_owned(registry, programs, method, arg_i, cache)
+                    && callee_arg_is_hard_owned(registry, programs, Callee::Method(method), arg_i, cache)
                 {
                     return true;
                 }
@@ -225,15 +225,18 @@ fn expr_forwards_bare_into_hard_owned_callee(
 fn callee_arg_is_hard_owned(
     registry: &SignatureRegistry,
     programs: &[&Program],
-    callee_name: &str,
+    callee: Callee<'_>,
     arg_index: usize,
     cache: &HardOwnedCache,
 ) -> bool {
-    let cache_key = (callee_name.to_string(), arg_index);
+    let cache_key = (match callee {
+        Callee::Function(name) => name.to_string(),
+        Callee::Method(name) => format!(".{name}"),
+    }, arg_index);
     if let Some(hit) = cache.get(&cache_key) {
         return hit;
     }
-    let result = callee_arg_is_hard_owned_uncached(registry, programs, callee_name, arg_index);
+    let result = callee_arg_is_hard_owned_uncached(registry, programs, callee, arg_index);
     cache.insert(cache_key, result);
     result
 }
@@ -241,18 +244,15 @@ fn callee_arg_is_hard_owned(
 fn callee_arg_is_hard_owned_uncached(
     registry: &SignatureRegistry,
     programs: &[&Program],
-    callee_name: &str,
+    callee: Callee<'_>,
     arg_index: usize,
 ) -> bool {
-    if callee_arg_expects_shared_ref(registry, callee_name, arg_index)
-        || callee_arg_registry_is_borrowed(registry, callee_name, arg_index)
+    if callee_arg_expects_shared_ref(registry, callee, arg_index)
+        || callee_arg_registry_is_borrowed(registry, callee, arg_index)
     {
         return false;
     }
-    for key in callee_registry_keys(callee_name, registry) {
-        let Some(sig) = registry.get_signature(&key) else {
-            continue;
-        };
+    for (key, sig) in callee.signatures(registry) {
         let pidx = sig.arg_param_index(arg_index);
         if sig.is_extern {
             return true;
@@ -284,7 +284,7 @@ fn callee_arg_is_hard_owned_uncached(
     }
     // Registry may omit extern stubs during bare-pass — AST
     // fallback for extern / Vec only (not all Custom — that re-broke ).
-    callee_arg_is_hard_owned_in_programs(programs, callee_name, arg_index)
+    callee_arg_is_hard_owned_in_programs(programs, callee.name(), arg_index)
 }
 
 /// AST fallback: `extern fn` / owned `Vec` formals when registry stubs are missing.

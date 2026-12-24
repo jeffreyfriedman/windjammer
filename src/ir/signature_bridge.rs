@@ -1129,7 +1129,8 @@ pub fn sync_ir_ownership_to_registry(
         }
         let Some(base_key) = lookup_keys
             .iter()
-            .find(|k| registry.get_signature(k).is_some())
+            // the bare name of a method can be a free function's: its signature is not this method's
+            .find(|k| registry.get_signature(k).is_some_and(|sig| sig.has_self_receiver || !takes_self(af)))
             .cloned()
         else {
             continue;
@@ -1197,6 +1198,11 @@ pub fn sync_ir_ownership_to_registry(
         }
         registry.add_function(base_key, sig);
     }
+}
+
+/// Does the function declare `self`?
+fn takes_self(af: &crate::analyzer::AnalyzedFunction) -> bool {
+    af.decl.parameters.iter().any(|p| p.name == "self")
 }
 
 fn is_plain_windjammer_string_type(ty: &Type) -> bool {

@@ -86,7 +86,9 @@ fn expr_needs_borrow_parentheses(expr_str: &str) -> bool {
 /// True when `expr_str` is a Rust string literal (`"…"`, `r"…"`, `r#"…"#`).
 /// Literals are already `&str`; prefixing `&` yields `&&str`.
 pub fn is_rust_string_literal_text(expr_str: &str) -> bool {
-    expr_str.starts_with('"') || expr_str.starts_with("r\"") || expr_str.starts_with("r#\"")
+    // `"n ".to_string() + &count` starts with a literal and is a sum
+    let sum = || expr_str.contains(".to_string() + ");
+    (expr_str.starts_with('"') || expr_str.starts_with("r\"") || expr_str.starts_with("r#\"")) && !sum()
 }
 
 /// True when `expr_str` is a Rust char literal (`'…'`).

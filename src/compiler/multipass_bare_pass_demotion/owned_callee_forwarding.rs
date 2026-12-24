@@ -1,6 +1,6 @@
 //! Parameters forwarded bare into a callee that owns the formal, and what a callee expects of an argument.
 
-use super::hint_collection::{callee_name_from_expr, callee_registry_keys, is_vec_container_type};
+use super::hint_collection::{callee_name_from_expr, is_vec_container_type, Callee};
 use super::readonly_borrow_passthrough::{expr_mentions_param, statement_mentions_param};
 use crate::analyzer::{OwnershipMode, SignatureRegistry};
 use crate::parser::{Expression, Item, Program, Statement, Type};
@@ -227,12 +227,12 @@ fn expr_forwards_bare_into_owned_callee(
                     if expr_is_bare_param(arg, param_name) {
                         // Registry Borrowed/shared-ref beats AST Custom-as-owned fallback
                         // (`out_degree` → demoted `vertex_index(&view)`; BT peers).
-                        if callee_arg_expects_shared_ref(registry, &name, arg_i)
-                            || callee_arg_registry_is_borrowed(registry, &name, arg_i)
+                        if callee_arg_expects_shared_ref(registry, Callee::Function(&name), arg_i)
+                            || callee_arg_registry_is_borrowed(registry, Callee::Function(&name), arg_i)
                         {
                             continue;
                         }
-                        if callee_arg_expects_owned(registry, &name, arg_i)
+                        if callee_arg_expects_owned(registry, Callee::Function(&name), arg_i)
                             || callee_arg_expects_owned_in_programs(programs, &name, arg_i)
                         {
                             return true;
@@ -253,12 +253,12 @@ fn expr_forwards_bare_into_owned_callee(
         } => {
             for (arg_i, (_, arg)) in arguments.iter().enumerate() {
                 if expr_is_bare_param(arg, param_name) {
-                    if callee_arg_expects_shared_ref(registry, method, arg_i)
-                        || callee_arg_registry_is_borrowed(registry, method, arg_i)
+                    if callee_arg_expects_shared_ref(registry, Callee::Method(method), arg_i)
+                        || callee_arg_registry_is_borrowed(registry, Callee::Method(method), arg_i)
                     {
                         continue;
                     }
-                    if callee_arg_expects_owned(registry, method, arg_i)
+                    if callee_arg_expects_owned(registry, Callee::Method(method), arg_i)
                         || callee_arg_expects_owned_in_programs(programs, method, arg_i)
                     {
                         return true;
@@ -300,13 +300,10 @@ fn expr_forwards_bare_into_owned_callee(
 
 fn callee_arg_expects_owned(
     registry: &SignatureRegistry,
-    callee_name: &str,
+    callee: Callee<'_>,
     arg_index: usize,
 ) -> bool {
-    for key in callee_registry_keys(callee_name, registry) {
-        let Some(sig) = registry.get_signature(&key) else {
-            continue;
-        };
+    for (_, sig) in callee.signatures(registry) {
         let pidx = sig.arg_param_index(arg_index);
         if matches!(sig.param_ownership.get(pidx), Some(OwnershipMode::Owned)) {
             // Prefer explicit Owned; also treat missing demotion flags as owned when
@@ -331,13 +328,10 @@ fn callee_arg_expects_owned(
 // Beats AST `Custom` ⇒ Owned fallback so mutual read-only peers stay demoted.
 pub(super) fn callee_arg_registry_is_borrowed(
     registry: &SignatureRegistry,
-    callee_name: &str,
+    callee: Callee<'_>,
     arg_index: usize,
 ) -> bool {
-    for key in callee_registry_keys(callee_name, registry) {
-        let Some(sig) = registry.get_signature(&key) else {
-            continue;
-        };
+    for (_, sig) in callee.signatures(registry) {
         let pidx = sig.arg_param_index(arg_index);
         if matches!(sig.param_ownership.get(pidx), Some(OwnershipMode::Borrowed)) {
             return true;
@@ -350,13 +344,10 @@ pub(super) fn callee_arg_registry_is_borrowed(
 // owned consumption (CSR `vertex_index` after field-projection demotion).
 pub(super) fn callee_arg_expects_shared_ref(
     registry: &SignatureRegistry,
-    callee_name: &str,
+    callee: Callee<'_>,
     arg_index: usize,
 ) -> bool {
-    for key in callee_registry_keys(callee_name, registry) {
-        let Some(sig) = registry.get_signature(&key) else {
-            continue;
-        };
+    for (_, sig) in callee.signatures(registry) {
         let pidx = sig.arg_param_index(arg_index);
         if crate::ir::emission_contract::callee_emits_shared_rust_ref_param(sig, pidx) {
             return true;
