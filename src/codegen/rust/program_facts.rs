@@ -21,6 +21,8 @@ pub(crate) struct IdiomScratch {
     pub(crate) binding_value_depth: u32,
     /// Locals bound to `lines()` / `split(..)` / `split_whitespace()` (their `next()` yields `&str`).
     pub(crate) text_iterator_locals: HashSet<String>,
+    /// Locals bound to the pieces of a split text or lazy adapters over them: iterators, whatever list the pieces make.
+    pub(crate) text_piece_locals: HashSet<String>,
     /// Locals bound to `text.split(..).next()` and the like: `Option<&str>` values.
     pub(crate) text_option_locals: HashSet<String>,
     /// A call argument is being generated: a block value in it is built into a fresh value (moved into a by-value
