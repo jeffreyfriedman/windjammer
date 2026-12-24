@@ -7,7 +7,7 @@ on:
   push:
     branches: [ main, develop, feature/* ]
   pull_request:
-    branches: [ main, develop ]
+    branches: [ main, develop, "next/**" ]
 
 concurrency:
   group: examples-${{ github.ref }}

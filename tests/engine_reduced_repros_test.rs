@@ -11,7 +11,7 @@
 //! tree by scripts/wj/reduce_build.wj and a short hand pass. Each test is the reduced repro plus one assertion on the
 //! generated Rust that states what correct output looks like. They FAIL on the current compiler (this repo has no
 //! xfail convention for Rust tests, so they stay plain failing tests until the compiler fix lands).
-//! Sources: the same files live in [consumer] handoffs (engine-run/reduced/<id>/).
+//! Sources: the same files live in internal-docs handoffs (engine-run/reduced/<id>/).
 
 #[path = "common/test_utils.rs"]
 mod test_utils;

@@ -1,10 +1,10 @@
 ---
 status: current
-last_verified: 5457283f4156
+last_verified: e22275a7c67b
 ---
 # SOUNDNESS-hoist: hoisted row views by loop versioning (L1)
 
-Branch `perf-jit-hoist-rows` (base [consumer]/wt-rc3-int 578e40a79). Files: `jit/lower.rs` (analysis, versioning),
+Branch `perf-jit-hoist-rows` (base shared-transfer/wt-rc3-int 578e40a79). Files: `jit/lower.rs` (analysis, versioning),
 `jit/lower_rows.rs` (hoisted access), `jit/lower_expr.rs` (index variable hint), `jit/rt.rs`, `jit/osr.rs` (counters).
 
 ## 0. Shape of the change

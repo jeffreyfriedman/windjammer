@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 6b470770bc1a
+last_verified: de90b29e29db
 ---
 # Soundness: nested struct fields through row views (stage N3 of [interp-struct-loops-nested.md](../interp-struct-loops-nested.md))
 

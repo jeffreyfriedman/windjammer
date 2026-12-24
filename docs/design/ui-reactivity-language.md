@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: 576b46cbe602
+last_verified: 2d3b99ef36d6
 ---
 # UI reactivity in the language: `@handle`, child blocks, `component` forms (R1-R3)
 
@@ -433,7 +433,7 @@ ordinary match on `Resource`'s state enum.
 | WJ0424 | error | receiver of `m` is not settled before component `C` is lowered; declare the receiver |
 
 **Code allocation.** WJ0400-WJ0424 is proposed as one block for this work. A tree-wide search of every
-`[consumer]` branch, [consumer] and windjammer-ui found no WJ04xx code. The `edit` work claims WJ02xx codes
+`compiler` branch, internal-docs and windjammer-ui found no WJ04xx code. The `edit` work claims WJ02xx codes
 (WJ0218, WJ0219 and WJ0220 on `lang/edit-marker-2`, plus WJ0212), so the two efforts do not collide. The block is confirmed through the code
 registry (`src/diagnostics/codes_errors.rs`) when step R1-1 lands, and any unused code is never reused.
 

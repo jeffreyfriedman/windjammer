@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 4b18e8c2e
+last_verified: 884a0f77cc37
 ---
 # ADR-0027: Typed JSON for structs and enums (one data model, two engines)
 
