@@ -274,10 +274,18 @@ impl<'ast> CodeGenerator<'ast> {
             if let Some(ir_fn) = self.current_ir_function.as_ref() {
                 let by_use = ir_fn.use_local_type(arg_expr);
                 if let Some(from_ir) = by_use.or_else(|| ir_fn.param_types.get(name)).or_else(|| ir_fn.local_types.get(name)) {
-                    return crate::ir::signature_bridge::merge_call_arg_actual_with_ir(
+                    let is_local = !ir_fn.param_types.contains_key(name);
+                    let emitted_usize = is_local && from_ast.base == BaseType::Usize;
+                    let mut merged = crate::ir::signature_bridge::merge_call_arg_actual_with_ir(
                         from_ast,
                         from_ir.clone(),
                     );
+                    // `let len = raw.len()` is emitted as a Rust `usize` local whatever width the solver gave it
+                    // (the `let` carries no cast), so a signed formal needs the call-site cast.
+                    if emitted_usize && crate::ir::coercion::is_signed_integer_base(&merged.base) {
+                        merged.base = BaseType::Usize;
+                    }
+                    return merged;
                 }
             }
         }
