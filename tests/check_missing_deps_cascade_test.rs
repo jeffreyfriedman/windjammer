@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 const WJ: &str = env!("CARGO_BIN_EXE_wj");
-const VAR: &str = "WJ_T3605E4_CHECKOUT";
+const VAR: &str = "WJ_MISSING_DEPS_CHECKOUT";
 const PACKAGES: [&str; 3] = ["pkg_a", "pkg_b", "pkg_c"];
 
 fn write(path: &Path, body: &str) {
