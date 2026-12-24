@@ -21,6 +21,9 @@ fn run_toolchain(cmd: &Commands) {
         windjammer::metadata::set_program_entry(&start);
         if let Err(msg) = toolchain::pin::enforce(&start) {
             eprintln!("{msg}");
+            if matches!(cmd, Commands::Test { .. }) {
+                eprintln!("wj test: no tests ran (refused before compiling anything); exit status 1");
+            }
             std::process::exit(1);
         }
     }

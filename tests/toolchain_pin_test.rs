@@ -84,6 +84,34 @@ fn mismatching_pin_is_an_error_with_the_install_command_for_all_four_commands() 
     }
 }
 
+/// A refusal must never look like a pass to CI. `wj test` exits non-zero (1, as build/run/check do),
+/// says that no tests ran, and runs none; the same holds in agent mode, whose wrapper passes the code through.
+#[test]
+fn a_refused_wj_test_exits_non_zero_says_no_tests_ran_and_runs_none() {
+    let d = project(Some("0000000000"));
+    fs::create_dir_all(d.path().join("tests")).unwrap();
+    fs::write(
+        d.path().join("tests/a_test.wj"),
+        "@test\nfn t_ok() {\n    assert(true)\n}\n",
+    )
+    .unwrap();
+    let dir = d.path().display().to_string();
+    let invocations: [(&str, Vec<&str>, Vec<(&str, &str)>); 4] = [
+        ("test (cwd)", vec!["test"], vec![]),
+        ("test PATH", vec!["test", &dir], vec![]),
+        ("test --json", vec!["test", "--json"], vec![]),
+        ("test (agent mode)", vec!["test"], vec![("WJ_AGENT", "1")]),
+    ];
+    for (name, args, env) in invocations {
+        let o = wj(d.path(), &args, &env);
+        let all = format!("{}{}", stderr(&o), String::from_utf8_lossy(&o.stdout));
+        assert_eq!(o.status.code(), Some(1), "{name}: {all}");
+        assert!(all.contains("pins wj `0000000000`"), "{name}: {all}");
+        assert!(all.contains("no tests ran"), "{name}: {all}");
+        assert!(!all.contains("passed") && !all.contains("t_ok"), "{name} ran a test: {all}");
+    }
+}
+
 #[test]
 fn override_downgrades_the_error_to_a_warning_and_the_command_runs() {
     let d = project(Some("0000000"));
