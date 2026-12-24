@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: b77ea8a63
+last_verified: ccc1804ce45d
 ---
 # ADR-0029: One type owner for widths; `usize` stays a language type
 

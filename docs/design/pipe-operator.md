@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 3406ef05bb35
+last_verified: 42c4c32fcb9b
 ---
 # Pipe operator `|>`
 

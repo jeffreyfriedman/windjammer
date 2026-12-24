@@ -15,6 +15,9 @@
 //!
 //! Ecosystem `wj-todo-cli` → `wj-validate`: E0308 `expected &str, found String` on `field`.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -79,7 +82,7 @@ pub fn require_max_len(field: string, value: string, max: int) -> Result<string,
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"todo_app\"\n\n[dependencies.validate_pkg]\npath = \"{}\"\npackage = \"validate_src\"\n",
-            val_gen.display()
+            plain_paths::path_to_toml_string(&val_gen)
         ),
     )
     .unwrap();
@@ -153,7 +156,7 @@ pub fn add_title(title: string) -> Result<string, string> {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).unwrap();
         let dep_line = format!(
             "validate_pkg = {{ path = \"{}\", package = \"validate_src\" }}",
-            val_gen.display()
+            plain_paths::path_to_toml_string(&val_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

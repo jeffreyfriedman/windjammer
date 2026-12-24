@@ -366,6 +366,52 @@ fn wj_check_reports_an_ambiguous_method_call() {
     assert!(!o.status.success() && s.contains("E0034"), "{s}");
 }
 
+const IMPLS_FOR_T: &str = r#"struct T { n: int }
+mod m1 {
+    use super::T
+    use super::a::Port
+    impl Port for T {
+        fn id(self) -> int { 1 }
+    }
+}
+mod m2 {
+    use super::T
+    use super::b::Port
+    impl Port for T {
+        fn id(self) -> int { 2 }
+    }
+}
+fn main() {
+    let t = T { n: 0 }
+    println("${t.id()}")
+}
+"#;
+
+#[test]
+fn wj_check_reports_an_ambiguous_method_call_when_both_traits_come_in_by_glob() {
+    let d = TempDir::new().unwrap();
+    write(d.path(), "main.wj", &format!("{TWO_PORTS}use a::*\nuse b::*\n{IMPLS_FOR_T}"));
+    let (o, s) = run(d.path(), &["check", "main.wj"]);
+    assert!(!o.status.success() && s.contains("E0034"), "{s}");
+}
+
+#[test]
+fn wj_check_reports_an_ambiguous_method_call_when_one_trait_is_named_and_one_comes_in_by_glob() {
+    let d = TempDir::new().unwrap();
+    write(d.path(), "main.wj", &format!("{TWO_PORTS}use a::Port as APort\nuse b::*\n{IMPLS_FOR_T}"));
+    let (o, s) = run(d.path(), &["check", "main.wj"]);
+    assert!(!o.status.success() && s.contains("E0034"), "{s}");
+}
+
+#[test]
+fn wj_check_accepts_a_method_call_when_only_one_trait_comes_in_by_glob() {
+    let d = TempDir::new().unwrap();
+    write(d.path(), "main.wj", &format!("{TWO_PORTS}use a::*\n{IMPLS_FOR_T}"));
+    let (o, s) = run(d.path(), &["check", "main.wj"]);
+    assert!(!s.contains("E0034"), "{s}");
+    assert!(o.status.success(), "{s}");
+}
+
 #[test]
 fn wj_check_accepts_a_method_call_one_trait_in_scope_provides() {
     let d = TempDir::new().unwrap();

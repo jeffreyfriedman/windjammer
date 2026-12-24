@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 132cc5e76
+last_verified: a00be6726467
 ---
 # ADR-0030: The interpreter refuses what the compiled build refuses, from the generated Rust
 

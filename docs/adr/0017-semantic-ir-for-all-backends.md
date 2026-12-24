@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 3590f15f02b0
+last_verified: 720dd3446d89
 ---
 # ADR-0017: One semantic layer, consumed by every backend
 
