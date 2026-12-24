@@ -7,11 +7,16 @@
 //! `--features device`. `WJ_REQUIRE_GPU=1` turns a missing adapter, or an adapter without f64 + int64, into a failure.
 
 use wj_gpu_worker::caps::Caps;
-use wj_gpu_worker::kir::{self, Bound, Buf, CmpOp, Data, EvalMode, FOp, Guards, Kernel, Native, Op, Uni, Width};
+use wj_gpu_worker::kir::{
+    self, Bound, Buf, CmpOp, Data, EvalMode, FOp, Guards, Kernel, Native, Op, Uni, Width,
+};
 use wj_gpu_worker::lower::{self, Lowered, Refused};
 
 fn required() -> bool {
-    matches!(std::env::var("WJ_REQUIRE_GPU").as_deref(), Ok("1") | Ok("true"))
+    matches!(
+        std::env::var("WJ_REQUIRE_GPU").as_deref(),
+        Ok("1") | Ok("true")
+    )
 }
 
 fn device() -> Option<wj_gpu::Device> {
@@ -22,7 +27,12 @@ fn device() -> Option<wj_gpu::Device> {
     match opened {
         Ok(d) => {
             let c = d.caps();
-            eprintln!("adapter: {} (shader_f64 {}, shader_int64 {})", d.adapter_name(), c.shader_f64, c.shader_int64);
+            eprintln!(
+                "adapter: {} (shader_f64 {}, shader_int64 {})",
+                d.adapter_name(),
+                c.shader_f64,
+                c.shader_int64
+            );
             Some(d)
         }
         Err(e) => {
@@ -38,7 +48,10 @@ fn runs(d: &wj_gpu::Device, w: Width) -> bool {
     let c = d.caps();
     let ok = w == Width::F32 || (c.shader_f64 && c.shader_int64);
     if !ok {
-        assert!(!required(), "WJ_REQUIRE_GPU=1 but the adapter has no shader-f64 + shader-int64 for {w:?} kernels");
+        assert!(
+            !required(),
+            "WJ_REQUIRE_GPU=1 but the adapter has no shader-f64 + shader-int64 for {w:?} kernels"
+        );
         eprintln!("SKIP {w:?}: adapter lacks shader-f64 or shader-int64");
     }
     ok
@@ -62,7 +75,15 @@ fn from_bits(w: Width, b: u64) -> f64 {
 }
 
 fn ulp_step(w: Width, x: f64, d: i64) -> f64 {
-    from_bits(w, (kir::bits_at(w, x) as i64).wrapping_add(d) as u64 & if w == Width::F32 { 0xFFFF_FFFF } else { u64::MAX })
+    from_bits(
+        w,
+        (kir::bits_at(w, x) as i64).wrapping_add(d) as u64
+            & if w == Width::F32 {
+                0xFFFF_FFFF
+            } else {
+                u64::MAX
+            },
+    )
 }
 
 /// A normal value with unbiased exponent in `[lo, hi]`, random sign and fraction.
@@ -70,8 +91,12 @@ fn normal(r: &mut Rng, w: Width, lo: i32, hi: i32) -> f64 {
     let x = r.next();
     let e = lo + (x % (hi - lo + 1) as u64) as i32;
     match w {
-        Width::F32 => f32::from_bits(((x >> 32) as u32 & 0x807F_FFFF) | (((e + 127) as u32) << 23)) as f64,
-        Width::F64 => f64::from_bits((r.next() & 0x800F_FFFF_FFFF_FFFF) | (((e + 1023) as u64) << 52)),
+        Width::F32 => {
+            f32::from_bits(((x >> 32) as u32 & 0x807F_FFFF) | (((e + 127) as u32) << 23)) as f64
+        }
+        Width::F64 => {
+            f64::from_bits((r.next() & 0x800F_FFFF_FFFF_FFFF) | (((e + 1023) as u64) << 52))
+        }
     }
 }
 
@@ -80,15 +105,64 @@ fn normal(r: &mut Rng, w: Width, lo: i32, hi: i32) -> f64 {
 /// the underflow guard's edge, and the divisions a reciprocal-based native division is likeliest to round wrong.
 fn hard_cases(w: Width, r: &mut Rng) -> Vec<(f64, f64)> {
     let (mn, mx, den, inf, nan, bias, mbits) = match w {
-        Width::F32 => (f32::MIN_POSITIVE as f64, f32::MAX as f64, f32::from_bits(1) as f64, f64::INFINITY, f64::NAN, 127, 23),
-        Width::F64 => (f64::MIN_POSITIVE, f64::MAX, f64::from_bits(1), f64::INFINITY, f64::NAN, 1023, 52),
+        Width::F32 => (
+            f32::MIN_POSITIVE as f64,
+            f32::MAX as f64,
+            f32::from_bits(1) as f64,
+            f64::INFINITY,
+            f64::NAN,
+            127,
+            23,
+        ),
+        Width::F64 => (
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            f64::from_bits(1),
+            f64::INFINITY,
+            f64::NAN,
+            1023,
+            52,
+        ),
     };
     let p2 = |e: i32| from_bits(w, ((e + bias) as u64) << mbits);
     let (wlo, whi) = kir::window(w);
     let mut vals = vec![
-        0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 3.0, 0.1, 1.0 / 3.0, mn, -mn, mx, -mx, den, -den, inf, -inf, nan,
+        0.0,
+        -0.0,
+        1.0,
+        -1.0,
+        0.5,
+        -0.5,
+        1.5,
+        -1.5,
+        2.5,
+        -2.5,
+        3.0,
+        0.1,
+        1.0 / 3.0,
+        mn,
+        -mn,
+        mx,
+        -mx,
+        den,
+        -den,
+        inf,
+        -inf,
+        nan,
     ];
-    for e in [wlo - 1, wlo, wlo + 1, whi - 1, whi, whi + 1, -bias + 1, bias, mbits, mbits + 1, mbits - 1] {
+    for e in [
+        wlo - 1,
+        wlo,
+        wlo + 1,
+        whi - 1,
+        whi,
+        whi + 1,
+        -bias + 1,
+        bias,
+        mbits,
+        mbits + 1,
+        mbits - 1,
+    ] {
         vals.push(p2(e));
         vals.push(ulp_step(w, p2(e), 1));
         vals.push(ulp_step(w, p2(e), -1));
@@ -99,7 +173,10 @@ fn hard_cases(w: Width, r: &mut Rng) -> Vec<(f64, f64)> {
         vals.push(ulp_step(w, p2(e + 1), -1));
         vals.push(ulp_step(w, p2(e), 1));
     }
-    let vals: Vec<f64> = vals.into_iter().map(|x| from_bits(w, kir::bits_at(w, x))).collect();
+    let vals: Vec<f64> = vals
+        .into_iter()
+        .map(|x| from_bits(w, kir::bits_at(w, x)))
+        .collect();
     let mut out = Vec::new();
     for a in &vals {
         for b in &vals {
@@ -136,7 +213,12 @@ fn hard_cases(w: Width, r: &mut Rng) -> Vec<(f64, f64)> {
     for _ in 0..1024 {
         // Quotients next to a rounding boundary with the divisor or the quotient at an edge of the residual window,
         // where a reciprocal of the divisor is near the subnormal or overflow range.
-        let edges = [(whi - 4, whi, -4, 4), (wlo, wlo + 4, -4, 4), (whi - 4, whi, wlo, wlo + 4), (wlo, wlo + 4, whi - 4, whi)];
+        let edges = [
+            (whi - 4, whi, -4, 4),
+            (wlo, wlo + 4, -4, 4),
+            (whi - 4, whi, wlo, wlo + 4),
+            (wlo, wlo + 4, whi - 4, whi),
+        ];
         for (bl, bh, ql, qh) in edges {
             let (b, q) = (normal(r, w, bl, bh), normal(r, w, ql, qh));
             let p = f(FOp::Mul, b, q);
@@ -159,7 +241,10 @@ fn operands(w: Width, n: usize, seed: u64) -> (Vec<f64>, Vec<f64>) {
             pairs.push((from_bits(w, x), from_bits(w, y)));
         } else {
             let (lo, hi) = kir::window(w);
-            pairs.push((normal(&mut r, w, lo / 2, hi / 2), normal(&mut r, w, lo / 2, hi / 2)));
+            pairs.push((
+                normal(&mut r, w, lo / 2, hi / 2),
+                normal(&mut r, w, lo / 2, hi / 2),
+            ));
         }
     }
     pairs.into_iter().unzip()
@@ -182,9 +267,18 @@ fn op_kernel(w: Width, f: FOp, a: Vec<f64>, b: Vec<f64>) -> Kernel {
         lo: 0,
         n: n as u32,
         bufs: vec![
-            Buf { data: Data::Float(a), written: false },
-            Buf { data: Data::Float(b), written: false },
-            Buf { data: Data::Float(vec![-7.0; n]), written: true },
+            Buf {
+                data: Data::Float(a),
+                written: false,
+            },
+            Buf {
+                data: Data::Float(b),
+                written: false,
+            },
+            Buf {
+                data: Data::Float(vec![-7.0; n]),
+                written: true,
+            },
         ],
         unis: vec![],
         ops,
@@ -195,10 +289,21 @@ fn op_kernel(w: Width, f: FOp, a: Vec<f64>, b: Vec<f64>) -> Kernel {
 fn oracle(k: &Kernel) -> (Vec<Vec<f64>>, Vec<u32>) {
     let mut out = kir::outputs(k);
     let mut s = kir::scratch();
-    let mode = EvalMode { guards: Guards::Spec, ..EvalMode::default() };
-    let flags: Vec<u32> = (0..k.n).filter(|l| kir::eval_lane(k, *l, &mut out, mode, &mut s)).collect();
+    let mode = EvalMode {
+        guards: Guards::Spec,
+        ..EvalMode::default()
+    };
+    let flags: Vec<u32> = (0..k.n)
+        .filter(|l| kir::eval_lane(k, *l, &mut out, mode, &mut s))
+        .collect();
     let (lo, hi) = (k.lo as usize, k.lo as usize + k.n as usize);
-    let outs = k.bufs.iter().zip(out).filter(|(b, _)| b.written).map(|(_, v)| v[lo..hi].to_vec()).collect();
+    let outs = k
+        .bufs
+        .iter()
+        .zip(out)
+        .filter(|(b, _)| b.written)
+        .map(|(_, v)| v[lo..hi].to_vec())
+        .collect();
     (outs, flags)
 }
 
@@ -213,8 +318,17 @@ fn check_over(d: &mut wj_gpu::Device, k: &Kernel, what: &str, native: Native) ->
     let (want, flags) = oracle(k);
     assert_eq!(got.flagged as usize, flags.len(), "{what}: flagged count");
     if got.flags != flags {
-        let extra: Vec<_> = got.flags.iter().filter(|l| !flags.contains(l)).take(8).collect();
-        let missed: Vec<_> = flags.iter().filter(|l| !got.flags.contains(l)).take(8).collect();
+        let extra: Vec<_> = got
+            .flags
+            .iter()
+            .filter(|l| !flags.contains(l))
+            .take(8)
+            .collect();
+        let missed: Vec<_> = flags
+            .iter()
+            .filter(|l| !got.flags.contains(l))
+            .take(8)
+            .collect();
         panic!("{what}: flagged set differs: extra {extra:?}, missed {missed:?}");
     }
     assert_eq!(got.outs.len(), want.len());
@@ -222,11 +336,20 @@ fn check_over(d: &mut wj_gpu::Device, k: &Kernel, what: &str, native: Native) ->
     for (g, w) in got.outs.iter().zip(&want) {
         for (l, (x, y)) in g.iter().zip(w).enumerate() {
             if kir::bits_at(k.width, *x) != kir::bits_at(k.width, *y) {
-                bad.push(format!("lane {l}: got {x:e} ({:#x}), want {y:e} ({:#x})", kir::bits_at(k.width, *x), kir::bits_at(k.width, *y)));
+                bad.push(format!(
+                    "lane {l}: got {x:e} ({:#x}), want {y:e} ({:#x})",
+                    kir::bits_at(k.width, *x),
+                    kir::bits_at(k.width, *y)
+                ));
             }
         }
     }
-    assert!(bad.is_empty(), "{what}: {} lanes differ, first: {:#?}", bad.len(), &bad[..bad.len().min(8)]);
+    assert!(
+        bad.is_empty(),
+        "{what}: {} lanes differ, first: {:#?}",
+        bad.len(),
+        &bad[..bad.len().min(8)]
+    );
     got
 }
 
@@ -244,8 +367,14 @@ fn every_op_is_bit_exact_or_flagged_at_both_widths() {
             let k = op_kernel(w, *f, a, b);
             let got = check(&mut d, &k, &format!("{w:?} {f:?}"));
             let answered = k.n - got.flagged;
-            assert!(answered as usize > LANES / 4, "{w:?} {f:?}: only {answered} of {LANES} lanes answered on the device");
-            eprintln!("{w:?} {f:?}: {answered} of {LANES} lanes answered, {} flagged", got.flagged);
+            assert!(
+                answered as usize > LANES / 4,
+                "{w:?} {f:?}: only {answered} of {LANES} lanes answered on the device"
+            );
+            eprintln!(
+                "{w:?} {f:?}: {answered} of {LANES} lanes answered, {} flagged",
+                got.flagged
+            );
         }
     }
 }
@@ -265,10 +394,21 @@ fn every_op_that_divides_is_bit_exact_over_an_inexact_native_division() {
         for (i, f) in [FOp::Div, FOp::Sqrt].iter().enumerate() {
             let (a, b) = operands(w, LANES, 0x5EED_D1F0 + i as u64 * 7 + w as u64);
             let k = op_kernel(w, *f, a, b);
-            let got = check_over(&mut d, &k, &format!("{w:?} {f:?} over Div25Ulp"), Native::Div25Ulp);
+            let got = check_over(
+                &mut d,
+                &k,
+                &format!("{w:?} {f:?} over Div25Ulp"),
+                Native::Div25Ulp,
+            );
             let answered = k.n - got.flagged;
-            assert!(answered as usize > LANES / 4, "{w:?} {f:?}: only {answered} of {LANES} lanes answered on the device");
-            eprintln!("{w:?} {f:?} over Div25Ulp: {answered} of {LANES} lanes answered, {} flagged", got.flagged);
+            assert!(
+                answered as usize > LANES / 4,
+                "{w:?} {f:?}: only {answered} of {LANES} lanes answered on the device"
+            );
+            eprintln!(
+                "{w:?} {f:?} over Div25Ulp: {answered} of {LANES} lanes answered, {} flagged",
+                got.flagged
+            );
         }
     }
 }
@@ -290,12 +430,22 @@ fn every_op_that_divides_is_bit_exact_over_native_errors_at_the_spec_bound() {
         for seed in [1, 2, 0x5EED_B0B0] {
             let native = Native::Bounded(Bound::spec(seed));
             for (i, f) in [FOp::Div, FOp::Sqrt].iter().enumerate() {
-                let (a, b) = operands(w, N, 0x5EED_B0D0 + seed as u64 * 13 + i as u64 * 7 + w as u64);
+                let (a, b) = operands(
+                    w,
+                    N,
+                    0x5EED_B0D0 + seed as u64 * 13 + i as u64 * 7 + w as u64,
+                );
                 let k = op_kernel(w, *f, a, b);
                 let got = check_over(&mut d, &k, &format!("{w:?} {f:?} over {native:?}"), native);
                 let answered = k.n - got.flagged;
-                assert!(answered as usize > N / 4, "{w:?} {f:?}: only {answered} of {N} lanes answered on the device");
-                eprintln!("{w:?} {f:?} over {native:?}: {answered} of {N} lanes answered, {} flagged", got.flagged);
+                assert!(
+                    answered as usize > N / 4,
+                    "{w:?} {f:?}: only {answered} of {N} lanes answered on the device"
+                );
+                eprintln!(
+                    "{w:?} {f:?} over {native:?}: {answered} of {N} lanes answered, {} flagged",
+                    got.flagged
+                );
             }
         }
     }
@@ -308,56 +458,68 @@ fn mixed(w: Width, n: usize, lo: i64) -> Kernel {
     let a: Vec<f64> = (0..total).map(|i| r((i as f64 - 40.0) * 0.37)).collect();
     let ints: Vec<i64> = (0..total).map(|i| (i as i64 * 7919) % 23 - 11).collect();
     let ops = vec![
-        Op::Load(0, 1),                  // 0 F
-        Op::LoadInt(1, 1),               // 1 I
-        Op::UniF(0),                     // 2 F
-        Op::UniI(1),                     // 3 I
-        Op::UniB(2),                     // 4 B
-        Op::Len(0),                      // 5 I
-        Op::ConstF(0.75),                // 6 F
-        Op::ConstI(3),                   // 7 I
-        Op::ConstB(false),               // 8 B
-        Op::Counter(-2),                 // 9 I
-        Op::Lane(5),                     // 10 F
-        Op::F(FOp::Mul, 0, Some(2)),     // 11
-        Op::F(FOp::Add, 11, Some(10)),   // 12
-        Op::Cmp(CmpOp::Lt, 1, 3),        // 13
-        Op::Cmp(CmpOp::Ge, 9, 7),        // 14
-        Op::Cmp(CmpOp::Eq, 4, 8),        // 15
-        Op::And(13, 14),                 // 16
-        Op::Or(16, 15),                  // 17
-        Op::Not(17),                     // 18
-        Op::Select(18, 12, 6),           // 19
-        Op::Select(13, 1, 5),            // 20 I
-        Op::Cmp(CmpOp::Ne, 20, 5),       // 21
-        Op::F(FOp::Div, 19, Some(2)),    // 22
-        Op::Store(2, 22),                // 23
-        Op::Load(2, 0),                  // 24 (the value just stored)
-        Op::F(FOp::Abs, 24, None),       // 25
-        Op::F(FOp::Sqrt, 25, None),      // 26
-        Op::Select(21, 26, 24),          // 27
-        Op::Store(3, 27),                // 28
-        Op::Cmp(CmpOp::Le, 0, 6),        // 29
-        Op::Select(29, 0, 6),            // 30
-        Op::F(FOp::Min, 30, Some(2)),    // 31
-        Op::F(FOp::Max, 31, Some(10)),   // 32
+        Op::Load(0, 1),                    // 0 F
+        Op::LoadInt(1, 1),                 // 1 I
+        Op::UniF(0),                       // 2 F
+        Op::UniI(1),                       // 3 I
+        Op::UniB(2),                       // 4 B
+        Op::Len(0),                        // 5 I
+        Op::ConstF(0.75),                  // 6 F
+        Op::ConstI(3),                     // 7 I
+        Op::ConstB(false),                 // 8 B
+        Op::Counter(-2),                   // 9 I
+        Op::Lane(5),                       // 10 F
+        Op::F(FOp::Mul, 0, Some(2)),       // 11
+        Op::F(FOp::Add, 11, Some(10)),     // 12
+        Op::Cmp(CmpOp::Lt, 1, 3),          // 13
+        Op::Cmp(CmpOp::Ge, 9, 7),          // 14
+        Op::Cmp(CmpOp::Eq, 4, 8),          // 15
+        Op::And(13, 14),                   // 16
+        Op::Or(16, 15),                    // 17
+        Op::Not(17),                       // 18
+        Op::Select(18, 12, 6),             // 19
+        Op::Select(13, 1, 5),              // 20 I
+        Op::Cmp(CmpOp::Ne, 20, 5),         // 21
+        Op::F(FOp::Div, 19, Some(2)),      // 22
+        Op::Store(2, 22),                  // 23
+        Op::Load(2, 0),                    // 24 (the value just stored)
+        Op::F(FOp::Abs, 24, None),         // 25
+        Op::F(FOp::Sqrt, 25, None),        // 26
+        Op::Select(21, 26, 24),            // 27
+        Op::Store(3, 27),                  // 28
+        Op::Cmp(CmpOp::Le, 0, 6),          // 29
+        Op::Select(29, 0, 6),              // 30
+        Op::F(FOp::Min, 30, Some(2)),      // 31
+        Op::F(FOp::Max, 31, Some(10)),     // 32
         Op::F(FOp::Copysign, 32, Some(0)), // 33
-        Op::F(FOp::Round, 33, None),     // 34
-        Op::Cmp(CmpOp::Gt, 9, 3),        // 35
-        Op::Cmp(CmpOp::Le, 3, 9),        // 36
-        Op::And(35, 36),                 // 37
-        Op::Select(37, 34, 22),          // 38
-        Op::Store(2, 38),                // 39
+        Op::F(FOp::Round, 33, None),       // 34
+        Op::Cmp(CmpOp::Gt, 9, 3),          // 35
+        Op::Cmp(CmpOp::Le, 3, 9),          // 36
+        Op::And(35, 36),                   // 37
+        Op::Select(37, 34, 22),            // 38
+        Op::Store(2, 38),                  // 39
     ];
     Kernel {
         width: w,
         lo,
         n: n as u32,
         bufs: vec![
-            Buf { data: Data::Float(a), written: false },
-            Buf { data: Data::Int(ints), written: false },
-            Buf { data: Data::Float(vec![r(9.5); total]), written: true },
-            Buf { data: Data::Float(vec![r(-3.25); total]), written: true },
+            Buf {
+                data: Data::Float(a),
+                written: false,
+            },
+            Buf {
+                data: Data::Int(ints),
+                written: false,
+            },
+            Buf {
+                data: Data::Float(vec![r(9.5); total]),
+                written: true,
+            },
+            Buf {
+                data: Data::Float(vec![r(-3.25); total]),
+                written: true,
+            },
         ],
         unis: vec![Uni::F(r(2.5)), Uni::I(-7), Uni::B(true)],
         ops,
@@ -391,7 +553,10 @@ fn lane_numbers_convert_exactly_on_both_sides_of_zero() {
                 width: w,
                 lo: 0,
                 n: n as u32,
-                bufs: vec![Buf { data: Data::Float(vec![0.5; n]), written: true }],
+                bufs: vec![Buf {
+                    data: Data::Float(vec![0.5; n]),
+                    written: true,
+                }],
                 unis: vec![],
                 ops: vec![Op::Lane(off), Op::Store(0, 0)],
             };
@@ -414,7 +579,16 @@ fn a_launch_past_one_grid_axis_uses_the_second() {
         width: Width::F32,
         lo: 0,
         n: n as u32,
-        bufs: vec![Buf { data: Data::Float(a), written: false }, Buf { data: Data::Float(vec![1.0; n]), written: true }],
+        bufs: vec![
+            Buf {
+                data: Data::Float(a),
+                written: false,
+            },
+            Buf {
+                data: Data::Float(vec![1.0; n]),
+                written: true,
+            },
+        ],
         unis: vec![],
         ops: vec![
             Op::Load(0, 0),
@@ -439,8 +613,18 @@ fn the_flag_list_is_capped_and_the_count_is_not() {
         lo: 0,
         n: n as u32,
         bufs: vec![
-            Buf { data: Data::Float((0..n).map(|i| if i % 3 == 0 { 1.0 } else { f64::NAN }).collect()), written: false },
-            Buf { data: Data::Float(vec![0.0; n]), written: true },
+            Buf {
+                data: Data::Float(
+                    (0..n)
+                        .map(|i| if i % 3 == 0 { 1.0 } else { f64::NAN })
+                        .collect(),
+                ),
+                written: false,
+            },
+            Buf {
+                data: Data::Float(vec![0.0; n]),
+                written: true,
+            },
         ],
         unis: vec![],
         ops: vec![Op::Load(0, 0), Op::Store(1, 0)],
@@ -453,7 +637,10 @@ fn the_flag_list_is_capped_and_the_count_is_not() {
     let mut f = got.flags.clone();
     f.dedup();
     assert_eq!(f.len(), cap as usize, "listed lanes are distinct");
-    assert!(f.iter().all(|l| *l % 3 != 0 && (*l as usize) < n), "listed lanes are flagged lanes");
+    assert!(
+        f.iter().all(|l| *l % 3 != 0 && (*l as usize) < n),
+        "listed lanes are flagged lanes"
+    );
     for (l, x) in got.outs[0].iter().enumerate() {
         if l % 3 == 0 {
             assert_eq!(*x, 1.0);
@@ -479,12 +666,19 @@ fn binding_limits_refuse_before_building() {
         width: Width::F32,
         lo: 0,
         n: 4,
-        bufs: (0..nb).map(|b| Buf { data: Data::Float(vec![1.0; 4]), written: b == nb - 1 }).collect(),
+        bufs: (0..nb)
+            .map(|b| Buf {
+                data: Data::Float(vec![1.0; 4]),
+                written: b == nb - 1,
+            })
+            .collect(),
         unis: vec![],
         ops,
     };
     match lower::run(&mut d, &k, None) {
-        Err(Refused::TooManyBuffers { needed, max: m }) => assert_eq!((needed, m), (max as u32 + 1, max as u32)),
+        Err(Refused::TooManyBuffers { needed, max: m }) => {
+            assert_eq!((needed, m), (max as u32 + 1, max as u32))
+        }
         other => panic!("expected TooManyBuffers, got {other:?}"),
     }
 }

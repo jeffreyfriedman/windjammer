@@ -370,7 +370,10 @@ fn n1_the_worker_source_has_no_network_process_or_env_reads() {
             }
         }
     }
-    assert!(files.iter().any(|p| p.parent() != Some(src.as_path())), "the scan reads the directories below src too");
+    assert!(
+        files.iter().any(|p| p.parent() != Some(src.as_path())),
+        "the scan reads the directories below src too"
+    );
     for p in files {
         let text = std::fs::read_to_string(&p).unwrap();
         for f in forbidden {

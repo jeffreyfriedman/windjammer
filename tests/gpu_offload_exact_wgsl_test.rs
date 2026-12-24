@@ -8,8 +8,10 @@ use std::path::Path;
 #[test]
 fn exact_wgsl_matches_wjsl() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/wj-gpu-worker/src/lower");
-    let printed = windjammer::wjsl::transpile_wjsl_file(&dir.join("exact.wjsl")).expect("exact.wjsl transpiles");
-    let checked_in = std::fs::read_to_string(dir.join("exact.wgsl")).expect("exact.wgsl is readable");
+    let printed = windjammer::wjsl::transpile_wjsl_file(&dir.join("exact.wjsl"))
+        .expect("exact.wjsl transpiles");
+    let checked_in =
+        std::fs::read_to_string(dir.join("exact.wgsl")).expect("exact.wgsl is readable");
     let norm = |s: &str| s.replace("\r\n", "\n").trim_end().to_string();
     if norm(&printed) != norm(&checked_in) {
         let first = norm(&printed)
