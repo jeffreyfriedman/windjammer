@@ -21,6 +21,7 @@ pub(crate) mod rust_surface_metadata;
 pub mod library_multipass;
 pub mod multipass_bare_pass_demotion;
 mod salsa_library_build;
+mod settling;
 mod std_stubs;
 
 pub use cache_management::write_if_changed;

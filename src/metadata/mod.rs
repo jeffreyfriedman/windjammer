@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+pub mod build_sidecars;
 mod crate_metadata;
 mod projectless_key;
 pub use projectless_key::{program_key as projectless_program_key, set_program_entry};
@@ -124,13 +125,15 @@ pub fn merge_wj_meta_signatures_from_dir(
 /// by an older compiler, or committed with the sources), so it is not merged: merged last and as "authoritative", a
 /// stale entry (`is_in_sight_cone(&self, npc_pos: &Vec3, ..)` from an older compiler) became the call-site contract
 /// while the definition was emitted from the converged analysis (`npc_pos: Vec3`), and calls borrowed a by-value
-/// formal (E0308). Cached `.wj.meta` sidecars stay: they are used only when current (`wj_meta_is_current`).
+/// formal (E0308). Nor are the cached `.wj.meta` sidecars of the files analyzed again (`unwritten`): only those of the
+/// files this build leaves as they are, when current (`wj_meta_is_current`).
 pub fn merge_wj_meta_signatures_for_crate_build(
     root: &Path,
     cache_root: &Path,
+    unwritten: &build_sidecars::Unwritten,
     registry: &mut crate::analyzer::SignatureRegistry,
 ) {
-    merge_sidecars(root, cache_root, None, registry, true);
+    merge_sidecars(root, sidecar_policy::PeerScope::new(root, None, cache_root).without(unwritten), cache_root, registry, true);
 }
 
 /// [`merge_wj_meta_signatures_from_dir`] for a build that reaches only the modules its sources name (only peers it
@@ -145,19 +148,18 @@ pub fn merge_wj_meta_signatures_from_dir_reaching(
     uses: Option<std::collections::BTreeSet<String>>,
     registry: &mut crate::analyzer::SignatureRegistry,
 ) {
-    merge_sidecars(root, cache_root, uses, registry, false);
+    merge_sidecars(root, sidecar_policy::PeerScope::new(root, uses, cache_root), cache_root, registry, false);
 }
 
 /// The merge behind [`merge_wj_meta_signatures_from_dir_reaching`] and [`merge_wj_meta_signatures_for_crate_build`]
 /// (`compiles_own_crate`: the build compiles every source of `root`'s crate).
 fn merge_sidecars(
     root: &Path,
+    scope: sidecar_policy::PeerScope,
     cache_root: &Path,
-    uses: Option<std::collections::BTreeSet<String>>,
     registry: &mut crate::analyzer::SignatureRegistry,
     compiles_own_crate: bool,
 ) {
-    let scope = sidecar_policy::PeerScope::new(root, uses, cache_root);
     let prev = PEER_SCOPE.with(|c| c.replace(Some(scope)));
     let mut copy_structs = Vec::new();
     let mut all_struct_fields = HashMap::new();
@@ -225,30 +227,35 @@ pub fn with_peers_reached_by<R>(
     program: &crate::parser::Program,
     f: impl FnOnce() -> R,
 ) -> R {
-    let scope = sidecar_policy::PeerScope::new(source_root, Some(use_segments(program)), cache_root);
-    let prev = PEER_SCOPE.with(|c| c.replace(Some(scope)));
-    let out = f();
-    PEER_SCOPE.with(|c| *c.borrow_mut() = prev);
-    out
+    within_scope(sidecar_policy::PeerScope::new(source_root, Some(use_segments(program)), cache_root), f).0
 }
 
 /// The peer metadata a single-file build of `file` reads (`roots`: its directory, then the metadata roots above):
 /// its own previous entry excluded, and only current peers it reaches, so an unrelated or stale cache entry never
-/// changes the output.
+/// changes the output. `unwritten` are the sidecars this build has yet to write. Answers what it read.
 pub fn merge_reached_peers_of_file(
     file: &Path,
     cache_root: &Path,
     roots: &[&Path],
     program: &crate::parser::Program,
+    unwritten: &build_sidecars::Unwritten,
     registry: &mut crate::analyzer::SignatureRegistry,
     analyzer: &mut crate::analyzer::Analyzer,
-) {
+) -> build_sidecars::PeerFacts {
     let dir = file.parent().unwrap_or(Path::new("."));
-    with_own_meta_excluded(file, cache_root, || {
-        with_peers_reached_by(dir, cache_root, program, || {
-            merge_wj_meta_signatures_and_copy_structs_multi(roots, cache_root, registry, analyzer)
-        })
+    let mut scope = sidecar_policy::PeerScope::new(dir, Some(use_segments(program)), cache_root).without(unwritten);
+    scope.facts = Some(build_sidecars::PeerFacts::new());
+    let ((), scope) = with_own_meta_excluded(file, cache_root, || {
+        within_scope(scope, || merge_wj_meta_signatures_and_copy_structs_multi(roots, cache_root, registry, analyzer))
     });
+    scope.and_then(|s| s.facts).unwrap_or_default()
+}
+
+/// Run `f` reading the peer sidecars `scope` allows, and answer the scope with what `f` left in it.
+fn within_scope<R>(scope: sidecar_policy::PeerScope, f: impl FnOnce() -> R) -> (R, Option<sidecar_policy::PeerScope>) {
+    let prev = PEER_SCOPE.with(|c| c.replace(Some(scope)));
+    let out = f();
+    (out, PEER_SCOPE.with(|c| c.replace(prev)))
 }
 
 /// The identifiers a file's `use` and `mod` declarations name (`use crate::geo::shapes::{Circle}` names `crate`, `geo`,
@@ -390,15 +397,19 @@ pub fn merge_wj_meta_signatures_from_dir_only(
 
 /// Public accessor for `merge_wj_meta_signatures_from_dir_inner` (used by compiler multipass).
 /// Scans both the cache directory and the source root for `.wj.meta` files.
-/// Loads the project-root `metadata.json` last as authoritative source.
+/// Loads the project-root `metadata.json` last as authoritative source. `unwritten` as in
+/// [`merge_wj_meta_signatures_for_crate_build`]: a dependency root may lie in the crate being built.
 pub fn merge_wj_meta_signatures_from_dir_inner_pub(
     root: &Path,
     cache_root: &Path,
+    unwritten: &build_sidecars::Unwritten,
     registry: &mut crate::analyzer::SignatureRegistry,
     copy_structs: &mut Vec<String>,
     all_struct_fields: &mut HashMap<String, Vec<Vec<String>>>,
 ) {
-    sidecar_policy::merge_root(root, cache_root, registry, copy_structs, all_struct_fields);
+    within_scope(sidecar_policy::PeerScope::new(root, None, cache_root).without(unwritten), || {
+        sidecar_policy::merge_root(root, cache_root, registry, copy_structs, all_struct_fields)
+    });
     load_project_root_metadata(root, registry, copy_structs, all_struct_fields);
 }
 
@@ -577,6 +588,11 @@ fn merge_single_wj_meta_file(
     if !wj_meta_is_current(path, cache_root, &mod_meta) {
         return false;
     }
+    PEER_SCOPE.with(|c| {
+        if let Some(facts) = c.borrow_mut().as_mut().and_then(|scope| scope.facts.as_mut()) {
+            facts.insert(path.to_path_buf(), build_sidecars::facts_of(&mod_meta));
+        }
+    });
     let mut mod_meta = mod_meta;
     DECLARED.with(|c| sidecar_policy::drop_declared(c.borrow().as_ref(), &mut mod_meta));
     merge_module_metadata(&mod_meta, registry, copy_structs, all_struct_fields);

@@ -6,6 +6,7 @@
 //! once widened a `u32` formal to `i32`). Whether a sidecar is stale is decided from its source file's content hash
 //! and the compiler build (`wj_meta_is_current` in `mod.rs`).
 
+use super::build_sidecars::{PeerFacts, Unwritten};
 use super::{crate_metadata, merge_wj_meta_signatures_from_dir_inner, ModuleMetadata, DECLARED};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -111,12 +112,21 @@ fn sidecar_module(meta: &Path) -> Option<String> {
 pub(super) struct PeerScope {
     pub(super) base: PathBuf,
     reached: Option<std::collections::BTreeSet<String>>,
+    /// Sidecars of files the build compiles and has not written yet: what the cache holds is an earlier build's.
+    unwritten: Unwritten,
+    /// What was read, when the build asks for it.
+    pub(super) facts: Option<PeerFacts>,
 }
 
 impl PeerScope {
+    pub(super) fn without(mut self, unwritten: &Unwritten) -> PeerScope {
+        self.unwritten = unwritten.clone();
+        self
+    }
+
     pub(super) fn new(source_root: &Path, uses: Option<std::collections::BTreeSet<String>>, cache_root: &Path) -> PeerScope {
         let base = crate_metadata::peer_source_base(source_root);
-        let mut scope = PeerScope { base, reached: None };
+        let mut scope = PeerScope { base, reached: None, unwritten: Unwritten::default(), facts: None };
         if let Some(seed) = uses {
             scope.reached = Some(scope.close_over_peers(seed, crate_metadata::peer_metas(source_root, cache_root), cache_root));
         }
@@ -158,12 +168,14 @@ impl PeerScope {
         }
     }
 
-    /// True when the sidecar at `meta` describes a module this build reaches (always, when reachability is unknown).
+    /// True when the sidecar at `meta` describes a module this build reaches (always, when reachability is unknown)
+    /// and is not an earlier build's copy of one this build writes.
     pub(super) fn reaches(&self, meta: &Path) -> bool {
-        match &self.reached {
+        let reached = match &self.reached {
             None => true,
             Some(r) => sidecar_module(meta).is_some_and(|m| r.contains(&m)),
-        }
+        };
+        reached && !self.unwritten.contains(meta)
     }
 }
 

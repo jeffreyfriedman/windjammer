@@ -90,6 +90,45 @@ fn is_type_copy_for_single_file_build(ty: &Type, analyzer: &Analyzer) -> bool {
     }
 }
 
+/// A local type is `Copy` only when its own fields are: a same-named type a peer's metadata calls `Copy` does not decide it.
+fn keep_local_copy_types(analyzer: &mut Analyzer, program: &crate::parser::Program) {
+    for item in &program.items {
+        match item {
+            Item::Struct { decl, .. } => {
+                let struct_name = &decl.name;
+
+                if analyzer.is_copy_struct(struct_name) {
+                    let is_local_copy = decl.fields.is_empty()
+                        || decl.fields.iter().all(|f| {
+                            is_type_copy_for_single_file_build(&f.field_type, analyzer)
+                        });
+
+                    if !is_local_copy {
+                        analyzer.unregister_copy_struct(struct_name);
+                    }
+                }
+            }
+            Item::Enum { decl, .. }
+                if analyzer.is_copy_struct(&decl.name) => {
+                    use crate::parser::ast::EnumVariantData;
+                    let all_copy = decl.variants.iter().all(|v| match &v.data {
+                        EnumVariantData::Unit => true,
+                        EnumVariantData::Tuple(types) => types
+                            .iter()
+                            .all(|t| is_type_copy_for_single_file_build(t, analyzer)),
+                        EnumVariantData::Struct(fields) => fields
+                            .iter()
+                            .all(|(_, ft)| is_type_copy_for_single_file_build(ft, analyzer)),
+                    });
+                    if !all_copy {
+                        analyzer.unregister_copy_struct(&decl.name);
+                    }
+                }
+            _ => {}
+        }
+    }
+}
+
 /// Build a Windjammer project - compiles .wj files to Rust.
 pub fn build_project(
     path: &Path,
@@ -161,15 +200,85 @@ pub fn build_project_with_config(
     }
 
     let mut deferred_lint_errors: Vec<String> = Vec::new();
-    for file in &super::lone_script_modules::lone_script_files(path, &wj_files, library, config)? {
+    let build = LoneBuild { path, output, target, enable_lint, library, external_metadata, external_paths: &external_paths, wj_files: &wj_files, config };
+    let files = super::lone_script_modules::lone_script_files(path, &wj_files, library, config)?;
+    let mut settling = super::settling::Settling::new(files, &config.cache_root());
+    while let Some(file) = settling.next() {
+        let result = build.generate(&file, &mut settling, &mut crate_metadata, &mut deferred_lint_errors);
+        settling.finished(result);
+    }
+    settling.outcome()?;
+    super::lone_script_modules::write_directory_module_files(path, &wj_files, output, library, config)?;
+
+    if library && crate_metadata.has_entries() {
+        super::write_crate_metadata_json(output, &crate_metadata)?;
+    }
+
+    let mod_rs_path = output.join("mod.rs");
+    let lib_rs_path = output.join("lib.rs");
+    if mod_rs_path.exists() {
+        let content = std::fs::read_to_string(&mod_rs_path)?;
+        let cleaned: String = content
+            .lines()
+            .filter(|line| {
+                let t = line.trim();
+                t != "use super::*;" && t != "#[allow(unused_imports)]"
+            })
+            .collect::<Vec<&str>>()
+            .join("\n");
+        write_if_changed(&lib_rs_path, &(cleaned + "\n"))?;
+    }
+
+    super::generate_cargo_manifests(path, output, target, false, config)?;
+
+    let _ = super::cache_management::write_compiler_stamp(output);
+
+    if !deferred_lint_errors.is_empty() {
+        return Err(anyhow::anyhow!(
+            "Rust leakage errors:\n{}",
+            deferred_lint_errors.join("\n")
+        ));
+    }
+
+    Ok(())
+}
+
+/// A build that generates its files one at a time: a lone file, with the modules it reaches.
+struct LoneBuild<'a> {
+    path: &'a Path,
+    output: &'a Path,
+    target: CompilationTarget,
+    enable_lint: bool,
+    library: bool,
+    external_metadata: &'a [(&'a str, &'a Path)],
+    external_paths: &'a std::collections::HashMap<String, std::path::PathBuf>,
+    /// The files the build was given (`module_system::sources::build_inputs`), not the modules they reach.
+    wj_files: &'a [std::path::PathBuf],
+    config: &'a CompilerConfig,
+}
+
+impl LoneBuild<'_> {
+    /// Generate `file` from what its peers' sidecars say, unless that is what it was last generated from.
+    fn generate(
+        &self,
+        file: &Path,
+        settling: &mut super::settling::Settling,
+        crate_metadata: &mut CrateMetadata,
+        deferred_lint_errors: &mut Vec<String>,
+    ) -> Result<()> {
+        let LoneBuild { path, output, target, library, config, external_metadata, .. } = *self;
+        let (wj_files, external_paths) = (self.wj_files, self.external_paths);
         let source = std::fs::read_to_string(file)?;
-        let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, &wj_files, library, config)?;
-        if let Err(e) = super::emit_parser_warnings(&_parser) {
-            deferred_lint_errors.push(format!("{}", e));
+        let (_parser, program) = super::lone_script_modules::parse_lone_script(file, &source, path, wj_files, library, config)?;
+        let first_look = settling.first_round();
+        if first_look {
+            if let Err(e) = super::emit_parser_warnings(&_parser) {
+                deferred_lint_errors.push(format!("{}", e));
+            }
         }
 
         if library {
-            crate::metadata::merge_file_skeleton_into_crate(&mut crate_metadata, file, &program);
+            crate::metadata::merge_file_skeleton_into_crate(crate_metadata, file, &program);
         }
 
         let mut analyzer = Analyzer::new();
@@ -178,7 +287,7 @@ pub fn build_project_with_config(
             .map_err(|e| anyhow::anyhow!("{}", e))?;
 
         if let Err(e) =
-            crate::linter::rust_leakage::run_lint_if_enabled(enable_lint, file, &program)
+            crate::linter::rust_leakage::run_lint_if_enabled(self.enable_lint && first_look, file, &program)
         {
             deferred_lint_errors.push(e);
         }
@@ -186,54 +295,23 @@ pub fn build_project_with_config(
         let mut global_signatures = SignatureRegistry::new();
         let file_parent = file.parent().unwrap_or(Path::new("."));
         let mut meta_roots: Vec<&Path> = vec![file_parent];
-        let ancestor_roots = metadata_roots_explicit_last(file_parent, &external_paths, external_metadata);
+        let ancestor_roots = metadata_roots_explicit_last(file_parent, external_paths, external_metadata);
         let ancestor_root_refs: Vec<&Path> = ancestor_roots.iter().map(|p| p.as_path()).collect();
         meta_roots.extend_from_slice(&ancestor_root_refs);
-        crate::metadata::merge_reached_peers_of_file(file, &config.cache_root(), &meta_roots, &program, &mut global_signatures, &mut analyzer);
+        let facts = crate::metadata::merge_reached_peers_of_file(file, &config.cache_root(), &meta_roots, &program, settling.unwritten(), &mut global_signatures, &mut analyzer);
+        if !settling.is_news(facts) {
+            return Ok(());
+        }
         // External deps: also register `crate_key::fn` aliases for qualified calls.
         if !external_paths.is_empty() {
             crate::metadata::merge_external_crate_metadata_with_aliases(
-                &external_paths,
+                external_paths,
                 &mut global_signatures,
                 Some(&mut analyzer),
             );
         }
 
-        for item in &program.items {
-            match item {
-                Item::Struct { decl, .. } => {
-                    let struct_name = &decl.name;
-
-                    if analyzer.is_copy_struct(struct_name) {
-                        let is_local_copy = decl.fields.is_empty()
-                            || decl.fields.iter().all(|f| {
-                                is_type_copy_for_single_file_build(&f.field_type, &analyzer)
-                            });
-
-                        if !is_local_copy {
-                            analyzer.unregister_copy_struct(struct_name);
-                        }
-                    }
-                }
-                Item::Enum { decl, .. }
-                    if analyzer.is_copy_struct(&decl.name) => {
-                        use crate::parser::ast::EnumVariantData;
-                        let all_copy = decl.variants.iter().all(|v| match &v.data {
-                            EnumVariantData::Unit => true,
-                            EnumVariantData::Tuple(types) => types
-                                .iter()
-                                .all(|t| is_type_copy_for_single_file_build(t, &analyzer)),
-                            EnumVariantData::Struct(fields) => fields
-                                .iter()
-                                .all(|(_, ft)| is_type_copy_for_single_file_build(ft, &analyzer)),
-                        });
-                        if !all_copy {
-                            analyzer.unregister_copy_struct(&decl.name);
-                        }
-                    }
-                _ => {}
-            }
-        }
+        keep_local_copy_types(&mut analyzer, &program);
 
         let (_, first_pass_registry, _) = analyzer
             .analyze_program_with_global_signatures(&program, &global_signatures)
@@ -266,7 +344,7 @@ pub fn build_project_with_config(
 
         let mut numeric_inference = crate::ir::numeric_bridge::UnifiedNumericInference::new();
         if !external_paths.is_empty() {
-            numeric_inference.set_external_crate_metadata_paths(&external_paths);
+            numeric_inference.set_external_crate_metadata_paths(external_paths);
             for (key, dir) in external_paths.iter() {
                 crate::metadata::load_string_const_names(dir).iter().for_each(|name| numeric_inference.register_string_const(name));
                 numeric_inference.add_external_crate_consts(key, crate::metadata::load_const_types_from_metadata(dir));
@@ -276,15 +354,15 @@ pub fn build_project_with_config(
         super::bail_on_inference_errors(&numeric_inference.errors, "Numeric", Some(file))?;
 
         let cross_crate_field_types =
-            crate::metadata::load_merged_external_struct_fields(&external_paths, None);
+            crate::metadata::load_merged_external_struct_fields(external_paths, None);
 
         let copy_registry: HashSet<String> = analyzer.get_copy_structs().into_iter().collect();
         let explicit_copy: HashSet<String> =
             analyzer.get_explicit_copy_structs().into_iter().collect();
-        let mut codegen = if wj_files.contains(file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
+        let mut codegen = if wj_files.iter().any(|f| f == file) { CodeGenerator::new(registry.clone(), target) } else { CodeGenerator::new_for_module(registry.clone(), target) };
         codegen.set_config(config.clone());
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
-        super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, library, config)?;
+        super::lone_script_modules::set_file(&mut codegen, file, path, wj_files, library, config)?;
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);
@@ -315,7 +393,7 @@ pub fn build_project_with_config(
             }
         }
 
-        let output_file = if !wj_files.contains(file) { super::lone_script_modules::declared_module_output(path, file, output, &mut codegen)? } else if wj_files.len() > 1 && library {
+        let output_file = if !wj_files.iter().any(|f| f == file) { super::lone_script_modules::declared_module_output(path, file, output, &mut codegen)? } else if wj_files.len() > 1 && library {
             let base_path = crate::project_paths::entry_root(path);
             let src_base =
                 std::fs::canonicalize(base_path).unwrap_or_else(|_| base_path.to_path_buf());
@@ -368,7 +446,7 @@ pub fn build_project_with_config(
         )?;
 
         if library {
-            crate::metadata::carry_reexports(&mut crate_metadata, std::slice::from_ref(&program), &external_paths);
+            crate::metadata::carry_reexports(crate_metadata, std::slice::from_ref(&program), external_paths);
             let local_struct_names: HashSet<String> =
                 program.items.iter().filter_map(|i| if let Item::Struct { decl, .. } = i { Some(decl.name.clone()) } else { None }).collect();
             // Prefer post-codegen signatures (have `emitted_rust_ref_params` after
@@ -410,40 +488,8 @@ pub fn build_project_with_config(
                 }
             }
         }
+        Ok(())
     }
-    super::lone_script_modules::write_directory_module_files(path, &wj_files, output, library, config)?;
-
-    if library && crate_metadata.has_entries() {
-        super::write_crate_metadata_json(output, &crate_metadata)?;
-    }
-
-    let mod_rs_path = output.join("mod.rs");
-    let lib_rs_path = output.join("lib.rs");
-    if mod_rs_path.exists() {
-        let content = std::fs::read_to_string(&mod_rs_path)?;
-        let cleaned: String = content
-            .lines()
-            .filter(|line| {
-                let t = line.trim();
-                t != "use super::*;" && t != "#[allow(unused_imports)]"
-            })
-            .collect::<Vec<&str>>()
-            .join("\n");
-        write_if_changed(&lib_rs_path, &(cleaned + "\n"))?;
-    }
-
-    super::generate_cargo_manifests(path, output, target, false, config)?;
-
-    let _ = super::cache_management::write_compiler_stamp(output);
-
-    if !deferred_lint_errors.is_empty() {
-        return Err(anyhow::anyhow!(
-            "Rust leakage errors:\n{}",
-            deferred_lint_errors.join("\n")
-        ));
-    }
-
-    Ok(())
 }
 
 /// Shadow-mode name resolution over every `.wj` under `path` (optional hook; read-only, no

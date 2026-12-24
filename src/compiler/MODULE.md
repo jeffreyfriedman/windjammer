@@ -15,6 +15,7 @@ In: source paths, target, flags. Out: generated Rust/Go/JS files, `.wj.meta` met
   library into `<cache root>/path-deps/<crate>-<fingerprint>/` (compiler identity, location, sources), and that
   metadata is used; a dependency that cannot be analyzed is named in an error, never given guessed formals. A
   `.wj-deriving` marker in the output directory guards against dependency cycles (no thread-local state).
+- `settling.rs`: a single-file build visits its files in rounds, until no file's peers say anything new; the first build then emits what a repeated one does.
 - `lone_script_modules.rs`: the file a single-file build is given (a lone script, or a project's `main.wj`) is the
   crate root of that build; it also generates the modules it declares (`mod dep` -> `dep.wj` / `dep/mod.wj`), as a
   project build does, `mod.rs` files with the `pub use self::child::*` re-exports. The entry's `use crate::name::...` paths
