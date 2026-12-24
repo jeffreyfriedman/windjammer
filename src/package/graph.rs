@@ -522,6 +522,16 @@ pub fn missing_configurable_deps(root: &Path) -> Vec<String> {
     missing_configurable(root).iter().map(one_message).collect()
 }
 
+/// Each missing `${VAR}`-parameterised path dependency as (the name its crate is imported by, its message): the
+/// crate name is the dependency name with `-` as `_`. `wj check` uses it to report calls into a package that is not
+/// there once per package, pointing at the message, instead of once per call.
+pub fn missing_configurable_crates(root: &Path) -> Vec<(String, String)> {
+    missing_configurable(root)
+        .iter()
+        .map(|m| (m.name.replace('-', "_"), one_message(m)))
+        .collect()
+}
+
 /// The `${VAR:-default}` default written in a manifest path for `var`, if any.
 fn manifest_default(raw: &str, var: &str) -> Option<String> {
     let at = raw.find(&format!("${{{var}:-"))? + var.len() + 4;

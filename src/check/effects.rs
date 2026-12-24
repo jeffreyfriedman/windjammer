@@ -160,7 +160,29 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
     };
     let last = |s: &str| s.rsplit("::").next().unwrap_or(s).to_string();
     let rust_crates = crate::package::rust_surface::load(&a.manifest_dir).names;
+    // A dependency whose directory is missing is reported by the package graph (`wj check: dependency ..`). Every call
+    // into it would otherwise be a WJ0044 of its own (an unresolved crate reads as an extern with no declared effects),
+    // burying the one error that matters: those calls get one finding per missing package. WJ0044 for a package that
+    // resolved, and for any other extern, is unchanged.
+    let missing = crate::package::graph::missing_configurable_crates(&a.manifest_dir);
+    let mut into_missing: Vec<Vec<String>> = vec![Vec::new(); missing.len()];
     for f in violations::check(r, facts, &a.grants, &a.dep_names) {
+        if let Finding::UndeclaredExtern {
+            function, callee, ..
+        } = &f
+        {
+            let head = callee.split("::").next().unwrap_or(callee);
+            if let Some(i) = callee
+                .contains("::")
+                .then(|| missing.iter().position(|(n, _)| n == head))
+                .flatten()
+            {
+                if !into_missing[i].contains(function) {
+                    into_missing[i].push(function.clone());
+                }
+                continue;
+            }
+        }
         match f {
             Finding::NotGranted { package, function, effect, denial, entry, sink, site } => {
                 let code = if denial.outside_scope { "WJ0041" } else { "WJ0040" };
@@ -224,6 +246,22 @@ pub fn run(root: &Path, parsed: &[&Parsed], by_file: &HashMap<String, &Parsed>, 
                 out.push(d.with_help(help));
             }
         }
+    }
+    for ((krate, why), callers) in missing.iter().zip(&into_missing) {
+        if callers.is_empty() {
+            continue;
+        }
+        let shown: Vec<&str> = callers.iter().take(3).map(String::as_str).collect();
+        let more = if callers.len() > shown.len() {
+            format!(" and {} more", callers.len() - shown.len())
+        } else {
+            String::new()
+        };
+        out.push(
+            Diagnostic::error("WJ0044", format!("calls into package `{krate}` cannot be checked: the dependency is missing (called from `{}`{more})", shown.join("`, `")))
+                .with_note(why.clone())
+                .with_help("make the dependency's directory exist (see the message above); these calls are checked again once it does"),
+        );
     }
     let durable = durable::analyze(r, facts);
     for f in &durable.findings {
