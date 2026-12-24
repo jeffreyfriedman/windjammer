@@ -84,6 +84,12 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
 
+            // No module of this library declares the type, and the file globs a dependency (`use dep::ast::*`): the glob
+            // names it, and `use super::Type` would name nothing (E0432).
+            if resolved.is_none() && !path.contains('.') && self.globs_a_dependency(program) {
+                continue;
+            }
+
             // `rust_use_path_from_module_to_type` already emits the correct `super::` depth for the
             // Rust module tree; do not prepend filesystem nesting again (would double `super::`).
             let rust_path = if let Some(r) = resolved {
@@ -102,6 +108,14 @@ impl<'ast> CodeGenerator<'ast> {
             return String::new();
         }
         format!("#[allow(unused_imports)]\n{uses}")
+    }
+
+    /// Does the file write `use dep::..::*` for a crate this library depends on?
+    fn globs_a_dependency(&self, program: &Program<'ast>) -> bool {
+        program.items.iter().any(|item| {
+            let Item::Use { path, .. } = item else { return false };
+            path.last().is_some_and(|s| s == "*") && path.first().is_some_and(|krate| self.idiom.dependency_crates.contains(krate))
+        })
     }
 
     /// Import custom element types referenced only in generated Rust type ascriptions

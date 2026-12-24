@@ -547,29 +547,14 @@ pub fn normalize_owned_string_producer_for_str_ref_param(
     {
         return;
     }
-    if crate::codegen::rust::call_site_borrow::expression_is_string_literal(arg_expr) {
-        // Peel `&String::from("lit")` / `"lit".to_string()` → bare `"lit"` for `&str`.
-        // Do not early-return on leading `&` — that blocked the peel and left
-        // `&String::from("…")` at method call sites (Blackboard::set_bool).
-        let mut s = arg_str.trim().to_string();
-        while s.starts_with('&') {
-            s = s[1..].trim().to_string();
+    // A text literal (also `"lit".to_string()`) for a `&str` formal is the literal itself, whatever was wrapped around its
+    // text on the way here (`&String::from("lit")`, `String::from("lit").clone()`).
+    // The conversion at an `extern` boundary is not such a wrapping: the generated declaration takes an `FfiString`.
+    if let Some(lit) = crate::codegen::rust::call_site_borrow::string_literal_of(arg_expr) {
+        if arg_str.starts_with("windjammer_runtime::ffi::string_to_ffi(") {
+            return;
         }
-        if let Some(stripped) = s.strip_suffix(".to_string()") {
-            s = stripped.trim().to_string();
-        } else if let Some(stripped) = s.strip_suffix(".to_owned()") {
-            s = stripped.trim().to_string();
-        }
-        if let Some(inner) = s
-            .strip_prefix("String::from(")
-            .and_then(|rest| rest.strip_suffix(')'))
-        {
-            let lit = inner.trim();
-            if lit.starts_with('"') {
-                s = lit.to_string();
-            }
-        }
-        *arg_str = s;
+        *arg_str = crate::codegen::rust::literals::generate_literal(lit);
         return;
     }
     if let Expression::Identifier { name, .. } = arg_expr {
