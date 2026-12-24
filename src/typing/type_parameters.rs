@@ -1,0 +1,17 @@
+//! Type parameters: what each one of a declaration stands for in one use of it (`T` is `string` in `Boxed<string>`).
+
+use super::value_type::ValueType;
+use std::collections::BTreeMap;
+
+/// What each type parameter stands for in one use.
+pub type Bindings = BTreeMap<String, ValueType>;
+
+impl ValueType {
+    /// `self`, a declared type, with its own type parameters replaced by what `bound` holds.
+    pub fn substitute(&self, bound: &Bindings) -> ValueType {
+        match self {
+            ValueType::Param(n) => bound.get(n).cloned().unwrap_or_else(|| self.clone()),
+            _ => self.map_parts(&mut |t| t.substitute(bound)),
+        }
+    }
+}
