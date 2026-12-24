@@ -21,6 +21,7 @@ const TEXT: &str = "String";
 pub(in crate::codegen::rust) struct BoundParams {
     types: Vec<(String, Option<Type>)>,
     depths: Vec<(String, Option<usize>)>,
+    item_refs: usize,
 }
 
 fn is_iterator(t: &Type) -> bool {
@@ -144,9 +145,15 @@ impl<'ast> CodeGenerator<'ast> {
     /// The closure's parameters take the declared types of the adapter's closure: record them (`x: &T`,
     /// `n: &&T`) so field reads have a type and operators dereference to the value.
     pub(super) fn bind_element_param_types(&mut self, object: &Expression<'ast>, method: &str, arg_index: usize, arg: &Expression<'ast>, receiver: &Option<Type>) -> BoundParams {
-        let mut bound = BoundParams { types: Vec::new(), depths: Vec::new() };
+        let mut bound = BoundParams { types: Vec::new(), depths: Vec::new(), item_refs: 0 };
         let Expression::Closure { parameters, .. } = arg else { return bound };
-        let Some(declared) = self.adapter_closure_param_types(object, method, arg_index, receiver) else { return bound };
+        let Some(declared) = self.adapter_closure_param_types(object, method, arg_index, receiver) else {
+            if let ([p], true) = (parameters.as_slice(), self.adapter_passes_item_by_reference(object, method, arg_index)) {
+                self.idiom.adapter_closure_item_refs.push(Self::closure_param_binding_name(p));
+                bound.item_refs = 1;
+            }
+            return bound;
+        };
         if declared.len() != parameters.len() {
             return bound;
         }
@@ -163,7 +170,20 @@ impl<'ast> CodeGenerator<'ast> {
         bound
     }
 
+    /// `xs.map(f).filter(|p| ..)`: the item's type is the closure `f`'s to decide, but `filter` declares its own closure
+    /// `fn(&T) -> bool`, so `p` is a reference to whatever the item is.
+    fn adapter_passes_item_by_reference(&self, object: &Expression<'ast>, method: &str, arg_index: usize) -> bool {
+        matches!(object, Expression::MethodCall { method: producer, .. } if self.core_surface().declared(ITERATOR, producer).is_some())
+            && self.core_surface().declared(ITERATOR, method).is_some_and(|(type_generics, _, params, _)| {
+                matches!(params.get(arg_index), Some(Type::FunctionPointer { params: closure, .. })
+                    if matches!(closure.as_slice(), [Type::Reference(item)]
+                        if matches!(&**item, Type::Custom(t) | Type::Generic(t) if type_generics.first() == Some(t))))
+            })
+    }
+
     pub(super) fn release_element_param_types(&mut self, bound: BoundParams) {
+        let kept = self.idiom.adapter_closure_item_refs.len() - bound.item_refs;
+        self.idiom.adapter_closure_item_refs.truncate(kept);
         for (name, before) in bound.types.into_iter().rev() {
             match before {
                 Some(t) => self.local_var_types.insert(name, t),
