@@ -455,14 +455,10 @@ impl<'ast> CodeGenerator<'ast> {
                                 .fn_pointer_binding_formals(name)
                                 .and_then(|f| f.first())
                                 .cloned();
+                            // A closure nothing declares (an item type that is not decided) is passed as written.
                             let elem = match (formal, declared) {
-                                (Some(formal), super::ClosureElement::Declared(params)) if params.len() == 1 => {
+                                (Some(formal), Some(params)) if params.len() == 1 => {
                                     self.realize_borrowed_element_for_fn_pointer(name, 0, &formal, &params[0], "__e")
-                                }
-                                (Some(formal), super::ClosureElement::UnknownIteratorElement) => {
-                                    // An iterator adapter whose item type is unknown: an owned formal cannot be realized.
-                                    self.report_unknown_adapter_element(name, &formal, method);
-                                    "__e".to_string()
                                 }
                                 _ => "__e".to_string(),
                             };

@@ -704,31 +704,109 @@ pub fn any_of<T: Clone>(items: Vec<T>, predicate: fn(T) -> bool) -> bool {
 
 #[test]
 #[cfg_attr(tarpaulin, ignore)]
-fn test_fn_pointer_unbounded_generic_element_is_a_diagnostic() {
+fn test_fn_pointer_unbounded_generic_element_passes_as_written() {
     let source = r#"
 pub fn any_of<T>(items: Vec<T>, predicate: fn(T) -> bool) -> bool {
     items.any(predicate)
 }
 "#;
-    assert_fn_pointer_diagnostic(
+    assert_fn_pointer_arg(
         source,
-        "do not say whether",
-        "An unbounded T is not known to be Clone: a diagnostic, never a guess.",
+        "|__e| predicate(__e)",
+        "An unbounded T is not decided Clone or not: the call is passed as written, never an error.",
     );
 }
 
 #[test]
 #[cfg_attr(tarpaulin, ignore)]
-fn test_written_closure_over_unknown_iterator_element_is_a_diagnostic() {
+fn test_fn_pointer_impl_clone_bounded_generic_element_is_cloned() {
+    let source = r#"
+pub struct Bag<T> {
+    items: Vec<T>,
+}
+
+impl<T: Clone> Bag<T> {
+    pub fn any_match(self, predicate: fn(T) -> bool) -> bool {
+        self.items.any(predicate)
+    }
+}
+"#;
+    assert_fn_pointer_arg(source, "|__e| predicate(T::clone(__e))", "An `impl<T: Clone>` bound makes T Clone.");
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_crate_type_shadowing_a_std_name_is_decided_by_the_crate() {
+    let source = r#"
+pub struct Sender {
+    pub on_done: fn(i32) -> i32,
+}
+
+pub fn any_sender(senders: Vec<Sender>, predicate: fn(Sender) -> bool) -> bool {
+    senders.any(predicate)
+}
+"#;
+    assert_fn_pointer_diagnostic(
+        source,
+        "is not Clone",
+        "The crate's own `Sender` is not Clone: its declaration wins over the std surface's `Sender<T>`.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_after_map_takes_the_mapped_item() {
+    let source = r#"
+pub struct Item {
+    pub name: string,
+}
+
+pub struct Tag {
+    pub name: string,
+}
+
+pub fn any_tag(xs: Vec<Item>, g: fn(&Item) -> Tag, f: fn(Tag) -> bool) -> bool {
+    xs.iter().map(g).any(f)
+}
+"#;
+    assert_fn_pointer_arg(
+        source,
+        "|__e| f(__e)",
+        "map(g) yields the Tag g declares; any hands it to f owned.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_written_closure_after_map_passes_as_written() {
+    let source = r#"
+pub struct Item {
+    pub name: string,
+}
+
+pub fn any_long(xs: Vec<Item>, pred: fn(usize) -> bool) -> bool {
+    xs.iter().map(|x| x.name.len()).any(|n| pred(n))
+}
+"#;
+    assert_fn_pointer_arg(
+        source,
+        "pred(n)",
+        "A written closure after map compiles as before, whether or not the item type is decided.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_written_closure_over_undecided_iterator_item_passes_as_written() {
     let source = r#"
 pub fn any_of(items: Vec<Unknown>, predicate: fn(Unknown) -> bool) -> bool {
     items.iter().map(|e| e.inner()).any(|x| predicate(x))
 }
 "#;
-    assert_fn_pointer_diagnostic(
+    assert_fn_pointer_arg(
         source,
-        "function pointer `predicate`",
-        "A written closure over an iterator item of unknown type cannot hand it to an owned formal by guess.",
+        "predicate(x)",
+        "An iterator item whose type is not decided is passed as written, never turned into an error.",
     );
 }
 

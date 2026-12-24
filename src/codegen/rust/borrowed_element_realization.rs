@@ -46,9 +46,9 @@ pub(in crate::codegen::rust) enum ArgAdapt {
     Lend,
     /// The element must be copied out of a borrow but is not Clone: a Windjammer diagnostic.
     Error,
-    /// The element must be copied out of a borrow and its declarations do not say whether it is Clone: a Windjammer
-    /// diagnostic, never a guess.
-    UnknownClone,
+    /// The element must be copied out of a borrow and its declarations do not decide whether it is Clone: the argument
+    /// is passed as written, never spelled by guess and never turned into an error.
+    Undecided,
 }
 
 /// `elem_ty` is the element's type under its references, `ref_depth` the number of references over it
@@ -79,15 +79,9 @@ pub(in crate::codegen::rust) fn owned_param_from_borrowed_arg(
     match clone {
         CloneFact::Clone => ArgAdapt::Clone,
         CloneFact::NotClone => ArgAdapt::Error,
-        CloneFact::Unknown => ArgAdapt::UnknownClone,
+        CloneFact::Unknown => ArgAdapt::Undecided,
     }
 }
-
-/// Standard library types that implement `Clone` exactly when their type arguments do (std's own `impl Clone`).
-const STD_CLONE_WHEN_ARGS_ARE: [&str; 10] = [
-    "Vec", "VecDeque", "HashMap", "HashSet", "BTreeMap", "BTreeSet", "Box", "List", "Option",
-    "Result",
-];
 
 impl<'ast> CodeGenerator<'ast> {
     /// Whether a type is `Clone`, by declaration: the derive set the generator emits for a crate struct or enum
@@ -120,20 +114,8 @@ impl<'ast> CodeGenerator<'ast> {
             Type::Generic(name) => self.generic_clone_fact(name),
             Type::Parameterized(base, args) => {
                 let leaf = crate::type_classification::type_name_leaf(base);
-                // shared-ownership wrappers and channel senders are Clone whatever they carry
-                if crate::type_classification::is_shared_ownership_wrapper(leaf) || leaf == "Sender"
-                {
-                    return CloneFact::Clone;
-                }
-                if crate::type_classification::is_std_non_auto_debug_clone_type(leaf) {
-                    return CloneFact::NotClone;
-                }
-                let head = if STD_CLONE_WHEN_ARGS_ARE.contains(&leaf) {
-                    CloneFact::Clone
-                } else {
-                    self.named_clone_fact(leaf, depth)
-                };
-                // a derived `Clone` on a generic type holds when its arguments are Clone
+                // a `Clone` derived or declared on a generic type holds when its arguments are Clone
+                let head = self.named_clone_fact(leaf, depth);
                 CloneFact::all(std::iter::once(head).chain(args.iter().map(rec)))
             }
             Type::Custom(name) => {
@@ -161,11 +143,13 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    /// A generic parameter is Clone when its declared bounds say so (`T: Clone`, `T: Copy`).
+    /// A generic parameter is Clone when its declared bounds say so (`T: Clone`, `T: Copy`), on the function or on the
+    /// impl block around it.
     fn generic_clone_fact(&self, name: &str) -> CloneFact {
         let bounded = self
             .current_function_type_bounds
             .iter()
+            .chain(self.idiom.impl_type_bounds.iter())
             .filter(|(n, _)| n == name)
             .flat_map(|(_, bounds)| bounds.iter())
             .any(|b| {
@@ -181,9 +165,10 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
-    /// A named type: an alias is its target; a crate enum always derives `Clone`; a crate struct derives it when it is
-    /// listed or no field precludes the auto-derive; a hand-written `impl Clone` is Clone; a scanned runtime type is
-    /// Clone unless the runtime registry lists it as not Clone. Anything else is unknown.
+    /// A named type, the crate's own declarations first: an alias is its target; a hand-written `impl Clone` is Clone; a
+    /// crate enum always derives `Clone`; a crate struct derives it when it is listed or no field precludes the
+    /// auto-derive. Then the std surface: a type it declares `clone` on is Clone. Then the runtime: a scanned runtime
+    /// type is Clone unless the runtime registry lists it as not Clone. Anything else is unknown.
     fn named_clone_fact(&self, leaf: &str, depth: usize) -> CloneFact {
         let decls = &self.idiom.clone_decls;
         if let Some(target) = decls.aliases.get(leaf) {
@@ -201,6 +186,9 @@ impl<'ast> CodeGenerator<'ast> {
             } else {
                 CloneFact::Clone
             };
+        }
+        if self.core_surface().has(leaf, "clone") {
+            return CloneFact::Clone;
         }
         if crate::type_classification::is_std_non_auto_debug_clone_type(leaf)
             || self.type_is_runtime_non_clone(&Type::Custom(leaf.to_string()))
@@ -239,25 +227,6 @@ impl<'ast> CodeGenerator<'ast> {
             Type::FunctionPointer { params, .. } => Some(params.as_slice()),
             _ => None,
         }
-    }
-
-    /// The adapter's closure type is not declared, so the element's references are unknown: an owned formal cannot be
-    /// realized without guessing. A shared formal takes the element as it is.
-    pub(in crate::codegen::rust) fn report_unknown_adapter_element(
-        &self,
-        callee: &str,
-        formal: &Type,
-        method: &str,
-    ) {
-        if matches!(formal, Type::Reference(_) | Type::MutableReference(_))
-            || crate::codegen::rust::types::is_windjammer_text_type(formal)
-        {
-            return;
-        }
-        let msg = format!(
-            "function pointer `{callee}` is passed to `{method}`, whose element type is not known here; wrap it in a closure that names the element"
-        );
-        self.report_boundary_error(msg);
     }
 
     /// Realize `elem` (the adapter's element binding, declared `elem_decl`) for parameter `index` of the fn-pointer
@@ -301,14 +270,7 @@ impl<'ast> CodeGenerator<'ast> {
                 self.report_boundary_error(msg);
                 elem.to_string()
             }
-            ArgAdapt::UnknownClone => {
-                let ty = self.type_to_rust(base);
-                let msg = format!(
-                    "function pointer `{callee}` takes its parameter {index} as an owned `{ty}`, but the iterator hands it a borrowed element and the declarations do not say whether `{ty}` is Clone: declare `fn(&{ty})`, add a `Clone` bound or derive, or iterate by value"
-                );
-                self.report_boundary_error(msg);
-                elem.to_string()
-            }
+            ArgAdapt::Undecided => elem.to_string(),
         }
     }
 
@@ -367,10 +329,10 @@ mod tests {
     }
 
     #[test]
-    fn unknown_clone_fact_is_reported_not_assumed() {
+    fn undecided_clone_fact_passes_the_argument_as_written() {
         assert_eq!(
             owned_param_from_borrowed_arg(&item(), 1, &item(), false, CloneFact::Unknown),
-            ArgAdapt::UnknownClone
+            ArgAdapt::Undecided
         );
         // an owned element never needs the fact
         assert_eq!(

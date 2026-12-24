@@ -8,7 +8,6 @@
 
 use crate::ir::stdlib_tables::{surface_type_name, CoreSurface, ITERATOR};
 use crate::parser::{Expression, Type};
-use crate::typing::core_surface::is_element_container;
 
 use crate::codegen::rust::CodeGenerator;
 
@@ -22,19 +21,6 @@ const TEXT: &str = "String";
 pub(in crate::codegen::rust) struct BoundParams {
     types: Vec<(String, Option<Type>)>,
     depths: Vec<(String, Option<usize>)>,
-    unknown: Vec<(String, Option<String>)>,
-}
-
-/// What the receiver method's own declaration says about the closure it is handed.
-#[derive(Debug, Clone, PartialEq)]
-pub(in crate::codegen::rust) enum ClosureElement {
-    /// The declared parameter types of the closure (`Option<T>::map`: `fn(T)`, an owned `T`; `Iterator::filter`
-    /// over `Vec<T>::iter`: `fn(&&T)`).
-    Declared(Vec<Type>),
-    /// An iterator adapter whose item type cannot be resolved here: the element's references are unknown.
-    UnknownIteratorElement,
-    /// Not an iterator adapter and no surface declaration for the receiver: the closure takes what the callee declares.
-    Undeclared,
 }
 
 fn is_iterator(t: &Type) -> bool {
@@ -99,7 +85,16 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// The `Iterator<Item>` type an expression evaluates to, typed from the declarations call by call.
     fn iterator_type_of(&self, expr: &Expression<'ast>, surface: &CoreSurface) -> Option<Type> {
-        let Expression::MethodCall { object, method, type_args, .. } = expr else { return None };
+        let Expression::MethodCall {
+            object,
+            method,
+            type_args,
+            arguments,
+            ..
+        } = expr
+        else {
+            return None;
+        };
         if !self.surface_declares_chain_method(method) {
             return None;
         }
@@ -119,8 +114,89 @@ impl<'ast> CodeGenerator<'ast> {
                 Self::inserted_iterator_type(&collection, surface)?
             }
         };
-        let ret = surface.method_signature(&recv, method, &turbofish)?.ret?;
+        let mut ret = surface.method_signature(&recv, method, &turbofish)?.ret?;
+        if !is_closed(&ret) && turbofish.is_empty() {
+            // `map<U>(f: fn(T) -> U)`: U is the result type the argument declares.
+            let generics =
+                self.method_generics_from_arguments(&recv, method, arguments, surface)?;
+            ret = surface.method_signature(&recv, method, &generics)?.ret?;
+        }
         (is_iterator(&ret) && is_closed(&ret)).then_some(ret)
+    }
+
+    /// A method's own generics (`map<U>`) read from the declared result types of its callable arguments, when no
+    /// turbofish fixes them. `None` unless every generic is fixed this way.
+    fn method_generics_from_arguments(
+        &self,
+        recv: &Type,
+        method: &str,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        surface: &CoreSurface,
+    ) -> Option<Vec<Type>> {
+        let (_, method_generics, _, _) = surface.declared(surface_type_name(recv)?, method)?;
+        if method_generics.is_empty() {
+            return None;
+        }
+        let sig = surface.method_signature(recv, method, &[])?;
+        let mut bound: Vec<(String, Type)> = Vec::new();
+        for (param, (_, arg)) in sig.params.iter().zip(arguments) {
+            if let (
+                Type::FunctionPointer {
+                    return_type: Some(declared),
+                    ..
+                },
+                Some(actual),
+            ) = (param, self.callable_result_type(arg))
+            {
+                bind_generics(declared, &actual, &method_generics, &mut bound);
+            }
+        }
+        method_generics
+            .iter()
+            .map(|g| bound.iter().find(|(n, _)| n == g).map(|(_, t)| t.clone()))
+            .collect()
+    }
+
+    /// The result type a callable argument declares: a fn-pointer binding's or a function's declared return type, or the
+    /// type of a closure body that reads no binding the closure parameters could shadow.
+    fn callable_result_type(&self, arg: &Expression<'ast>) -> Option<Type> {
+        match arg {
+            Expression::Identifier { name, .. } => {
+                let local = self.local_var_types.get(name.as_str()).or_else(|| {
+                    self.current_function_params
+                        .iter()
+                        .find(|p| p.name == *name)
+                        .map(|p| &p.type_)
+                });
+                match local {
+                    Some(Type::FunctionPointer { return_type, .. }) => {
+                        return_type.as_deref().cloned()
+                    }
+                    Some(_) => None,
+                    None => self
+                        .signature_registry
+                        .get_signature(name)
+                        .and_then(|sig| sig.return_type.clone()),
+                }
+            }
+            Expression::Closure {
+                parameters, body, ..
+            } => {
+                let shadows = parameters.iter().any(|p| {
+                    let name = Self::closure_param_binding_name(p);
+                    self.local_var_types.contains_key(name.as_str())
+                        || self
+                            .current_function_params
+                            .iter()
+                            .any(|fp| fp.name == name)
+                });
+                if shadows {
+                    return None;
+                }
+                self.infer_expression_type(body).filter(is_closed)
+            }
+            _ => None,
+        }
     }
 
     /// The declared parameter types of the closure passed as argument `arg_index` of `object.method(..)`, when the
@@ -146,66 +222,33 @@ impl<'ast> CodeGenerator<'ast> {
     /// The closure parameters of argument `arg_index` of `object.method(..)`, read from the receiver method's own
     /// declaration. An iterator adapter is typed through its chain; a surface type that declares the method itself
     /// (`Option<T>::map(f: fn(T) -> U)`, `Result<T, E>::and_then`, `Vec<T>::retain(f: fn(&T) -> bool)`) gives the
-    /// closure exactly what it declares, so `opt.map(f)` hands `f` an owned `T`. Only a receiver known to be an iterator
-    /// chain whose item type cannot be resolved is `UnknownIteratorElement`.
+    /// closure exactly what it declares, so `opt.map(f)` hands `f` an owned `T`. `None` when nothing declares it.
     pub(in crate::codegen::rust) fn closure_params_by_declaration(
         &self,
         object: &Expression<'ast>,
         method: &str,
         arg_index: usize,
         receiver: &Option<Type>,
-    ) -> ClosureElement {
+    ) -> Option<Vec<Type>> {
         if let Some(tys) = self.adapter_closure_param_types(object, method, arg_index, receiver) {
-            return ClosureElement::Declared(tys);
+            return Some(tys);
         }
         let surface = self.core_surface();
-        if let Some(recv) = receiver.as_ref() {
-            if let Some(name) = surface_type_name(recv) {
-                if name != ITERATOR && surface.has(name, method) {
-                    return match surface
-                        .method_signature(recv, method, &[])
-                        .and_then(|sig| sig.params.get(arg_index).cloned())
-                    {
-                        Some(Type::FunctionPointer { params, .. }) => {
-                            ClosureElement::Declared(params)
-                        }
-                        _ => ClosureElement::Undeclared,
-                    };
-                }
-            }
+        let recv = receiver.as_ref()?;
+        let name = surface_type_name(recv)?;
+        if name == ITERATOR || !surface.has(name, method) {
+            return None;
         }
-        if self.receiver_is_iterator_chain(object, method, receiver, surface) {
-            ClosureElement::UnknownIteratorElement
-        } else {
-            ClosureElement::Undeclared
-        }
-    }
-
-    /// Whether `object.method(..)` is an iterator adapter call: `Iterator` itself declares `method`, and the receiver is a
-    /// sequence (iterated through the inserted `.iter()`), an iterator, or the result of a declared iterator producer
-    /// (`v.iter()`, `s.chars()`, `v.into_iter().filter(..)`).
-    fn receiver_is_iterator_chain(
-        &self,
-        object: &Expression<'ast>,
-        method: &str,
-        receiver: &Option<Type>,
-        surface: &CoreSurface,
-    ) -> bool {
-        if !surface.has(ITERATOR, method) {
-            return false;
-        }
-        if receiver
-            .as_ref()
-            .and_then(surface_type_name)
-            .is_some_and(is_element_container)
-            || Self::is_collection_literal_expr(object)
+        match surface
+            .method_signature(recv, method, &[])?
+            .params
+            .get(arg_index)?
         {
-            return true;
+            Type::FunctionPointer { params, .. } if params.iter().all(is_closed) => {
+                Some(params.clone())
+            }
+            _ => None,
         }
-        matches!(object, Expression::MethodCall { method: producer, .. }
-        if [ITERATOR, COLLECTION, TEXT].iter().any(|t| {
-            surface.declared(t, producer).and_then(|(_, _, _, ret)| ret).is_some_and(|ret| is_iterator(&ret))
-        }))
     }
 
     /// True when `receiver.method(|x| ..)` gets `.iter()` inserted and the adapter's declared closure takes the element only.
@@ -223,29 +266,9 @@ impl<'ast> CodeGenerator<'ast> {
     /// The closure's parameters take the declared types of the adapter's closure: record them (`x: &T`,
     /// `n: &&T`) so field reads have a type and operators dereference to the value.
     pub(super) fn bind_element_param_types(&mut self, object: &Expression<'ast>, method: &str, arg_index: usize, arg: &Expression<'ast>, receiver: &Option<Type>) -> BoundParams {
-        let mut bound = BoundParams { types: Vec::new(), depths: Vec::new(), unknown: Vec::new() };
+        let mut bound = BoundParams { types: Vec::new(), depths: Vec::new() };
         let Expression::Closure { parameters, .. } = arg else { return bound };
-        let Some(declared) = self.adapter_closure_param_types(object, method, arg_index, receiver) else {
-            // An iterator adapter whose item type is unknown: its parameters are marked, so a fn-pointer call that
-            // feeds one to an owned formal is reported instead of spelled by guess.
-            let unknown_item =
-                self.receiver_is_iterator_chain(object, method, receiver, self.core_surface());
-            for p in parameters.iter() {
-                let name = Self::closure_param_binding_name(p);
-                let before = if unknown_item {
-                    self.idiom
-                        .unknown_adapter_element_params
-                        .insert(name.clone(), method.to_string())
-                } else {
-                    // not an adapter's item: it shadows an outer parameter of the same name
-                    self.idiom.unknown_adapter_element_params.remove(&name)
-                };
-                if unknown_item || before.is_some() {
-                    bound.unknown.push((name, before));
-                }
-            }
-            return bound;
-        };
+        let Some(declared) = self.adapter_closure_param_types(object, method, arg_index, receiver) else { return bound };
         if declared.len() != parameters.len() {
             return bound;
         }
@@ -256,10 +279,6 @@ impl<'ast> CodeGenerator<'ast> {
             let (depth, _) = reference_depth(&ty);
             let before_depth = self.idiom.adapter_closure_param_depth.insert(name.clone(), depth);
             bound.depths.push((name.clone(), before_depth));
-            // a declared element shadows an outer closure's parameter of the same name whose element was unknown
-            if let Some(outer) = self.idiom.unknown_adapter_element_params.remove(&name) {
-                bound.unknown.push((name.clone(), Some(outer)));
-            }
             let before = self.local_var_types.insert(name.clone(), ty);
             bound.types.push((name, before));
         }
@@ -279,11 +298,42 @@ impl<'ast> CodeGenerator<'ast> {
                 None => self.idiom.adapter_closure_param_depth.remove(&name),
             };
         }
-        for (name, before) in bound.unknown.into_iter().rev() {
-            match before {
-                Some(m) => self.idiom.unknown_adapter_element_params.insert(name, m),
-                None => self.idiom.unknown_adapter_element_params.remove(&name),
-            };
+    }
+}
+
+/// Bind the method generics `generics` that `pattern` names to the parts of `actual` in the same position.
+fn bind_generics(
+    pattern: &Type,
+    actual: &Type,
+    generics: &[String],
+    out: &mut Vec<(String, Type)>,
+) {
+    match (pattern, actual) {
+        (Type::Generic(g) | Type::Custom(g), _) if generics.contains(g) => {
+            if !out.iter().any(|(n, _)| n == g) {
+                out.push((g.clone(), actual.clone()));
+            }
         }
+        (Type::Reference(p), Type::Reference(a))
+        | (Type::MutableReference(p), Type::MutableReference(a))
+        | (Type::Option(p), Type::Option(a))
+        | (Type::Vec(p), Type::Vec(a)) => bind_generics(p, a, generics, out),
+        (Type::Result(p, pe), Type::Result(a, ae)) => {
+            bind_generics(p, a, generics, out);
+            bind_generics(pe, ae, generics, out);
+        }
+        (Type::Parameterized(pn, ps), Type::Parameterized(an, as_))
+            if pn == an && ps.len() == as_.len() =>
+        {
+            for (p, a) in ps.iter().zip(as_) {
+                bind_generics(p, a, generics, out);
+            }
+        }
+        (Type::Tuple(ps), Type::Tuple(as_)) if ps.len() == as_.len() => {
+            for (p, a) in ps.iter().zip(as_) {
+                bind_generics(p, a, generics, out);
+            }
+        }
+        _ => {}
     }
 }
