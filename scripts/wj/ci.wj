@@ -955,6 +955,34 @@ fn job_trailers(b: JobBase) -> string {
     BASE_TRAILER + ": " + b.mb + "\n" + INTRODUCE_TRAILER + ": " + (if b.allow_introduce { "yes" } else { "no" })
 }
 
+// A ref named like the base branch counts as the trunk only when it is a local branch or its remote is the canonical repository (a remote
+// whose url is a windjammerdev or jeffreyfriedman windjammer repo, or one marked `git config remote.NAME.wj-trunk true`). A ref of the
+// same name on any other remote (a contributor's fork, a scratch remote) can sit on a member commit, and the "nearest merge base" rule would
+// then make that member the merge base; such refs are ignored.
+fn trunk_ref_trusted(repo: string, refname: string) -> bool {
+    if !refname.starts_with("refs/remotes/") {
+        return true
+    }
+    let rest = refname[13..refname.len()].to_string()
+    let parts = strings.split(rest, "/")
+    if parts.len() < 2 {
+        return false
+    }
+    let remote = parts[0]
+    if strings.trim(git_in(repo, "config --get remote." + remote + ".wj-trunk").out) == "true" {
+        return true
+    }
+    let url = strings.trim(git_in(repo, "config --get remote." + remote + ".url").out)
+    for slug in ["windjammerdev/windjammer", "jeffreyfriedman/windjammer"] {
+        for pre in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
+            if url == pre + slug || url == pre + slug + ".git" {
+                return true
+            }
+        }
+    }
+    false
+}
+
 // The PR's merge base with the base branch (cfg.base_ref). The AUTOMATIC base always comes from every ref that tracks the branch
 // (refs/heads/B, refs/remotes/*/B): the nearest of their merge bases (every other candidate's merge base is its ancestor);
 // unrelated histories (a scrubbed public remote) have none and drop out; divergent candidates are refused. `forced` (--base REF)
@@ -970,7 +998,7 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
         return Err("git for-each-ref failed in " + repo + ": " + strings.trim(o.err))
     }
     for r in strings.split_lines(strings.trim(o.out)) {
-        if r.len() > 0 {
+        if r.len() > 0 && trunk_ref_trusted(repo, r) {
             cands.push(r)
         }
     }
@@ -3383,7 +3411,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("pb1", "--base naming a NEARER commit (the PR head) never turns the opt-in on", 0, if near.mb == w2sha && !near.allow_introduce { 0 } else { 1 }, near.mb) && ok
         run(env + "git reset -q --hard " + w.sha)
         // an unrelated history under refs/remotes (a stale public snapshot) has no merge base and is skipped; a nearer one wins
-        run(env + "t=$(git commit-tree $(git mktree </dev/null) -m stale) && git update-ref refs/remotes/pub/next/v0.50.0 $t && git update-ref refs/remotes/o/next/v0.50.0 " + w.sha)
+        run(env + "t=$(git commit-tree $(git mktree </dev/null) -m stale) && git update-ref refs/remotes/pub/next/v0.50.0 $t && git update-ref refs/remotes/o/next/v0.50.0 " + w.sha + " && git config remote.pub.wj-trunk true && git config remote.o.wj-trunk true")
         let jb3 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: true, from: "" }
         ok = show("pb1", "an unrelated ref drops out, the nearest merge base (refs/remotes/o) wins", 0, if jb3.mb == w.sha && jb3.from == "refs/remotes/o/next/v0.50.0" && !jb3.allow_introduce { 0 } else { 1 }, jb3.mb + " " + jb3.from) && ok
         let forced = job_base(w.src, w.sha, w.cfg.base_ref, "refs/remotes/pub/next/v0.50.0")
@@ -3417,6 +3445,20 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("pb1", "a linux job is not given the cheap steps", 0, if with_full_steps_for("linux", lm, w.src, s3) == Ok(lm) { 0 } else { 1 }, "") && ok
         let tm = matrix_for("tests:a_test") ?? "{}"
         ok = show("pb1", "a tests: job is not given suite steps", 0, if with_per_pr_steps(tm, w.src, s2) == tm { 0 } else { 1 }, "") && ok
+        drop_world(w)
+        return ok
+    }
+    if name == "pb3" {
+        // a ref named like the base branch on a remote that is not the canonical repository must not become the merge base
+        let w = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let env = "cd " + quote(w.src) + " && "
+        let base = out_of("git -C " + quote(w.src) + " rev-parse next/v0.50.0")
+        run(env + "git update-ref refs/remotes/fork/next/v0.50.0 " + w.sha + " && git config remote.fork.url https://github.com/someone/windjammer.git")
+        let jb = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        let mut ok = show("pb3", "a member commit on a foreign remote's next/v0.50.0 is ignored: the merge base stays the trunk's", 0, if jb.mb == base && jb.from == "refs/heads/next/v0.50.0" { 0 } else { 1 }, "mb " + jb.mb + " from " + jb.from)
+        run(env + "git config remote.fork.url https://github.com/windjammerdev/windjammer.git")
+        let jb2 = job_base(w.src, w.sha, w.cfg.base_ref, "") ?? JobBase { mb: "", allow_introduce: false, from: "" }
+        ok = show("pb3", "control: the same ref on the canonical repository's remote is trusted (nearest wins)", 0, if jb2.mb == w.sha { 0 } else { 1 }, "mb " + jb2.mb + " from " + jb2.from) && ok
         drop_world(w)
         return ok
     }
@@ -3507,7 +3549,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "sc1", "sp1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1"]
+    ["e1", "b0", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8i", "g8j", "g8k", "g8l", "g8m", "g8n", "g8o", "o1", "o3", "z1", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "pb3", "l1", "l2", "h1", "sc1", "sp1", "e2", "e3", "e4", "h2", "pd1", "pm1", "bwg6", "g8p", "g8q", "hc1", "hc2", "hs1"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
