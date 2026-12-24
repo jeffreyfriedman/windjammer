@@ -1,0 +1,2 @@
+# PLANTED (CI proof, reverted in the next commit)
+examine_globs = ["planted/no_such_dir/**/*.rs"]

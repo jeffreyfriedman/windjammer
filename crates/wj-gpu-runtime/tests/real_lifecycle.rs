@@ -155,3 +155,10 @@ fn eight_devices_dropped_at_once_are_all_destroyed() {
         after.outside_lock
     );
 }
+
+// PLANTED FAILURE (CI proof, reverted in the next commit): compiled only with the lavapipe job's feature
+#[cfg(feature = "software-adapter-for-tests")]
+#[test]
+fn planted_real_path_failure_for_ci_proof() {
+    assert!(std::env::var("PLANTED_NEVER_SET").is_ok(), "planted failure: wj-gpu-lavapipe must go red");
+}

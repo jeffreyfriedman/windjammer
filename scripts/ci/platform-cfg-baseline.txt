@@ -50,3 +50,4 @@ c|src/cli/run_exe.rs|impl RunExe::command|cfg!|windows
 c|src/embedded_assets.rs|no_file_system|cfg!|target_arch = "wasm32"
 c|src/interpreter/sched.rs|impl Sched::new|cfg!|target_arch = "wasm32"
 c|src/toolchain/doctor.rs|find_on_path|cfg!|windows
+b|src/main.rs|planted_for_ci_proof|let|unix
