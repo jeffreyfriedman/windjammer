@@ -6,7 +6,7 @@ mod plain_paths;
 use plain_paths::file_url;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use windjammer::package::graph::{cache_ignore_warning, resolve};
+use windjammer::package::graph::{cache_ignore_warning, cache_key, resolve};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git").current_dir(dir).args(["-c", "user.email=t@t", "-c", "user.name=t"]).args(args).output().unwrap();
@@ -277,7 +277,7 @@ fn git_dep_export_ignores_attributes_so_the_tree_matches_the_lock() {
     assert_eq!(std::fs::read_to_string(root.join("skipped.txt")).unwrap(), "kept\n");
     assert_eq!(std::fs::read_to_string(root.join("stamp.txt")).unwrap(), "$Format:%H$\n");
     let bare = n[0].git_dir.clone().unwrap();
-    assert_eq!(std::fs::read_to_string(bare.join("info/attributes")).unwrap(), "* -export-subst -export-ignore\n");
+    assert_eq!(std::fs::read_to_string(bare.join("info/attributes")).unwrap(), "* -export-subst -export-ignore -text -ident -filter !working-tree-encoding\n");
     let _ = url;
 }
 
@@ -573,4 +573,48 @@ fn git_dep_export_keeps_line_ends_whatever_the_git_config() {
             assert_eq!(got, "a\nb\n", "{f}: autocrlf={autocrlf} eol={eol}");
         }
     }
+}
+
+/// The dependency's own `.gitattributes` cannot convert the exported files: the export is what the lock names.
+#[test]
+fn git_dep_export_applies_no_content_conversion() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    write(r, "lib/.gitattributes", "eol.txt text eol=crlf\nid.txt ident\nfilter.txt filter=up\nenc.txt working-tree-encoding=UTF-16LE\n");
+    write(r, "lib/eol.txt", "a\nb\n");
+    write(r, "lib/id.txt", "$Id$\n");
+    write(r, "lib/filter.txt", "a\nb\n");
+    write(r, "lib/enc.txt", "a\0\n\0b\0\n\0"); // UTF-16LE; committed as "a\nb\n"
+    setup(r);
+    let n = resolve(&r.join("app")).unwrap();
+    // a filter driver the user has configured; its output is git's version line
+    git(n[0].git_dir.as_ref().unwrap(), &["config", "filter.up.smudge", "git version"]);
+    std::fs::remove_dir_all(r.join("app/.wj-cache/git-src")).unwrap();
+    let n = resolve(&r.join("app")).unwrap();
+    let root = n[0].root.clone().unwrap();
+    for (f, want) in [("eol.txt", "a\nb\n"), ("id.txt", "$Id$\n"), ("filter.txt", "a\nb\n"), ("enc.txt", "a\nb\n")] {
+        assert_eq!(std::fs::read_to_string(root.join(f)).unwrap(), want, "{f}");
+    }
+}
+
+/// An export made before the line ends were pinned (`<key>-<shortrev>`, no format suffix) is not reused.
+#[test]
+fn git_dep_export_of_an_older_format_is_not_reused() {
+    if !have_git() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let r = d.path();
+    let url = setup(r);
+    let n = resolve(&r.join("app")).unwrap();
+    let rev = n[0].rev.clone().unwrap();
+    let old = r.join("app/.wj-cache/git-src").join(format!("{}-{}", cache_key(&url).unwrap(), &rev[..12]));
+    std::fs::remove_dir_all(r.join("app/.wj-cache/git-src")).unwrap();
+    write(&old, "src/lib.wj", "pub fn v() -> int { 1 }\r\n");
+    let n = resolve(&r.join("app")).unwrap();
+    let got = std::fs::read_to_string(n[0].root.as_ref().unwrap().join("src/lib.wj")).unwrap();
+    assert_eq!(got, "pub fn v() -> int { 1 }\n");
 }
