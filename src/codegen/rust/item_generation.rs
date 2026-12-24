@@ -1093,6 +1093,12 @@ impl<'ast> CodeGenerator<'ast> {
 
         self.current_impl_generic_type_params =
             codegen_helpers::impl_block_type_param_names(impl_block);
+        self.current_impl_declared_bounds = impl_block
+            .type_params
+            .iter()
+            .map(|p| (p.name.clone(), p.bounds.clone()))
+            .chain(impl_block.where_clause.iter().cloned())
+            .collect();
 
         for func in &impl_block.functions {
             self.register_impl_ast_method_formals(&impl_block.type_name, func);
@@ -1217,6 +1223,7 @@ impl<'ast> CodeGenerator<'ast> {
         self.current_impl_instance_methods.clear();
         self.current_impl_consuming_self_methods.clear();
         self.current_impl_generic_type_params.clear();
+        self.current_impl_declared_bounds.clear();
         self.in_wasm_bindgen_impl = old_in_wasm_impl;
         self.in_trait_impl = old_in_trait_impl;
         self.current_trait_impl_name = old_trait_impl_name;
