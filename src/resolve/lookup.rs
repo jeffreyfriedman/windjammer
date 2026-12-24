@@ -26,20 +26,83 @@ type Guard = Vec<(DefId, String, Ns)>;
 /// A lookup answer per name, keyed by (module, namespace, `explicit_only`): a hit borrows the name and allocates nothing.
 type ByName<T> = HashMap<String, HashMap<(DefId, Ns, bool), T>>;
 
+/// The guard positions a computation cut at (read a key on the guard as empty) or leaned on through an answer it read
+/// that did: sorted, without repeats. Positions are only compared with the guard as it stands; a position whose frame
+/// has closed is never read as a live one (`Reuse`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Cuts(Vec<usize>);
+
+impl Cuts {
+    fn add(&mut self, at: usize) {
+        if let Err(i) = self.0.binary_search(&at) {
+            self.0.insert(i, at);
+        }
+    }
+
+    fn join(&mut self, other: &Cuts) {
+        for &at in &other.0 {
+            self.add(at);
+        }
+    }
+
+    /// The cuts at frames below `slot`.
+    fn below(&self, slot: usize) -> Cuts {
+        Cuts(self.0.iter().copied().take_while(|&at| at < slot).collect())
+    }
+
+    fn lowest(&self) -> Option<usize> {
+        self.0.first().copied()
+    }
+
+    fn highest(&self) -> Option<usize> {
+        self.0.last().copied()
+    }
+}
+
+/// When an answer may be read again instead of computed: recorded with the answer when its component is answered,
+/// and changed only when a frame it leans on closes. Nothing is inferred later from guard positions whose frames have
+/// closed and been reused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reuse {
+    /// Not answered yet: the module is on the solve's stack (Tarjan), its key on the guard.
+    Open,
+    /// No cut: the same from any guard.
+    Always,
+    /// Cut only at its own frames (a cycle back to one of its keys): what a fresh lookup computes. A caller with keys
+    /// on the guard may stand on that cycle and see it cut elsewhere, so it is read only from an empty guard.
+    FromEmptyGuard,
+    /// Cut only at frames still open below its own, the highest at this guard position: read while that frame (and so
+    /// every frame below it) is open, and the reader inherits the cuts.
+    WhileOpen(usize),
+    /// Never read again: it cut at an open ancestor and at its own frames (once those close, no guard state matches
+    /// the one it was computed under), or a frame it leaned on has closed.
+    Never,
+}
+
+impl Reuse {
+    /// The reuse of an answer computed with its key at guard position `slot` and cut at `cuts`.
+    fn of(cuts: &Cuts, slot: usize) -> Reuse {
+        match (cuts.lowest(), cuts.highest()) {
+            (Some(low), _) if low >= slot => Reuse::FromEmptyGuard,
+            (_, Some(high)) if high < slot => Reuse::WhileOpen(high),
+            (Some(_), _) => Reuse::Never,
+            (None, _) => Reuse::Always,
+        }
+    }
+}
+
 /// The memo of `lookup_in_module` (docs/design/resolve-lookup-memo.md). Glob imports are solved per strongly connected
 /// component of the glob graph, so each (module, name, namespace) is computed once.
 pub(crate) struct LookupMemo {
-    /// Answers that do not depend on the cycle guard, with whether their computation came back to one of their own
-    /// keys (`cyclic`). An acyclic answer is the same from any caller. A cyclic one is what a fresh lookup computes,
-    /// but a caller with keys on the guard can stand on that cycle and see it cut elsewhere, so it is read only from
-    /// an empty guard; other callers compute it again.
+    /// Answers kept for good (`Reuse::Always`, `cyclic` false; `Reuse::FromEmptyGuard`, `cyclic` true). An acyclic
+    /// answer is the same from any caller; a cyclic one is read only from an empty guard, and other callers compute it
+    /// again.
     done: RefCell<ByName<(Vec<Found>, bool)>>,
-    /// Answers that depend on a cycle cut at guard position `floor` (a key still open below their own): valid while
-    /// that guard frame is live, dropped when the component that owns the frame is answered or its solve ends.
-    provisional: RefCell<ByName<(Vec<Found>, usize)>>,
-    /// The lowest guard position a cycle cut (or a provisional answer) reached in the current measurement
-    /// (`floor_of`).
-    cut_floor: Cell<usize>,
+    /// Answers that lean on cuts at open frames below their own (`Reuse::WhileOpen`): valid while the highest of those
+    /// frames is open, dropped when it closes. A lookup that reads one inherits its cuts.
+    provisional: RefCell<ByName<(Vec<Found>, Cuts)>>,
+    /// The cuts of the current measurement (`cuts_of`).
+    cuts: RefCell<Cuts>,
     /// Lookups computed (not answered from the memo): the bound the must-fail test pins.
     pub(crate) computed: Cell<u64>,
 }
@@ -49,7 +112,7 @@ impl Default for LookupMemo {
         LookupMemo {
             done: Default::default(),
             provisional: Default::default(),
-            cut_floor: Cell::new(usize::MAX),
+            cuts: Default::default(),
             computed: Cell::new(0),
         }
     }
@@ -61,18 +124,17 @@ impl LookupMemo {
         self.provisional.borrow_mut().clear();
     }
 
-    fn cut_at(&self, at: usize) {
-        self.cut_floor.set(self.cut_floor.get().min(at));
+    fn cut_at(&self, cuts: &Cuts) {
+        self.cuts.borrow_mut().join(cuts);
     }
 
-    /// Run `f` and return the lowest guard position its cuts reached (`usize::MAX`: none). The enclosing measurement
-    /// still sees them.
-    fn floor_of<T>(&self, f: impl FnOnce() -> T) -> (T, usize) {
-        let outer = self.cut_floor.replace(usize::MAX);
+    /// Run `f` and return the cuts it made. The enclosing measurement still sees them.
+    fn cuts_of<T>(&self, f: impl FnOnce() -> T) -> (T, Cuts) {
+        let outer = self.cuts.replace(Cuts::default());
         let out = f();
-        let floor = self.cut_floor.get();
-        self.cut_floor.set(outer.min(floor));
-        (out, floor)
+        let inner = self.cuts.replace(outer);
+        self.cut_at(&inner);
+        (out, inner)
     }
 
     /// Drop the provisional answers that lean on guard position `from` or above: those frames are gone.
@@ -80,37 +142,40 @@ impl LookupMemo {
         let mut prov = self.provisional.borrow_mut();
         if !prov.is_empty() {
             for by_key in prov.values_mut() {
-                by_key.retain(|_, (_, f)| *f < from);
+                by_key.retain(|_, (_, cuts)| cuts.highest().is_some_and(|high| high < from));
             }
             prov.retain(|_, by_key| !by_key.is_empty());
         }
     }
 
-    /// Keep the answers of a component whose key sits at guard position `slot` and whose cuts reached `floor` at the
-    /// lowest. Cut at or above its own slot (or not at all), the answer leans on nothing still open below it: it is
-    /// filed for good. Cut below its slot, it leaned on an open ancestor: provisional at that floor.
+    /// Keep the answers of a component as its `reuse` allows: for good (`Always`, `FromEmptyGuard`), provisional at
+    /// its `cuts` (`WhileOpen`), or not at all (`Never`).
     fn keep(
         &self,
         name: &str,
         ns: Ns,
         explicit_only: bool,
-        slot: usize,
-        floor: usize,
+        reuse: Reuse,
+        cuts: &Cuts,
         answers: impl Iterator<Item = (DefId, Vec<Found>)>,
     ) {
-        if floor >= slot {
-            let cyclic = floor != usize::MAX;
-            let mut done = self.done.borrow_mut();
-            let by_key = done.entry(name.to_string()).or_default();
-            for (module, answer) in answers {
-                by_key.insert((module, ns, explicit_only), (answer, cyclic));
+        match reuse {
+            Reuse::Always | Reuse::FromEmptyGuard => {
+                let cyclic = reuse == Reuse::FromEmptyGuard;
+                let mut done = self.done.borrow_mut();
+                let by_key = done.entry(name.to_string()).or_default();
+                for (module, answer) in answers {
+                    by_key.insert((module, ns, explicit_only), (answer, cyclic));
+                }
             }
-        } else {
-            let mut prov = self.provisional.borrow_mut();
-            let by_key = prov.entry(name.to_string()).or_default();
-            for (module, answer) in answers {
-                by_key.insert((module, ns, explicit_only), (answer, floor));
+            Reuse::WhileOpen(_) => {
+                let mut prov = self.provisional.borrow_mut();
+                let by_key = prov.entry(name.to_string()).or_default();
+                for (module, answer) in answers {
+                    by_key.insert((module, ns, explicit_only), (answer, cuts.clone()));
+                }
             }
+            Reuse::Open | Reuse::Never => {}
         }
     }
 
@@ -129,14 +194,20 @@ impl LookupMemo {
                 return Some(hit.clone());
             }
         }
-        if let Some((hit, floor)) = self.provisional.borrow().get(name).and_then(|m| m.get(&k)) {
-            self.cut_at(*floor);
-            return Some(hit.clone());
+        let prov = self
+            .provisional
+            .borrow()
+            .get(name)
+            .and_then(|m| m.get(&k))
+            .cloned();
+        if let Some((hit, cuts)) = prov {
+            self.cut_at(&cuts);
+            return Some(hit);
         }
         let at = guard
             .iter()
             .position(|(m, n, s)| *m == module && *s == ns && n == name)?;
-        self.cut_at(at);
+        self.cuts.borrow_mut().add(at);
         Some(Vec::new())
     }
 }
@@ -146,8 +217,10 @@ struct GlobNode {
     module: DefId,
     /// The guard position of this node's key while its component is unanswered.
     slot: usize,
-    /// The lowest guard position its own visit and glob steps cut at; once answered, its component's floor.
-    floor: usize,
+    /// The cuts of its own visit and glob steps; once answered, its component's cuts.
+    cuts: Cuts,
+    /// Whether a later glob step of the same solve may read this node's answer (`Open` until it is answered).
+    reuse: Reuse,
     /// Items and named imports: when any, they shadow every glob and the node has no glob edges.
     direct: Vec<Found>,
     /// What each glob target gives, in `use` order.
@@ -155,7 +228,6 @@ struct GlobNode {
     /// The last glob of an external crate (`use std::*`), the fallback when no glob finds the name in the program.
     external: Option<Vec<String>>,
     low: usize,
-    on_stack: bool,
     component: usize,
     answer: Vec<Found>,
 }
@@ -235,11 +307,13 @@ impl<'a> Collected<'a> {
         let memo = &self.lookup_memo;
         let explicit_only = self.explicit_only.get();
         let here = guard.len();
-        let outer_floor = memo.cut_floor.replace(usize::MAX);
+        let outer = memo.cuts.replace(Cuts::default());
         let mut nodes: Vec<GlobNode> = Vec::new();
         let mut index_of: HashMap<DefId, usize> = HashMap::new();
         let mut stack: Vec<usize> = Vec::new();
         let mut components = 0usize;
+        // answered nodes whose answer leans on open frames (`Reuse::WhileOpen`): they expire when those frames close
+        let mut leaning: Vec<usize> = Vec::new();
         let root = self.glob_node(
             module,
             name,
@@ -257,16 +331,26 @@ impl<'a> Collected<'a> {
                     continue;
                 };
                 if let Some(&w) = index_of.get(&t) {
-                    nodes[v].steps[next] = Step::Node(w);
-                    if nodes[w].on_stack {
-                        nodes[v].low = nodes[v].low.min(w);
+                    // A node of this solve: on the stack, it is the same component (Tarjan); answered, its answer is
+                    // read only when its recorded reuse holds for the guard as it stands. A cyclic answer, or one whose
+                    // frames have closed, is computed again under this guard, like a memo entry `known` refuses.
+                    let reuse = nodes[w].reuse;
+                    match reuse {
+                        Reuse::Open => {
+                            nodes[v].steps[next] = Step::Node(w);
+                            nodes[v].low = nodes[v].low.min(w);
+                            continue;
+                        }
+                        Reuse::Always | Reuse::WhileOpen(_) => {
+                            nodes[v].steps[next] = Step::Node(w);
+                            continue;
+                        }
+                        Reuse::FromEmptyGuard | Reuse::Never => {}
                     }
-                    continue;
                 }
-                let (known, floor) =
-                    memo.floor_of(|| memo.known(t, name, ns, explicit_only, guard));
+                let (known, cuts) = memo.cuts_of(|| memo.known(t, name, ns, explicit_only, guard));
                 if let Some(found) = known {
-                    nodes[v].floor = nodes[v].floor.min(floor);
+                    nodes[v].cuts.join(&cuts);
                     nodes[v].steps[next] = Step::Found(found);
                 } else {
                     let w =
@@ -293,51 +377,63 @@ impl<'a> Collected<'a> {
             let id = components;
             components += 1;
             for &m in &members {
-                nodes[m].on_stack = false;
                 nodes[m].component = id;
             }
-            let (answer, mut floor) =
-                memo.floor_of(|| self.component_answer(&nodes, &members, id, name, ns, guard));
-            // The component's floor: its members' own cuts and those of the components its globs reach.
+            let (answer, mut cuts) =
+                memo.cuts_of(|| self.component_answer(&nodes, &members, id, name, ns, guard));
+            // The component's cuts: its members' own and those of the answers its globs read. Every one of those
+            // answers was valid for the guard when it was read: a tree edge's was computed right there, and a later
+            // edge reads only an answer whose reuse held.
             for &m in &members {
-                floor = floor.min(nodes[m].floor);
+                cuts.join(&nodes[m].cuts);
                 for step in &nodes[m].steps {
                     if let Step::Node(w) = step {
                         if nodes[*w].component != id {
-                            floor = floor.min(nodes[*w].floor);
+                            cuts.join(&nodes[*w].cuts);
                         }
                     }
                 }
             }
+            // Its reuse is decided now, against its own slot: a cut at or above it is at one of its own frames (or a
+            // frame of a lookup it made), a cut below it at a frame still open under it.
+            let slot = nodes[v].slot;
+            let reuse = Reuse::of(&cuts, slot);
             for &m in &members {
                 nodes[m].answer = answer.clone();
-                nodes[m].floor = floor;
+                nodes[m].cuts = cuts.clone();
+                nodes[m].reuse = reuse;
             }
             // The component is answered, and so is every node visited after its root: their keys leave the guard, so
             // a later named import back to one (a sibling's `use crate::b::g`) is no cycle and reads the kept answer
-            // instead of a cut. Answers that leaned on those frames go with them.
-            let slot = nodes[v].slot;
+            // instead of a cut. Answers that leaned on those frames expire with them, in the memo and in this solve.
             guard.truncate(slot);
             memo.drop_provisional_from(slot);
+            leaning.retain(|&n| {
+                let expired = matches!(nodes[n].reuse, Reuse::WhileOpen(high) if high >= slot);
+                if expired {
+                    nodes[n].reuse = Reuse::Never;
+                }
+                !expired
+            });
+            if let Reuse::WhileOpen(_) = reuse {
+                leaning.extend(members.iter().copied());
+            }
             memo.keep(
                 name,
                 ns,
                 explicit_only,
-                slot,
-                floor,
+                reuse,
+                &cuts,
                 members.iter().map(|&m| (nodes[m].module, answer.clone())),
             );
         }
         guard.truncate(here);
         // answers that leaned on this solve's guard frames are stale now
         memo.drop_provisional_from(here);
-        // the caller depends on a guard position below this solve only through the root's component
-        let floor = nodes[root].floor;
-        memo.cut_floor.set(if floor >= here {
-            outer_floor
-        } else {
-            outer_floor.min(floor)
-        });
+        // the caller depends on the guard below this solve only through the root's component
+        let below = nodes[root].cuts.below(here);
+        *memo.cuts.borrow_mut() = outer;
+        memo.cut_at(&below);
         nodes.swap_remove(root).answer
     }
 
@@ -358,7 +454,7 @@ impl<'a> Collected<'a> {
         memo.computed.set(memo.computed.get() + 1);
         let slot = guard.len();
         guard.push((module, name.to_string(), ns));
-        let ((direct, steps, external), floor) = memo.floor_of(|| {
+        let ((direct, steps, external), cuts) = memo.cuts_of(|| {
             let direct = self.lookup_direct(module, name, ns, guard);
             let (steps, external) = if direct.is_empty() {
                 self.glob_steps(module, name, ns, guard)
@@ -374,9 +470,9 @@ impl<'a> Collected<'a> {
             direct,
             steps,
             external,
-            floor,
+            cuts,
+            reuse: Reuse::Open,
             low: i,
-            on_stack: true,
             component: usize::MAX,
             answer: Vec::new(),
         });
@@ -1052,6 +1148,122 @@ mod memo_tests {
         let (root, a) = named_import_cycle_answers(false);
         assert_eq!(root, ["b::g", "crate::g"], "`g` from the root, after a");
         assert_eq!(a, ["b::g"], "`g` from a, looked up first");
+    }
+
+    /// The root t globs n, then s. n globs d; d imports `crate::k::g` by name and globs e; k globs d and f; s globs k;
+    /// e and f define `g`. k's glob of d meets d's named import back into k: a cycle through k, which t reaches at d
+    /// (through n) before it reaches k (through s).
+    fn named_import_cycle_behind_globs() -> Vec<ParsedFile<'static>> {
+        vec![
+            parsed(
+                &[],
+                "mod n\nmod d\nmod e\nmod k\nmod f\nmod s\nuse crate::n::*\nuse crate::s::*\nfn main() { }\n",
+            ),
+            parsed(&["n"], "use crate::d::*\n"),
+            parsed(&["d"], "use crate::k::g\nuse crate::e::*\n"),
+            parsed(&["e"], "pub fn g() { }\n"),
+            parsed(&["k"], "use crate::d::*\nuse crate::f::*\n"),
+            parsed(&["f"], "pub fn g() { }\n"),
+            parsed(&["s"], "use crate::k::*\n"),
+        ]
+    }
+
+    /// The seven modules of `named_import_cycle_behind_globs`, the root (t) first.
+    fn behind_globs_modules(c: &Collected<'_>) -> Vec<(&'static str, DefId)> {
+        let mut mods = vec![("t", c.root)];
+        for m in ["n", "d", "e", "k", "f", "s"] {
+            mods.push((m, c.defs.find_one(m).expect("module")));
+        }
+        mods
+    }
+
+    // Must-fail (at d6119c0, the `Step::Node` arm of `solve_globs` read an answered node and folded its floor, a guard
+    // position whose frame had closed): from t, d is answered first, cut at its own frame while k's nested solve
+    // stood on it, and filed cyclic `[f::g]`. s then visits k, whose glob of d read that answer and folded d's stale
+    // floor 2 against k's own slot 2: k was filed for good as `[f::g]`, where a fresh lookup of k cuts d's import at
+    // k and finds `[e::g, f::g]`. A cyclic answer is valid only for the guard it was computed under, so k must compute
+    // d again.
+    #[test]
+    fn a_cyclic_answer_from_earlier_in_a_solve_is_computed_again_by_a_module_on_its_cycle() {
+        let rp = resolve_program(&named_import_cycle_behind_globs());
+        let c = &rp.collected;
+        let k = c.defs.find_one("k").expect("k");
+        let k_fresh = ["e::g", "f::g"];
+        for (label, order) in [
+            ("k alone", vec![k]),
+            ("t, then k", vec![c.root, k]),
+            ("k, then t, then k", vec![k, c.root, k]),
+        ] {
+            c.lookup_memo.clear();
+            let mut last = Vec::new();
+            for m in order {
+                last = paths(c, &c.lookup(m, "g", Ns::Value));
+            }
+            assert_eq!(last, k_fresh, "`g` from k, lookup order: {label}");
+        }
+        c.lookup_memo.clear();
+        assert_eq!(
+            paths(c, &c.lookup(c.root, "g", Ns::Value)),
+            ["e::g", "f::g"],
+            "`g` from t"
+        );
+    }
+
+    // Must-fail as above: with the stale floor fold, t's solve files k and s as `[f::g]` for good, so in every order
+    // k and s answer `[f::g]` once t has been looked up (at the latest on the repeated pass), not `[e::g, f::g]`.
+    #[test]
+    fn a_named_import_cycle_behind_globs_answers_every_module_the_same_in_every_lookup_order() {
+        let rp = resolve_program(&named_import_cycle_behind_globs());
+        let c = &rp.collected;
+        let mods = behind_globs_modules(c);
+        // each module looked up alone, from an empty memo: what the guard walk answers
+        let fresh: Vec<Vec<String>> = mods
+            .iter()
+            .map(|&(_, m)| {
+                c.lookup_memo.clear();
+                paths(c, &c.lookup(m, "g", Ns::Value))
+            })
+            .collect();
+        let at = |name: &str| mods.iter().position(|(m, _)| *m == name).expect("module");
+        assert_eq!(fresh[at("k")], ["e::g", "f::g"], "`g` from k alone");
+        assert_eq!(fresh[at("s")], ["e::g", "f::g"], "`g` from s alone");
+        assert_eq!(fresh[at("d")], ["f::g"], "`g` from d alone");
+        assert_eq!(fresh[at("n")], ["f::g"], "`g` from n alone");
+        assert_eq!(fresh[at("t")], ["e::g", "f::g"], "`g` from t alone");
+        // every order of the seven lookups (Heap's algorithm), each from an empty memo, then each again from the memo
+        let mut order: Vec<usize> = (0..mods.len()).collect();
+        let mut counters = vec![0usize; order.len()];
+        let check = |order: &[usize]| {
+            c.lookup_memo.clear();
+            for pass in ["first", "repeated"] {
+                for &i in order {
+                    let (name, m) = mods[i];
+                    assert_eq!(
+                        paths(c, &c.lookup(m, "g", Ns::Value)),
+                        fresh[i],
+                        "`g` from {name}, {pass} lookup, order {:?}",
+                        order.iter().map(|&j| mods[j].0).collect::<Vec<_>>()
+                    );
+                }
+            }
+        };
+        check(&order);
+        let mut i = 0;
+        while i < order.len() {
+            if counters[i] < i {
+                if i % 2 == 0 {
+                    order.swap(0, i);
+                } else {
+                    order.swap(counters[i], i);
+                }
+                check(&order);
+                counters[i] += 1;
+                i = 0;
+            } else {
+                counters[i] = 0;
+                i += 1;
+            }
+        }
     }
 
     #[test]
