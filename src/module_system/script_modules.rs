@@ -364,6 +364,100 @@ fn used_modules(path: &str, base: &[String], out: &mut Vec<Vec<String>>) {
     }
 }
 
+/// A `use crate::<name>..` in a program that has no `wj.toml`. Without a manifest nothing marks the crate root, so
+/// `crate::` means the entry file and the directory it is in; `<name>` is then neither a module file or directory
+/// there nor an item the entry declares, and the walk found nothing for it. Without this the path silently binds to
+/// nothing and the first use of what it names fails far from the `use` (an enum variant "looked up on a function").
+#[derive(Debug, Clone)]
+pub struct MissingCrateModule {
+    pub file: PathBuf,
+    /// The path as written, `crate::rendering::graph::ShaderFile`.
+    pub written: String,
+    /// The first segment after `crate::`.
+    pub name: String,
+    /// The directory `crate::` stands for.
+    pub dir: PathBuf,
+    pub location: crate::error::SourceLocation,
+}
+
+impl MissingCrateModule {
+    pub fn message(&self) -> String {
+        format!(
+            "unresolved import `{}`: no wj.toml marks the crate root, so `crate::` means {} and it has no module or item `{}`",
+            self.written,
+            self.dir.display(),
+            self.name
+        )
+    }
+
+    pub fn help(&self) -> &'static str {
+        "add a wj.toml at the package root (the directory that holds src/), or write the path relative to this file"
+    }
+}
+
+/// The `use crate::<name>..` items of the program `entry` starts that name nothing, when no `wj.toml` is above it.
+pub fn missing_crate_modules(entry: &Path) -> Vec<MissingCrateModule> {
+    if project::find_manifest_dir(entry).is_some() {
+        return Vec::new();
+    }
+    let start = start_of(entry, || false);
+    let found: Result<_, std::convert::Infallible> = crate::quiet_panics::quietly(|| {
+        walk(entry, &start, Reach::Roots, |s| {
+            // the entry names the root module's items: it is parsed even when it names no module itself
+            Ok(Some(match std::fs::read_to_string(&s.file) {
+                Ok(text) if same_file(&s.file, entry) => ParsedItems::parse(&s.file, text),
+                _ => ParsedItems::read(&s.file),
+            }))
+        })
+    });
+    let Ok(found) = found;
+    missing_crate_modules_in(entry, &start, &found)
+}
+
+/// [`missing_crate_modules`] over the files a walk from `entry` already loaded (entry first).
+pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &[(SourceFile, T)]) -> Vec<MissingCrateModule> {
+    if project::find_manifest_dir(entry).is_some() {
+        return Vec::new();
+    }
+    let Some((_, root)) = found.first() else { return Vec::new() };
+    let declared: HashSet<&str> = root.items().iter().filter_map(declared_name).collect();
+    let dir = start.roots.first().cloned().unwrap_or_else(|| roots_first(entry));
+    let mut out: Vec<MissingCrateModule> = Vec::new();
+    for (source, walked) in found {
+        for item in walked.items() {
+            let Item::Use { path, location, .. } = item else { continue };
+            for written in ungrouped(&path.join("::")) {
+                let mut segs = written.split("::");
+                let (Some("crate"), Some(name)) = (segs.next(), segs.next()) else { continue };
+                if matches!(name, "self" | "super" | "*") || declared.contains(name) {
+                    continue;
+                }
+                let module = vec![name.to_string()];
+                if start.roots.iter().any(|r| module_file(r, &module).is_some() || r.join(name).is_dir()) {
+                    continue;
+                }
+                if out.iter().any(|m| m.file == source.file && m.written == written) {
+                    continue;
+                }
+                out.push(MissingCrateModule { file: source.file.clone(), written: written.clone(), name: name.to_string(), dir: dir.clone(), location: location.clone() });
+            }
+        }
+    }
+    out
+}
+
+/// The name an item declares in its module, when it declares one.
+fn declared_name<'a>(item: &'a Item<'_>) -> Option<&'a str> {
+    match item {
+        Item::Function { decl, .. } => Some(&decl.name),
+        Item::Struct { decl, .. } => Some(&decl.name),
+        Item::Enum { decl, .. } => Some(&decl.name),
+        Item::Trait { decl, .. } => Some(&decl.name),
+        Item::Const { name, .. } | Item::Static { name, .. } | Item::Mod { name, .. } | Item::TypeAlias { name, .. } => Some(name),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,5 +493,26 @@ mod tests {
         let entry = d.path().join("tools/t.wj");
         let got: Vec<String> = reached_files(&entry).iter().map(|s| s.module_path.join("::")).collect();
         assert_eq!(got, ["", "outer", "inner"]);
+    }
+
+    #[test]
+    fn a_crate_path_without_a_manifest_names_the_missing_module() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("tests")).unwrap();
+        std::fs::write(d.path().join("tests/t.wj"), "use crate::rendering::graph::ShaderFile\nuse crate::local::Thing\nenum Color { Red }\nuse crate::Color::Red\n\npub fn test_a() {}\n").unwrap();
+        std::fs::write(d.path().join("tests/local.wj"), "pub struct Thing {}\n").unwrap();
+        let got = missing_crate_modules(&d.path().join("tests/t.wj"));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].name, "rendering");
+        assert!(got[0].message().contains("no wj.toml marks the crate root"), "{}", got[0].message());
+    }
+
+    #[test]
+    fn a_manifest_above_the_file_silences_the_rule() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("tests")).unwrap();
+        std::fs::write(d.path().join("wj.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(d.path().join("tests/t.wj"), "use crate::rendering::graph::ShaderFile\n\npub fn test_a() {}\n").unwrap();
+        assert!(missing_crate_modules(&d.path().join("tests/t.wj")).is_empty());
     }
 }

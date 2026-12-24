@@ -116,6 +116,11 @@ pub fn script_sources(entry: &Path, share: Option<&super::parse_share::ParseShar
     let found = script_modules::walk(entry, &start, script_modules::Reach::Roots, |s| {
         parse_files(std::slice::from_ref(s), share).map(|mut one| one.pop())
     })?;
+    // a `use crate::name` that names nothing, with no wj.toml to say where the crate root is, is refused here, not
+    // left to fail at the first use of what it names (`wj check` reports the same: `check::project`)
+    if let Some(missing) = script_modules::missing_crate_modules_in(entry, &start, &found).first() {
+        return Err(RuntimeError::new(ErrorKind::Semantic, format!("{} [WJ0006]\n  help: {}", missing.message(), missing.help())));
+    }
     Ok(found.into_iter().map(|(_, f)| f).collect())
 }
 

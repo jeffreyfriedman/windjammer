@@ -508,6 +508,15 @@ pub(super) fn resolve_phase<'a>(root: &Path, parsed: &[&'a Parsed], by_file: &Ha
             out.push(d.with_help("check the path, or create / declare the module"));
         }
     }
+    // WJ0006: `use crate::name` with no wj.toml above the file to mark the crate root (the interpreter refuses the same
+    // path when it loads the program: `interpreter::project::script_sources`)
+    if root.is_file() {
+        for m in crate::module_system::script_modules::missing_crate_modules(root) {
+            let mut d = Diagnostic::error("WJ0006", m.message());
+            d = d.with_note(format!("written at {}:{}:{}", m.file.display(), m.location.line, m.location.column));
+            out.push(d.with_help(m.help()));
+        }
+    }
     // WJ0006: an import of an item a Windjammer source dependency does not declare (`dep_imports.rs`)
     // (the dependency sources are read only when an import names a declared dependency)
     let declared = manifest_deps(root);
