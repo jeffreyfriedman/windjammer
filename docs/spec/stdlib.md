@@ -38,7 +38,7 @@ Output:
 
 ## HashMap and HashSet
 
-**SPEC-STD-002** `HashMap<K, V>`: `insert get contains_key remove len keys values entry`; `HashSet<T>`: `insert contains remove len`. Iteration order is unspecified (EXEC-005): sort keys before printing.
+**SPEC-STD-002** `HashMap<K, V>`: `insert get contains_key remove len keys values entry`; `HashSet<T>`: `insert contains remove len`. Iteration order is unspecified (EXEC-005): sort keys before printing. `map[key] = v` is an insert: a new key is added, an old one takes the new value. Reading `map[key]`, and writing inside it (`map[key] += 1`, `map[key].push(x)`), stops the program when the key is not there.
 
 <!-- example: tests/spec/stdlib/SPEC-STD-002.wj -->
 ```windjammer

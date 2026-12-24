@@ -1144,9 +1144,49 @@ impl<'ast> CodeGenerator<'ast> {
         format!("{} {{ {} }}", qualified_name, field_str.join(", "))
     }
 
+    /// The index of `object[index]` as text: a position in a list, or a key in the map's key type.
+    pub(in crate::codegen::rust) fn index_operand(&mut self, object: &Expression<'ast>, index: &Expression<'ast>) -> String {
+        let prev_index_ctx = self.in_index_context;
+        let prev_index_assign_int = self.assignment_int_target_type.clone();
+        let prev_value_targets = self.take_value_targets_for_index_position();
+        let map = self.map_value_type(object).is_some();
+        // a map's key is a value of its key type, not a position (a literal takes that type from the map)
+        let literal_key = matches!(index, Expression::Literal { .. } | Expression::Unary { operand: Expression::Literal { .. }, .. });
+        self.in_index_context = !map || literal_key;
+        if !map
+            && matches!(index, Expression::Binary { op: crate::parser::BinaryOp::Add | crate::parser::BinaryOp::Sub, .. })
+        {
+            self.assignment_int_target_type = Some(Type::Custom("usize".into()));
+        }
+        // A scalar index of an assignment target is read, not written.
+        let target = self.generating_assignment_target;
+        if self.infer_expression_type(index).is_some_and(|t| self.is_type_copy(&t)) {
+            self.generating_assignment_target = false;
+        }
+        let index_text = self.generate_expression(index);
+        self.generating_assignment_target = target;
+        let mut idx_str = crate::codegen::rust::solver_widths::bare_index_conversion(index_text);
+        self.in_index_context = prev_index_ctx;
+        self.assignment_int_target_type = prev_index_assign_int;
+        self.restore_value_targets(prev_value_targets);
+
+        // Match/if-let on `.as_ref()` binds `&usize` etc.; array indexing needs owned index.
+        if let Some(ty) = self.infer_expression_type(index) {
+            let pointee = match &ty {
+                Type::Reference(inner) | Type::MutableReference(inner) => Some(inner.as_ref()),
+                _ => None,
+            };
+            // A leading `*` already reads the value (the solver's `*a as usize` conversion).
+            if pointee.is_some_and(|t| self.is_type_copy(t)) && !idx_str.starts_with('*') {
+                idx_str = format!("*({idx_str})");
+            }
+        }
+        idx_str
+    }
+
     /// Generate code for index expression array[index]
     /// Handles auto-cast to usize, slice syntax, auto-borrow/clone for non-Copy elements
-    fn peel_reference_type(t: &Type) -> &Type {
+    pub(in crate::codegen::rust) fn peel_reference_type(t: &Type) -> &Type {
         match t {
             Type::Reference(inner) | Type::MutableReference(inner) => Self::peel_reference_type(inner),
             other => other,
@@ -1215,54 +1255,10 @@ impl<'ast> CodeGenerator<'ast> {
             return range_expr;
         }
 
-        let prev_index_ctx = self.in_index_context;
-        let prev_index_assign_int = self.assignment_int_target_type.clone();
-        let prev_value_targets = self.take_value_targets_for_index_position();
-        self.in_index_context = true;
-        if matches!(
-            index,
-            Expression::Binary {
-                op: crate::parser::BinaryOp::Add | crate::parser::BinaryOp::Sub,
-                ..
-            }
-        ) {
-            self.assignment_int_target_type = Some(Type::Custom("usize".into()));
-        }
-        self.in_index_context = true;
-        // A scalar index of an assignment target is read, not written.
-        let target = self.generating_assignment_target;
-        if self.infer_expression_type(index).is_some_and(|t| self.is_type_copy(&t)) {
-            self.generating_assignment_target = false;
-        }
-        let index_text = self.generate_expression(index);
-        self.generating_assignment_target = target;
-        let mut idx_str = crate::codegen::rust::solver_widths::bare_index_conversion(index_text);
-        self.in_index_context = prev_index_ctx;
-        self.assignment_int_target_type = prev_index_assign_int;
-        self.restore_value_targets(prev_value_targets);
-
-        // Match/if-let on `.as_ref()` binds `&usize` etc.; array indexing needs owned index.
-        if let Some(ty) = self.infer_expression_type(index) {
-            let pointee = match &ty {
-                Type::Reference(inner) | Type::MutableReference(inner) => Some(inner.as_ref()),
-                _ => None,
-            };
-            // A leading `*` already reads the value (the solver's `*a as usize` conversion).
-            if pointee.is_some_and(|t| self.is_type_copy(t)) && !idx_str.starts_with('*') {
-                idx_str = format!("*({idx_str})");
-            }
-        }
+        let map_value_ty = self.map_value_type(object);
+        let mut idx_str = self.index_operand(object, index);
 
         // `map[key]` looks the key up by reference: no `usize` cast, and `Index` takes `&Q`.
-        let object_ty = self.infer_expression_type(object);
-        let map_value_ty = match object_ty.as_ref().map(Self::peel_reference_type) {
-            Some(Type::Parameterized(name, args))
-                if crate::type_classification::is_map_type_name(name) && args.len() == 2 =>
-            {
-                Some(args[1].clone())
-            }
-            _ => None,
-        };
         if let Some(value_ty) = map_value_ty {
             let key_ty = self.infer_expression_type(index);
             let key_expr = if idx_str.starts_with('"') || idx_str.starts_with('&') {
@@ -1273,12 +1269,16 @@ impl<'ast> CodeGenerator<'ast> {
                         format!("&*{idx_str}")
                     }
                     Some(Type::Reference(_)) if !idx_str.starts_with("*(") => idx_str,
+                    // `&` binds tighter than an operator or a cast
+                    _ if matches!(index, Expression::Binary { .. } | Expression::Cast { .. }) || idx_str.contains(" as ") => format!("&({idx_str})"),
                     _ => format!("&{idx_str}"),
                 }
             };
+            if self.generating_assignment_target {
+                return Self::map_entry_mut(&obj_str, &key_expr);
+            }
             let lookup = format!("{}[{}]", obj_str, key_expr);
-            let plain = self.generating_assignment_target
-                || self.in_borrow_context
+            let plain = self.in_borrow_context
                 || self.in_field_access_object
                 || self.suppress_borrowed_clone
                 || self.is_type_copy(&value_ty);

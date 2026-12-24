@@ -1149,29 +1149,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 result
             }
 
-            Expression::Index { object, index, .. } => {
-                let obj_var = self.walk_expression(object);
-                // NUM-USIZE (ADR-0028): an index (or a slice bound) is an index use.
-                let idx_var = match index {
-                    Expression::Range { start, end, .. } => {
-                        let s = self.walk_expression(start);
-                        let e = self.walk_expression(end);
-                        self.cs.add_because(Constraint::TypeEquals(s, e), tagged("TY-UNIFY"));
-                        s
-                    }
-                    other => self.walk_expression(other),
-                };
-                self.cs.add_because(Constraint::IsNumeric(idx_var), tagged("NUM-INDEX"));
-                self.index_uses.push(idx_var);
-                self.index_conversion_site(object, index, idx_var);
-                self.cs.add_because(
-                    Constraint::PrefersUsize(idx_var),
-                    origin("NUM-USIZE", "an index: an index class unless a width is declared", &index.location()),
-                );
-                let result = self.cs.fresh_var();
-                self.index_parts(obj_var, index, result);
-                result
-            }
+            Expression::Index { object, index, .. } => self.walk_index(object, index),
 
             Expression::Tuple { elements, .. } => {
                 let result = self.cs.fresh_var();
