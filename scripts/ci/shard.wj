@@ -546,9 +546,15 @@ fn collect(lines: Vec<string>, label: string) -> Collected {
 }
 
 // Each name once, first-seen order. A name listed twice (a doubled #[test] attribute) is named in the log, not hidden:
-// `duplicate test name NAME (listed N times)`. It is printed only, never a `problems` entry: every shard lists the whole
+// `duplicate test name NAME (listed N times)`, and the names (each once, first-seen) go into the record's `duplicate_names`,
+// which aggregate.sh turns into one exit-12 finding per OS. It is not a `problems` entry: every shard lists the whole
 // binary, so a problem here would turn every shard red until the test file is fixed, though the shard covered its expected set.
-fn dedupe_listed(names: Vec<string>) -> Vec<string> {
+struct Listed {
+    names: Vec<string>,
+    dups: Vec<string>,
+}
+
+fn dedupe_listed(names: Vec<string>) -> Listed {
     let mut seen: HashSet<string> = HashSet::new()
     let mut uniq: Vec<string> = Vec::new()
     let mut extra: Vec<string> = Vec::new()
@@ -561,9 +567,11 @@ fn dedupe_listed(names: Vec<string>) -> Vec<string> {
         }
     }
     let mut named: HashSet<string> = HashSet::new()
+    let mut dups: Vec<string> = Vec::new()
     for t in extra {
         if !named.contains(t) {
             named.insert(t)
+            dups.push(t)
             let mut times = 1
             for u in extra {
                 if u == t {
@@ -573,14 +581,14 @@ fn dedupe_listed(names: Vec<string>) -> Vec<string> {
             println("duplicate test name " + t + " (listed " + times.to_string() + " times)")
         }
     }
-    uniq
+    Listed { names: uniq, dups: dups }
 }
 
-fn capture_list(cargo: string) -> Vec<string> {
+fn capture_list(cargo: string) -> Listed {
     let cmd = cargo + " test --release --test all -- --list 2>/dev/null"
     match process.run_with_output("sh", ["-c", cmd]) {
         Ok(o) => dedupe_listed(parse_list(o.stdout)),
-        Err(_) => Vec::new(),
+        Err(_) => Listed { names: Vec::new(), dups: Vec::new() },
     }
 }
 
@@ -596,7 +604,7 @@ fn write_record(out: string, fields: Vec<string>) {
 }
 
 // the full shard record; also written after every phase with a partial-run problem so a timeout keeps the per-test record (t-a432e7)
-fn full_record(head: string, listed_total: int, expected: Vec<string>, parsed: Parsed, passed_total: int, problems: Vec<string>, extra: Vec<string>) -> Vec<string> {
+fn full_record(head: string, listed_total: int, duplicate_names: Vec<string>, expected: Vec<string>, parsed: Parsed, passed_total: int, problems: Vec<string>, extra: Vec<string>) -> Vec<string> {
     let mut executed: Vec<string> = Vec::new()
     for t in parsed.ok {
         executed.push(t)
@@ -607,6 +615,7 @@ fn full_record(head: string, listed_total: int, expected: Vec<string>, parsed: P
     let mut fields: Vec<string> = [
         head,
         "\"listed_total\":" + listed_total.to_string(),
+        "\"duplicate_names\":" + jarr(duplicate_names),
         "\"expected\":" + jarr(expected),
         "\"executed\":" + jarr(executed),
         "\"ignored_names\":" + jarr(parsed.ignored),
@@ -706,7 +715,9 @@ fn main() {
         process.exit(0)
     }
 
-    let listed = capture_list(cargo)
+    let captured = capture_list(cargo)
+    let listed = captured.names
+    let dup_names = captured.dups
     let mut filters: Vec<string> = Vec::new()
     let mut targets: Vec<string> = Vec::new()
     let mut steps_file = ""
@@ -866,7 +877,7 @@ fn main() {
             }
             passed_total = parsed.ok.len()
         }
-        write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, [PARTIAL], extra_fields(reps, nocap, iterations, missing_output)))
+        write_record(out, full_record(head, listed.len(), dup_names, expected, parsed, passed_total, [PARTIAL], extra_fields(reps, nocap, iterations, missing_output)))
     }
     for tspec in targets {
         let tparts = strings.split(tspec, "|")
@@ -944,7 +955,7 @@ fn main() {
             problems.push("target " + tg + ": cargo exited " + tcode.to_string() + " with no failed test (a build or runner failure)")
         }
         println("target ${tg}: cargo exit ${tcode}, ok ${tp.ok.len()} failed ${tp.failed.len()}")
-        write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, [PARTIAL], extra_fields(reps, nocap, iterations, missing_output)))
+        write_record(out, full_record(head, listed.len(), dup_names, expected, parsed, passed_total, [PARTIAL], extra_fields(reps, nocap, iterations, missing_output)))
     }
     if steps_file != "" {
         let steps_text = match fs.read_to_string(steps_file) {
@@ -1006,7 +1017,7 @@ fn main() {
                 parsed.failed.push(name)
             }
             println("step ${label}: exit ${scode}, tests ok ${sp.ok.len()} failed ${sp.failed.len()}")
-            write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, [PARTIAL], extra_fields(reps, nocap, iterations, missing_output)))
+            write_record(out, full_record(head, listed.len(), dup_names, expected, parsed, passed_total, [PARTIAL], extra_fields(reps, nocap, iterations, missing_output)))
         }
         if step_lines == 0 {
             problems.push("steps file " + steps_file + " holds no step")
@@ -1046,7 +1057,7 @@ fn main() {
         }
     }
     parsed.ok = ok_final
-    write_record(out, full_record(head, listed.len(), expected, parsed, passed_total, problems, extra_fields(reps, nocap, iterations, missing_output)))
+    write_record(out, full_record(head, listed.len(), dup_names, expected, parsed, passed_total, problems, extra_fields(reps, nocap, iterations, missing_output)))
     if problems.len() > 0 {
         for p in problems {
             println("FAIL: ${p}")
