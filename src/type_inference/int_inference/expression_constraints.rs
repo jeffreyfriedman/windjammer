@@ -389,6 +389,11 @@ impl IntInference {
                             })
                             .collect()
                     });
+                // The value first, with the field's type, then the declared width: `k: n` (`n: int`, `k: u32`) conflicts as at a `let`.
+                for (i, (_, expr)) in fields.iter().enumerate() {
+                    let field_type = field_data.get(i).and_then(|(_, _, _, ft)| ft.as_ref());
+                    self.collect_expression_constraints(expr, field_type.or(return_type));
+                }
                 for (field_expr, int_ty, reason, _) in &field_data {
                     if *int_ty != IntType::Unknown {
                         let expr_id = self.get_expr_id(field_expr);
@@ -398,11 +403,6 @@ impl IntInference {
                             reason.clone(),
                         ));
                     }
-                }
-                // TDD FIX: Pass field type when recursing so nested generics (Option<Vec<int>>) propagate
-                for (i, (_field_name, expr)) in fields.iter().enumerate() {
-                    let expected_type = field_data.get(i).and_then(|(_, _, _, ft)| ft.as_ref());
-                    self.collect_expression_constraints(expr, expected_type.or(return_type));
                 }
             }
             Expression::Binary {
