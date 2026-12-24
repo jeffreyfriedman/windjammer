@@ -75,8 +75,8 @@ pub fn dependency_sources(
             if let Some((_, other)) = mounted.iter().find(|(n, _)| n == name) {
                 return Err(RuntimeError::new(ErrorKind::Unsupported, format!(
                     "dependency `{name}` names two packages, {} and {}: the interpreter mounts one package per crate name; give one of them another name in its dependent's wj.toml",
-                    other.display(),
-                    step.dir.display()
+                    shown(other),
+                    shown(&step.dir)
                 )));
             }
             mounted.push((name.clone(), step.dir.clone()));
@@ -197,12 +197,12 @@ impl Packages {
             let why = match missing_dir {
                 Some(n) => format!(
                     "{} declares `{}` with path `{}`, which resolves to {} (relative to that wj.toml) and does not exist",
-                    p.manifest.display(),
+                    shown(&p.manifest),
                     n.name,
                     n.source.trim_start_matches("path+"),
-                    n.root.as_ref().map(|r| r.display().to_string()).unwrap_or_default()
+                    n.root.as_deref().map(shown).unwrap_or_default()
                 ),
-                None => format!("{} does not declare it: add it under [dependencies]", p.manifest.display()),
+                None => format!("{} does not declare it: add it under [dependencies]", shown(&p.manifest)),
             };
             let mut e = semantic(format!("module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why}", p.name, self.chain(pkg)));
             e.span = call.location.as_ref().map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
@@ -277,9 +277,21 @@ fn reached_in_libless(
     Ok(libless.iter().zip(files).map(|((n, _), fs)| (n.clone(), fs)).collect())
 }
 
+/// A path as messages show it: `/`-separated on every OS, so one message reads the same on Linux, macOS and Windows.
+fn shown(p: &Path) -> String {
+    p.display().to_string().replace('\\', "/")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Package paths in messages are `/`-separated on every OS, so tests and users see one message everywhere.
+    #[test]
+    fn shown_paths_use_slashes_on_every_os() {
+        assert_eq!(super::shown(Path::new(r"C:\work\dep_a\wj.toml")), "C:/work/dep_a/wj.toml");
+        assert_eq!(super::shown(Path::new("/work/dep_a/wj.toml")), "/work/dep_a/wj.toml");
+    }
 
     fn write(root: &Path, rel: &str, text: &str) {
         let p = root.join(rel);
