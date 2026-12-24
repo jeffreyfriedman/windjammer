@@ -958,8 +958,12 @@ mod json_method_table_tests {
         for m in crate::stdlib_surface::json_receivers::JSON_VALUE_METHODS {
             assert!(r.native_method("JsonValue", m).is_some(), "`{m}` is in the table but not registered");
         }
-        for m in ["len", "is_array", "get", "is_empty", "keys", "as_str"] {
-            assert!(r.native_method("JsonValue", m).is_none(), "`{m}` is registered on a json value but not in the table");
+        let registered: Vec<&str> = r.natives.get("JsonValue").map(|m| m.keys().copied().collect()).unwrap_or_default();
+        for m in registered {
+            assert!(
+                crate::stdlib_surface::json_receivers::is_json_value_method(m),
+                "`{m}` is registered on a json value but not in the table"
+            );
         }
     }
 }
