@@ -95,9 +95,9 @@ fn main() {
     assert_eq!(verified("regex-json", program), "true false\ntrue\nfalse\n\"a \\\"quote\\\"\\n\"\n");
 }
 
-/// Standard error of `wj run <engine>` on `program`, without the time stamps of the log lines.
-fn log_lines(engine: &str, program: &str) -> Vec<String> {
-    let dir = Scratch::new("std-log");
+/// `wj run <engine>` on `program`: whether it succeeded, its standard output and its standard error.
+fn run(engine: &str, program: &str) -> (bool, String, String) {
+    let dir = Scratch::new("std-gaps");
     let file = dir.join("prog.wj");
     std::fs::write(&file, program).unwrap();
     let o = Command::new(env!("CARGO_BIN_EXE_wj"))
@@ -108,9 +108,15 @@ fn log_lines(engine: &str, program: &str) -> Vec<String> {
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    let err = String::from_utf8_lossy(&o.stderr).into_owned();
-    assert!(o.status.success(), "{engine}: {err}");
-    assert_eq!(String::from_utf8_lossy(&o.stdout).replace("\r\n", "\n"), "false false\ntrue true true false false\n", "{engine}");
+    let text = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
+    (o.status.success(), text(&o.stdout), text(&o.stderr))
+}
+
+/// The log lines of `program` under `wj run <engine>`, without their time stamps.
+fn log_lines(engine: &str, program: &str) -> Vec<String> {
+    let (ok, out, err) = run(engine, program);
+    assert!(ok, "{engine}: {err}");
+    assert_eq!(out, "false false\ntrue true true false false\n", "{engine}");
     err.lines().filter(|l| l.contains("log_mod]")).map(|l| l.split_once('Z').map_or(l, |(_, rest)| rest).to_string()).collect()
 }
 
@@ -180,4 +186,52 @@ fn main() {
 "#;
     let out = verified("random-seeded", program);
     assert!(out.ends_with("\ntrue\n"), "{out}");
+}
+
+#[test]
+fn math_functions_give_the_same_values_in_both_engines() {
+    let program = r#"use std::math
+
+fn main() {
+    for x in [0.0, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300] {
+        println("${x}")
+        println("${math.cbrt(x)} ${math.trunc(x)} ${math.asin(x)} ${math.acos(x)}")
+        println("${math.atan(x)} ${math.sinh(x)} ${math.cosh(x)} ${math.tanh(x)}")
+        println("${math.exp(x)} ${math.exp2(x)} ${math.ln(x)} ${math.log2(x)}")
+        println("${math.log10(x)} ${math.signum(x)} ${math.to_radians(x)} ${math.to_degrees(x)}")
+        println("${math.pow(x, 2.0)} ${math.atan2(x, 3.0)} ${math.hypot(x, 4.0)} ${math.log(x, 3.0)}")
+        println("${math.copysign(x, -1.0)} ${math.fma(x, 2.0, 0.1)} ${math.clamp_f64(x, -1.0, 1.0)}")
+    }
+    println("${math.clamp_i64(15, 0, 10)} ${math.clamp_i64(-5, 0, 10)} ${math::clamp_i64(7, 0, 10)}")
+    let inf = math.ln(0.0)
+    let nan = math.ln(-1.0)
+    for x in [1.0, inf, nan] {
+        println("${math.is_nan(x)} ${math.is_infinite(x)} ${math.is_finite(x)}")
+    }
+}
+"#;
+    let mut expected = String::new();
+    for x in [0.0_f64, 0.5, 1.0, -0.75, 2.5, -8.0, 1.0e300] {
+        expected += &format!("{x}\n");
+        expected += &format!("{} {} {} {}\n", x.cbrt(), x.trunc(), x.asin(), x.acos());
+        expected += &format!("{} {} {} {}\n", x.atan(), x.sinh(), x.cosh(), x.tanh());
+        expected += &format!("{} {} {} {}\n", x.exp(), x.exp2(), x.ln(), x.log2());
+        expected += &format!("{} {} {} {}\n", x.log10(), x.signum(), x.to_radians(), x.to_degrees());
+        expected += &format!("{} {} {} {}\n", x.powf(2.0), x.atan2(3.0), x.hypot(4.0), x.ln() / 3.0_f64.ln());
+        expected += &format!("{} {} {}\n", x.copysign(-1.0), x.mul_add(2.0, 0.1), x.clamp(-1.0, 1.0));
+    }
+    expected += "10 0 7\nfalse false true\nfalse true false\ntrue false false\n";
+    assert_eq!(verified("math", program), expected);
+}
+
+/// A lower limit above the upper one is the program's panic, not a crash of the interpreter.
+#[test]
+fn clamp_with_crossed_limits_panics_in_both_engines() {
+    for call in ["clamp_f64(1.0, 3.0, 2.0)", "clamp_i64(1, 3, 2)"] {
+        let program = format!("use std::math\n\nfn main() {{\n    println(\"${{math.{call}}}\")\n}}\n");
+        for engine in ["--interpret", "--compiled"] {
+            let (ok, _, err) = run(engine, &program);
+            assert!(!ok && err.contains("min > max") && !err.contains("crashed"), "{engine} {call}: {err}");
+        }
+    }
 }

@@ -305,12 +305,20 @@ fn register_std_modules(r: &mut Registry) {
     r.func("math::min_f64", |_, a| Ok(Value::float(f1(&a, "min_f64")?.min(arg_f64(&a, 1, "min_f64")?))));
     r.func("math::max_f64", |_, a| Ok(Value::float(f1(&a, "max_f64")?.max(arg_f64(&a, 1, "max_f64")?))));
     r.func("math::clamp_f64", |_, a| {
-        Ok(Value::float(f1(&a, "clamp_f64")?.clamp(arg_f64(&a, 1, "clamp_f64")?, arg_f64(&a, 2, "clamp_f64")?)))
+        let (lo, hi) = (arg_f64(&a, 1, "clamp_f64")?, arg_f64(&a, 2, "clamp_f64")?);
+        if lo.partial_cmp(&hi).is_none_or(|o| o.is_gt()) {
+            return Err(panic_ctl(format!("min > max, or either was NaN. min = {lo:?}, max = {hi:?}")));
+        }
+        Ok(Value::float(f1(&a, "clamp_f64")?.clamp(lo, hi)))
     });
     r.func("math::min_i64", |_, a| Ok(Value::Int(arg_int(&a, 0, "min_i64")?.min(arg_int(&a, 1, "min_i64")?), IntTy::I64)));
     r.func("math::max_i64", |_, a| Ok(Value::Int(arg_int(&a, 0, "max_i64")?.max(arg_int(&a, 1, "max_i64")?), IntTy::I64)));
     r.func("math::clamp_i64", |_, a| {
-        Ok(Value::Int(arg_int(&a, 0, "clamp_i64")?.clamp(arg_int(&a, 1, "clamp_i64")?, arg_int(&a, 2, "clamp_i64")?), IntTy::I64))
+        let (lo, hi) = (arg_int(&a, 1, "clamp_i64")?, arg_int(&a, 2, "clamp_i64")?);
+        if lo > hi {
+            return Err(panic_ctl(format!("min > max. min = {lo}, max = {hi}")));
+        }
+        Ok(Value::Int(arg_int(&a, 0, "clamp_i64")?.clamp(lo, hi), IntTy::I64))
     });
     r.func("math::is_nan", |_, a| Ok(Value::Bool(f1(&a, "is_nan")?.is_nan())));
     r.func("math::is_infinite", |_, a| Ok(Value::Bool(f1(&a, "is_infinite")?.is_infinite())));
