@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 61d60bde8
+last_verified: 9cd8aadcf3e2
 ---
 # Interpreter DX: cost, ergonomics, speed
 

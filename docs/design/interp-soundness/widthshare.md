@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 7ffcc9708733
+last_verified: 5b5b6e56141a
 ---
 # Soundness: literal widths shared between the tests of one `wj test --interpret` run
 
