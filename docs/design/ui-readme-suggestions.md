@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 203e43d114c9
+last_verified: d564ce7ccfa2
 ---
 # windjammer-ui README: suggestions (not applied)
 

@@ -14,6 +14,9 @@
 //! Cross-crate `get(query: String, key: &str)` must keep `"pretty"` as `&str`,
 //! not `String::from("pretty")`.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -76,7 +79,7 @@ pub fn get(query: string, key: string) -> Option<string> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"notes_qs\"\n\n[dependencies]\nqs_pkg = {{ path = \"{}\" }}\n",
-            qs_gen.display()
+            plain_paths::path_to_toml_string(&qs_gen)
         ),
     )
     .unwrap();
@@ -144,7 +147,7 @@ pub fn query_wants_pretty(query: string) -> bool {
             .collect();
         let dep = format!(
             "qs_pkg = {{ path = \"{}\", package = \"qs_src\" }}",
-            qs_gen.display()
+            plain_paths::path_to_toml_string(&qs_gen)
         );
         if let Some(idx) = lines.iter().position(|l| l.trim() == "[dependencies]") {
             lines.insert(idx + 1, dep);
@@ -207,8 +210,8 @@ pub fn get(query: String, key: &str) -> Option<String> {
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"notes_qs_abi\"\n\n[dependencies]\nqs_pkg = {{ path = \"{}\" }}\nmuter_pkg = {{ path = \"{}\" }}\n",
-            qs_build.display(),
-            muter_build.display()
+            plain_paths::path_to_toml_string(&qs_build),
+            plain_paths::path_to_toml_string(&muter_build)
         ),
     )
     .unwrap();

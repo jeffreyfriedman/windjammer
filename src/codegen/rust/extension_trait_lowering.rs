@@ -459,7 +459,7 @@ impl<'ast> CodeGenerator<'ast> {
     ) {
         let Some(base) = self.dependency_impl_target(impl_block) else { return };
         let header_end = output[header_start..].find(" {\n").map_or(output.len(), |i| header_start + i);
-        let target = Self::rust_impl_target_name(&impl_block.type_name);
+        let target = self.rust_impl_target(impl_block);
         let public = method_texts.iter().any(|m| m.contains("pub fn ") || m.contains("pub async fn "));
         let name = self.extension_trait_name(&base);
         if let Some(lowered) = lower_inherent_impl(

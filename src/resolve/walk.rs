@@ -273,7 +273,8 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         }
     }
 
-    /// Is trait `tr` in scope in the current module: declared there, or imported under some name?
+    /// Is trait `tr` in scope in the current module: declared there, imported under some name, or brought in by a glob
+    /// (`use a::*` makes `a`'s traits callable on a value just as `use a::Port` does)?
     fn trait_in_scope(&self, tr: DefId) -> bool {
         let module = self.ctx.module;
         if self.c.defs.get(tr).module == module {
@@ -286,7 +287,10 @@ impl<'w, 'c, 'a> Walker<'w, 'c, 'a> {
         let Some(scope) = self.c.modules.get(&module) else { return false };
         scope.uses.iter().any(|u| match &u.binding {
             Binding::Named(n) => self.c.lookup(module, n, Ns::Type).contains(&Found::Def(tr)),
-            Binding::Glob => false,
+            Binding::Glob => {
+                let name = &self.c.defs.get(tr).name;
+                self.c.lookup(module, name, Ns::Type).contains(&Found::Def(tr))
+            }
         })
     }
 
