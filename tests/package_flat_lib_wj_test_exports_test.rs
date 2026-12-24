@@ -56,7 +56,7 @@ pub fn parse(content: string) -> HashMap<string, string> {
     let mut map = HashMap::new()
     let parts = strings.split(content, "=")
     if parts.len() >= 2 {
-        map.insert(strings.trim(parts[0]), strings.trim(parts[1]))
+        let _ = map.insert(strings.trim(parts[0]), strings.trim(parts[1]))
     }
     map
 }

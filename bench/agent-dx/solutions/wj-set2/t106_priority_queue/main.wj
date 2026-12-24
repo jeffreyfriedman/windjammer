@@ -46,7 +46,7 @@ fn main() {
             } else {
                 let b = best(q)
                 println("${q[b].name}")
-                q.remove(b)
+                let _ = q.remove(b)
             }
         } else if p.len() == 1 && p[0] == "peek" {
             if q.len() == 0 {
@@ -65,6 +65,6 @@ fn main() {
     while q.len() > 0 {
         let b = best(q)
         println("${q[b].name} ${q[b].prio}")
-        q.remove(b)
+        let _ = q.remove(b)
     }
 }

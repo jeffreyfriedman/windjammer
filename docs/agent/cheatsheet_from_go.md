@@ -98,7 +98,7 @@ fn main() {
     let xs = [1, 2, 3, 4]
     println("${xs[1..3]:?}")
     let mut seen: HashMap<int, bool> = HashMap::new()
-    for x in xs { seen.insert(x % 3, true) }
+    for x in xs { let _ = seen.insert(x % 3, true) }
     println("${seen.len()}")
     let mut out: Vec<string> = []
     for i in 1..=3 { out.push("${i}") }

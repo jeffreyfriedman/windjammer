@@ -149,7 +149,7 @@ fn main() {
     }
     let mut rule_ids: HashSet<string> = HashSet::new()
     for r in rules {
-        rule_ids.insert(r.id)
+        let _ = rule_ids.insert(r.id)
     }
 
     // references: only the leading comment header of a test counts
@@ -190,7 +190,7 @@ fn main() {
     let mut headed: HashSet<string> = HashSet::new()
     for r in refs {
         referenced.insert(r.id)
-        headed.insert(r.file)
+        let _ = headed.insert(r.file)
     }
     for r in rules {
         if r.testable && !referenced.contains(r.id) {

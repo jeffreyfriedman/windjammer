@@ -37,7 +37,7 @@ fn main() {
             Some(p) => {
                 let k = sub(line.clone(), 0, p).to_string()
                 if !values.contains_key(k) { order.push(k.clone()) }
-                values.insert(k, sub(line.clone(), p + 1, line.len()).to_string())
+                let _ = values.insert(k, sub(line.clone(), p + 1, line.len()).to_string())
             }
             None => { errors.push("error: malformed line ${n}") }
         }

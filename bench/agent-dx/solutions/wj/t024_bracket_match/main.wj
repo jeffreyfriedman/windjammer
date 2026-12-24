@@ -18,7 +18,7 @@ fn check(line: string) -> i64 {
                 return i
             }
             stack.pop()
-            idx.pop()
+            let _ = idx.pop()
         }
     }
     if idx.len() > 0 {

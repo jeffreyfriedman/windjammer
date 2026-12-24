@@ -47,7 +47,7 @@ fn main() {
         h.insert(i, i * i)
         s.insert(i)
         b.insert(i, i * i)
-        t.insert(i)
+        let _ = t.insert(i)
     }
     let mut hk = ""
     for (k, _) in h { hk = "${hk}${k} " }

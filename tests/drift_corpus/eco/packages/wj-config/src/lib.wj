@@ -9,7 +9,7 @@ use std::strings
 pub fn merge(base: HashMap<string, string>, overlay: HashMap<string, string>) -> HashMap<string, string> {
     let mut out = base
     for (key, value) in overlay {
-        out.insert(key, value)
+        let _ = out.insert(key, value)
     }
     out
 }
@@ -19,7 +19,7 @@ pub fn overlay_matching(map: HashMap<string, string>, env_map: HashMap<string, s
     let mut out = map
     for (key, value) in env_map {
         if out.contains_key(key) {
-            out.insert(key, value)
+            let _ = out.insert(key, value)
         }
     }
     out

@@ -149,6 +149,18 @@ fn collect(path: &Path, out: &mut Vec<PathBuf>, docs: bool) -> Result<()> {
     Ok(())
 }
 
+/// One line for a value that nothing uses: discarded, or the author's to settle.
+fn unused_value(d: &crate::diagnostics::Diagnostic, check: bool) {
+    let Some(at) = &d.primary_span else { return };
+    let applied = d.fixes.iter().any(|f| f.applicability == crate::diagnostics::Applicability::MachineApplicable);
+    let what = match (applied, check) {
+        (true, false) => "now discarded with `let _ =`".to_string(),
+        (true, true) => "`let _ =` is missing".to_string(),
+        (false, _) => format!("left for you: {}", d.help.join("; ")),
+    };
+    crate::nprintln!("{}:{}: a value that nothing uses: {what} ({})", at.file, at.line_start, d.code);
+}
+
 /// Insert `mut` where a local binding is changed without it (WJ0051), in the program at `path` and, with `docs`, in
 /// every ```wj code fence of the `.md` files under it (each fence is its own program). Returns (files, edits).
 fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize)> {
@@ -164,6 +176,10 @@ fn add_missing_mut(path: &Path, check: bool, docs: bool) -> Result<(usize, usize
     }
     // only a diagnostic with a fix gets a `mut`: a changed loop copy (WJ0208) is the author's choice of two rewrites
     for d in checked.report.diagnostics.iter().filter(|d| !d.fixes.is_empty()) {
+        if d.code == crate::check::local_mut::unused_value::CODE {
+            unused_value(d, check);
+            continue;
+        }
         let Some(decl) = d.secondary_spans.first().filter(|s| !outcome.files_skipped.contains(&s.file)) else { continue };
         let name = checked.sources.get(&decl.file).and_then(|t| t.get(decl.byte_start..decl.byte_end)).unwrap_or("?");
         let verb = if check { "is missing" } else { "added" };

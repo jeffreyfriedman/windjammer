@@ -39,7 +39,7 @@ struct Console {
 impl Console {
     fn trim(self) {
         if self.entries.len() > 100 {
-            self.entries.remove(0)
+            let _ = self.entries.remove(0)
         }
     }
 }
@@ -98,7 +98,7 @@ struct UndoManager {
 impl UndoManager {
     fn limit_history(self) {
         if self.undo_stack.len() > 50 {
-            self.undo_stack.remove(0)
+            let _ = self.undo_stack.remove(0)
         }
     }
 }

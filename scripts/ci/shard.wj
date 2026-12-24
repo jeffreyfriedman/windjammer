@@ -509,7 +509,7 @@ fn collect(lines: Vec<string>, label: string) -> Collected {
     }
     let mut stdout_names: HashSet<string> = HashSet::new()
     for t in from_stdout.ok {
-        stdout_names.insert(t)
+        let _ = stdout_names.insert(t)
     }
     let mut file_ok: Vec<string> = Vec::new()
     for t in from_file.ok {
@@ -891,16 +891,16 @@ fn main() {
         let mut have_ignored: HashSet<string> = HashSet::new()
         let mut have_expected: HashSet<string> = HashSet::new()
         for x in expected {
-            have_expected.insert(x)
+            let _ = have_expected.insert(x)
         }
         for x in parsed.ok {
-            have_ok.insert(x)
+            let _ = have_ok.insert(x)
         }
         for x in parsed.failed {
-            have_failed.insert(x)
+            let _ = have_failed.insert(x)
         }
         for x in parsed.ignored {
-            have_ignored.insert(x)
+            let _ = have_ignored.insert(x)
         }
         let mut tlisted = 0
         match process.run_with_output("sh", ["-c", cargo + " test --release " + tsel + " -- --list " + tfilter + " 2>/dev/null"]) {
@@ -1028,13 +1028,13 @@ fn main() {
     }
     let mut seen: HashSet<string> = HashSet::new()
     for t in parsed.ok {
-        seen.insert(t)
+        let _ = seen.insert(t)
     }
     for t in parsed.failed {
-        seen.insert(t)
+        let _ = seen.insert(t)
     }
     for t in parsed.ignored {
-        seen.insert(t)
+        let _ = seen.insert(t)
     }
     let mut missing: Vec<string> = Vec::new()
     for t in expected {
@@ -1049,7 +1049,7 @@ fn main() {
     let mut ok_final: Vec<string> = Vec::new()
     let mut failed_set: HashSet<string> = HashSet::new()
     for t in parsed.failed {
-        failed_set.insert(t)
+        let _ = failed_set.insert(t)
     }
     for t in parsed.ok {
         if !failed_set.contains(t) {

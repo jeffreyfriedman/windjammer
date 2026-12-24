@@ -29,7 +29,7 @@ pub fn parse(content: string) -> HashMap<string, string> {
         let value = strings.join(value_parts, "=")
         let value_trimmed = strings.trim(value)
         if key.len() > 0 {
-            map.insert(key, value_trimmed)
+            let _ = map.insert(key, value_trimmed)
         }
     }
     map
@@ -165,10 +165,10 @@ pub fn require_value(map: HashMap<string, string>, key: string) -> Result<string
 pub fn merge(base: HashMap<string, string>, overlay: HashMap<string, string>) -> HashMap<string, string> {
     let mut out = HashMap::new()
     for (key, value) in base {
-        out.insert(key, value)
+        let _ = out.insert(key, value)
     }
     for (key, value) in overlay {
-        out.insert(key, value)
+        let _ = out.insert(key, value)
     }
     out
 }

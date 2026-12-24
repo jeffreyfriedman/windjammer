@@ -54,7 +54,7 @@ fn main() {
         }))
         c += 1
     }
-    for h in prod_handles { h.join() }
+    for h in prod_handles { let _ = h.join() }
     let mut total: i64 = 0
     for h in cons_handles { total += h.join().unwrap_or(0) }
     let mut items: Vec<string> = match collected.lock() {

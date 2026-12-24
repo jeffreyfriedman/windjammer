@@ -3,4 +3,4 @@ commit: a306998829ba1349130cf6d332e8f7a25466725e
 taken: 2026-11-02 with `git archive <commit> packages apps`, keeping wj.toml, src/, tests/ and migrations/ of every package and app
 contents: 44 packages, 17 apps, 322 .wj files
 scrub: one comment in apps/wj-auth-api/src/adapters/http_server.wj had an internal ticket id; the id was removed (comment only)
-edit: apps/wj-webhook/src/adapters/http_server.wj gains a local copy of resp in apply_extra_headers (WJ0211, wj fix); sources are otherwise as taken
+edit: apps/wj-webhook/src/adapters/http_server.wj gains a local copy of resp in apply_extra_headers (WJ0211, wj fix); 21 values at the end of an `if` or a loop gain `let _ =` (WJ0003, SPEC-STMT-014, wj fix); sources are otherwise as taken

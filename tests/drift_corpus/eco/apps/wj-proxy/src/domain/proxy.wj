@@ -330,7 +330,7 @@ fn rate_key(client_key: string) -> string {
 fn buckets_for_limit(buckets: HashMap<string, RateBucket>) -> HashMap<string, WindowBucket> {
     let mut out = HashMap::new()
     for (key, bucket) in buckets {
-        out.insert(key, WindowBucket {
+        let _ = out.insert(key, WindowBucket {
             window_start_ms: bucket.window_start_ms,
             count: bucket.count,
         })
@@ -341,7 +341,7 @@ fn buckets_for_limit(buckets: HashMap<string, RateBucket>) -> HashMap<string, Wi
 fn buckets_from_limit(buckets: HashMap<string, WindowBucket>) -> HashMap<string, RateBucket> {
     let mut out = HashMap::new()
     for (key, bucket) in buckets {
-        out.insert(key, RateBucket {
+        let _ = out.insert(key, RateBucket {
             window_start_ms: bucket.window_start_ms,
             count: bucket.count,
         })

@@ -249,7 +249,7 @@ impl SceneManager {
 
             match self.current_scene_id() {
                 Some(current) => {
-                    self.paused_scenes.remove(current)
+                    let _ = self.paused_scenes.remove(current)
                 }
                 None => {}
             }

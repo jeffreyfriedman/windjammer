@@ -23,7 +23,7 @@ pub fn check(params: &[crate::parser::Parameter<'_>], body: &[&Statement<'_>], u
     if maps.is_empty() {
         return;
     }
-    block(body, unit, &maps, loc, out);
+    block(body, unit, false, &maps, loc, out);
 }
 
 /// Every `let` name of the body (nested blocks included), and whether all of them bind a map or a set.
@@ -81,22 +81,24 @@ fn is_collection_new(e: &Expression<'_>) -> bool {
 }
 
 /// `unit`: the block's statements are in unit position when they are not its last, or when the block is unit (a loop
-/// body, a statement `if` branch).
-fn block(stmts: &[&Statement<'_>], unit: bool, maps: &[String], loc: &Locator<'_>, out: &mut Vec<Diagnostic>) {
+/// body, a statement `if` branch). `judged`: the block is a loop body or an `if` without `else`, whose last statement
+/// `local_mut::unused_value` reports arm by arm.
+fn block(stmts: &[&Statement<'_>], unit: bool, judged: bool, maps: &[String], loc: &Locator<'_>, out: &mut Vec<Diagnostic>) {
     for (i, s) in stmts.iter().enumerate() {
-        let unit_here = unit || i + 1 < stmts.len();
+        let last = i + 1 == stmts.len();
+        let (unit_here, judged_here) = (unit || !last, judged && last);
         match s {
             Statement::Match { arms, location, .. } => {
-                if unit_here {
+                if unit_here && !judged_here {
                     mixed(arms, location, maps, loc, out);
                 }
             }
-            Statement::For { body, .. } | Statement::Loop { body, .. } | Statement::While { body, .. } => block(body, true, maps, loc, out),
+            Statement::For { body, .. } | Statement::Loop { body, .. } | Statement::While { body, .. } => block(body, true, true, maps, loc, out),
             Statement::If { then_block, else_block, .. } => {
                 // a statement `if` is in unit position exactly when this statement is
-                block(then_block, unit_here, maps, loc, out);
+                block(then_block, unit_here, judged_here || else_block.is_none(), maps, loc, out);
                 if let Some(e) = else_block {
-                    block(e, unit_here, maps, loc, out);
+                    block(e, unit_here, judged_here, maps, loc, out);
                 }
             }
             _ => {}

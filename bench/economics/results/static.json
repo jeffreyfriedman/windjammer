@@ -185,8 +185,8 @@
    "suite": "dx",
    "wj_src": {
     "lines": 82,
-    "chars": 1521,
-    "tokens": 697,
+    "chars": 1526,
+    "tokens": 700,
     "ceremony": 12
    },
    "rust_src": {
@@ -406,8 +406,8 @@
    "suite": "dx",
    "wj_src": {
     "lines": 33,
-    "chars": 564,
-    "tokens": 297,
+    "chars": 569,
+    "tokens": 300,
     "ceremony": 1
    },
    "rust_src": {
@@ -457,8 +457,8 @@
    "suite": "dx",
    "wj_src": {
     "lines": 46,
-    "chars": 871,
-    "tokens": 382,
+    "chars": 876,
+    "tokens": 385,
     "ceremony": 9
    },
    "rust_src": {
@@ -525,8 +525,8 @@
    "suite": "dx",
    "wj_src": {
     "lines": 73,
-    "chars": 1865,
-    "tokens": 701,
+    "chars": 1870,
+    "tokens": 704,
     "ceremony": 11
    },
    "rust_src": {
@@ -780,8 +780,8 @@
    "suite": "dx",
    "wj_src": {
     "lines": 74,
-    "chars": 1364,
-    "tokens": 572,
+    "chars": 1369,
+    "tokens": 575,
     "ceremony": 4
    },
    "rust_src": {
@@ -1018,8 +1018,8 @@
    "suite": "dx",
    "wj_src": {
     "lines": 75,
-    "chars": 1308,
-    "tokens": 573,
+    "chars": 1328,
+    "tokens": 585,
     "ceremony": 7
    },
    "rust_src": {

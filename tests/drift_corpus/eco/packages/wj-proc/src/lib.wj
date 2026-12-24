@@ -62,7 +62,7 @@ pub fn timed(program: string, args: Vec<string>) -> Result<Timed, string> {
     }
     // split_lines may or may not yield a final empty element (the interpreter and the compiled runtime differ)
     while kept.len() > 0 && kept[kept.len() - 1].len() == 0 {
-        kept.pop()
+        let _ = kept.pop()
     }
     let err_text = if kept.len() == 0 { "" } else { kept.join("\n") + "\n" }
     Ok(Timed { output: Output { status: out.status, stdout: out.stdout, stderr: err_text }, user: user, sys: sys })

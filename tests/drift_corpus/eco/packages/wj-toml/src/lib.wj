@@ -25,7 +25,7 @@ pub fn parse(text: string) -> HashMap<string, string> {
                 let entries = expand_entries(pair.0, pair.1)
                 for entry in entries {
                     let full_key = qualify_key(section, entry.0)
-                    map.insert(full_key, entry.1)
+                    let _ = map.insert(full_key, entry.1)
                 }
             },
             None => {},
@@ -205,7 +205,7 @@ pub fn merge(base: string, overlay: string) -> string {
     let mut map = parse(base)
     let over = parse(overlay)
     for (key, value) in over {
-        map.insert(key, value)
+        let _ = map.insert(key, value)
     }
     let mut out = ""
     for (key, value) in map {

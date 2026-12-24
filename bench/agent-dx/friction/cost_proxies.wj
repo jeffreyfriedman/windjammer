@@ -84,7 +84,7 @@ fn time3(key: string, setup: string, line: string) -> Timing {
     let mut v: Vec<int> = Vec::new()
     for _ in 0..3 {
         if setup.len() > 0 {
-            sh(setup)
+            let _ = sh(setup)
         }
         v.push(cpu_ms(line))
     }
@@ -266,7 +266,7 @@ fn main() {
         if !quiet {
             println("times: machine not quiet; printed above, not recorded")
         }
-        sh("rm -rf " + q(scratch))
+        let _ = sh("rm -rf " + q(scratch))
     }
     for (k, v) in m {
         if !strings::starts_with(k, "cost.time.") {

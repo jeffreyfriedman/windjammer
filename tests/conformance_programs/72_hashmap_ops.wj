@@ -55,7 +55,7 @@ fn main() {
             Some(v) => v,
             None => 0,
         }
-        counts.insert(w, cur + 1)
+        let _ = counts.insert(w, cur + 1)
     }
     let mut total = 0
     for v in counts.values() {

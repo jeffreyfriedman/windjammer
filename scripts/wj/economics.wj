@@ -295,7 +295,7 @@ fn norm(s: string) -> string {
         lines.push(strings.trim_end(l).to_string())
     }
     while lines.len() > 0 && lines[lines.len() - 1].len() == 0 {
-        lines.pop()
+        let _ = lines.pop()
     }
     lines.join("\n")
 }

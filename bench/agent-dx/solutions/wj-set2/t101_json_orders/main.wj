@@ -31,7 +31,7 @@ fn main() {
                 for it in o.items {
                     t = t + (it.qty as float) * it.price
                 }
-                totals.insert(o.customer, t)
+                let _ = totals.insert(o.customer, t)
             }
             let mut names: Vec<string> = []
             for k in totals.keys() {

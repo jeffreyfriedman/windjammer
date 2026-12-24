@@ -27,7 +27,7 @@ fn count_unique(items: Vec<i32>) -> i32 {
     let mut seen = HashSet::new()
     for item in &items {
         if *item > 0 {
-            seen.insert(*item)
+            let _ = seen.insert(*item)
         }
     }
     seen.len() as i32

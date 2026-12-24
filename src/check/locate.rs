@@ -16,8 +16,21 @@ pub struct Locator<'a> {
     masked: Vec<(usize, usize)>,
 }
 
-/// Comment and string-literal byte ranges of `text` (`//`, nested `/* */`, `"..."` with escapes,
-/// `r#"..."#`); the code inside `${..}` of a string stays visible.
+/// Where the character literal whose opening quote is at `at` closes (`'"'`, `'{'`, `'\''`); `None` for a lifetime.
+fn char_literal(text: &str, at: usize) -> Option<usize> {
+    let mut inside = text[at + 1..].char_indices();
+    let (_, first) = inside.next()?;
+    let next = if first == '\\' {
+        inside.next()?;
+        inside.find(|&(_, c)| c == '\'' || c == '\n')
+    } else {
+        inside.next()
+    };
+    next.filter(|&(_, c)| c == '\'').map(|(i, _)| at + 1 + i)
+}
+
+/// Comment, string-literal and character-literal byte ranges of `text` (`//`, nested `/* */`, `"..."` with escapes,
+/// `r#"..."#`, `'"'`); the code inside `${..}` of a string stays visible.
 pub fn masked_ranges(text: &str) -> Vec<(usize, usize)> {
     let b = text.as_bytes();
     let mut out = Vec::new();
@@ -70,6 +83,14 @@ pub fn masked_ranges(text: &str) -> Vec<(usize, usize)> {
                 i = j;
             }
             b'"' => i = string_body(b, i + 1, &mut out, &mut interp),
+            b'\'' => match char_literal(text, i) {
+                Some(end) => {
+                    out.push((i + 1, end));
+                    i = end + 1;
+                }
+                // a lifetime or a loop label
+                None => i += 1,
+            },
             b'{' if !interp.is_empty() => {
                 *interp.last_mut().unwrap() += 1;
                 i += 1;
@@ -388,5 +409,12 @@ mod tests {
         assert!(masked("foo", 3), "string text after the interpolation");
         assert!(masked("foo", 4), "block comment");
         assert!(!masked("foo", 5), "plain code");
+    }
+
+    #[test]
+    fn a_quote_or_a_brace_in_a_character_literal_opens_nothing() {
+        let t = r#"c == '"' || c == '{' || c == '\'' || c == '\\' || f::<'a, 'b>(c) || "x" == s"#;
+        let shown: Vec<&str> = masked_ranges(t).iter().map(|&(s, e)| &t[s..e]).collect();
+        assert_eq!(shown, ["\"", "{", "\\'", "\\\\", "x"]);
     }
 }

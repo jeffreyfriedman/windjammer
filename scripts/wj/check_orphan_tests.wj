@@ -174,7 +174,7 @@ fn main() {
     let token_re = regex.compile("[A-Za-z0-9_./-]+\\.(?:wj|rs|sh|skip|disabled)") ?? regex.compile("x") ?? panic("bad pattern")
     let mut tokens: HashSet<string> = HashSet::new()
     for m in token_re.find_all(corpus) {
-        tokens.insert(m.text())
+        let _ = tokens.insert(m.text())
     }
     // a candidate is mentioned when any of its path suffixes ("a/b/c.wj", "b/c.wj", "c.wj") is a token
     let mut mentioned: HashSet<string> = HashSet::new()
@@ -212,7 +212,7 @@ fn main() {
             let stem = f[(slash ?? 0) + 1..f.len() - 3].to_string()
             let decl = regex.compile("(?m)^[ \\t]*(?:pub(?:\\([a-z]+\\))?[ \\t]+)?mod[ \\t]+" + stem + "[ \\t]*;") ?? regex.compile("x") ?? panic("bad pattern")
             if decl.is_match(fs.read_to_string(modrs) ?? "") {
-                mentioned.insert(f)
+                let _ = mentioned.insert(f)
             }
         }
     }
@@ -239,7 +239,7 @@ fn main() {
             d = d[0..d.len() - 1].to_string()
         }
         if d.contains("/") {
-            walked.insert(d)
+            let _ = walked.insert(d)
         }
     }
 
