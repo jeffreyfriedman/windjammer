@@ -41,7 +41,7 @@ jobs:
 
   test-examples:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     
     steps:

@@ -6,7 +6,11 @@
 #                         the old and the new path, so moving code into an inert path still counts as code), then decide
 #
 # `code=false` only when the change set is non-empty and EVERY path matches the inert list below.
-# Anything else, an empty list or a git failure prints `code=true` (fail open: run the tests).
+# Anything else, an empty list or a git failure prints `code=true` (fail closed: when unsure, run the tests).
+# The workflows gate each heavy job on `code != 'false'` with `!cancelled()`, so a failed or canceled
+# `changes` job (empty output) also runs everything; scripts/ci/changes_test.sh lints that shape.
+# Known limit: a test that builds a page path from parts (for example format!("{dir}/{name}.md")) is not seen
+# by the git grep below; name pages by their full path under docs/book/src in tests.
 #
 # The inert list holds only paths that nothing builds, embeds (include_str!, build.rs, Cargo.toml `include`)
 # or reads in a test, and whose own gates still run:
@@ -25,11 +29,12 @@ set -u
 # Derived, not listed: a page whose path under docs/book/src appears anywhere in the code trees is treated as code,
 # so a newly referenced page cannot slip through. Run from the repository root.
 book_page_unread() {
-  local rel=${1#docs/book/src/}
-  if git grep -qF -e "$rel" -- tests src crates tools build.rs build_support scripts/book 2>/dev/null; then
-    return 1
-  fi
-  return 0
+  local rel=${1#docs/book/src/} rc
+  git grep -qF -e "$rel" -- tests src crates tools build.rs build_support scripts/book 2>/dev/null
+  rc=$?
+  # git grep exits 0 on a match and 1 on no match; anything else (not a repository, bad pathspec, I/O error)
+  # means we could not tell, so the page counts as read and the heavy jobs run (fail closed).
+  [ "$rc" -eq 1 ]
 }
 
 inert() {

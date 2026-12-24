@@ -44,7 +44,7 @@ jobs:
 
   quality-checks:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     name: Code Quality (Format & Lint)
     runs-on: ubuntu-latest
     steps:
@@ -83,7 +83,7 @@ jobs:
 
   clippy-ratchet:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # Lint counts depend on cfg(target_os) code, so each OS keeps its own baseline (scripts/ci/clippy-baseline-<os>.toml).
     # The toolchain is the stable release pinned by rust-toolchain.toml (1.100.1): a new clippy release adds lints, which
     # would move every count at once and be mistaken for a regression. The baselines were measured on nightly-2026-09-01
@@ -179,7 +179,7 @@ jobs:
 
   examples-gate:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     name: Examples (every example runs or checks, or does not exist)
     runs-on: ubuntu-latest
     steps:
@@ -333,7 +333,7 @@ jobs:
 
   test:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     name: Test on ${{ matrix.os }} with Rust ${{ matrix.rust }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -492,7 +492,7 @@ jobs:
 
   coverage:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     name: Code Coverage
     runs-on: ubuntu-latest
     steps:
@@ -520,7 +520,7 @@ jobs:
 
   multi-target-tests:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     name: Multi-Target Compilation Tests
     runs-on: ubuntu-latest
     steps:
@@ -598,7 +598,7 @@ jobs:
 
   docker-build:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     name: Test Docker Build
     runs-on: ubuntu-latest
     permissions:
@@ -660,7 +660,7 @@ jobs:
 
   publish-dryrun:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     name: Publish Dry-Run (Pre-merge Validation)
     runs-on: ubuntu-latest
     steps:
