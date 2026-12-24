@@ -10,8 +10,11 @@
 //! Programs come from a seeded generator (`WJ_INFER_SEEDS`, `WJ_INFER_SEED0`) and failures are
 //! shrunk (drop calls, then functions) before being reported. Minimal repros of open divergences
 //! live in `tests/inference_corpus/` and are listed in `.config/known-test-failures.txt`.
+//! Programs that pin a liveness rule case by case (a move where it is the last use, a copy where it is not) live in
+//! `tests/liveness_corpus/`: they hold copies on purpose, so they stay out of the convergence corpus and its meters.
 
 //! consumes: tests/inference_corpus/*.wj
+//! consumes: tests/liveness_corpus/*.wj
 
 #[path = "common/scratch.rs"]
 mod scratch;
@@ -625,6 +628,185 @@ fn corpus_loop_if_arm_copies_a_value_read_next_iteration() {
     let _ = std::fs::remove_dir_all(&dir);
     let rust = r.unwrap_or_else(|f| panic!("corpus `{name}` fails oracle {}: {:?}", f.class(), f));
     assert!(rust.contains("base.clone()") && rust.contains("test.clone()"), "{rust}");
+}
+
+/// The emitted Rust of `tests/liveness_corpus/if_condition_read_then_arm_move.wj`, after it passed rustc and
+/// printed what the interpreter prints (checked once for the tests below).
+fn if_condition_corpus() -> &'static str {
+    static RUST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    RUST.get_or_init(|| {
+        let name = "if_condition_read_then_arm_move";
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/liveness_corpus")
+            .join(format!("{name}.wj"));
+        let src = std::fs::read_to_string(&path).unwrap();
+        let dir = work_dir(name);
+        let r = check_source_env(&src, &dir, &[], true, &[]);
+        let _ = std::fs::remove_dir_all(&dir);
+        r.unwrap_or_else(|f| panic!("corpus `{name}` fails oracle {}: {:?}", f.class(), f))
+    })
+}
+
+/// The emitted text of `fn name` (up to the next top-level `fn`).
+fn emitted_fn<'a>(rust: &'a str, name: &str) -> &'a str {
+    let start = rust
+        .find(&format!("fn {name}("))
+        .unwrap_or_else(|| panic!("no fn {name} in:\n{rust}"));
+    let rest = &rust[start..];
+    let end = rest[1..]
+        .find("\nfn ")
+        .or_else(|| rest[1..].find("\npub fn "))
+        .map_or(rest.len(), |i| i + 1);
+    &rest[..end]
+}
+
+/// MOVE-LAST-USE (C6): `let s = if !snap.is_empty() { pack(snap) } else { .. }` moves `snap` in the arm. The
+/// condition read it, but a condition is a `bool` and `s` borrows nothing from it; it was `pack(snap.clone())`
+/// although the same `if` without a binding moved.
+#[test]
+fn corpus_if_condition_read_then_arm_move_is_a_move() {
+    let rust = if_condition_corpus();
+    for f in [
+        "cond_read_then_move",
+        "declared_in_the_loop",
+        "else_if_chain",
+        "compound_condition_in_a_while",
+    ] {
+        let body = emitted_fn(rust, f);
+        assert!(
+            body.contains("pack(snap)") && !body.contains(".clone()"),
+            "{f} must move at the last use:\n{body}"
+        );
+    }
+}
+
+/// CLONE-USE-AFTER-MOVE: the arm copies when the value is read after the `if`.
+#[test]
+fn corpus_if_condition_read_then_arm_move_copies_when_read_after_the_if() {
+    let body = emitted_fn(if_condition_corpus(), "read_after_the_if");
+    assert!(
+        body.contains("pack(snap.clone())") && !body.contains("pack(snap)"),
+        "{body}"
+    );
+}
+
+/// The arm copies inside a loop the binding outlives: the next pass tests and moves it again.
+#[test]
+fn corpus_if_condition_read_then_arm_move_copies_in_a_loop_the_binding_outlives() {
+    let body = emitted_fn(if_condition_corpus(), "moved_in_a_loop");
+    assert!(
+        body.contains("pack(snap.clone())") && !body.contains("pack(snap)"),
+        "{body}"
+    );
+}
+
+/// The arm copies when the sibling arm reassigns the binding and it is read after the `if`.
+#[test]
+fn corpus_if_condition_read_then_arm_move_copies_when_the_other_arm_reassigns() {
+    let body = emitted_fn(if_condition_corpus(), "reassigned_in_the_other_arm");
+    assert!(
+        body.contains("pack(snap.clone())") && !body.contains("pack(snap)"),
+        "{body}"
+    );
+}
+
+/// The arm copies when a closure that captured the binding is called after the `if`.
+#[test]
+fn corpus_if_condition_read_then_arm_move_copies_when_a_closure_captured_it() {
+    let body = emitted_fn(if_condition_corpus(), "captured_by_a_closure_called_later");
+    assert!(
+        body.contains("pack(snap.clone())") && !body.contains("pack(snap)"),
+        "{body}"
+    );
+}
+
+/// The arm copies while a borrow taken before the `if` is read after it (a move would be E0505).
+#[test]
+fn corpus_if_condition_read_then_arm_move_copies_while_an_earlier_borrow_is_live() {
+    let body = emitted_fn(if_condition_corpus(), "borrowed_before_and_read_later");
+    assert!(
+        body.contains("pack(snap.clone())") && !body.contains("pack(snap)"),
+        "{body}"
+    );
+}
+
+/// Only the condition is exempt: a borrow taken in an arm is the value of the `if`, so the binding it
+/// initializes keeps the source alive and a later move of the source copies (a move would be E0505).
+#[test]
+fn corpus_if_arm_borrow_keeps_the_value_alive_for_a_later_move() {
+    let body = emitted_fn(
+        if_condition_corpus(),
+        "arm_value_borrows_what_the_condition_read",
+    );
+    assert!(
+        body.contains("pack(v.clone())") && !body.contains("pack(v)"),
+        "{body}"
+    );
+}
+
+/// Partial moves follow the same fact (`field_copy_sites`): a field moved in an arm after the condition read
+/// its struct moves when the struct is not read again, and is copied when it is.
+#[test]
+fn corpus_if_condition_read_then_arm_field_move_copies_only_when_the_struct_is_read_again() {
+    let rust = if_condition_corpus();
+    let body = emitted_fn(rust, "field_moved_after_the_condition_read");
+    assert!(
+        body.contains("Entry { id: p.id }") && !body.contains(".clone()"),
+        "{body}"
+    );
+    let body = emitted_fn(rust, "field_moved_then_the_struct_is_read");
+    assert!(
+        body.contains("Entry { id: p.id.clone() }") && body.contains("let q = p;"),
+        "{body}"
+    );
+}
+
+/// A match guard, nested `if`s, two moving arms, a reassignment or a shadowing binding after the `if`, an arm
+/// that is the binding itself, an `if` as a loop's iterable and a move on a path that leaves the function: the
+/// emitted Rust passes rustc and prints what the interpreter prints (how many copies it makes is not pinned).
+#[test]
+fn corpus_if_condition_read_then_arm_move_shapes_build_and_agree_with_the_interpreter() {
+    let rust = if_condition_corpus();
+    for f in [
+        "reassigned_after_the_if",
+        "shadowed_after_the_if",
+        "match_guard_reads_then_arm_moves",
+        "nested_ifs",
+        "both_arms_move",
+        "arm_is_the_binding",
+        "if_as_an_iterable",
+        "early_return_in_a_loop",
+        "condition_reads_a_field",
+    ] {
+        assert!(!emitted_fn(rust, f).is_empty());
+    }
+}
+
+/// Mutation check for the corpus above: with every read a last use, the copies it needs are gone and rustc
+/// rejects the result. If this passes, the corpus cannot see a liveness that drops a needed copy.
+#[test]
+fn mutation_always_move_liveness_is_rejected_on_the_if_condition_corpus() {
+    let name = "if_condition_read_then_arm_move";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/liveness_corpus")
+        .join(format!("{name}.wj"));
+    let src = std::fs::read_to_string(&path).unwrap();
+    let dir = work_dir("if_condition_read_then_arm_move_mutant");
+    let r = check_source_env(
+        &src,
+        &dir,
+        &[],
+        true,
+        &[("WJ_LIVENESS_MUTATION", "always-move")],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    match r {
+        Err(Failure::Rustc(e)) => assert!(e.contains("E0382") || e.contains("E0505"), "{e}"),
+        other => panic!(
+            "always-move liveness was not rejected by rustc: {:?}",
+            other.map(|_| ())
+        ),
+    }
 }
 
 /// Mutation check: a deliberately wrong liveness (every read is a last use, so everything

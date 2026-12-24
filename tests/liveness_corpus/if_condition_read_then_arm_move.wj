@@ -1,0 +1,319 @@
+// MOVE-LAST-USE / CLONE-USE-AFTER-MOVE around an `if` whose condition reads the value an arm moves (C6).
+// The condition is a `bool`: the value of the `if` never borrows what only the condition read, so the arm's
+// move is the last use when nothing reads the value afterwards. Every other reason to copy still holds.
+struct Seg {
+    bytes: Vec<int>,
+}
+
+fn pack(bytes: Vec<int>) -> Seg {
+    Seg { bytes: bytes }
+}
+
+fn empty() -> Seg {
+    Seg { bytes: Vec::new() }
+}
+
+fn load(n: int) -> Vec<int> {
+    let mut v = Vec::new()
+    for i in 0..n {
+        v.push(i)
+    }
+    v
+}
+
+struct Note {
+    id: string,
+    text: string,
+}
+
+struct Entry {
+    id: string,
+}
+
+fn note(n: int) -> Note {
+    Note { id: "id${n}", text: if n > 1 { "some text" } else { "" } }
+}
+
+// The condition reads `snap`, the arm moves it, nothing reads it again: a move.
+fn cond_read_then_move(n: int) -> int {
+    let snap = load(n)
+    let s = if !snap.is_empty() {
+        pack(snap)
+    } else {
+        empty()
+    }
+    s.bytes.len() as int
+}
+
+// `snap` is read after the `if`: the arm copies.
+fn read_after_the_if(n: int) -> int {
+    let snap = load(n)
+    let s = if !snap.is_empty() {
+        pack(snap)
+    } else {
+        empty()
+    }
+    s.bytes.len() as int + snap.len() as int
+}
+
+// `snap` outlives the loop: the next pass tests and moves it again, so the arm copies.
+fn moved_in_a_loop(n: int) -> int {
+    let snap = load(n)
+    let mut total = 0
+    for i in 0..3 {
+        let s = if snap.len() as int > i {
+            pack(snap)
+        } else {
+            empty()
+        }
+        total = total + s.bytes.len() as int
+    }
+    total
+}
+
+// Declared in the loop body: each pass has its own `snap`, so the arm moves.
+fn declared_in_the_loop(n: int) -> int {
+    let mut total = 0
+    for i in 0..n {
+        let snap = load(i)
+        let s = if !snap.is_empty() {
+            pack(snap)
+        } else {
+            empty()
+        }
+        total = total + s.bytes.len() as int
+    }
+    total
+}
+
+// The other arm reassigns `snap`, and it is read after the `if`: the moving arm copies.
+fn reassigned_in_the_other_arm(n: int) -> int {
+    let mut snap = load(n)
+    let s = if snap.len() > 2 {
+        pack(snap)
+    } else {
+        snap = load(5)
+        empty()
+    }
+    s.bytes.len() as int + snap.len() as int
+}
+
+// Reassigned after the `if`: the read that follows sees the new value.
+fn reassigned_after_the_if(n: int) -> int {
+    let mut snap = load(n)
+    let s = if !snap.is_empty() {
+        pack(snap)
+    } else {
+        empty()
+    }
+    snap = load(2)
+    s.bytes.len() as int + snap.len() as int
+}
+
+// Shadowed after the `if`: the later read is of another binding.
+fn shadowed_after_the_if(n: int) -> int {
+    let snap = load(n)
+    let s = if !snap.is_empty() {
+        pack(snap)
+    } else {
+        empty()
+    }
+    let snap = load(1)
+    s.bytes.len() as int + snap.len() as int
+}
+
+// A closure captured `snap` before the `if` and runs after it: the arm copies.
+fn captured_by_a_closure_called_later(n: int) -> int {
+    let snap = load(n)
+    let count = |k: int| snap.len() as int + k
+    let s = if !snap.is_empty() {
+        pack(snap)
+    } else {
+        empty()
+    }
+    s.bytes.len() as int + count(1)
+}
+
+// A borrow of `snap` taken before the `if` is read after it: the arm copies.
+fn borrowed_before_and_read_later(n: int) -> int {
+    let snap = load(n)
+    let head = snap.first()
+    let s = if !snap.is_empty() {
+        pack(snap)
+    } else {
+        empty()
+    }
+    let h = match head {
+        Some(x) => 100,
+        None => 0,
+    }
+    s.bytes.len() as int + h
+}
+
+// The value of the `if` is a borrow of `v` taken in an arm (not in the condition): a later move of `v` copies.
+fn arm_value_borrows_what_the_condition_read(n: int) -> int {
+    let v = load(n)
+    let head = if !v.is_empty() {
+        v.first()
+    } else {
+        None
+    }
+    let s = pack(v)
+    let h = match head {
+        Some(x) => 100,
+        None => 0,
+    }
+    s.bytes.len() as int + h
+}
+
+// A match guard reads `snap`, the arm moves it.
+fn match_guard_reads_then_arm_moves(n: int) -> int {
+    let snap = load(n)
+    let s = match n {
+        0 => empty(),
+        _ if snap.len() > 1 => pack(snap),
+        _ => empty(),
+    }
+    s.bytes.len() as int
+}
+
+// Nested `if`s: each inner condition reads `snap`, one arm of each moves it.
+fn nested_ifs(n: int) -> int {
+    let snap = load(n)
+    let s = if n > 2 {
+        if !snap.is_empty() {
+            pack(snap)
+        } else {
+            empty()
+        }
+    } else {
+        if snap.len() == 1 {
+            pack(snap)
+        } else {
+            empty()
+        }
+    }
+    s.bytes.len() as int
+}
+
+// An `else if` chain whose second condition reads `snap`.
+fn else_if_chain(n: int) -> int {
+    let snap = load(n)
+    let s = if n == 0 {
+        empty()
+    } else if snap.len() > 1 {
+        pack(snap)
+    } else {
+        empty()
+    }
+    s.bytes.len() as int
+}
+
+// Both arms move `snap` after the condition read it.
+fn both_arms_move(n: int) -> int {
+    let snap = load(n)
+    let s = if snap.len() > 1 {
+        pack(snap)
+    } else {
+        pack(snap)
+    }
+    s.bytes.len() as int
+}
+
+// The arm's value is the binding itself.
+fn arm_is_the_binding(n: int) -> int {
+    let snap = load(n)
+    let t = if !snap.is_empty() {
+        snap
+    } else {
+        load(1)
+    }
+    t.len() as int
+}
+
+// The `if` is a loop's iterable.
+fn if_as_an_iterable(n: int) -> int {
+    let snap = load(n)
+    let mut total = 0
+    for x in if snap.len() > 1 { snap } else { load(4) } {
+        total = total + x
+    }
+    total
+}
+
+// A nested `if` under a loop, moving a value declared outside it only on a path that leaves the function.
+fn early_return_in_a_loop(n: int) -> int {
+    let snap = load(n)
+    let mut i = 0
+    while i < 3 {
+        if snap.len() as int > i + 1 {
+            let s = if !snap.is_empty() {
+                pack(snap)
+            } else {
+                empty()
+            }
+            return s.bytes.len() as int
+        }
+        i = i + 1
+    }
+    0 - 1
+}
+
+// The condition reads a field of a value an arm moves whole.
+fn condition_reads_a_field(n: int) -> int {
+    let seg = pack(load(n))
+    let t = if seg.bytes.len() > 1 {
+        seg
+    } else {
+        empty()
+    }
+    t.bytes.len() as int
+}
+
+// A compound condition reads `snap` twice; it is declared in the body of a `while`.
+fn compound_condition_in_a_while(n: int) -> int {
+    let mut total = 0
+    let mut i = 0
+    while i < n {
+        let snap = load(i)
+        let s = if snap.len() > 1 && snap.len() < 4 {
+            pack(snap)
+        } else {
+            empty()
+        }
+        total = total + s.bytes.len() as int
+        i = i + 1
+    }
+    total
+}
+
+// The condition reads one field, the arm moves another, the struct is not read again: the field moves.
+fn field_moved_after_the_condition_read(n: int) -> int {
+    let p = note(n)
+    let e = if p.text.len() > 0 {
+        Entry { id: p.id }
+    } else {
+        Entry { id: "none" }
+    }
+    e.id.len() as int
+}
+
+// The struct is read whole after the `if`: the arm copies the field, and the later whole read moves.
+fn field_moved_then_the_struct_is_read(n: int) -> int {
+    let p = note(n)
+    let e = if p.text.len() > 0 {
+        Entry { id: p.id }
+    } else {
+        Entry { id: "none" }
+    }
+    let q = p
+    e.id.len() as int + q.text.len() as int
+}
+
+fn main() {
+    for n in [0, 1, 2, 3, 4] {
+        println("${n}: ${cond_read_then_move(n)} ${read_after_the_if(n)} ${moved_in_a_loop(n)} ${declared_in_the_loop(n)} ${reassigned_in_the_other_arm(n)} ${reassigned_after_the_if(n)} ${shadowed_after_the_if(n)}")
+        println("${n}: ${captured_by_a_closure_called_later(n)} ${borrowed_before_and_read_later(n)} ${arm_value_borrows_what_the_condition_read(n)} ${match_guard_reads_then_arm_moves(n)} ${nested_ifs(n)} ${else_if_chain(n)} ${both_arms_move(n)} ${arm_is_the_binding(n)} ${if_as_an_iterable(n)} ${early_return_in_a_loop(n)} ${condition_reads_a_field(n)} ${compound_condition_in_a_while(n)}")
+        println("${n}: ${field_moved_after_the_condition_read(n)} ${field_moved_then_the_struct_is_read(n)}")
+    }
+}

@@ -8,7 +8,8 @@
 //!
 //! A read is also not last while a binding derived from it is still live: `let r = f(&v)`
 //! (or a match/for pattern over an expression mentioning `v`) may hold a borrow of `v`, so a
-//! read of `v` followed by a later mention of `r` must not move `v` (E0505).
+//! read of `v` followed by a later mention of `r` must not move `v` (E0505). The condition of an `if`
+//! inside such an expression is not a source: it is a `bool`, and the value of the `if` is an arm's.
 //!
 //! Data only. Keyed by AST node identity ([`node_id`]). Consumers: backends move instead of
 //! copying/cloning at a last use (MOVE-LAST-USE): the Rust backend drops its reuse clone there,
@@ -263,7 +264,11 @@ impl Collector {
             }
             Statement::Expression { expr, .. } => self.expr(expr),
             Statement::If { condition, then_block, else_block, .. } => {
-                self.expr(condition);
+                // The condition is a `bool`, tested before either arm runs: the value of the `if` is an
+                // arm's value and never borrows what only the condition read (`let s = if !v.is_empty()
+                // { take(v) } else { .. }` does not make `s` a borrower of `v`). Reads in the arms still
+                // count, and so does every read of `v` after the statement or in the next loop pass.
+                self.without_sources(|c| c.expr(condition));
                 let g = self.new_group();
                 self.in_arm(g, 0, |c| c.stmts(then_block));
                 if let Some(b) = else_block {
@@ -1008,6 +1013,117 @@ mod tests {
             })
             .unwrap();
         assert!(reread_in(decl.body[1]).is_empty(), "the arms of one `if` never both run");
+    }
+
+    /// `main`'s body and the first arm of the first `if` in statement `at` (an `if` used as a value is a block holding it).
+    fn then_arm_of_if(
+        src: &str,
+        at: usize,
+    ) -> (
+        Vec<&'static Statement<'static>>,
+        &'static Statement<'static>,
+    ) {
+        let mut lexer = crate::lexer::Lexer::new(src);
+        let parser = Box::leak(Box::new(crate::parser::Parser::new(
+            lexer.tokenize_with_locations(),
+        )));
+        let program = Box::leak(Box::new(parser.parse().expect("parse")));
+        let decl = program
+            .items
+            .iter()
+            .find_map(|i| match i {
+                crate::parser::Item::Function { decl, .. } if decl.name == "main" => Some(decl),
+                _ => None,
+            })
+            .unwrap();
+        fn in_expr<'a>(e: &'a Expression<'a>) -> Option<&'a Statement<'a>> {
+            match e {
+                Expression::Block { statements, .. } => statements.iter().find_map(|s| in_stmt(s)),
+                _ => None,
+            }
+        }
+        fn in_stmt<'a>(s: &'a Statement<'a>) -> Option<&'a Statement<'a>> {
+            match s {
+                Statement::If { then_block, .. } => then_block.first().copied(),
+                Statement::Let { value, .. } => in_expr(value),
+                Statement::Expression { expr, .. } => in_expr(expr),
+                Statement::For { body, .. } | Statement::While { body, .. } => {
+                    body.iter().find_map(|s| in_stmt(s))
+                }
+                _ => None,
+            }
+        }
+        (
+            decl.body.to_vec(),
+            in_stmt(decl.body[at]).expect("an `if` with a first arm"),
+        )
+    }
+
+    const TAKE: &str = "fn take(v: Vec<int>) -> Vec<int> { v }\n";
+
+    /// The condition of an `if` is a `bool`: the binding the `if` initializes does not borrow what only the
+    /// condition read, so the arm's read of `v` is its last use although `s` is read afterwards.
+    #[test]
+    fn a_read_in_an_if_condition_does_not_make_the_initialized_binding_a_borrower() {
+        let src = format!("{TAKE}fn main() {{\n let v = vec![1]\n let s = if v.len() > 0 {{\n  take(v)\n }} else {{\n  vec![2]\n }}\n println(\"${{s.len()}}\")\n}}\n");
+        let (body, arm) = then_arm_of_if(Box::leak(src.into_boxed_str()), 1);
+        let ra = read_after(&[], &body, false);
+        assert!(
+            !ra[&stmt_id(arm)].contains("v"),
+            "nothing reads v after the arm: {:?}",
+            ra[&stmt_id(arm)]
+        );
+        let last = last_moves(&[], &body, false);
+        assert_eq!(
+            dying_in(arm, &last).into_iter().collect::<Vec<_>>(),
+            vec!["v".to_string()],
+            "the arm's read is the last use"
+        );
+        // The same `if` as a statement (no binding) was already a last use: both spellings now agree.
+        let src = format!("{TAKE}fn main() {{\n let v = vec![1]\n if v.len() > 0 {{\n  take(v)\n }} else {{\n  vec![2]\n }}\n}}\n");
+        let (body, arm) = then_arm_of_if(Box::leak(src.into_boxed_str()), 1);
+        assert!(!read_after(&[], &body, false)[&stmt_id(arm)].contains("v"));
+        assert_eq!(dying_in(arm, &last_moves(&[], &body, false)).len(), 1);
+    }
+
+    /// Everything else that keeps the value alive still does: a read after the `if`, the next pass of a loop the
+    /// binding outlives, a borrow taken before the `if` and read after it, a closure that captured it.
+    #[test]
+    fn a_value_read_in_an_if_condition_and_needed_later_is_still_read_after_the_arm() {
+        let cases = [
+            ("a read after the if", " let v = vec![1]\n let s = if v.len() > 0 {\n  take(v)\n } else {\n  vec![2]\n }\n println(\"${s.len()} ${v.len()}\")\n", 1),
+            ("the next loop pass", " let v = vec![1]\n for i in 0..2 {\n  let s = if v.len() > 0 {\n   take(v)\n  } else {\n   vec![2]\n  }\n  println(\"${s.len()}\")\n }\n", 1),
+            ("an earlier borrow read later", " let v = vec![1]\n let h = v.first()\n let s = if v.len() > 0 {\n  take(v)\n } else {\n  vec![2]\n }\n println(\"${s.len()} ${h}\")\n", 2),
+            ("a closure called later", " let v = vec![1]\n let f = |i: int| v.len() + i\n let s = if v.len() > 0 {\n  take(v)\n } else {\n  vec![2]\n }\n println(\"${s.len()} ${f(1)}\")\n", 2),
+        ];
+        for (what, body_src, at) in cases {
+            let src = format!("{TAKE}fn main() {{\n{body_src}}}\n");
+            let (body, arm) = then_arm_of_if(Box::leak(src.into_boxed_str()), at);
+            assert!(
+                read_after(&[], &body, false)[&stmt_id(arm)].contains("v"),
+                "{what}: v is still needed after the arm"
+            );
+            assert!(
+                dying_in(arm, &last_moves(&[], &body, false)).is_empty(),
+                "{what}: the arm's read is not a last use"
+            );
+        }
+    }
+
+    /// Only the condition is exempt. A borrow of `v` taken in an arm is the value of the `if`: the binding it
+    /// initializes keeps `v` alive, so a later move of `v` while that binding is read afterwards is not last (E0505).
+    #[test]
+    fn a_borrow_taken_in_an_if_arm_still_keeps_the_value_alive() {
+        let src = format!("{TAKE}fn main() {{\n let v = vec![1]\n let h = if v.len() > 0 {{\n  v.first()\n }} else {{\n  None\n }}\n take(v)\n println(\"${{h}}\")\n}}\n");
+        let (body, _) = then_arm_of_if(Box::leak(src.into_boxed_str()), 1);
+        let ra = read_after(&[], &body, false);
+        assert!(
+            ra[&stmt_id(body[2])].contains("v"),
+            "`h` may borrow `v` and is printed after `take(v)`"
+        );
+        assert!(dying_in(body[2], &last_moves(&[], &body, false)).is_empty());
+        let c = collect(&[], &body);
+        assert!(c.derived_from["h"].contains("v"), "{:?}", c.derived_from);
     }
 
     #[test]
