@@ -240,3 +240,55 @@ func main() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.trim().is_empty(), "the Go runtime disagrees with the Rust model:\n{text}");
 }
+
+/// Windows: a drive-relative path with `..` (`C:..\x`) and a rooted path with no drive (`\x`) resolve the way
+/// the OS opens them, outside a `./**` grant rooted at the current directory. Before the fix the Go port joined both
+/// under the current directory and allowed them. A drive-relative path that stays inside (`C:sub\y`) is allowed.
+#[cfg(windows)]
+#[test]
+fn go_drive_relative_dotdot_leaves_the_scope() {
+    if !have("go") {
+        eprintln!("go not installed: skipping the Go drive-relative cases");
+        return;
+    }
+    let dir = Scratch::new("vec_go_drive");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    for f in ["wj_core.go", "wj_std.go"] {
+        std::fs::copy(root().join("std/runtime/go").join(f), dir.join(f)).unwrap();
+    }
+    std::fs::write(dir.join("go.mod"), "module vectors\n\ngo 1.22\n").unwrap();
+    std::fs::write(
+        dir.join("main.go"),
+        r#"package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+func main() {
+	cwd, _ := os.Getwd()
+	drive := filepath.VolumeName(cwd)
+	spec := wjCapSpec{Root: cwd, Allow: map[string][]string{"fs.read": {"./**"}}}
+	for _, c := range [][2]string{
+		{drive + `..\wj-escape-probe.txt`, "deny"},
+		{`\wj-escape-probe.txt`, "deny"},
+		{drive + `sub\y.txt`, "allow"},
+	} {
+		res := c[0]
+		if got := wjstd_caps_vector(spec, "fs.read", &res); got != c[1] {
+			fmt.Printf("%s: want %s, got %s\n", res, c[1], got)
+		}
+	}
+	fmt.Println("ran 3 cases")
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new("go").arg("run").arg(".").current_dir(&dir).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(out.status.success(), "go failed: {text}{}", String::from_utf8_lossy(&out.stderr));
+    eprintln!("go drive-relative: {}", text.trim());
+    assert_eq!(text.trim(), "ran 3 cases", "the Go runtime lets a drive-relative or rooted path out of ./**");
+}
