@@ -301,6 +301,11 @@ path = "tests/interpreter_slot_gate_test.rs"
 name = "sleep"
 path = "tests/interpreter_sleep_test.rs"
 
+# An example under a package runs interpreted against the package's own library
+[[test]]
+name = "interpreter_package_example_test"
+path = "tests/interpreter_package_example_test.rs"
+
 # Packed vectors vs unpacked ones through every writing builtin: cargo test --release --test packed_vec
 [[test]]
 name = "packed_vec"
