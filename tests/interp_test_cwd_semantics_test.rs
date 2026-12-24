@@ -13,8 +13,7 @@
 //! what `wj test --interpret` uses as the working directory, pinned.
 //!
 //! A test file of a project with its own `wj.toml` (`scripts/wj.toml`) run from the directory above it (`wj test --interpret
-//! scripts`) runs with `scripts/` as its working directory, not the directory `wj` was started in (26959b22e, audit
-//! 2026-12-09). The capability grant is anchored at the same `scripts/` (`../build/**` is the sibling `build/`), so the grant and
+//! scripts`) runs with `scripts/` as its working directory, not the directory `wj` was started in. The capability grant is anchored at the same `scripts/` (`../build/**` is the sibling `build/`), so the grant and
 //! the relative paths of the test agree. A test that means the sibling directory spells it `../build/..`; spelling it
 //! `build/..` names `scripts/build/..` and is denied by the grant, as it is when `wj test` is started inside `scripts/`.
 
