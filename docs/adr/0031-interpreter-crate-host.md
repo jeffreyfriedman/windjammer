@@ -84,8 +84,9 @@ here so the B tier can be justified by data rather than guessed.
 ### How a call runs
 `strsim::levenshtein(a, b)` in the interpreter, in order:
 1. **Preflight** (`interpreter/preflight.rs`): a call into a crate the host serves is accepted; a crate function
-   the surface does not declare, or whose types cannot cross, keeps the `deps.rust_crate` report (so `wj run`
-   still falls back to compiled and `--interpret` exits 2 naming the function).
+   the surface does not declare, or whose types cannot cross, is recorded as `deps.rust_crate`: `wj run`
+   falls back to compiled before any effect; `--interpret` and `wj test --interpret` warn, go on, and stop with exit 2
+   at the call if it executes, as for an `extern fn` nothing serves.
 2. **Capability gate** (`crate_host/mod.rs`): `@pure` needs nothing, `@uses(..)` is checked effect by effect, anything
    else is `ffi(<crate>)`, checked against `[capabilities] ffi = ["<crate>"]` / `--allow ffi=<crate>`. This runs
    before any byte is sent; a denial is exit 126 (`--caps enforce`), exactly as for a std sink.

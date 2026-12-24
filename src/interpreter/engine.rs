@@ -350,7 +350,7 @@ pub struct Interpreter {
     /// An `extern fn` that nothing serves (no host bridge, crate host or C-library symbol) does not refuse the program: the
     /// call traps when it executes, so a run (or a test) that never reaches it is unaffected. One entry per extern, in
     /// first-call-site order, valued by the `ffi.extern_fn` refusal with the first call site's span.
-    pub(crate) unbridged_externs: Vec<(String, RuntimeError)>,
+    pub(crate) unserved_calls: Vec<super::preflight::Unserved>,
     /// Bridge library for `extern fn` (ADR-0020), when the project provides Rust code.
     pub(crate) host: Option<std::rc::Rc<super::host_bridge::HostLib>>,
     /// Rust crate dependencies called through the crate host (ADR-0031).
@@ -480,7 +480,7 @@ impl Interpreter {
             body_use_modules: HashMap::new(),
             project_loading: false,
             deferred_impls: Vec::new(),
-            unbridged_externs: Vec::new(),
+            unserved_calls: Vec::new(),
             host: None,
             crate_host: None,
             hot: None,

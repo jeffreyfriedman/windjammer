@@ -10,6 +10,7 @@
 use super::engine::Interpreter;
 use super::error::{semantic, unsupported, R};
 use super::int::IntTy;
+use super::preflight::UnservedKind;
 use super::value::{FloatTy, Value};
 use crate::parser::{Item, Program, Type};
 use std::collections::HashMap;
@@ -248,15 +249,18 @@ impl Interpreter {
         self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || sig.is_some_and(super::c_library::callable)
     }
 
-    /// The static warning for each `extern fn` the load preflight found unserved, one line each (empty when all are served).
-    /// The run goes on (predictions warn, never refuse) and the call traps with the same `ffi.extern_fn` diagnostic if it
-    /// executes. Every loader prints it (`run_entry`, the debugger session, code mode); a machine-readable run
+    /// The static warning for each `extern fn` and each Rust crate call the load preflight found unserved, one line each (empty
+    /// when all are served). The run goes on (predictions warn, never refuse) and the call traps with the same `ffi.extern_fn`
+    /// or `deps.rust_crate` diagnostic if it executes. Every loader prints it (`run_entry`, the debugger session, code mode); a machine-readable run
     /// (`--error-format json`) keeps stderr to the trap's own report.
-    pub(crate) fn unbridged_extern_warnings(&self) -> String {
+    pub(crate) fn unserved_call_warnings(&self) -> String {
         let mut out = String::new();
-        for (name, e) in &self.unbridged_externs {
-            let at = e.span.as_ref().map(|s| format!("\n  --> {}", s)).unwrap_or_default();
-            out.push_str(&format!("warning[ffi.extern_fn]: `extern fn {name}` is not served by a host bridge, crate host or C library; the call fails if it runs{at}\n"));
+        for u in &self.unserved_calls {
+            let (name, at) = (&u.name, u.error.span.as_ref().map(|s| format!("\n  --> {}", s)).unwrap_or_default());
+            out.push_str(&match u.what {
+                UnservedKind::Extern => format!("warning[ffi.extern_fn]: `extern fn {name}` is not served by a host bridge, crate host or C library; the call fails if it runs{at}\n"),
+                UnservedKind::CrateCall => format!("warning[deps.rust_crate]: `{name}` of a Rust crate dependency is not served by the crate host; the call fails if it runs{at}\n"),
+            });
         }
         out
     }

@@ -250,7 +250,7 @@ fn interpreter_runs_surfaced_crate_calls() {
 
 #[test]
 fn interpreter_names_a_crate_call_it_cannot_carry_and_exits_2() {
-    // a surface type the crate host cannot carry keeps the preflight report, naming the call
+    // a surface type the crate host cannot carry: the call fails (exit 2) and names itself
     let surface = "pub fn levenshtein(a: string, b: string) -> usize\npub fn tally(m: HashMap<string, int>) -> usize\n";
     let main = "use strsim\nuse std::collections::HashMap\n\nfn main() {\n    let m: HashMap<string, int> = HashMap::new()\n    println(\"${strsim::tally(m)}\")\n}\n";
     let p = Project::new("", main, Some(surface));
@@ -258,6 +258,41 @@ fn interpreter_names_a_crate_call_it_cannot_carry_and_exits_2() {
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     let t = text(&o);
     assert!(t.contains("not interpreted yet: call into Rust crate dependency `strsim` (`strsim::tally`) [deps.rust_crate]"), "{t}");
+}
+
+const UNSERVED: &str = "@pure\npub fn levenshtein(a: string, b: string) -> usize\npub fn tally(m: HashMap<string, int>) -> usize\n";
+
+/// `tally` is a crate function the host cannot carry; only `wide` calls it.
+fn unserved_in_one_function(main_body: &str) -> Project {
+    let main = format!(
+        "use strsim\nuse std::collections::HashMap\n\nfn wide() -> usize {{\n    let m: HashMap<string, int> = HashMap::new()\n    strsim::tally(m)\n}}\n\nfn main() {{\n{main_body}\n}}\n"
+    );
+    Project::new("", &main, Some(UNSERVED))
+}
+
+#[test]
+fn a_crate_call_nothing_serves_fails_only_when_it_runs() {
+    let p = unserved_in_one_function("    println(\"before\")\n    if strsim::levenshtein(\"ab\", \"ac\") > 1 {\n        println(\"${wide()}\")\n    }\n    println(\"after\")");
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "before\nafter\n", "{}", text(&o));
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("warning[deps.rust_crate]: `strsim::tally`"), "the load warns about the call: {err}");
+
+    let p = unserved_in_one_function("    println(\"before\")\n    println(\"${wide()}\")");
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "before\n", "{}", text(&o));
+    assert!(text(&o).contains("call into Rust crate dependency `strsim` (`strsim::tally`) [deps.rust_crate]"), "{}", text(&o));
+}
+
+#[test]
+fn a_crate_call_nothing_serves_fails_only_the_test_that_makes_it() {
+    let p = unserved_in_one_function("}\n\n@test\nfn plain() {\n    assert_eq(1 + 1, 2)\n}\n\n@test\nfn calls_it() {\n    assert_eq(wide(), 0)");
+    let o = p.wj(&["test", "--interpret"]);
+    let t = text(&o);
+    assert!(t.contains("::plain ... ok") && t.contains("::calls_it ... FAILED"), "{t}");
+    assert!(t.contains("(`strsim::tally`) [deps.rust_crate]"), "{t}");
 }
 
 // ---- wj eject ----
@@ -425,4 +460,16 @@ fn a_real_wj_build_output_passes_wj0050_but_still_needs_an_ffi_grant() {
     w("app/wj.toml", &manifest("\n[capabilities]\nffi = [\"gen\"]\n"));
     let (ok, out) = check_in(&app);
     assert!(ok && !out.contains("WJ0050"), "{out}");
+}
+
+#[test]
+fn a_std_call_sharing_a_crate_dependencys_name_still_runs() {
+    // the package depends on the Rust `regex` crate (surface: `escape`, never called) and calls Windjammer's own
+    // `std::regex`; the trap follows the load's classification, so the std call is not mistaken for a crate call
+    let main = "use std::regex\n\nfn main() {\n    match regex::compile(\"a+\") {\n        Ok(_) => println(\"std regex ran\"),\n        Err(e) => println(\"error ${e}\"),\n    }\n}\n";
+    let p = Project::new("regex = \"1\"\n", main, Some(SURFACE));
+    std::fs::write(p.root.join("rust/regex.wji"), "pub fn escape(s: string) -> string\n").unwrap();
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("std regex ran"), "{}", text(&o));
 }
