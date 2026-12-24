@@ -137,6 +137,27 @@ fn enabled_features_are_honored() {
 }
 
 #[test]
+fn describe_enables_an_optional_dependency_named_by_a_slash_entry() {
+    let enabled = |features: &str| {
+        let tmp = tempfile::TempDir::new().unwrap();
+        fixture(tmp.path());
+        let manifest = format!(
+            "[package]\nname = \"fixture\"\nversion = \"1.2.3\"\n\n[dependencies]\nx = {{ version = \"1\", optional = true }}\ny = \"1\"\n\n[features]\ndefault = []\n{features}"
+        );
+        std::fs::write(tmp.path().join("Cargo.toml"), manifest).unwrap();
+        source(tmp.path(), &["foo"]).features
+    };
+    // `x/f` on an optional `x` turns on the implicit feature `x`
+    assert!(enabled("foo = [\"x/f\"]\n").contains("x"));
+    // the weak `x?/f` does not
+    assert!(!enabled("foo = [\"x?/f\"]\n").contains("x"));
+    // `dep:x` anywhere means there is no feature `x`
+    assert!(!enabled("foo = [\"x/f\"]\nbar = [\"dep:x\"]\n").contains("x"));
+    // a plain dependency has no feature to enable
+    assert!(!enabled("foo = [\"y/f\"]\n").contains("y"));
+}
+
+#[test]
 fn unlisted_crates_have_unknown_authority() {
     let g = generated(&[]);
     assert_eq!(g.pure, pure::Verdict::Unlisted);

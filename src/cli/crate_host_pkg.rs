@@ -282,6 +282,18 @@ fn dependency_lines(pkg_dir: &Path, cargo: &toml::Value, sources: &[String]) -> 
     lines
 }
 
+/// The features the host crate has on: the closure of `default` over the allowlisted feature table. `x/f` on an
+/// optional dependency `x` also enables `x` (its implicit feature), unless some feature names `dep:x` (then `x` is no
+/// feature) or the entry is the weak `x?/f`.
+fn enabled_features(cargo: &toml::Value, written: &BTreeMap<String, bool>) -> BTreeSet<String> {
+    let table = feature_table(cargo, written);
+    crate::package::rust_surface_gen::locate::enabled_closure(
+        vec!["default".to_string()],
+        &table,
+        |d| written.get(d) == Some(&true),
+    )
+}
+
 /// The package's `[features]` as the generated Cargo.toml writes them: only what refers to a feature of the table or
 /// to a dependency the generated Cargo.toml writes (`dep:x`, `x/f`, `x?/f`, a bare `x` that is an optional
 /// dependency's implicit feature) is kept, so the manifest never names what is not there.
@@ -636,10 +648,7 @@ fn package_half(krate: &str, dir: &Path, host: &HostTarget, out: &mut PkgHalves)
     // the features the generated Cargo.toml writes, and the ones its default features turn on
     let written = written_deps(dir, &cargo);
     let feature_table = feature_table(&cargo, &written);
-    let features = crate::package::rust_surface_gen::locate::feature_closure(
-        vec!["default".to_string()],
-        |f| feature_table.get(f).cloned().unwrap_or_default(),
-    );
+    let features = enabled_features(&cargo, &written);
     let env = Env {
         features: &features,
         target: host.get(),
@@ -1529,6 +1538,35 @@ mod tests {
         // `dep:` needs an optional, written dependency
         assert!(table["plain"].is_empty(), "{table:?}");
         assert!(table["unwritten"].is_empty(), "{table:?}");
+    }
+
+    #[test]
+    fn dep_feature_entries_enable_the_optional_dependency_unless_weak_or_plain() {
+        let written = BTreeMap::from([
+            ("x".to_string(), true),
+            ("y".to_string(), false),
+            ("z".to_string(), true),
+        ]);
+        let closure = |features: &str| {
+            let cargo: toml::Value =
+                toml::from_str(&format!("[features]\ndefault = [\"t\"]\n{features}")).unwrap();
+            enabled_features(&cargo, &written)
+        };
+        // `x/f` on an optional `x` turns on the implicit feature `x`
+        let a = closure("t = [\"x/f\"]\n");
+        assert!(a.contains("x"), "{a:?}");
+        // `x?/f` does not
+        let b = closure("t = [\"x?/f\"]\n");
+        assert!(!b.contains("x"), "{b:?}");
+        // `dep:x` enables the dependency, not a feature named `x`
+        let c = closure("t = [\"dep:x\"]\n");
+        assert!(!c.contains("x"), "{c:?}");
+        // a plain dependency has no feature to enable
+        let d = closure("t = [\"y/f\"]\n");
+        assert!(!d.contains("y"), "{d:?}");
+        // `dep:z` elsewhere removes the implicit feature `z`, so `z/f` does not turn it on
+        let e = closure("t = [\"z/f\"]\nu = [\"dep:z\"]\n");
+        assert!(!e.contains("z"), "{e:?}");
     }
 
     #[test]
