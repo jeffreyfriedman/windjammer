@@ -66,4 +66,14 @@ The test file also holds the must-fail fixtures (planted sources the classifier 
 
 ## Left for follow-up
 
-Tracker items: t-ed09fa (grant.rs sites), t-14bcfb (gpu-worker home, `Conn::Up`, the (c) constants), t-f8833e (Windows `symbol()`), t-05b9e5 (cache-dir logic shared by the LSP and gpu-worker), t-d1ceb7 (the gate is Rust because wj has no Rust parser yet). The remaining sites are exactly the lines of the baseline file.
+Open follow-ups: the `grant.rs` sites, the gpu-worker home (`Conn::Up`, the (c) constants), Windows `symbol()`, the cache-dir logic shared by the LSP and gpu-worker, and the gate itself, which is Rust because wj has no Rust parser yet. The remaining sites are exactly the lines of the baseline file.
+
+## Decision: grant file operations (`caps_core/grant/platform.rs`)
+
+`Grant::open_write`, `entry_op`, `rename_op`, `dir_all_op` and `path_of_open_file` had a `#[cfg(unix)]` body and a
+`#[cfg(not(unix))]` body inside one function (ten class (b) sites in `crates/windjammer-runtime/src/caps_core/grant.rs`).
+Each is now one portable method that calls `platform::<name>(self, ...)`; `grant/platform.rs` defines the function once
+per OS with one signature (and the unix-only `checked_parent` helper, a whole-item cfg). Unix decides on descriptors
+through `fdio`; other platforms check by name and return `Ok(None)` (the caller does the operation by name), as before.
+No behavior change. The two `cfg!(target_arch = "wasm32")` sites in `Grant::check` (class c) are not part of this step.
+`scripts/ci/platform-cfg-baseline.txt` no longer lists the ten class (b) lines.
