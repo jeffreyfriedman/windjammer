@@ -321,3 +321,36 @@ pub fn glide(m: Motion) -> Speed {
         "D3: no literal in this program is f64. Got:\n{rust}"
     );
 }
+
+/// ADR-0051 D3 (NUM-ALIAS): `const` and `static` initializers, at item and statement position, read their declared
+/// type through nested aliases (`A = B`, `B = f32`) the same way struct fields do.
+#[test]
+fn test_const_and_static_through_nested_alias_take_target_width() {
+    let source = r#"
+pub type Base = f32
+pub type Speed = Base
+
+pub const LIMIT: Speed = 9.5
+
+pub static START: Speed = 0.25
+
+pub fn rated() -> Speed {
+    const RATE: Speed = 0.5
+    RATE
+}
+
+pub fn pinned() -> Speed {
+    static PIN: Speed = 7.5
+    PIN
+}
+"#;
+
+    let rust = test_utils::compile_single(source);
+    for needle in ["9.5_f32", "0.25_f32", "0.5_f32", "7.5_f32"] {
+        assert!(
+            rust.contains(needle),
+            "D3: a const/static declared through a nested alias takes f32 (`{needle}`). Got:\n{rust}"
+        );
+    }
+    assert!(!rust.contains("_f64"), "D3: no literal in this program is f64. Got:\n{rust}");
+}

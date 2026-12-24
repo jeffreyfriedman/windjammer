@@ -71,48 +71,12 @@ impl FloatInference {
             Item::Const {
                 name, type_, value, ..
             } => {
-                self.collect_expression_constraints(value, None);
-                if let Some(float_ty) = self.extract_float_type(type_) {
-                    let expr_id = self.get_expr_id(value);
-                    match float_ty {
-                        FloatType::F32 => {
-                            self.constraints.push(Constraint::MustBeF32(
-                                expr_id,
-                                format!("const {} is f32", name),
-                            ));
-                        }
-                        FloatType::F64 => {
-                            self.constraints.push(Constraint::MustBeF64(
-                                expr_id,
-                                format!("const {} is f64", name),
-                            ));
-                        }
-                        FloatType::Unknown => {}
-                    }
-                }
+                self.constrain_declared_initializer(value, type_, "const", name);
             }
             Item::Static {
                 name, type_, value, ..
             } => {
-                self.collect_expression_constraints(value, None);
-                if let Some(float_ty) = self.extract_float_type(type_) {
-                    let expr_id = self.get_expr_id(value);
-                    match float_ty {
-                        FloatType::F32 => {
-                            self.constraints.push(Constraint::MustBeF32(
-                                expr_id,
-                                format!("static {} is f32", name),
-                            ));
-                        }
-                        FloatType::F64 => {
-                            self.constraints.push(Constraint::MustBeF64(
-                                expr_id,
-                                format!("static {} is f64", name),
-                            ));
-                        }
-                        FloatType::Unknown => {}
-                    }
-                }
+                self.constrain_declared_initializer(value, type_, "static", name);
             }
             Item::Mod { name, items, .. } => {
                 self.current_file_module_path.push(name.clone());
@@ -408,7 +372,47 @@ impl FloatInference {
                     }
                 }
             }
+            Statement::Const {
+                name, type_, value, ..
+            } => {
+                self.constrain_declared_initializer(value, type_, "const", name);
+                self.var_types.insert(name.clone(), type_.clone());
+            }
+            Statement::Static {
+                name, type_, value, ..
+            } => {
+                self.constrain_declared_initializer(value, type_, "static", name);
+                self.var_types.insert(name.clone(), type_.clone());
+            }
             _other => {}
+        }
+    }
+
+    /// A `const` or `static` initializer takes the float width of its declared type. The declared type is read
+    /// through `extract_float_type`, the same alias-resolving helper every other declared position uses, so
+    /// `type Speed = f32; const RATE: Speed = 0.5` yields `0.5_f32` (item or statement position alike).
+    fn constrain_declared_initializer<'ast>(
+        &mut self,
+        value: &Expression<'ast>,
+        declared: &Type,
+        kind: &str,
+        name: &str,
+    ) {
+        self.collect_expression_constraints(value, None);
+        let Some(float_ty) = self.extract_float_type(declared) else {
+            return;
+        };
+        let expr_id = self.get_expr_id(value);
+        match float_ty {
+            FloatType::F32 => self.constraints.push(Constraint::MustBeF32(
+                expr_id,
+                format!("{} {} is f32", kind, name),
+            )),
+            FloatType::F64 => self.constraints.push(Constraint::MustBeF64(
+                expr_id,
+                format!("{} {} is f64", kind, name),
+            )),
+            FloatType::Unknown => {}
         }
     }
 }

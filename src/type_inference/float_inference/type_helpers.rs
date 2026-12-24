@@ -172,7 +172,13 @@ impl FloatInference {
             Type::Custom(name) if name == "f64" => Some(FloatType::F64),
             Type::Custom(name) => {
                 // Resolve type aliases: e.g., Quat = (f32, f32, f32, f32)
-                if let Some(resolved) = self.type_aliases.get(name.as_str()) {
+                // Nested aliases recurse; a module-qualified path (`m::Speed`) resolves by its last segment.
+                let key = name.rsplit("::").next().unwrap_or(name.as_str());
+                if let Some(resolved) = self
+                    .type_aliases
+                    .get(name.as_str())
+                    .or_else(|| self.type_aliases.get(key))
+                {
                     self.extract_float_type(resolved)
                 } else {
                     None
@@ -198,7 +204,10 @@ impl FloatInference {
                 {
                     self.extract_float_type(&type_args[0])
                 } else {
-                    None
+                    // A generic alias (`type P<T> = (f32, T)`) resolves through its target.
+                    self.type_aliases
+                        .get(base)
+                        .and_then(|resolved| self.extract_float_type(resolved))
                 }
             }
             _ => None,
