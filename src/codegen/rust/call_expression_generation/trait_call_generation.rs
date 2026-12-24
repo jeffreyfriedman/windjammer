@@ -632,6 +632,9 @@ pub(in crate::codegen::rust) fn generate_call_on_field_access<'ast>(
     )
     .unwrap_or_else(|| call_method.to_string());
 
+    // `Call(FieldAccess)` (match scrutinees, pipe stages) lends the copy asked for, like plain calls and `MethodCall`.
+    crate::codegen::rust::expression_utilities::lend_the_copy_asked_for(arguments, &mut args);
+
     let call_str = format!(
         "{}{}{}({})",
         obj_str,
