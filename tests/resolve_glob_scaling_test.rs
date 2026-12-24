@@ -11,7 +11,7 @@
 ))]
 
 //! Name resolution through glob imports grows polynomially with the number of `use x::*` lines of a module
-//! (t-908260). Each glob path's first name is looked up in the module itself, and through the module's other globs;
+//! Each glob path's first name is looked up in the module itself, and through the module's other globs;
 //! resolving each glob afresh inside every lookup re-resolved the others once per route through them: factorial in
 //! the globs (an 11-file tool with five globs per module spent about 800 s in `wj test`'s pre-test check). The gate
 //! counts the resolver's work (`Collected::lookup_work`, no timing) for a module with K globs at two sizes.
@@ -46,23 +46,17 @@ fn work(k: usize) -> usize {
 fn glob_lookup_work_is_polynomial_in_the_globs_of_a_module() {
     let small = work(8);
     let large = work(16);
-    // Twice the globs: at most 8 times the work. Measured (lookups at 4, 8, 16, 32 globs):
-    //   clean                              188, 1060,  7172,  52996   16 against 8: 6.77x
-    //   memo mutant (`leave` never stores) 376, 3340, 40852, 580900   16 against 8: 12.23x
-    // The limit has 1.18x headroom over the clean run and the mutant is 1.53x over the limit. 8 against 16 globs,
-    // not 4 against 8: at 4 the constant terms blur the ratio. The clean run is cubic here, not quadratic: `hub`
-    // names its globs by a bare first name (`use m0::*`), so its glob targets are resolved while reading their own
-    // partial list and are not memoized (the memo keeps only cut-free answers, src/resolve/guard.rs); the memo
-    // still answers the lookups in the modules behind the globs. The factorial walk never finishes at 16 globs.
-    assert!(large <= 8 * small, "8 globs: {small} lookups; 16 globs: {large} lookups, more than 8x");
+    // Twice the globs: at most 5 times the work. Measured (lookups at 4, 8, 16, 32 globs): 51, 163, 579, 2179 (quadratic); 16 against 8: 3.55x.
+    // With nothing kept the walk is factorial and never ends at 16 globs.
+    assert!(large <= 5 * small, "8 globs: {small} lookups; 16 globs: {large} lookups, more than 5x");
 }
 
 #[test]
 fn glob_lookup_work_stays_bounded_at_sixteen_globs() {
-    // measured: clean 7172 (1.43x under the limit, 10240), memo mutant 40852 (3.99x over it)
+    // measured: 579, 1.33x under the limit
     let k = 16;
     let w = work(k);
-    assert!(w <= 40 * k * k, "{k} globs: {w} lookups, more than {}", 40 * k * k);
+    assert!(w <= 3 * k * k, "{k} globs: {w} lookups, more than {}", 3 * k * k);
 }
 
 #[test]

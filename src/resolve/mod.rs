@@ -2,9 +2,9 @@
 
 mod collect;
 mod def;
-mod globs;
-mod guard;
 mod lookup;
+mod lookup_alone;
+mod lookup_walk;
 mod meanings;
 mod paths;
 mod prelude;
@@ -21,7 +21,6 @@ pub use def::{Def, DefId, DefKind, DefTable};
 pub use lookup::{Found, Ns};
 pub use meanings::{Meanings, Outside};
 pub use prelude::is_prelude_type;
-pub use test_api::resolve_program_unmemoized;
 pub use reexports::{implicit_reexports, relative_path, ImplicitReexport};
 pub use visibility::{noun, private_uses, pub_declaration, PrivateUse, PrivateUseKind};
 pub use res::{
@@ -142,10 +141,7 @@ pub fn resolve_program_named<'a>(files: &[ParsedFile<'a>], crate_names: &[String
 /// [`resolve_program_named`], with `script_root` set when the program is one script mounted as the root module
 /// (see [`Collected::script_root`]).
 pub fn resolve_program_script<'a>(files: &[ParsedFile<'a>], crate_names: &[String], own_name: Option<&str>, script_root: bool) -> ResolvedProgram<'a> {
-    resolve_collected(collect::collect(files), crate_names, own_name, script_root)
-}
-
-fn resolve_collected<'a>(mut collected: Collected<'a>, crate_names: &[String], own_name: Option<&str>, script_root: bool) -> ResolvedProgram<'a> {
+    let mut collected = collect::collect(files);
     collected.script_root = script_root;
     collected.own_name = own_name.filter(|n| !crate_names.iter().any(|c| c == n)).map(str::to_string);
     for name in crate_names {

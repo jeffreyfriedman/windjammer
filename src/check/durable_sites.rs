@@ -20,7 +20,7 @@ pub fn discover_split(entry: &Path) -> Result<(Vec<Site>, Vec<Site>), String> {
 
 /// `discover` for the many entries of one run (`wj test` over a directory: every test file): the files each entry
 /// reaches are walked and read once for the run ([`FsMemo`]), and each project is analyzed once, however many of its
-/// files ask (t-908260: a fresh walk per test file made the run quadratic in the project's size).
+/// files ask (a fresh walk per test file made the run quadratic in the project's size).
 #[derive(Default)]
 pub struct SitesCache {
     /// Its counts are the file system work of the run (read by `check::test_api::sites_cache_work`).

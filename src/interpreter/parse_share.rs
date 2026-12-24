@@ -38,7 +38,7 @@ impl ParseShare {
         self.mismatches.load(Relaxed)
     }
     /// How many times a test file's program was found (walked, read and parsed) with this share. A run finds it once
-    /// per test file, however many tests the file has (t-908260; gate: tests/interpreter_test_load_count_test.rs).
+    /// per test file, however many tests the file has (gate: tests/interpreter_test_load_count_test.rs).
     pub fn programs_found(&self) -> u64 {
         self.programs.load(Relaxed)
     }

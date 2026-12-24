@@ -1,5 +1,5 @@
 //! `wj test --interpret` finds the program a test file runs in (walks, reads and parses its project) once per test
-//! file, not once per test (t-908260: an 11-file tool spent 824 s loading the same program for each of its tests,
+//! file, not once per test (an 11-file tool spent 824 s loading the same program for each of its tests,
 //! 1.2 s once the tests of a file shared it). The gate counts `TestProgram::find` calls through the run's
 //! `ParseShare` (no timing).
 

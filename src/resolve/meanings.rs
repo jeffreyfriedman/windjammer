@@ -303,7 +303,7 @@ impl<'c, 'a> Meanings<'c, 'a> {
         }
         if !has_def(&found) {
             for module in searched {
-                add(&mut found, self.scopes.lookup_child_reexports(module, name, ns, &mut Vec::new()));
+                add(&mut found, self.scopes.lookup_child_reexports(module, name, ns));
             }
         }
         let own_name = ns == Ns::Type && self.scopes.own_name.as_deref() == Some(name);

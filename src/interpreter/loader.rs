@@ -88,7 +88,7 @@ pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseS
 
 /// The files a test file runs in, its module path among them, and the project's dependencies: what
 /// [`Interpreter::load_found_test_program`] needs. Finding it walks, reads and parses the project, so a run over many
-/// tests finds it once per test file (`runner::Shares`), not once per test (t-908260).
+/// tests finds it once per test file (`runner::Shares`), not once per test.
 #[derive(Clone)]
 pub struct TestProgram {
     files: Vec<super::project::LoadedFile>,

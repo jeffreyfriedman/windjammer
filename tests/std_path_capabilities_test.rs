@@ -280,6 +280,27 @@ fn a_std_glob_behind_a_program_glob_claims_no_name_of_the_program() {
     assert!(refused.iter().any(|m| m.contains("declares no `File`")), "{refused:?}");
 }
 
+/// Modules that all import each other with globs are checked in time that grows with their imports, not with the paths
+/// through them, and a std path that one of them brings in is still judged.
+#[test]
+fn a_std_path_through_a_ring_of_globs_is_judged() {
+    let n = 24;
+    let mut files: Vec<(String, String)> = (0..n)
+        .map(|i| {
+            let globs: String = (0..n).filter(|j| *j != i).map(|j| format!("use crate::m{j}::*\n")).collect();
+            let std_use = if i + 1 == n { "pub use std::fs\n" } else { "" };
+            (format!("m{i}.wj"), format!("{globs}{std_use}pub fn f{i}() -> int {{ {i} }}\n"))
+        })
+        .collect();
+    let mods: String = (0..n).map(|i| format!("mod m{i}\n")).collect();
+    let main = |body: &str| ("main.wj".to_string(), format!("{mods}use crate::m0::*\n\nfn main() {{\n{body}}}\n"));
+    files.push(main("    let a = f3()\n"));
+    assert_eq!(path_refusals(&files), Vec::<String>::new());
+    files[n] = main("    let a = fs::File::open(\"outside.txt\")\n");
+    let refused = path_refusals(&files);
+    assert!(refused.iter().any(|m| m.contains("declares no `File`")), "{refused:?}");
+}
+
 /// A `mod fs` declared inside another module shadows the std glob only in the module that declares it: elsewhere `fs` is
 /// still `std::fs` and its paths are judged; inside, `fs::helper` is the program's own function.
 #[test]

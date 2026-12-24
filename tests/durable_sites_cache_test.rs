@@ -1,6 +1,6 @@
 //! `wj test --interpret` asks where the journaled steps of every test file's program are
 //! (`check::durable_sites`). The run's `SitesCache` analyzes each project once, however many of its test files ask,
-//! and reads each file once (t-908260: a fresh walk and analysis per test file made the run quadratic in the
+//! and reads each file once (a fresh walk and analysis per test file made the run quadratic in the
 //! project's size). The gate counts the analyses and the file reads (no timing).
 
 #[path = "common/scratch.rs"]

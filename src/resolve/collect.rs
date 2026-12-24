@@ -83,9 +83,9 @@ pub struct Collected<'a> {
     pub script_root: bool,
     /// While set, lookups skip the implicit child re-export rule (ADR-0040); `reexports.rs` flips it to find reliance.
     pub(crate) explicit_only: std::cell::Cell<bool>,
-    /// Cut-free scope lookup answers (see `guard.rs`). The scope tables are frozen once
-    /// `resolve_program_script` starts looking names up; [`Collected::link_impls`] clears it on entry.
-    pub(crate) lookup_memo: super::guard::LookupMemo,
+    /// Finished `lookup_in_module` answers (see `lookup_walk.rs`), keyed by the module, name, namespace and
+    /// `explicit_only`. Without it a ring of glob imports is walked once per path through the ring.
+    pub(crate) lookup_memo: super::lookup_walk::LookupMemo,
 }
 
 pub fn collect<'a>(files: &[ParsedFile<'a>]) -> Collected<'a> {
