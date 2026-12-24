@@ -1,6 +1,9 @@
 //! `wj test --interpret` gives each run a private scratch directory (`env::temp_dir()`), granted for reading
 //! and writing; nothing else outside the project is, and env/network stay opt-in.
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 
@@ -53,7 +56,7 @@ fn writing_elsewhere_in_system_temp_is_denied() {
     let other = std::env::temp_dir().join("wj-scratch-test-outside.txt");
     let (ok, out) = run_test(&format!(
         "use std::fs\n@test\nfn outside() {{\n    fs::write(\"{}\", \"x\").unwrap()\n}}\n",
-        other.display()
+        plain_paths::path_to_wj_string_literal(&other)
     ));
     assert!(!ok, "{out}");
     assert!(out.contains("fs.write"), "{out}");

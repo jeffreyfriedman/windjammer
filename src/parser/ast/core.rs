@@ -550,6 +550,8 @@ pub struct TraitMethod<'ast> {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ImplBlock<'ast> {
     pub type_name: String,
+    /// The parsed type arguments written on the impl target (`Reg<int, V>` -> `[int, V]`); empty for a bare target.
+    pub target_type_args: Vec<Type>,
     pub type_params: Vec<TypeParam>, // Generic type parameters with optional bounds: impl<T: Display> Box<T>
     pub where_clause: Vec<(String, Vec<String>)>, // Where clause: [(type_param, [trait_bounds])]
     pub trait_name: Option<String>, // None for inherent impl, Some for trait impl (without type args)
