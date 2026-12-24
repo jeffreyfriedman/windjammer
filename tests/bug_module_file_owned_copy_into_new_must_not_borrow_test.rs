@@ -11,7 +11,8 @@
     feature = "codegen_tests",
 ))]
 
-//! Regression: module file owned copy into new must not borrow.
+//! An undeclared-`self` `copy` is `&self`; `new` only reads its palette, so its formal is shared and the
+//! call site lends the temporary (SELF-GETTER).
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;

@@ -11,13 +11,14 @@
     feature = "codegen_tests",
 ))]
 
-//! owned-self wither must move fields, not clone them.
+//! An undeclared-`self` wither stays `&self` and copies its moved non-Copy fields (SELF-GETTER).
+//! A declared `mut self` (a later step) will move them instead.
 //!
 //! Product `PassBuilder::push_binding(self, …) -> PassBuilder`:
 //!   `let mut new_bindings = self.bindings.clone();`
 //!   `PassBuilder { graph: self.graph.clone(), bindings: new_bindings,
 //!     binding_metas: self.binding_metas.clone(), dependencies: self.dependencies.clone(), … }`
-//! WJ is `let mut new_bindings = self.bindings` then `PassBuilder { graph: self.graph, … }`.
+//! Without a declared mode the compiler emits `&self` plus those copies, which compiles for every caller.
 //! Distinct from (indexed `src[i].clone().field` per field) and (`self.clone().method()`).
 
 #[path = "common/integration_test_helpers.rs"]
@@ -88,8 +89,8 @@ fn module_file_owned_self_wither_must_move_fields() {
         "undeclared-self wither must stay &self (SELF-GETTER):\n{rs}"
     );
     assert!(
-        rs.contains("self.graph.clone()") && rs.contains("self.items.clone()"),
-        "undeclared-self wither must copy the moved fields:\n{rs}"
+        rs.contains("self.items.clone()") && rs.contains("self.label.clone()"),
+        "undeclared-self wither must copy the moved non-Copy fields (`Graph` is inferred Copy):\n{rs}"
     );
     test.cargo_check().expect("cargo-check");
 }
@@ -108,8 +109,8 @@ fn module_file_struct_lit_only_wither_must_move_fields() {
         "undeclared-self struct-lit wither must stay &self (SELF-GETTER):\n{rs}"
     );
     assert!(
-        rs.contains("self.graph.clone()") && rs.contains("self.items.clone()"),
-        "undeclared-self struct-lit wither must copy the moved fields:\n{rs}"
+        rs.contains("self.items.clone()"),
+        "undeclared-self struct-lit wither must copy the moved non-Copy fields (`Graph` is inferred Copy):\n{rs}"
     );
     test.cargo_check()
         .expect("struct-lit wither cargo-check");

@@ -11,11 +11,11 @@
     feature = "codegen_tests",
 ))]
 
-//! `Type::new(self.scene)` must move the field, not `self.scene.clone()`.
+//! `Type::new(self.scene)` in a method that writes `self`: an undeclared `self` is `&mut self` and
+//! the field is copied (SELF-GETTER); an owned receiver would discard the write.
 //!
 //! Product:
 //!   `CsgVoxelizer::new(self.scene.clone())` in rifter_quarter / cathedral / humanoid_demo
-//! WJ is `CsgVoxelizer::new(self.scene)` — scene is not used after.
 //! Distinct from (`encode(self.grid.clone())`), (wither reconstruct),
 //! and (`Vec` `new` demote).
 

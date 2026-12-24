@@ -10,7 +10,8 @@
     feature = "integration_tests",
 ))]
 
-//! Ownership regressions from downstream usage (E0308/E0507).
+//! Ownership regressions from downstream usage (E0308/E0507). Receivers without a declared mode stay
+//! borrowed (SELF-GETTER), so builder and snapshot tests assert `&self`/`&mut self` plus field copies.
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
