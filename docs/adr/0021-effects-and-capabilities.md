@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 2059d7b1
+last_verified: f8f946513a8a
 ---
 # ADR-0021: Effects and capabilities
 

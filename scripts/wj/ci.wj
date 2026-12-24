@@ -647,6 +647,28 @@ fn gate_workflow(text: string) -> Gate {
     pass()
 }
 
+// ---- workflow gate (R1b): the batch lane workflow may not change in a lane batch ------------------------------------------------
+// batch-lane.yml holds write scopes (statuses, actions) in its claim and report jobs, and the copy a lane tests comes from the tested tree, so a
+// batch member could edit it. Parsing YAML to judge such an edit cannot hold (YAML breaks lines on a lone CR, U+2028 and NEL, folds and quotes
+// scalars across lines, and more), so the gate does not parse: the tested tree's copy must be byte-identical to the copy on the base branch at the
+// recorded merge base, and any difference refuses the lane. A change to the workflow goes through its own reviewed PR, never rides a batch.
+// Git blob ids are compared (equal id means equal bytes); a file absent on one side and present on the other is a difference.
+fn gate_batch_blobs(base_blob: string, tree_blob: string) -> Gate {
+    if base_blob == tree_blob {
+        return pass()
+    }
+    refuse(10, "batch workflow: .github/workflows/batch-lane.yml in the tested tree (" + (if tree_blob == "" { "absent" } else { tree_blob }) + ") differs from the base branch's copy at the merge base (" + (if base_blob == "" { "absent" } else { base_blob }) + "); change it in its own reviewed PR, not in a lane batch")
+}
+
+// the blob id of the batch workflow at `rev` in repo (read through gate_git), or "" when the file is absent there
+fn batch_blob_of(repo: string, rev: string) -> string {
+    let r = gate_git_in(repo, "rev-parse", "--verify -q " + rev + ":.github/workflows/batch-lane.yml")
+    if r.status != 0 {
+        return ""
+    }
+    strings.trim(r.out)
+}
+
 // ---- job presets and the job-spec commit ---------------------------------------------------------------------------------
 
 fn os_label(os: string) -> string {
@@ -858,6 +880,46 @@ fn with_per_pr_steps(matrix: string, repo: string, sha: string) -> string {
     }
 }
 
+// the cheap deterministic per-PR jobs (.github/workflows/test.yml) a `full` lane runs as #steps on suite shards that carry none: (OS, shard, steps name).
+// The preset is already at the lane's 10 shards, so these ride existing shards (a shard takes one #steps name; Linux shard 0 has platform-cfg).
+// gatesdocs = orphan-tests + docs-truth, gatesexamples = examples-gate + changelog-check, gatespackage = crate-size-check + publish-dryrun,
+// clippyratchet = clippy-ratchet on all three OSes like its per-PR job.
+fn full_steps() -> Vec<string> {
+    ["linux:1:gatesdocs", "linux:2:gatesexamples", "linux:3:gatespackage", "linux:4:clippyratchet", "windows:0:clippyratchet", "macos:0:clippyratchet"]
+}
+
+fn with_full_steps_for(job: string, matrix: string, repo: string, sha: string) -> Result<string, string> {
+    if job == "full" { with_full_steps(matrix, repo, sha) } else { Ok(matrix) }
+}
+
+// the `full` matrix with each full_steps() name on its shard, when the tested tree carries that steps file. Call it on the matrix_for() output,
+// before the --macos label is rewritten (the shard lookup matches os_label). A steps file the tree has whose shard is not in the matrix is an Err, never a silent skip.
+fn with_full_steps(matrix: string, repo: string, sha: string) -> Result<string, string> {
+    let mut m = matrix
+    for spec in full_steps() {
+        let p = strings.split(spec, ":")
+        let name = p[2]
+        if gate_git_in(repo, "cat-file", "-e " + sha + ":scripts/ci/jobs/" + name + ".steps").status != 0 {
+            continue
+        }
+        let first = "{\"os\":\"" + os_label(p[0]) + "\",\"kind\":\"suite\",\"shard\":" + p[1] + ","
+        let at = m.find(first)
+        match at {
+            Some(i) => {
+                let rest = m[i..m.len()].to_string()
+                let end = rest.find("}").unwrap_or(0)
+                let entry = rest[0..end].to_string()
+                let named = strings.replace(entry, "\"names\":\"\"", "\"names\":\"#" + name + "\"")
+                m = m[0..i].to_string() + named + rest[end..rest.len()].to_string()
+            },
+            None => {
+                return Err("full preset: no " + p[0] + " suite shard " + p[1] + " for #" + name + " (the matrix and full_steps() disagree)")
+            },
+        }
+    }
+    Ok(m)
+}
+
 // ---- the PR's merge base, recorded in the job-spec commit -----------------------------------------------------------------------
 
 struct JobBase {
@@ -1005,7 +1067,9 @@ fn gate_base(cfg: Cfg, repo: string, local_j: string) -> Gate {
     if li != "yes" && li != "no" {
         return refuse(10, "GB: " + INTRODUCE_TRAILER + " is '" + li + "' (want exactly one yes|no)")
     }
-    pass()
+    // the batch workflow is byte-equal to the base branch's copy at the merge base RECOMPUTED here (auto.mb, never the recorded base,
+    // which --base can point at a member or a stacked parent carrying its own edited copy), against the job commit the lane pushes
+    gate_batch_blobs(batch_blob_of(repo, auto.mb), batch_blob_of(repo, local_j))
 }
 
 fn job_slug(job: string) -> string {
@@ -1026,7 +1090,7 @@ fn job_slug(job: string) -> string {
 
 // files the job-spec commit adds from the checkout that holds the tooling (WJ_CI_ROOT): older bases lack them
 fn tool_files() -> Vec<string> {
-    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps", "scripts/ci/jobs/clippyratchet.steps", "scripts/ci/jobs/platform-cfg.steps", "scripts/ci/platform-cfg-merge-base.sh"]
+    [".github/workflows/offload.yml", "scripts/ci/shard.wj", "scripts/ci/aggregate.sh", "scripts/ci/jobs/gpu.steps", "scripts/ci/jobs/clippy.steps", "scripts/ci/jobs/perfcount.steps", "scripts/ci/jobs/clippyratchet.steps", "scripts/ci/jobs/gatesdocs.steps", "scripts/ci/jobs/gatesexamples.steps", "scripts/ci/jobs/gatespackage.steps", "scripts/ci/check_changelog.sh", "scripts/ci/check_crate_sizes.sh", "scripts/ci/jobs/platform-cfg.steps", "scripts/ci/platform-cfg-merge-base.sh"]
 }
 
 // Creates local branch `lane` = SHA + one job-spec commit in `repo` with plumbing only (no checkout, no index of the repo touched).
@@ -1442,7 +1506,11 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         say(eco_old)
         return 4
     }
-    let matrix = match matrix_for(job) {
+    let stepped = match matrix_for(job) {
+        Ok(m) => with_full_steps_for(job, m, repo, sha),
+        Err(e) => Err(e),
+    }
+    let matrix = match stepped {
         Ok(m) => with_per_pr_steps(strings.replace(m, "\"os\":\"macos-latest\"", "\"os\":\"" + mac + "\""), repo, sha),
         Err(e) => {
             say("submit: " + e)
@@ -1996,6 +2064,7 @@ fn wf_case(real: Cfg, name: string, what: string, from: string, to: string, want
     show(name, what, want, g.code, g.msg)
 }
 
+// every mutation (a [from, to] pair on the real batch workflow) must be refused with code 10 and a message holding `tag`
 fn known_agg(real: Cfg, dir: string, matrix: string, record: string, sha: string) -> int {
     run("mkdir -p " + quote(dir + "/s/x") + " && printf '%s\\n' " + quote(matrix) + " > " + quote(dir + "/m.json") + " && printf '%s\\n' " + quote(record) + " > " + quote(dir + "/s/x/shard.json"))
     run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(dir + "/m.json") + " " + quote(dir + "/s") + " " + sha + " > " + quote(dir + "/agg.json") + " 2>/dev/null").status
@@ -2488,6 +2557,14 @@ fn mac_case(real: Cfg, name: string) -> bool {
         let c2 = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:1", "--repo", w.src, "--lane", "1", "--macos", "macos-15-intel"])
         let blob = run("git -C " + quote(w.src) + " show refs/heads/ci/lane-1:.ci/matrix.json").out
         ok = show("k1", "submit --macos macos-15-intel puts that label in the lane matrix", 0, if c2 == 0 && strings.contains(blob, "macos-15-intel") && !strings.contains(blob, "macos-latest") { 0 } else { 1 }, "exit " + c2.to_string()) && ok
+        // a full job through submit with another macOS label: the steps are applied before the label is rewritten, so the macOS clippy ratchet stays
+        let envs = "export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(w.src) + "; "
+        run(envs + "git checkout -q --detach " + w.sha + " && mkdir -p scripts/ci/jobs && for n in gatesdocs gatesexamples gatespackage clippyratchet; do echo 'linux:x|true' > scripts/ci/jobs/$n.steps; done && git add -A && git commit -q -m cheap")
+        let sf = out_of("git -C " + quote(w.src) + " rev-parse HEAD")
+        let c3 = cmd_submit(w.cfg, ["--sha", sf, "--job", "full", "--repo", w.src, "--lane", "2", "--macos", "macos-15-intel"])
+        let fb = run("git -C " + quote(w.src) + " show refs/heads/ci/lane-2:.ci/matrix.json").out
+        let q3 = run("printf '%s' " + quote(fb) + " | jq -e '([.include[] | select(.os == \"macos-15-intel\" and .shard == 0 and .names == \"#clippyratchet\")] | length == 1) and ([.include[] | select(.os == \"macos-latest\")] | length == 0) and ([.include[] | select(.names != \"\")] | length == 6)' >/dev/null")
+        ok = show("k1", "submit --job full --macos macos-15-intel: the macOS shard 0 keeps #clippyratchet (6 shards carry steps: the tree has no platform-cfg.steps)", 0, if c3 == 0 { q3.status } else { 1 }, "exit " + c3.to_string() + " " + fb) && ok
     } else if name == "k2" {
         // two open full tickets hold 4 macOS shards; one more shard fits (5), a second does not (6)
         for id in ["full-aaaaaaa", "full-bbbbbbb"] {
@@ -2770,6 +2847,68 @@ fn run_case(real: Cfg, name: string) -> bool {
     }
     if name == "w5" {
         return wf_case(real, "w5", "a bare `secrets` word (secrets: inherit)", "permissions:\n  contents: read", "permissions:\n  contents: read\nenv:\n  T: x\nsecrets: inherit", 10)
+    }
+    if name == "bw0" || name == "bw1" || name == "bw2" || name == "bw3" || name == "bw4" || name == "bw5" || name == "bw6" {
+        // byte-compare gate on blob ids: the tested copy is the real batch workflow with bytes appended (a YAML-subset parser would be
+        // blind to each of these), so the verdict must follow the bytes, not the YAML
+        let d = out_of("t=$TMPDIR; [ -n \"$t\" ] || t=/tmp; mktemp -d \"$t/wj-ci-st-bw.XXXXXX\"")
+        let wf = quote(real.root + "/.github/workflows/batch-lane.yml")
+        let base_blob = out_of("git hash-object " + wf)
+        let extra = if name == "bw1" { "# x\\r  on:\\r  workflow_dispatch:\\n" }
+            else if name == "bw2" { "# x\\0342\\0200\\0250  workflow_dispatch:\\n" }
+            else if name == "bw3" { "# multi-line run scalar\\n      - run: \\\"echo\\n          git clone https://example.invalid/x.git\\\"\\n" }
+            else if name == "bw4" { " " }
+            else { "" }
+        run("{ cat " + wf + "; printf '%b' " + quote(extra) + "; } > " + quote(d + "/f"))
+        let tree_blob = if name == "bw5" { "" } else { out_of("git hash-object " + quote(d + "/f")) }
+        let base_for = if name == "bw6" { "" } else { base_blob }
+        let g = gate_batch_blobs(base_for, tree_blob)
+        let want = if name == "bw0" { 0 } else { 10 }
+        let what = if name == "bw0" { "the real batch workflow, unchanged, passes the byte compare" }
+            else if name == "bw1" { "a lone-CR line break that smuggles in a workflow_dispatch trigger is refused" }
+            else if name == "bw2" { "a U+2028 line break that smuggles in a trigger is refused" }
+            else if name == "bw3" { "a multi-line double-quoted run scalar with a fetch is refused" }
+            else if name == "bw4" { "a one-byte whitespace change is refused" }
+            else if name == "bw5" { "the workflow deleted in the tested tree is refused" }
+            else { "the workflow added in the tested tree (absent on the base) is refused" }
+        run("rm -rf " + quote(d))
+        return show(name, what, want, g.code, g.msg)
+    }
+    if name == "bwg" || name == "bwg2" || name == "bwg3" || name == "bwg4" || name == "bwg5" || name == "bwg6" {
+        // GB itself must call the byte compare: bwg adds the file in the tested tree only, bwg2 plants it on the base and keeps it
+        // (control), bwg3 changes one byte of it in the tested tree, bwg4 deletes it in the tested tree
+        let w0 = make_world(real, name, "", "suite:linux:2", 2, Vec::new())
+        let s = w0.src
+        let real_text = run("cat " + quote(real.root + "/.github/workflows/batch-lane.yml")).out
+        let env = "cd " + quote(s) + " && export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@example.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@example.invalid && "
+        let put = "mkdir -p .github/workflows && printf '%s\\n' " + quote(real_text) + " > .github/workflows/batch-lane.yml && git add .github/workflows/batch-lane.yml && git commit -q -m plant-batch-workflow"
+        if name == "bwg" {
+            run(env + put)
+        } else {
+            run(env + "git checkout -q next/v0.50.0 && " + put + " && git checkout -q work && git merge -q --no-edit next/v0.50.0")
+            if name == "bwg3" || name == "bwg6" {
+                run(env + "printf ' ' >> .github/workflows/batch-lane.yml && git add -A && git commit -q -m one-byte")
+            } else if name == "bwg4" {
+                run(env + "git rm -q .github/workflows/batch-lane.yml && git commit -q -m drop-it")
+            } else if name == "bwg5" {
+                // a member edits the workflow (M), the tested head sits on M, and submit --base names M: the recorded base then holds the edit
+                run(env + "printf ' ' >> .github/workflows/batch-lane.yml && git add -A && git commit -q -m member-edit && printf 'x\\n' > zz.txt && git add -A && git commit -q -m tested-head")
+            }
+        }
+        let sha = out_of("git -C " + quote(s) + " rev-parse work")
+        let w = World { cfg: w0.cfg, dir: w0.dir, src: s, sha: sha, lane: "ci/lane-1" }
+        make_job_commit(w.cfg, s, sha, w.lane, "selftest", "suite:linux:2", matrix_for("suite:linux:2") ?? "{}", Vec::new(), if name == "bwg5" { job_trailers(job_base(s, sha, w.cfg.base_ref, out_of("git -C " + quote(s) + " rev-parse work~1")) ?? JobBase { mb: "", allow_introduce: false, from: "" }) } else { world_trailers(s, sha) }, "")
+        let lj = out_of("git -C " + quote(s) + " rev-parse refs/heads/" + w.lane)
+        if name == "bwg6" {
+            // a replace ref shows the base's .github/workflows folder in place of the job commit's, so a path lookup that honors
+            // refs/replace reads the base's blob id; the push still sends the edited one
+            run("cd " + quote(s) + " && git replace $(git rev-parse " + lj + ":.github/workflows) $(git rev-parse next/v0.50.0:.github/workflows)")
+        }
+        let gb = gate_base(w.cfg, s, lj)
+        let want = if name == "bwg2" { 0 } else { 10 }
+        let ok = show(name, if name == "bwg" { "GB refuses a batch workflow added in the tested tree" } else if name == "bwg2" { "control: GB passes the batch workflow unchanged from the base" } else if name == "bwg3" { "GB refuses a one-byte change to the batch workflow" } else if name == "bwg6" { "GB refuses a one-byte change hidden by a replace ref (the tested tree's workflows folder replaced by the base's)" } else if name == "bwg5" { "GB refuses a member-edited batch workflow when --base names the member (the compare uses the trunk merge base)" } else { "GB refuses the batch workflow deleted in the tested tree" }, want, gb.code, gb.msg)
+        drop_world(w)
+        return ok
     }
     if name == "w4" {
         return wf_case(real, "w4", "token permission widened to write", "permissions:\n  contents: read", "permissions:\n  contents: write", 10)
@@ -3201,6 +3340,21 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("pb1", "a tree with platform-cfg.steps: #platform-cfg on Linux suite shard 0, only there", 0, q.status, att) && ok
         let fm = with_per_pr_steps(matrix_for("full") ?? "{}", w.src, s2)
         ok = show("pb1", "full: the steps ride Linux shard 0 (one entry)", 0, run("printf '%s' " + quote(fm) + " | jq -e '[.include[] | select(.names != \"\")] | length == 1' >/dev/null").status, "") && ok
+        // the cheap per-PR jobs ride existing full shards: each full_steps() entry names its steps file on its shard, only when the tree has the file
+        let full0 = matrix_for("full") ?? "{}"
+        ok = show("pb1", "full: a tree without the cheap steps files is unchanged", 0, if with_full_steps(full0, w.src, s2) == Ok(full0) { 0 } else { 1 }, "") && ok
+        run(env + "for n in gatesdocs gatesexamples gatespackage clippyratchet; do echo \"linux:x|true\" > scripts/ci/jobs/$n.steps; done && git add -A && git commit -q -m cheap")
+        let s3 = out_of("git -C " + quote(w.src) + " rev-parse HEAD")
+        let cm = with_per_pr_steps(with_full_steps(full0, w.src, s3) ?? "{}", w.src, s3)
+        let want = [["ubuntu-latest", "1", "gatesdocs"], ["ubuntu-latest", "2", "gatesexamples"], ["ubuntu-latest", "3", "gatespackage"], ["ubuntu-latest", "4", "clippyratchet"], ["windows-latest", "0", "clippyratchet"], ["macos-latest", "0", "clippyratchet"]]
+        for x in want {
+            let c = run("printf '%s' " + quote(cm) + " | jq -e '[.include[] | select(.os == \"" + x[0] + "\" and .kind == \"suite\" and .shard == " + x[1] + " and .names == \"#" + x[2] + "\")] | length == 1' >/dev/null")
+            ok = show("pb1", "full: " + x[0] + " suite shard " + x[1] + " runs #" + x[2], 0, c.status, cm) && ok
+        }
+        ok = show("pb1", "full: still 10 shards, #platform-cfg still on Linux shard 0, and 7 shards carry steps", 0, run("printf '%s' " + quote(cm) + " | jq -e '(.include | length) == 10 and ([.include[] | select(.names == \"#" + PER_PR_STEPS + "\" and .shard == 0)] | length) == 1 and ([.include[] | select(.names != \"\")] | length) == 7' >/dev/null").status, cm) && ok
+        let hole = strings.replace(full0, "\"os\":\"macos-latest\",\"kind\":\"suite\",\"shard\":0,", "\"os\":\"macos-latest\",\"kind\":\"suite\",\"shard\":7,")
+        ok = show("pb1", "full: a steps shard missing from the matrix is a hard error, not a silent skip", 1, match with_full_steps(hole, w.src, s3) { Ok(_) => 0, Err(_) => 1 }, "") && ok
+        ok = show("pb1", "a linux job is not given the cheap steps", 0, if with_full_steps_for("linux", lm, w.src, s3) == Ok(lm) { 0 } else { 1 }, "") && ok
         let tm = matrix_for("tests:a_test") ?? "{}"
         ok = show("pb1", "a tests: job is not given suite steps", 0, if with_per_pr_steps(tm, w.src, s2) == tm { 0 } else { 1 }, "") && ok
         drop_world(w)
@@ -3293,7 +3447,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "h2", "pd1", "pm1", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8l", "g8n", "g8o", "g8i", "g8j", "g8k", "g8m", "g8p", "g8q", "hc1", "hs1", "o1", "o3", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "sc1", "z1", "e2", "e3", "e4"]
+    ["e1", "b0", "h2", "pd1", "pm1", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "bw0", "bw1", "bw2", "bw3", "bw4", "bw5", "bw6", "bwg", "bwg2", "bwg3", "bwg4", "bwg5", "bwg6", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8l", "g8n", "g8o", "g8i", "g8j", "g8k", "g8m", "g8p", "g8q", "hc1", "hs1", "o1", "o3", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "sc1", "z1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would

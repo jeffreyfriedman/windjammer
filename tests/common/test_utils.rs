@@ -639,12 +639,10 @@ pub fn compile_source(name: &str, source: &str) -> Result<String, String> {
 // Path helpers
 // =============================================================================
 
-/// Convert a path to TOML-safe string (forward slashes, no Windows \\?\ prefix).
-pub fn path_to_toml_string(path: &Path) -> String {
-    let s = path.display().to_string();
-    let s = s.strip_prefix(r"\\?\").unwrap_or(&s);
-    s.replace('\\', "/")
-}
+#[path = "plain_paths.rs"]
+mod plain_paths;
+/// Convert a path to a TOML-safe string; see `plain_paths::path_to_toml_string`.
+pub use plain_paths::path_to_toml_string;
 
 /// Get the path to the `wj` compiler binary (tip / dev build under test).
 pub fn wj_binary() -> PathBuf {

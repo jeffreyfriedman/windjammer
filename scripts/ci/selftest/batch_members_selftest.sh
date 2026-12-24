@@ -33,7 +33,10 @@ z40=0000000000000000000000000000000000000000
 good=$(printf '# lane-1 batch\n\n101 %s\n\t102\t%s\n' "$a" "$b")
 full='{"include":[{"os":"ubuntu-latest"},{"os":"windows-latest"},{"os":"macos-latest"}]}'
 nowin='{"include":[{"os":"ubuntu-latest"},{"os":"macos-latest"}]}'
+nomac='{"include":[{"os":"ubuntu-latest"},{"os":"windows-latest"}]}'
+nolinux='{"include":[{"os":"windows-latest"},{"os":"macos-latest"}]}'
 printf '%s' "$full" > "$w/full.json"; printf '%s' "$nowin" > "$w/nowin.json"
+printf '%s' "$nomac" > "$w/nomac.json"; printf '%s' "$nolinux" > "$w/nolinux.json"
 
 run ok-plain 0 "$good"
 out=$(cd "$w/repo" && sh "$S" "$w/batch.txt")
@@ -82,6 +85,8 @@ run bad-unknown-sha 3 "101 $z40
 " --tested "$tested"
 # the matrix must cover Linux, macOS and Windows: exit 5
 run bad-matrix-no-windows 5 "$good" --matrix "$w/nowin.json"
+run bad-matrix-no-macos 5 "$good" --matrix "$w/nomac.json"
+run bad-matrix-no-linux 5 "$good" --matrix "$w/nolinux.json"
 # usage: exit 4
 out=$(sh "$S" "$w/missing.txt" 2>&1); rc=$?
 [ $rc = 4 ] && echo "PASS bad-missing-file (rc 4)" || { echo "FAIL bad-missing-file: rc=$rc"; fail=1; }
