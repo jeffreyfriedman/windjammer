@@ -35,9 +35,68 @@ use std::hash::{BuildHasherDefault, Hash, Hasher};
 #[derive(Clone, Debug)]
 enum Store {
     Tree(BTreeMap<Key, Value>),
-    Table(HashMap<HKey, (Key, Value), BuildHasherDefault<Fx>>),
+    /// The table and its least key (see [`Least`]).
+    Table(Tab, Least),
     Dense { slots: Vec<Option<(Key, Value)>>, len: usize },
     IntDense(IntDense),
+}
+
+type Tab = HashMap<HKey, (Key, Value), BuildHasherDefault<Fx>>;
+
+/// The least key of a table, kept so that `any_value` (the guard machine code checks at every function or OSR entry)
+/// answers in constant time and as the ordered stores do. `None` is "not known": every new table starts so, and
+/// removing the least key returns to it; the next `any_value` finds the least key once (one pass) and keeps it.
+/// Inserting a key compares it with the kept one (one probe), so a table that only grows never scans again.
+#[derive(Clone, Debug, Default)]
+struct Least(
+    std::cell::RefCell<Option<HKey>>,
+    /// How many times the least key was found by a pass over the table (tests only).
+    #[cfg(test)]
+    std::cell::Cell<usize>,
+);
+
+impl Least {
+    /// A new key `k` (hash `h`) entered `t` (before the insert): it becomes the least when it is below the kept one.
+    fn entered(&self, t: &Tab, h: &HKey, k: &Key) {
+        let mut c = self.0.borrow_mut();
+        if t.is_empty() {
+            *c = Some(h.clone());
+        } else if let Some(cur) = c.as_ref() {
+            match t.get(cur) {
+                Some((least, _)) if k < least => *c = Some(h.clone()),
+                Some(_) => {}
+                None => *c = None,
+            }
+        }
+    }
+
+    /// The key `h` left the table.
+    fn left(&self, h: &HKey) {
+        let mut c = self.0.borrow_mut();
+        if c.as_ref() == Some(h) {
+            *c = None;
+        }
+    }
+
+    fn forget(&self) {
+        *self.0.borrow_mut() = None;
+    }
+
+    /// The entry of the least key of `t`.
+    fn entry<'a>(&self, t: &'a Tab) -> Option<&'a (Key, Value)> {
+        if t.is_empty() {
+            return None;
+        }
+        let mut c = self.0.borrow_mut();
+        if let Some(e) = c.as_ref().and_then(|h| t.get(h)) {
+            return Some(e);
+        }
+        #[cfg(test)]
+        self.1.set(self.1.get() + 1);
+        let (h, e) = t.iter().min_by(|a, b| a.1 .0.cmp(&b.1 .0))?;
+        *c = Some(h.clone());
+        Some(e)
+    }
 }
 
 /// `vals[i]` is the value of key `i` when bit `i` of `present` is set (else 0).
@@ -159,11 +218,20 @@ pub struct KMap {
     pub hashed: bool,
     /// This map was a typed array once and turned back: it is not promoted again (no flip-flop).
     int_off: bool,
+    /// The most entries the table of this map held (tests only: the growth the typed array is there to avoid).
+    #[cfg(test)]
+    table_peak: usize,
 }
 
 impl Default for KMap {
     fn default() -> KMap {
-        KMap { store: Store::Tree(BTreeMap::new()), hashed: false, int_off: false }
+        KMap {
+            store: Store::Tree(BTreeMap::new()),
+            hashed: false,
+            int_off: false,
+            #[cfg(test)]
+            table_peak: 0,
+        }
     }
 }
 
@@ -202,6 +270,16 @@ fn index(k: &Value) -> Option<usize> {
 /// empty, past a small one).
 fn dense_fits(max: usize, len: usize) -> bool {
     max < (2 * len).max(16)
+}
+
+/// How many slots of the typed array one table entry pays for: a table entry is about 100 bytes, a typed slot 8 bytes
+/// and a bit, so a typed array of up to 12 slots an entry is no larger than the table it replaces
+/// (`docs/design/kmap-int-span.md`).
+const INT_SPAN: usize = 12;
+
+/// [`dense_fits`] for the typed array.
+fn int_fits(max: usize, len: usize) -> bool {
+    max < (INT_SPAN * len).max(16)
 }
 
 /// A small multiplicative hasher (keys are integers and short strings; the order is never observed).
@@ -258,13 +336,25 @@ fn seeded_hash(seed: u64, k: &Key) -> u64 {
 
 impl From<BTreeMap<Key, Value>> for KMap {
     fn from(m: BTreeMap<Key, Value>) -> KMap {
-        KMap { store: Store::Tree(m), hashed: false, int_off: false }
+        KMap {
+            store: Store::Tree(m),
+            hashed: false,
+            int_off: false,
+            #[cfg(test)]
+            table_peak: 0,
+        }
     }
 }
 
 impl KMap {
     pub fn hash_map(m: BTreeMap<Key, Value>) -> KMap {
-        let mut k = KMap { store: Store::Tree(m), hashed: true, int_off: false };
+        let mut k = KMap {
+            store: Store::Tree(m),
+            hashed: true,
+            int_off: false,
+            #[cfg(test)]
+            table_peak: 0,
+        };
         k.tabulate();
         k
     }
@@ -289,7 +379,12 @@ impl KMap {
             }
             if t.keys().all(|k| HKey::of(&k.0).is_some()) {
                 let Store::Tree(t) = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) else { unreachable!() };
-                self.store = Store::Table(t.into_iter().map(|(k, v)| (HKey::of(&k.0).expect("checked"), (k, v))).collect());
+                self.store = Store::Table(
+                    t.into_iter()
+                        .map(|(k, v)| (HKey::of(&k.0).expect("checked"), (k, v)))
+                        .collect(),
+                    Least::default(),
+                );
             }
         }
     }
@@ -298,7 +393,7 @@ impl KMap {
     fn untabulate(&mut self) {
         self.demote();
         self.store = match std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) {
-            Store::Table(t) => Store::Tree(t.into_values().collect()),
+            Store::Table(t, _) => Store::Tree(t.into_values().collect()),
             Store::Dense { slots, .. } => Store::Tree(slots.into_iter().flatten().collect()),
             Store::IntDense(_) => unreachable!("demoted above"),
             tree => tree,
@@ -325,26 +420,53 @@ impl KMap {
     /// An array to a table (a hash-exact key without a slot, or too far past the others, arrives).
     fn spread(&mut self) {
         self.demote();
+        if matches!(self.store, Store::Table(..)) {
+            return;
+        }
         if let Store::Dense { slots, .. } = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) {
-            self.store = Store::Table(slots.into_iter().flatten().map(|(k, v)| (HKey::of(&k.0).expect("an integer key"), (k, v))).collect());
+            self.store = Store::Table(
+                slots
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, v)| (HKey::of(&k.0).expect("an integer key"), (k, v)))
+                    .collect(),
+                Least::default(),
+            );
         }
     }
 
     /// A table whose length just reached a power of two becomes an array when its keys fit one (checked once per
     /// doubling, so the check costs O(1) per insert).
     fn condense(&mut self) {
-        let Store::Table(t) = &self.store else { return };
+        let Store::Table(t, _) = &self.store else {
+            return;
+        };
         let n = t.len();
-        if n < 8 || !n.is_power_of_two() || !t.values().all(|(k, _)| index(&k.0).is_some_and(|i| dense_fits(i, n))) {
+        if n < 8 || !n.is_power_of_two() {
             return;
         }
-        if !self.int_off {
+        let mut max = 0usize;
+        for (k, _) in t.values() {
+            match index(&k.0) {
+                Some(i) => max = max.max(i),
+                None => return,
+            }
+        }
+        // the typed array is no larger than the table at 12 slots an entry, so it forms far earlier than an array of
+        // `Option<(Key, Value)>` does (a scattered `0..n` kernel reaches `max < 2n` only at half its keys)
+        if !self.int_off && int_fits(max, n) {
             if let Some(d) = IntDense::from_entries(t.values().map(|(k, v)| (k, v))) {
                 self.store = Store::IntDense(d);
                 return;
             }
         }
-        let Store::Table(t) = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) else { unreachable!() };
+        if !dense_fits(max, n) {
+            return;
+        }
+        let Store::Table(t, _) = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new()))
+        else {
+            unreachable!()
+        };
         self.store = Self::dense(t.into_values());
     }
 
@@ -371,20 +493,42 @@ impl KMap {
                 unreachable!()
             };
             let len = d.len;
-            self.store = Store::Dense {
-                slots: d.into_slots(),
-                len,
+            let max = (0..d.vals.len()).rev().find(|&i| d.has(i)).unwrap_or(0);
+            let slots = d.into_slots();
+            // a typed array may be up to `INT_SPAN` slots an entry: as an array of entries (64 bytes a slot) that would
+            // be larger than a table, so a sparse one becomes a table
+            self.store = if dense_fits(max, len) {
+                Store::Dense { slots, len }
+            } else {
+                Store::Table(
+                    slots
+                        .into_iter()
+                        .flatten()
+                        .map(|(k, v)| (HKey::of(&k.0).expect("an integer key"), (k, v)))
+                        .collect(),
+                    Least::default(),
+                )
             };
             self.int_off = true;
         }
     }
+
+    /// Records the table's length for the growth test (tests only; a no-op in other builds).
+    #[cfg(test)]
+    fn note_table_peak(&mut self, len: usize) {
+        self.table_peak = self.table_peak.max(len);
+    }
+
+    #[cfg(not(test))]
+    #[inline(always)]
+    fn note_table_peak(&mut self, _len: usize) {}
 
     /// The kind of store, for tests ("tree", "table", "dense", "intdense").
     #[cfg(test)]
     pub fn store_kind(&self) -> &'static str {
         match &self.store {
             Store::Tree(_) => "tree",
-            Store::Table(_) => "table",
+            Store::Table(..) => "table",
             Store::Dense { .. } => "dense",
             Store::IntDense(_) => "intdense",
         }
@@ -402,7 +546,7 @@ impl KMap {
     pub fn len(&self) -> usize {
         match &self.store {
             Store::Tree(t) => t.len(),
-            Store::Table(t) => t.len(),
+            Store::Table(t, _) => t.len(),
             Store::Dense { len, .. } => *len,
             Store::IntDense(d) => d.len,
         }
@@ -416,7 +560,9 @@ impl KMap {
     pub fn any_value(&self) -> Option<Cow<'_, Value>> {
         match &self.store {
             Store::Tree(t) => t.values().next().map(Cow::Borrowed),
-            Store::Table(t) => t.values().next().map(|(_, v)| Cow::Borrowed(v)),
+            // the entry of the least key, as the ordered stores answer (the table's own order depends on its history);
+            // kept, so constant time but for the first call after the least key left
+            Store::Table(t, least) => least.entry(t).map(|(_, v)| Cow::Borrowed(v)),
             Store::Dense { slots, .. } => {
                 slots.iter().flatten().next().map(|(_, v)| Cow::Borrowed(v))
             }
@@ -429,7 +575,7 @@ impl KMap {
     pub fn get(&self, k: &Key) -> Option<Cow<'_, Value>> {
         match &self.store {
             Store::Tree(t) => t.get(k).map(Cow::Borrowed),
-            Store::Table(t) => match HKey::of(&k.0) {
+            Store::Table(t, _) => match HKey::of(&k.0) {
                 Some(h) => t.get(&h).map(|(_, v)| Cow::Borrowed(v)),
                 None => t
                     .values()
@@ -471,7 +617,7 @@ impl KMap {
                     .map(|(_, v)| Cow::Borrowed(v)),
                 Err(_) => None,
             },
-            Store::Table(tb) => tb.get(&HKey::Int(i)).map(|(_, v)| Cow::Borrowed(v)),
+            Store::Table(tb, _) => tb.get(&HKey::Int(i)).map(|(_, v)| Cow::Borrowed(v)),
             Store::IntDense(d) => usize::try_from(i)
                 .ok()
                 .and_then(|n| d.at(n))
@@ -541,7 +687,7 @@ impl KMap {
         }
         match &self.store {
             Store::Tree(t) => t.get_key_value(k).map(b),
-            Store::Table(t) => match HKey::of(&k.0) {
+            Store::Table(t, _) => match HKey::of(&k.0) {
                 Some(h) => t.get(&h).map(|(kk, v)| b((kk, v))),
                 None => t.values().find(|(kk, _)| kk == k).map(|(kk, v)| b((kk, v))),
             },
@@ -561,7 +707,7 @@ impl KMap {
         self.demote();
         match &mut self.store {
             Store::Tree(t) => t.get_mut(k),
-            Store::Table(t) => match HKey::of(&k.0) {
+            Store::Table(t, _) => match HKey::of(&k.0) {
                 Some(h) => t.get_mut(&h).map(|(_, v)| v),
                 None => t.values_mut().find(|(kk, _)| kk == k).map(|(_, v)| v),
             },
@@ -583,7 +729,7 @@ impl KMap {
                         // an equal key keeps the stored key (BTreeMap::insert's rule); the value is replaced
                         return d.put(i, xv).map(|o| Value::Int(o as i128, d.vt));
                     }
-                    if *kt == d.kt && (i < d.vals.len() || dense_fits(i, d.len + 1)) {
+                    if *kt == d.kt && (i < d.vals.len() || int_fits(i, d.len + 1)) {
                         d.grow(i + 1);
                         d.put(i, xv);
                         return None;
@@ -627,13 +773,16 @@ impl KMap {
                 }
             }
         }
-        if let Store::Table(t) = &mut self.store {
+        if let Store::Table(t, least) = &mut self.store {
             match HKey::of(&k.0) {
                 Some(h) => {
                     return match t.get_mut(&h) {
                         Some((_, old)) => Some(std::mem::replace(old, v)),
                         None => {
+                            least.entered(t, &h, &k);
                             t.insert(h, (k, v));
+                            let len = t.len();
+                            self.note_table_peak(len);
                             self.condense();
                             None
                         }
@@ -667,12 +816,14 @@ impl KMap {
         match &mut self.store {
             Store::IntDense(_) => unreachable!("demoted above"),
             Store::Tree(t) => t.remove_entry(k),
-            Store::Table(t) => {
+            Store::Table(t, least) => {
                 let h = match HKey::of(&k.0) {
                     Some(h) => h,
                     None => t.iter().find(|(_, (kk, _))| kk == k).map(|(h, _)| h.clone())?,
                 };
-                t.remove(&h)
+                let e = t.remove(&h)?;
+                least.left(&h);
+                Some(e)
             }
             Store::Dense { slots, len } => {
                 let i = match index(&k.0) {
@@ -690,7 +841,10 @@ impl KMap {
     pub fn clear(&mut self) {
         match &mut self.store {
             Store::Tree(t) => t.clear(),
-            Store::Table(t) => t.clear(),
+            Store::Table(t, least) => {
+                t.clear();
+                least.forget();
+            }
             Store::Dense { slots, len } => {
                 slots.clear();
                 *len = 0;
@@ -707,7 +861,7 @@ impl KMap {
     pub fn iter(&self) -> KIter<'_> {
         match &self.store {
             Store::Tree(t) => KIter::Tree(t.iter()),
-            Store::Table(t) => {
+            Store::Table(t, _) => {
                 let mut v: Vec<(&Key, &Value)> = t.values().map(|(k, v)| (k, v)).collect();
                 v.sort_by(|a, b| a.0.cmp(b.0));
                 KIter::Sorted(v.into_iter())
@@ -883,7 +1037,87 @@ mod tests {
         for i in 0..1000i128 {
             s.insert(int(i * 1000), Value::Unit);
         }
-        assert!(matches!(s.store, Store::Table(_)));
+        assert!(matches!(s.store, Store::Table(..)));
+    }
+
+    /// Counting into a scattered `0..n` with `i64` values must not grow the table to the half of `n` the plain array
+    /// needs: the typed array forms at 12 slots an entry, so the table stays far smaller. Counts the most
+    /// entries the table held, not time.
+    #[test]
+    fn scattered_int_keys_do_not_grow_the_table_to_half_their_count() {
+        const N: i128 = 300_007; // prime, so `i * 7919 % N` visits every key once
+        let mut m = KMap::hash_map(BTreeMap::new());
+        for i in 0..N {
+            m.insert(int((i * 7919) % N), Value::Int(i, IntTy::I64));
+        }
+        assert_eq!(m.store_kind(), "intdense");
+        let peak = m.table_peak;
+        // before: the table reached 262144 entries (the first power of two with `max < 2n`); now 32768
+        assert!(peak <= 65_536, "the table grew to {peak} entries");
+        // and every entry is still there
+        assert_eq!(m.len(), N as usize);
+        assert!(m.get(&int(12_345)).is_some());
+    }
+
+    /// A typed array that became sparse (keys removed or far apart) is not demoted into an array of entries larger
+    /// than a table.
+    #[test]
+    fn a_sparse_typed_array_demotes_to_a_table() {
+        let mut m = KMap::hash_map(BTreeMap::new());
+        for i in 0..64i128 {
+            m.insert(int(i * 11), Value::Int(i, IntTy::I64));
+        }
+        assert_eq!(m.store_kind(), "intdense");
+        m.insert(int(5), Value::Unit); // a value the typed array cannot hold
+        assert_eq!(m.store_kind(), "table");
+        assert_eq!(m.len(), 65);
+    }
+
+    /// A table's `any_value` is the value of its least key (as the ordered stores answer), through inserts below and
+    /// above it and the removal of it; and it is kept, not found by a pass over the table on every call: the guard
+    /// machine code checks at each function or OSR entry calls it, so a pass would cost O(len) per call.
+    #[test]
+    fn table_any_value_is_the_least_key_and_kept() {
+        let key = |s: &str| Key(Value::Str(std::rc::Rc::new(s.to_string())));
+        let val = |m: &KMap| format!("{:?}", m.any_value().map(|v| v.into_owned()));
+        let mut m = KMap::hash_map(BTreeMap::new());
+        assert_eq!(val(&m), "None");
+        for (i, k) in ["m", "q", "c", "x", "d"].iter().enumerate() {
+            m.insert(key(k), Value::Int(i as i128, IntTy::I64));
+        }
+        assert_eq!(m.store_kind(), "table");
+        assert_eq!(val(&m), format!("{:?}", Some(Value::Int(2, IntTy::I64)))); // "c"
+        let scans = |m: &KMap| match &m.store {
+            Store::Table(_, l) => l.1.get(),
+            _ => panic!("not a table"),
+        };
+        let base = scans(&m);
+        // a table that only grows, read after every insert: never a pass over it
+        for i in 0..2000i128 {
+            m.insert(key(&format!("k{i:05}")), Value::Int(100 + i, IntTy::I64));
+            assert_eq!(val(&m), format!("{:?}", Some(Value::Int(2, IntTy::I64))));
+        }
+        m.insert(key("a"), Value::Int(-1, IntTy::I64)); // below the least: becomes it
+        assert_eq!(val(&m), format!("{:?}", Some(Value::Int(-1, IntTy::I64))));
+        assert_eq!(scans(&m) - base, 0, "a growing table was scanned");
+        // removing a key that is not the least keeps it; removing the least finds the next once
+        m.remove(&key("x"));
+        assert_eq!(val(&m), format!("{:?}", Some(Value::Int(-1, IntTy::I64))));
+        assert_eq!(scans(&m) - base, 0);
+        m.remove(&key("a"));
+        for _ in 0..100 {
+            assert_eq!(val(&m), format!("{:?}", Some(Value::Int(2, IntTy::I64))));
+            // "c" again
+        }
+        assert_eq!(
+            scans(&m) - base,
+            1,
+            "the next least key is found once and kept"
+        );
+        m.clear();
+        assert_eq!(val(&m), "None");
+        m.insert(key("z"), Value::Unit);
+        assert_eq!(val(&m), format!("{:?}", Some(Value::Unit)));
     }
 
     macro_rules! same {
