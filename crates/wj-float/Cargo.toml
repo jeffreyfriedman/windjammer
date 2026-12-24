@@ -1,0 +1,16 @@
+[package]
+name = "wj-float"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Bit-exact narrow float scalars for Windjammer: f16, bf16, f8e4m3 and f8e5m2 with named roundings"
+repository = "https://github.com/jeffreyfriedman/windjammer"
+
+[lib]
+name = "wj_float"
+path = "src/lib.rs"
+
+# A leaf crate: no dependencies, and none on other workspace crates (Tradewind S0 design, S0-1).
+[dependencies]
