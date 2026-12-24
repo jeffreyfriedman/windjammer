@@ -224,15 +224,25 @@ fn missing_modules(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::module_imports_only(&program.root, &parse_all(&program.sources)))))
 }
 
-/// The `WJ0006` diagnostics of `internal_std`: an internal std module (`std::caps`) named by the program or a dependency,
-/// and `use std::<name>` std does not have (`stdlib_surface::std_modules::exists`) in the program's own files, exactly as
-/// `wj check` reports them: the check `wj run --compiled` runs before it generates code.
-fn std_module_names(program: &Program) -> Checked {
+/// The refusals of `internal_std` (`WJ0006`): an internal std module (`std::caps`) named by the program or a dependency,
+/// and `use std::<name>` std does not have (`stdlib_surface::std_modules::exists`) in the program's own files; and with
+/// `paths`, those of `std_calls::refusals` for a `std::` path, call or import naming something std does not declare. Exactly as `wj check`
+/// reports them. `wj run --compiled` runs both before it generates code; `wj build` runs the path part (the module part
+/// is in `missing_modules`).
+fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
     program.checked(silent(|| {
         let parsed = parse_all(&program.sources);
         let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
         let mut out = Vec::new();
-        internal_std::run(&program.root, &refs, true, &mut out);
+        if modules {
+            internal_std::run(&program.root, &refs, true, &mut out);
+        }
+        if paths {
+            // a path std does not declare would lower to Rust's own `std`, past the effect analysis and the grant
+            // (`WJ0006`, and `WJ0002` for a function a module of the function table does not have: `std::fs::hard_link`)
+            std_calls::refusals(&program.root, &refs, &mut out);
+            std_calls::dependency_refusals(&program.root, &mut out);
+        }
         finish(out)
     }))
 }
