@@ -21,6 +21,7 @@ IR node types, lowering (`lower.rs`), constraints/solver, effects, taint, capabi
 Local types (`local_types.rs`): `IrFunction::local_types` by name for a name whose bindings agree, and
 `use_local_types` per read (identifier position) for a name bound several times with different types, so a later
 `let t: int` does not retype an earlier loop variable `t`.
+Typed bodies (`typed.rs`, one front end part 1, shadow): `type_module` gives every expression its `typing::value_type::ValueType` and each read its `Use`, from the declarations and the solver's facts above; tests/ir_opaque_exprs_test.rs counts what has no type.
 Only `for p in mut v` (ADR-0049) iterates a collection mutably; no loop write-through is inferred.
 
 ## Effect facts (ADR-0021)

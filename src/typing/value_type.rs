@@ -131,6 +131,10 @@ pub enum ValueType {
     Opaque(Why),
 }
 
+pub(super) const fn opaque(why: Why) -> ValueType {
+    ValueType::Opaque(why)
+}
+
 /// What a name in a declared type stands for: `Some` for a type parameter, an alias, `Self` or a declared type.
 pub type Resolve<'a> = dyn Fn(&str, Vec<ValueType>) -> Option<ValueType> + 'a;
 
@@ -244,6 +248,45 @@ impl ValueType {
         }
     }
 
+    /// The type of the values a `for` loop over this one yields.
+    pub fn element(&self) -> ValueType {
+        match self {
+            ValueType::List(t)
+            | ValueType::FixedList(t, _)
+            | ValueType::Range(t)
+            | ValueType::Optional(t) => (**t).clone(),
+            ValueType::Core(Core::Map | Core::SortedMap, args) if args.len() == 2 => {
+                ValueType::Tuple(args.clone())
+            }
+            ValueType::Core(Core::Deque | Core::Set | Core::SortedSet | Core::Sequence, args)
+                if args.len() == 1 =>
+            {
+                args[0].clone()
+            }
+            ValueType::Opaque(why) => ValueType::Opaque(*why),
+            _ => ValueType::Opaque(Why::NoRule),
+        }
+    }
+
+    pub fn is_number(&self) -> bool {
+        matches!(self, ValueType::Int { .. } | ValueType::Float { .. })
+    }
+
+    /// A value whose copy is the value itself: reading it never moves it.
+    pub fn is_plain(&self) -> bool {
+        match self {
+            ValueType::Unit
+            | ValueType::Never
+            | ValueType::Bool
+            | ValueType::Char
+            | ValueType::Int { .. }
+            | ValueType::Float { .. } => true,
+            ValueType::Tuple(ts) => ts.iter().all(ValueType::is_plain),
+            ValueType::Optional(t) | ValueType::FixedList(t, _) => t.is_plain(),
+            _ => false,
+        }
+    }
+
     /// The parts of a compound type, in declaration order.
     pub(super) fn parts(&self) -> Vec<&ValueType> {
         match self {
@@ -287,6 +330,40 @@ impl ValueType {
         match self {
             ValueType::Opaque(why) => Some(*why),
             _ => self.parts().into_iter().find_map(ValueType::opaque),
+        }
+    }
+
+    /// Whether two types have the same outer shape, so their parts correspond.
+    pub(super) fn same_shape(&self, other: &ValueType) -> bool {
+        let head = |t: &ValueType| t.map_parts(&mut |_| ValueType::Unit);
+        head(self) == head(other)
+    }
+
+    /// `self` with its opaque parts filled from `other`; `None` when the two disagree on a known part.
+    pub fn merge(&self, other: &ValueType) -> Option<ValueType> {
+        match (self, other) {
+            (ValueType::Opaque(_) | ValueType::Never, t) => Some(t.clone()),
+            (t, ValueType::Opaque(_) | ValueType::Never) => Some(t.clone()),
+            // A list literal is a list or a fixed list, as its context says.
+            (ValueType::FixedList(a, n), ValueType::FixedList(b, m)) if n == m => {
+                Some(ValueType::FixedList(Box::new(a.merge(b)?), *n))
+            }
+            (ValueType::FixedList(a, n), ValueType::List(b))
+            | (ValueType::List(b), ValueType::FixedList(a, n)) => {
+                Some(ValueType::FixedList(Box::new(a.merge(b)?), *n))
+            }
+            _ if self.same_shape(other) => {
+                let theirs = other.parts();
+                let mut next = theirs.into_iter();
+                let mut whole = true;
+                let merged = self.map_parts(&mut |a| {
+                    let both = next.next().and_then(|b| a.merge(b));
+                    whole &= both.is_some();
+                    both.unwrap_or(ValueType::Opaque(Why::Mismatch))
+                });
+                whole.then_some(merged)
+            }
+            _ => None,
         }
     }
 }
