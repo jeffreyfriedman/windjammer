@@ -329,3 +329,87 @@ fn json_target_types_come_from_a_std_glob_in_the_function_body() {
         );
     }
 }
+
+/// A project whose `main` prints and whose module `util` declares `a` and `c` but not `b`; `main.wj` imports `b`
+/// by name in a brace group, in a function that nothing calls.
+fn missing_import_project(name: &str) -> Scratch {
+    project(
+        name,
+        &[
+            ("wj.toml", "[package]\nname = \"missing_import\"\nversion = \"0.1.0\"\n"),
+            ("src/util.wj", "pub fn a() -> int {\n    1\n}\n\npub fn c() -> int {\n    3\n}\n"),
+            ("src/main.wj", "use util::{a, b}\n\nfn never_called() -> int {\n    b()\n}\n\nfn main() {\n    println(\"MAIN RAN ${a()}\")\n}\n"),
+            ("src/util_test.wj", "use util::a\n\n@test\nfn test_a_alone_is_fine() {\n    assert_eq(a(), 1)\n}\n"),
+        ],
+    )
+}
+
+/// Every name of an explicit import is resolved when the program loads, not when a function using it runs
+/// (task t-53a8b5). `b` is missing from `util` and only a function nothing calls names it: the compiled check
+/// (`wj check`, the code and text `wj build` stops with) and the interpreter's load (`wj test --interpret`, whose
+/// passing test never touches `b`) report the same code and text, and nothing of `main` runs.
+///
+/// Must-fail mutant (verified by hand, not committed): in `Interpreter::bind_uses` (src/interpreter/project.rs)
+/// change `} else if defs.is_empty() {` to `} else if false {`. The missing name is then left unbound until a call,
+/// the passing test no longer fails at load, and the `FAILED` assertion below fails.
+#[test]
+fn a_missing_name_in_a_brace_import_of_an_uncalled_function_fails_at_load_in_both_modes() {
+    let dir = missing_import_project("eager-missing");
+    let (code, out, err) = wj_in(dir.path(), &["check"]);
+    let compiled = format!("{out}{err}");
+    assert_ne!(code, 0, "{compiled}");
+    assert!(
+        compiled.contains("error[WJ0006]: unresolved import `util::b`"),
+        "{compiled}"
+    );
+
+    let (code, out, err) = wj_in(dir.path(), &["test", "--interpret"]);
+    let interpreted = format!("{out}{err}");
+    assert_ne!(code, 0, "{interpreted}");
+    assert!(
+        interpreted.contains("test_a_alone_is_fine ... FAILED"),
+        "the load must fail the test that never uses `b`: {interpreted}"
+    );
+    // the same code and the same text as the compiled check (shared from `resolve::unresolved_import_message`)
+    assert!(
+        interpreted.contains("unresolved import `util::b` (WJ0006)"),
+        "{interpreted}"
+    );
+    assert!(!interpreted.contains("E0432"), "{interpreted}");
+    assert!(
+        !interpreted.contains("MAIN RAN"),
+        "nothing of main runs: {interpreted}"
+    );
+
+    // `wj run --interpret` refuses the same program before it loads: same code and text, no output from main
+    let (code, out, err) = wj_in(dir.path(), &["run", "--interpret", "src/main.wj"]);
+    assert_ne!(code, 0, "{out}{err}");
+    assert!(out.is_empty(), "nothing printed from main: {out}");
+    assert!(
+        err.contains("error[WJ0006]: unresolved import `util::b`"),
+        "{err}"
+    );
+}
+
+/// What the eager check must keep: glob imports, aliased imports, a brace group of declared names, a module
+/// imported by name, an enum with its variants and a constant all resolve and run.
+#[test]
+fn glob_aliased_and_brace_imports_of_declared_names_still_run() {
+    let dir = project(
+        "eager-ok",
+        &[
+            ("wj.toml", "[package]\nname = \"eager_ok\"\nversion = \"0.1.0\"\n"),
+            (
+                "src/util.wj",
+                "pub const LIMIT: int = 7\n\npub enum Kind {\n    Small,\n    Big,\n}\n\npub fn a() -> int {\n    1\n}\n\npub fn c() -> int {\n    3\n}\n",
+            ),
+            ("src/inner.wj", "pub fn deep() -> int {\n    40\n}\n"),
+            (
+                "src/main.wj",
+                "use util::*\nuse util::a as one\nuse util::c as three\nuse util::{LIMIT, Kind}\nuse inner\n\nfn main() {\n    let k = Kind::Big\n    let n = match k {\n        Kind::Small => 0,\n        Kind::Big => 1,\n    }\n    println(\"${a()} ${one()} ${three()} ${c()} ${LIMIT} ${n} ${inner::deep()}\")\n}\n",
+            ),
+        ],
+    );
+    let (code, out, err) = wj_in(dir.path(), &["run", "--interpret", "src/main.wj"]);
+    assert_eq!((code, out.as_str()), (0, "1 1 3 3 7 1 40\n"), "{err}");
+}
