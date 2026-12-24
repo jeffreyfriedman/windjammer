@@ -897,7 +897,7 @@ impl Interpreter {
 }
 
 /// The directory a simulated test writes under: the session's private scratch directory, else the system temp directory
-/// (`system` is `caps::system_temp_dir`, the virtual `/tmp` on wasm32 where `std::env::temp_dir` panics).
+/// (`system` is `caps::system_temp_dir`, the virtual `/tmp` on wasm32 where the host call panics).
 fn simulation_tmp(scratch: Option<&Path>, system: impl FnOnce() -> PathBuf) -> PathBuf {
     scratch.map(Path::to_path_buf).unwrap_or_else(system)
 }
