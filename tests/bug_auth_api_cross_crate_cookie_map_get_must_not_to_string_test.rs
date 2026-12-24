@@ -20,6 +20,9 @@
 //! `--metadata` library isolates false-GREEN with bare `get("access_token")`.
 //! P3.532 is the product gate; P3.536 is (other agent).
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -83,7 +86,7 @@ pub fn parse_cookie_header(header: string) -> Result<HashMap<string, string>, st
         app_src.join("wj.toml"),
         format!(
             "[package]\nname = \"auth_cookie_abi\"\n\n[dependencies]\nwj_cookie = {{ path = \"{}\" }}\n",
-            cookie_build.display()
+            plain_paths::path_to_toml_string(&cookie_build)
         ),
     )
     .unwrap();

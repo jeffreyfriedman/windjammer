@@ -149,7 +149,7 @@ impl<'ast> CodeGenerator<'ast> {
         let bounded = self
             .current_function_type_bounds
             .iter()
-            .chain(self.idiom.impl_type_bounds.iter())
+            .chain(self.current_impl_declared_bounds.iter())
             .filter(|(n, _)| n == name)
             .flat_map(|(_, bounds)| bounds.iter())
             .any(|b| {

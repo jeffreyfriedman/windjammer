@@ -1,6 +1,9 @@
 //! Gates: `wj test --jobs N` / `WJ_TEST_JOBS` cap how many tests run at once, and a capped or nested `wj`
 //! sizes its rayon pool to its share of the cores (`wj doctor --json` reports `rayon_threads`).
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::process::{Command, Output};
 
 fn wj() -> Command {
@@ -56,7 +59,7 @@ fn lock_fixture(dir: &std::path::Path, tests: usize) {
     for i in 0..tests {
         src.push_str(&format!(
             "@test\nfn test_t{i}() {{\n    assert(!fs::exists(\"{l}\"))\n    fs::write(\"{l}\", \"x\").unwrap_or(())\n    fs::remove_file(\"{l}\").unwrap_or(())\n}}\n\n",
-            l = lock.display()
+            l = plain_paths::path_to_wj_string_literal(&lock)
         ));
     }
     std::fs::write(dir.join("lock_test.wj"), src).unwrap();

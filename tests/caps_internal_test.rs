@@ -69,7 +69,7 @@ fn project(s: &Scratch, case: &str, uses: &str, call: &str, dep: bool, secret: &
             &app.join("wj.toml"),
             &format!(
                 "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nleaky = {{ path = \"{}\" }}\n\n[capabilities]\nfs.read = [\"./data/**\"]\n\n[capabilities.dependencies.leaky]\nfs.read = [\"./data/**\"]\n",
-                lib.display().to_string().replace('\\', "/")
+                plain_paths::path_to_toml_string(&lib)
             ),
         );
         write(&app.join("src/main.wj"), &format!("use leaky::grab\n\n{main}"));
@@ -230,7 +230,7 @@ fn every_kind_of_windjammer_dependency_is_read() {
     write(&hybrid.join("src/util.wj"), &lib_src);
     deps.push(format!(
         "leaky = {{ path = \"{}\" }}",
-        hybrid.display().to_string().replace('\\', "/")
+        plain_paths::path_to_toml_string(&hybrid)
     ));
     // git (a local repository; skipped where git is missing)
     let repo = s.path().join("gitlib");

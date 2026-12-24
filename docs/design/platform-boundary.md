@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 1ac25d85eec8
+last_verified: ce79cedcb83a
 ---
 # Platform boundary
 

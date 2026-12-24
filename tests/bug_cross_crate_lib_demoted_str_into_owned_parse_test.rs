@@ -14,6 +14,9 @@
 //! to `&str`, then calls cross-crate `parse(text: String)` without auto-own → E0308.
 //!
 
+#[path = "common/plain_paths.rs"]
+mod plain_paths;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -102,7 +105,7 @@ pub fn from_toml(text: string) -> HashMap<string, string> {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read Cargo.toml");
         let dep_line = format!(
             "toml_pkg = {{ path = \"{}\", package = \"toml_src\" }}",
-            pkg_gen.display()
+            plain_paths::path_to_toml_string(&pkg_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()
