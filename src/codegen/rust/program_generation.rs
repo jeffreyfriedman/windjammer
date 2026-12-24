@@ -420,6 +420,7 @@ impl<'ast> CodeGenerator<'ast> {
         // PRE-PASS: Collect import aliases so type_to_rust skips stdlib mappings
         // when the user has defined their own alias (e.g., `use std::collections::HashMap as Map`)
         self.imported_fn_names = crate::parser::use_imports::imported_paths(&program.items);
+        self.glob_paths = crate::parser::use_imports::glob_imported_paths(&program.items);
         for item in &program.items {
             if let Item::Use {
                 alias: Some(alias_name),

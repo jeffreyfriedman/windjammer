@@ -562,6 +562,30 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         loop_var
     }
 
+    /// The declared payload types of a variant named without its enum: `use shapes::Round::*` brings in the variants of
+    /// `Round`. Through a glob of a module (`use shapes::*`, where `shapes` has `pub use self::Round::*`) it is the variant
+    /// of that name when one enum of the program has it.
+    fn glob_variant_payload(&self, fields: &HashMap<String, HashMap<String, Type>>, variant: &str) -> Option<HashMap<String, Type>> {
+        let globs = &self.analyzed.glob_paths;
+        let is_type = |name: &str| name.starts_with(|c: char| c.is_ascii_uppercase());
+        if globs.is_empty() || !is_type(variant) || self.analyzed.imported_paths.contains_key(variant) {
+            return None;
+        }
+        let of_enum = |path: &String| {
+            let name = path.rsplit("::").next().filter(|name| is_type(name))?;
+            fields.get(&format!("{path}::{variant}")).or_else(|| fields.get(&format!("{name}::{variant}")))
+        };
+        if let Some(payload) = globs.iter().find_map(of_enum) {
+            return Some(payload.clone());
+        }
+        let mut named = fields.iter().filter_map(|(key, payload)| {
+            let (owner, _) = key.rsplit_once("::").filter(|(_, last)| *last == variant)?;
+            Some((owner.rsplit("::").next().unwrap_or(owner), payload))
+        });
+        let (owner, payload) = named.next()?;
+        (is_type(owner) && named.all(|(other, p)| other == owner && p == payload)).then(|| payload.clone())
+    }
+
     /// The declared payload types of a variant a pattern or constructor names, by its path: as written, without
     /// `crate::` (`crate::shapes::Shape::Ball` is registered as `shapes::Shape::Ball`), or `Enum::Variant` when that
     /// key is unique. A variant of an enum in a nested `mod shapes { .. }` block is registered as
@@ -573,7 +597,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let mut segs = stripped.rsplitn(3, "::");
         let variant = segs.next()?;
         let Some(enum_name) = segs.next() else {
-            return fields.get(stripped).cloned();
+            return fields.get(stripped).cloned().or_else(|| self.glob_variant_payload(fields, variant));
         };
         let enum_variant = format!("{enum_name}::{variant}");
         if segs.next().is_some() {

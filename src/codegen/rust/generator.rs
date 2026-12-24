@@ -376,6 +376,7 @@ pub struct CodeGenerator<'ast> {
     /// Names `use` brings in as constants (`use std::f32::consts::PI`): a receiver of this name is a value, not a type.
     pub(crate) imported_const_names: std::collections::HashSet<String>,
     pub(crate) imported_fn_names: std::collections::HashMap<String, String>, // `use crate::ops::double`: bare name -> the path it names
+    pub(crate) glob_paths: Vec<String>, // `use crate::shapes::Round::*`: the path it imports everything from
     /// Names imported via `use std::strings` (etc.) that map to windjammer_runtime modules.
     /// Used to emit `module::fn` instead of `module.fn` for free functions.
     pub(crate) runtime_std_module_imports: std::collections::HashSet<String>,
@@ -626,6 +627,7 @@ impl<'ast> CodeGenerator<'ast> {
             import_fn_alias_map: std::collections::HashMap::new(),
             imported_const_names: Default::default(),
             imported_fn_names: Default::default(),
+            glob_paths: Default::default(),
             runtime_std_module_imports: std::collections::HashSet::new(),
             imported_path_roots: std::collections::HashSet::new(),
             extern_function_names: extern_fn_names,
