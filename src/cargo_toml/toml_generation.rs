@@ -119,8 +119,12 @@ pub(crate) fn write_cargo_toml(
         deps.push("serde = { version = \"1.0\", features = [\"derive\"] }".to_string());
     }
 
-    // Detect external crate imports from generated Rust source files
+    // Crates the generated code imports, found by folder name. One that wj.toml declares is not guessed: its declaration
+    // says where it is and under which name (`-` and `_` are one name).
+    let crate_of = |name: &str| name.trim().replace('-', "_");
+    let declared: std::collections::HashSet<String> = wj_config.dependencies.keys().map(|k| crate_of(k)).collect();
     let mut external_deps = detect_external_crate_deps(output_dir, source_dir);
+    external_deps.retain(|line| !line.split('=').next().is_some_and(|key| declared.contains(&crate_of(key))));
     external_deps.sort();
     deps.extend(external_deps);
 
@@ -131,13 +135,13 @@ pub(crate) fn write_cargo_toml(
     // Merge dependencies declared in wj.toml
     let existing_dep_names: std::collections::HashSet<String> = deps
         .iter()
-        .filter_map(|d| d.split('=').next().map(|n| n.trim().to_string()))
+        .filter_map(|d| d.split('=').next().map(crate_of))
         .collect();
     // Sorted: the generated Cargo.toml must not depend on HashMap iteration order.
     let mut wj_deps: Vec<_> = wj_config.dependencies.iter().collect();
     wj_deps.sort_by(|a, b| a.0.cmp(b.0));
     for (name, spec) in wj_deps {
-        if !existing_dep_names.contains(name) {
+        if !existing_dep_names.contains(&crate_of(name)) {
             deps.push(dep_spec_to_cargo_line_with_base(
                 name,
                 spec,

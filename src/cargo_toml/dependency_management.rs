@@ -76,10 +76,7 @@ pub(crate) fn dep_spec_to_cargo_line_with_base(
                 // underscores (`foo_core`) whatever its `wj.toml` says (`foo-core`), so the name the crate at
                 // this path declares is stated when it is not the dependency's key.
                 if package.is_none() {
-                    let declared = std::fs::read_to_string(Path::new(&resolved).join("Cargo.toml"))
-                        .ok()
-                        .and_then(|manifest| super::toml_generation::read_package_name_from_package_section(&manifest));
-                    if let Some(declared) = declared.filter(|d| d != name) {
+                    if let Some(declared) = declared_package_other_than(name, Path::new(&resolved)) {
                         parts.push(format!("package = \"{declared}\""));
                     }
                 }
@@ -99,6 +96,19 @@ pub(crate) fn dep_spec_to_cargo_line_with_base(
             format!("{} = {{ {} }}", name, parts.join(", "))
         }
     }
+}
+
+/// The package name the crate in `dir` declares, when it is not `key` to the letter. Cargo compares names exactly (`ui-kit` is
+/// not `ui_kit`), so a dependency line that does not state the difference finds "no matching package".
+pub(crate) fn declared_package_other_than(key: &str, dir: &Path) -> Option<String> {
+    let manifest = fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+    super::toml_generation::read_package_name_from_package_section(&manifest).filter(|declared| declared != key)
+}
+
+/// `key = { path = "dir" }`, with the package name when the crate in `dir` declares another one.
+pub(crate) fn path_dependency_line(key: &str, dir: &Path) -> String {
+    let package = declared_package_other_than(key, dir).map(|p| format!(", package = \"{p}\"")).unwrap_or_default();
+    format!("{key} = {{ path = \"{}\"{package} }}", sanitize_path_for_toml(dir))
 }
 
 /// A path dependency on a Windjammer *source* package (`wj.toml`, no `Cargo.toml`) links its generated crate
@@ -420,16 +430,9 @@ pub(crate) fn check_cargo_toml(
         return None;
     }
     let actual_pkg = read_package_name(&cargo_toml).unwrap_or_else(|| crate_name.to_string());
-    let hyphenated = crate_name.replace('_', "-");
-    let path_str = sanitize_path_for_toml(&abs);
-    if actual_pkg.replace('-', "_") != crate_name {
-        Some(format!(
-            "{} = {{ path = \"{}\", package = \"{}\" }}",
-            crate_name, path_str, actual_pkg
-        ))
-    } else {
-        Some(format!("{} = {{ path = \"{}\" }}", hyphenated, path_str))
-    }
+    let same_crate = actual_pkg.replace('-', "_") == crate_name;
+    let key = if same_crate { crate_name.replace('_', "-") } else { crate_name.to_string() };
+    Some(path_dependency_line(&key, &abs))
 }
 
 pub(crate) fn read_package_name(cargo_toml_path: &Path) -> Option<String> {

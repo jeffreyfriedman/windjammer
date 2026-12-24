@@ -1,5 +1,6 @@
 //! Compiling the project under test, FFI wiring, and generating the Rust test harness crate.
 
+use crate::cargo_toml::dependency_management::declared_package_other_than;
 use crate::{build_project, build_project_ext, CompilationTarget};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -220,12 +221,17 @@ fn format_dependency_line(dep_name: &str, dep_spec: &toml::Value, project_root: 
     }
     if let Some(table) = dep_spec.as_table() {
         let mut parts = Vec::new();
+        let mut package = table.get("package").and_then(|v| v.as_str()).map(str::to_string);
         if let Some(version) = table.get("version").and_then(|v| v.as_str()) {
             parts.push(format!("version = \"{}\"", version));
         }
         if let Some(path) = table.get("path").and_then(|v| v.as_str()) {
             let abs_path = resolve_dependency_path(project_root, path);
             parts.push(format!("path = \"{}\"", path_to_toml_string(&abs_path)));
+            package = package.or_else(|| declared_package_other_than(dep_name, &abs_path));
+        }
+        if let Some(package) = package {
+            parts.push(format!("package = \"{package}\""));
         }
         if let Some(git) = table.get("git").and_then(|v| v.as_str()) {
             parts.push(format!("git = \"{}\"", git));
@@ -529,6 +535,9 @@ fn detect_and_compile_library(
                                             "path = \"{}\", ",
                                             path_to_toml_string(&abs_path)
                                         ));
+                                        if let (None, Some(pkg)) = (package, declared_package_other_than(dep_name, &abs_path)) {
+                                            deps_section.push_str(&format!("package = \"{pkg}\", "));
+                                        }
                                     }
                                     // Default desktop only when no features and project Cargo does not already specify this dep.
                                     if dep_name == "windjammer-ui"
@@ -832,43 +841,10 @@ fn copy_ffi_dependencies_to_test_library(project_root: &Path, lib_output_dir: &P
             continue;
         }
 
-        // Format dependency spec as TOML
-        let dep_line = if let Some(version_str) = dep_spec.as_str() {
-            // Simple version string: dep = "1.0"
-            format!("{} = \"{}\"", dep_name, version_str)
-        } else if let Some(table) = dep_spec.as_table() {
-            // Complex dependency with features, etc.
-            let mut parts = Vec::new();
-            if let Some(version) = table.get("version").and_then(|v| v.as_str()) {
-                parts.push(format!("version = \"{}\"", version));
-            }
-            if let Some(features) = table.get("features") {
-                // Handle features array more carefully
-                if let Ok(features_str) = toml::to_string(features) {
-                    parts.push(format!("features = {}", features_str.trim()));
-                } else if let Some(arr) = features.as_array() {
-                    // Manual array formatting as fallback
-                    let feature_list: Vec<String> = arr
-                        .iter()
-                        .filter_map(|v| v.as_str())
-                        .map(|s| format!("\"{}\"", s))
-                        .collect();
-                    parts.push(format!("features = [{}]", feature_list.join(", ")));
-                }
-            }
-            if let Some(path) = table.get("path").and_then(|v| v.as_str()) {
-                // Make path absolute for test library
-                let abs_path = project_root.join(path);
-                parts.push(format!("path = \"{}\"", path_to_toml_string(&abs_path)));
-            }
-            if parts.is_empty() {
-                // No useful parts extracted, skip this dependency
-                continue;
-            }
-            format!("{} = {{ {} }}", dep_name, parts.join(", "))
-        } else {
+        let dep_line = format_dependency_line(&dep_name, &dep_spec, project_root);
+        if dep_line.is_empty() {
             continue;
-        };
+        }
 
         // Find [dependencies] section and add the dependency
         if let Some(deps_pos) = test_cargo_toml_content.find("[dependencies]") {
