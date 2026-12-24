@@ -5,12 +5,6 @@ on:
     branches: [ main, 'feature/**' ]
   pull_request:
     branches: [ main, 'next/**' ]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/PULL_REQUEST_TEMPLATE.md'
-      - 'LICENSE-*'
 
 concurrency:
   group: tests-${{ github.ref }}
@@ -23,7 +17,34 @@ env:
   RUSTC_WRAPPER: "sccache"
 
 jobs:
+  changes:
+    name: Changes (which jobs need to run)
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.decide.outputs.code }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Must-fail check of the path list
+        run: scripts/ci/changes_test.sh
+      - name: Decide (code=false only when every changed path is inert; anything unsure runs)
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            scripts/ci/changes.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
   quality-checks:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Code Quality (Format & Lint)
     runs-on: ubuntu-latest
     steps:
@@ -61,6 +82,8 @@ jobs:
             -W clippy::perf
 
   clippy-ratchet:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     # Lint counts depend on cfg(target_os) code, so each OS keeps its own baseline (scripts/ci/clippy-baseline-<os>.toml).
     # The toolchain is the stable release pinned by rust-toolchain.toml (1.100.1): a new clippy release adds lints, which
     # would move every count at once and be mistaken for a regression. The baselines were measured on nightly-2026-09-01
@@ -155,6 +178,8 @@ jobs:
         run: cargo test --release --test interpreter_features --test parser_arena_soundness && cargo test --release --lib error_catalog
 
   examples-gate:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Examples (every example runs or checks, or does not exist)
     runs-on: ubuntu-latest
     steps:
@@ -307,6 +332,8 @@ jobs:
           echo "✅ Cargo.lock is up-to-date"
 
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Test on ${{ matrix.os }} with Rust ${{ matrix.rust }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -464,6 +491,8 @@ jobs:
           ./target/release/wj build --target=rust examples/18_stdlib_math_test --output /tmp/test_math || true
 
   coverage:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Code Coverage
     runs-on: ubuntu-latest
     steps:
@@ -490,6 +519,8 @@ jobs:
           fail_ci_if_error: false
 
   multi-target-tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Multi-Target Compilation Tests
     runs-on: ubuntu-latest
     steps:
@@ -566,6 +597,8 @@ jobs:
           ./target/release/wj build --target=wasm complex.wj --output /tmp/complex_wasm
 
   docker-build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Test Docker Build
     runs-on: ubuntu-latest
     permissions:
@@ -626,6 +659,8 @@ jobs:
           echo "✅ CHANGELOG.md has entry for version $WORKSPACE_VERSION"
 
   publish-dryrun:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: Publish Dry-Run (Pre-merge Validation)
     runs-on: ubuntu-latest
     steps:

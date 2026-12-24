@@ -8,19 +8,40 @@ on:
     branches: [ main, develop, feature/* ]
   pull_request:
     branches: [ main, develop, "next/**" ]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
-      - '.github/ISSUE_TEMPLATE/**'
-      - '.github/PULL_REQUEST_TEMPLATE.md'
-      - 'LICENSE-*'
 
 concurrency:
   group: examples-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Changes (which jobs need to run)
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.decide.outputs.code }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Must-fail check of the path list
+        run: scripts/ci/changes_test.sh
+      - name: Decide (code=false only when every changed path is inert; anything unsure runs)
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            scripts/ci/changes.sh "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
   test-examples:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     
     steps:
