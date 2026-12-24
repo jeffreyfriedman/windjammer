@@ -9,6 +9,13 @@
 //! poll within [`GRACE`] (a blocking host call) does the watchdog fall back to removing this process's scratch
 //! directories and `process::exit`.
 //!
+//! The stop has a second form for a test that never polls. A native builtin that blocks (a host call such as a socket
+//! read or a child process wait) runs no interpreter step, so the flag is not seen; after [`GRACE`] the watchdog thread
+//! reports the timeout itself, removes this process's scratch directories and exits with [`TIMEOUT_EXIT`], with no
+//! unwinding (crate hosts and child processes are not dropped). Both forms need the tracker to know which test is
+//! running, so `runner.rs` ends every test it began on every path out, the early return on a capabilities error
+//! included (a test left marked would be stopped after it had returned).
+//!
 //! A test that finishes as the watchdog fires is reported as what it did: [`Tracker::end`] decides under the same lock
 //! the watchdog fires under, so the test either ended first (no timeout) or was fired on and counts as stopped only if
 //! it ended with the stop error.
@@ -81,6 +88,12 @@ impl Tracker {
                 self.0.stop.store(false, Ordering::Relaxed);
             }
         }
+    }
+
+    /// Is a test marked as running (begun and not ended)?
+    #[cfg(test)]
+    pub(super) fn is_running(&self) -> bool {
+        self.0.running.lock().ok().is_some_and(|g| g.is_some())
     }
 
     /// The flag the interpreter polls (`Interpreter::set_stop_flag`): set once a test is overdue.
