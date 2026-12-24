@@ -49,6 +49,17 @@ fn wait(handle: SubprocessHandle) -> Result<int, string> {
     Err("use std::subprocess import — maps to runtime")
 }
 
+fn try_wait(handle: SubprocessHandle) -> Result<Option<int>, string> {
+    Err("use std::subprocess import — maps to runtime")
+}
+
+/// Wait up to `millis` milliseconds for the child to exit: `Ok(Some(code))` once it has, `Ok(None)` if it is still running
+/// after that long (the child is not killed). The wait is real time even under `--deterministic`: the child is a real
+/// process that runs on the real clock, so the virtual clock cannot say when it exits.
+fn wait_timeout(handle: SubprocessHandle, millis: u64) -> Result<Option<int>, string> {
+    Err("use std::subprocess import — maps to runtime")
+}
+
 fn close(handle: SubprocessHandle) -> Result<(), string> {
     Err("use std::subprocess import — maps to runtime")
 }
