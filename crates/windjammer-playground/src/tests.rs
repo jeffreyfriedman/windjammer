@@ -36,7 +36,7 @@ fn an_infinite_loop_runs_out_of_fuel() {
     );
     assert_eq!(o.exit_code, 124, "{o:?}");
     assert!(o.stderr.contains("fuel"), "{o:?}");
-    assert!(o.steps >= 100_000, "{o:?}");
+    assert!(o.fuel_used >= 100_000, "{o:?}");
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn json_carries_every_field() {
     assert_eq!(j["stdout"], "x\n");
     assert_eq!(j["exit_code"], 0);
     assert!(
-        j["diagnostics"].is_array() && j["stderr"].is_string() && j["steps"].is_u64(),
+        j["diagnostics"].is_array() && j["stderr"].is_string() && j["fuel_used"].is_u64(),
         "{j}"
     );
 }

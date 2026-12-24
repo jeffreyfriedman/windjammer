@@ -34,8 +34,8 @@ pub struct Outcome {
     pub diagnostics: Vec<Json>,
     /// 0 ok, 1 refused or failed, 101 panic, 124 a limit, 126 a denied capability, N for `process::exit(N)`.
     pub exit_code: i32,
-    /// Expressions evaluated (fuel used).
-    pub steps: u64,
+    /// Expressions evaluated (fuel used; the count `--limits fuel` budgets).
+    pub fuel_used: u64,
 }
 
 impl Outcome {
@@ -45,7 +45,7 @@ impl Outcome {
             "stderr": self.stderr,
             "diagnostics": self.diagnostics,
             "exit_code": self.exit_code,
-            "steps": self.steps,
+            "fuel_used": self.fuel_used,
         })
         .to_string()
     }
