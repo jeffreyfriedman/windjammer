@@ -16,6 +16,7 @@ pub mod enum_variant_table;
 pub mod extension_trait_lowering;
 pub mod trait_owned_string_write_back;
 pub mod arm_string_analysis;
+mod borrowed_element_realization;
 pub mod assignment_statement_generation;
 pub mod ast_utilities;
 pub mod async_generation;

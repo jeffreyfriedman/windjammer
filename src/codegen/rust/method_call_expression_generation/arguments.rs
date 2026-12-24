@@ -448,26 +448,24 @@ impl<'ast> CodeGenerator<'ast> {
                             p.name == *name && matches!(p.type_, Type::FunctionPointer { .. })
                         });
                         if is_fn_ptr_param {
-                            // The adapter hands the closure a borrowed element (`&Item`; `&&Item` for `filter`).
-                            // An owned non-Copy formal takes a copy of the item (ADR-0051 D1.3); text and
-                            // reference formals keep the element as it is.
-                            let depth = self
+                            // The adapter hands the closure its element; the same decision as a written closure.
+                            let elem_decl = self
                                 .adapter_closure_param_types(object, method, i, &receiver_type_inferred)
-                                .and_then(|tys| tys.first().map(|t| super::reference_depth(t).0))
-                                .unwrap_or(1);
-                            let owned_non_copy = self.current_function_params.iter().any(|p| {
-                                p.name == *name
-                                    && matches!(&p.type_, Type::FunctionPointer { params, .. }
-                                        if params.first().is_some_and(|f| {
-                                            !matches!(f, Type::Reference(_) | Type::MutableReference(_))
-                                                && !crate::codegen::rust::types::is_windjammer_text_type(f)
-                                                && !self.is_type_copy(f)
-                                        }))
-                            });
-                            let elem = match (owned_non_copy, depth) {
-                                (true, 0 | 1) => "__e.clone()".to_string(),
-                                (true, d) => format!("({}__e).clone()", "*".repeat(d - 1)),
-                                (false, _) => "__e".to_string(),
+                                .and_then(|tys| tys.into_iter().next());
+                            let formal = self
+                                .fn_pointer_binding_formals(name)
+                                .and_then(|f| f.first())
+                                .cloned();
+                            let elem = match (formal, elem_decl) {
+                                (Some(formal), Some(decl)) => {
+                                    self.realize_borrowed_element_for_fn_pointer(name, 0, &formal, &decl, "__e")
+                                }
+                                (Some(formal), None) => {
+                                    // The element's type is unknown: an owned formal cannot be realized.
+                                    self.report_unknown_adapter_element(name, &formal, method);
+                                    "__e".to_string()
+                                }
+                                (None, _) => "__e".to_string(),
                             };
                             arg_str = format!("|__e| {}({})", arg_str, elem);
                         }

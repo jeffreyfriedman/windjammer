@@ -167,46 +167,6 @@ fn apply_owned_string_literal_coercion<'ast>(
     }
     // Last, after the terminal shared-borrow sanitize: a borrowed field argument whose root a later argument moves.
     super::argument_generation::copy_fields_borrowed_across_a_move(arguments, signature, args);
-    clone_adapter_element_for_owned_fn_pointer_formal(gen, func_name, arguments, args);
-}
-
-/// `pred(e)` inside an iterator adapter's closure, where `pred: fn(Item)` is a function-pointer parameter and `e` is
-/// the adapter's element parameter (`&Item`, `&&Item` for `filter`): the formal is owned and the element is borrowed
-/// from the collection, so it is copied out (ADR-0051 D1.3: an owned formal is moved at its last use and copied
-/// otherwise; a borrowed element has no move). Neither `pred(e)` (a reference where `Item` is expected) nor
-/// `pred(*e)` (a move out of a borrow) type-checks for a non-Copy `Item`.
-fn clone_adapter_element_for_owned_fn_pointer_formal<'ast>(
-    gen: &CodeGenerator<'ast>,
-    func_name: &str,
-    arguments: &[(Option<String>, &'ast Expression<'ast>)],
-    args: &mut [String],
-) {
-    let Some(formals) = gen.current_function_params.iter().find_map(|p| match &p.type_ {
-        Type::FunctionPointer { params, .. } if p.name == func_name => Some(params),
-        _ => None,
-    }) else {
-        return;
-    };
-    for (i, ((_, arg_expr), arg_str)) in arguments.iter().zip(args.iter_mut()).enumerate() {
-        let Expression::Identifier { name, .. } = arg_expr else { continue };
-        let Some(formal) = formals.get(i) else { continue };
-        if !gen.user_closure_params.contains(name) {
-            continue;
-        }
-        let Some(&depth) = gen.idiom.adapter_closure_param_depth.get(name.as_str()) else { continue };
-        let owned_non_copy = !matches!(formal, Type::Reference(_) | Type::MutableReference(_))
-            && !crate::codegen::rust::types::is_windjammer_text_type(formal)
-            && !gen.is_type_copy(formal);
-        if depth == 0 || !owned_non_copy {
-            continue;
-        }
-        // `e.clone()` on `&&T` would clone the reference; peel to the `&T` that `clone` takes.
-        *arg_str = if depth == 1 {
-            format!("{name}.clone()")
-        } else {
-            format!("({}{name}).clone()", "*".repeat(depth - 1))
-        };
-    }
 }
 
 fn own_string_literal_args<'ast>(

@@ -384,19 +384,127 @@ impl Inventory {
         generated
     );
 
-    // The manually-written closure in count_not_matching should pass through as a closure.
-    // Since it captures `predicate` from the enclosing scope, the compiler adds `move`.
-    // Filter yields `&Item` into owned `fn(Item)` — IR may insert `.clone()`.
+    // The manually-written closure in count_not_matching stays a closure. `filter` hands it `&&Item` and
+    // `predicate` takes an owned `Item`, so the element is copied out with `Item::clone(e)`, which takes
+    // `&&Item` to `&Item` by deref coercion (ADR-0051 D1.3). Every spelling below is ill-typed Rust:
+    // `predicate(e)` passes `&&Item`, `predicate(*e)` passes `&Item` (or moves out of the borrow), and
+    // `predicate(e.clone())` clones the outer reference and passes `&Item`.
     assert!(
-        generated.contains("|e| !predicate(e)")
-            || generated.contains("|e| !(predicate(e))")
-            || generated.contains("|e| !predicate(e.clone())")
-            || generated.contains("|e| !(predicate(e.clone()))")
-            || generated.contains("move |e| !predicate(e)")
-            || generated.contains("move |e| !(predicate(e))")
-            || generated.contains("move |e| !predicate(e.clone())")
-            || generated.contains("move |e| !(predicate(e.clone()))"),
-        "Manually written closure should be preserved (with possible move/clone). Generated:\n{}",
+        generated.contains("|e| !predicate(Item::clone(e))")
+            || generated.contains("move |e| !predicate(Item::clone(e))"),
+        "Manually written closure should copy the borrowed element with Item::clone(e). Generated:\n{}",
+        generated
+    );
+    for bad in ["predicate(*e)", "predicate(e)", "predicate(e.clone())"] {
+        assert!(
+            !generated.contains(bad),
+            "COMPILER BUG: `{}` does not type-check for a non-Copy Item behind &&Item. Generated:\n{}",
+            bad,
+            generated
+        );
+    }
+    // The auto-wrapped fn pointers: `any` hands `&Item`, `filter` and `find` hand `&&Item`.
+    assert!(
+        generated.contains("|__e| predicate(Item::clone(__e))"),
+        "Auto-wrapped fn pointer should copy the borrowed element. Generated:\n{}",
+        generated
+    );
+    assert!(
+        !generated.contains("predicate(__e)"),
+        "COMPILER BUG: bare borrowed element passed to an owned fn(Item). Generated:\n{}",
+        generated
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_over_copy_element_derefs() {
+    let source = r#"
+pub struct Cell {
+    pub n: i32,
+}
+
+pub struct Grid {
+    cells: Vec<Cell>,
+}
+
+impl Grid {
+    pub fn count_where(self, predicate: fn(Cell) -> bool) -> usize {
+        self.cells.filter(predicate).count()
+    }
+
+    pub fn any_match(self, predicate: fn(Cell) -> bool) -> bool {
+        self.cells.any(predicate)
+    }
+}
+"#;
+    let (generated, _) = test_utils::compile_via_cli_with_stderr(source);
+    assert!(
+        generated.contains("|__e| predicate(**__e)"),
+        "filter hands &&Cell: a Copy element is read through two derefs. Generated:\n{}",
+        generated
+    );
+    assert!(
+        generated.contains("|__e| predicate(*__e)"),
+        "any hands &Cell: a Copy element is read through one deref. Generated:\n{}",
+        generated
+    );
+    assert!(!generated.contains(".clone("), "A Copy element is not cloned. Generated:\n{}", generated);
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_over_owned_element_moves() {
+    let source = r#"
+pub struct Item {
+    pub name: string,
+}
+
+pub struct Inventory {
+    items: Vec<Item>,
+}
+
+impl Inventory {
+    pub fn any_match(self, predicate: fn(Item) -> bool) -> bool {
+        self.items.into_iter().any(predicate)
+    }
+}
+"#;
+    let (generated, _) = test_utils::compile_via_cli_with_stderr(source);
+    assert!(
+        generated.contains("predicate"),
+        "expected the predicate to be used. Generated:\n{}",
+        generated
+    );
+    assert!(
+        !generated.contains("Item::clone(") && !generated.contains("predicate(__e.clone())"),
+        "An owned element (into_iter) moves into an owned formal; it is never cloned (ADR-0051 D1.3). Generated:\n{}",
+        generated
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_over_non_clone_element_is_a_diagnostic() {
+    let source = r#"
+pub struct Item {
+    pub on_done: fn(i32) -> i32,
+}
+
+pub struct Inventory {
+    items: Vec<Item>,
+}
+
+impl Inventory {
+    pub fn any_match(self, predicate: fn(Item) -> bool) -> bool {
+        self.items.any(predicate)
+    }
+}
+"#;
+    let (generated, _) = test_utils::compile_via_cli_with_stderr(source);
+    assert!(
+        generated.contains("compile_error!") && generated.contains("function pointer `predicate`") && generated.contains("is not Clone"),
+        "A non-Clone Item behind a borrowed element needs a Windjammer diagnostic naming the fn pointer. Generated:\n{}",
         generated
     );
 }
