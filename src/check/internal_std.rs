@@ -446,7 +446,7 @@ mod tests {
         let mut found: BTreeSet<String> = BTreeSet::new();
         for (rel, _) in crate::embedded_assets::files(crate::embedded_assets::Asset::StdWj).iter() {
             let first = rel.split('/').next().unwrap_or(rel);
-            if let Some(stem) = first.strip_suffix(".wj").or_else(|| first.strip_suffix(".wji")).or(Some(first).filter(|_| rel.contains('/'))) {
+            if let Some(stem) = first.strip_suffix(".wj").or_else(|| first.strip_suffix(".wji")).or_else(|| rel.contains('/').then_some(first)) {
                 found.insert(stem.to_string());
             }
         }

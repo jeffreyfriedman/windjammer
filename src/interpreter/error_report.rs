@@ -52,10 +52,10 @@ fn finish(mut diag: Value, span: Option<&Span>, stack: Vec<Value>, locals: &Runt
     diag["primary_span"] = span.map(span_json).unwrap_or(Value::Null);
     diag["stack"] = Value::Array(stack);
     diag["locals"] = Value::Array(
-        locals.locals.iter().map(|l| json!({ "name": l.name, "value": l.value, "redacted": l.redacted })).collect(),
+        locals.locals_list().iter().map(|l| json!({ "name": l.name, "value": l.value, "redacted": l.redacted })).collect(),
     );
-    if locals.locals_omitted > 0 {
-        diag["locals_omitted"] = json!(locals.locals_omitted);
+    if locals.locals_omitted() > 0 {
+        diag["locals_omitted"] = json!(locals.locals_omitted());
     }
     json!({
         "schema_version": 2,
@@ -89,8 +89,7 @@ pub(crate) fn main_err_json(text: &str, site: Option<&super::failure_locals::Mai
     let stack = vec![json!({ "function": "main", "span": span.map(span_json) })];
     let mut e = RuntimeError::new(ErrorKind::Exit(1), "");
     if let Some(s) = site {
-        e.locals = s.locals.clone();
-        e.locals_omitted = s.omitted;
+        e.set_locals(s.locals.clone(), s.omitted);
     }
     finish(d, span, stack, &e, 1).to_string()
 }
