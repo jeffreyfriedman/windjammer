@@ -36,6 +36,7 @@ env::get | process environment syscall behind the env capability
 env::home_dir | process environment syscall behind the env capability
 env::remove | process environment syscall behind the env capability
 env::set | process environment syscall behind the env capability
+env::temp_dir | process environment syscall behind the env capability
 env::vars | process environment syscall behind the env capability
 process::exit | process control syscall behind the process capability
 process::pid | process control syscall behind the process capability
