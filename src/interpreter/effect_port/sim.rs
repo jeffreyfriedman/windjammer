@@ -236,6 +236,7 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
         "env::current_dir" => Value::ok(Value::str(w.fs.cwd().to_string())),
         "env::temp_dir" => Value::str(w.tmp.clone()),
         "process::pid" => Value::Int(4242, IntTy::I64),
+        "io::is_terminal" => Value::Bool(false),
         "env::var" => match w.env.get(&a0) {
             Some(v) => Value::ok(Value::str(v.clone())),
             None => err_str("environment variable not found"),
@@ -253,6 +254,8 @@ pub fn answer(it: &mut Interpreter, path: &str, args: Vec<Value>) -> Result<Valu
         "env::home_dir" => Value::option(w.env.get("HOME").map(|v| Value::str(v.clone()))),
         "process::run" | "process::run_with_args" | "process::run_with_output" | "process::run_inherit" => err_str(ENOENT),
         "io::read_line" | "io::read_to_string" => Value::ok(Value::str("")),
+        "io::read_all" => Value::ok(Value::vec(vec![])),
+        "io::read_lines" => Value::vec(vec![]),
         "log::init" | "log::init_with_level" => Value::Unit,
         "crypto::hash_password" | "crypto::hash_password_with_cost" => {
             let mut salt = [0u8; 16];

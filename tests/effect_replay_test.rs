@@ -243,3 +243,62 @@ fn replay_answers_from_the_log_not_the_machine() {
     assert!(r.stdout.contains(recorded_dir.to_str().unwrap()), "{r:?}");
     assert!(!r.stdout.contains(fs::canonicalize(rep.path()).unwrap().to_str().unwrap()), "{r:?}");
 }
+
+/// `io::is_terminal` is a host observation: a run recorded as a terminal replays the recorded branch under a pipe.
+/// The test records under a pipe (the answer is false), rewrites the logged answer to true as a terminal run would
+/// have logged it, and replays: the program must take the recorded branch, not the live one.
+#[test]
+fn replay_answers_is_terminal_from_the_log() {
+    let src = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/effects/replay/io_is_terminal.wj"),
+    )
+    .unwrap();
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("main.wj"), &src).unwrap();
+    let o = run(
+        d.path(),
+        &["--record".into(), "r.wjlog".into()],
+        &Setup::default(),
+        true,
+        true,
+        0,
+    );
+    assert_eq!(o.code, 0, "{o:?}");
+    assert!(o.stdout.contains("pipe"), "{o:?}");
+    let log = d.path().join("r.wjlog");
+    let text = fs::read_to_string(&log).unwrap();
+    let mut seen = 0;
+    let rewritten: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let mut v: serde_json::Value = serde_json::from_str(l).unwrap();
+            if v["op"]
+                .as_str()
+                .is_some_and(|op| op.starts_with("io::is_terminal"))
+            {
+                assert_eq!(v["result"], serde_json::json!(false), "{l}");
+                v["result"] = serde_json::json!(true);
+                seen += 1;
+            }
+            serde_json::to_string(&v).unwrap()
+        })
+        .collect();
+    assert_eq!(
+        seen, 1,
+        "io::is_terminal must be logged exactly once: {text}"
+    );
+    fs::write(&log, rewritten.join("\n") + "\n").unwrap();
+    let r = run(
+        d.path(),
+        &["--replay".into(), "r.wjlog".into()],
+        &Setup::default(),
+        false,
+        false,
+        0,
+    );
+    assert_eq!(r.code, 0, "{r:?}");
+    assert!(
+        r.stdout.contains("terminal") && !r.stdout.contains("pipe"),
+        "{r:?}"
+    );
+}

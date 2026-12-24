@@ -29,9 +29,17 @@ type R = Result<Value, Ctl>;
 
 /// Host reads that are not sinks (never denied) but still differ between runs, so replay must answer them.
 pub static OBSERVED: &[&str] = &[
-    "process::pid", "env::temp_dir", "env::current_dir", "fs::current_dir", "path::current_dir",
+    "process::pid", "io::is_terminal", "env::temp_dir", "env::current_dir", "fs::current_dir", "path::current_dir",
     // password hashing draws a salt from the operating system, outside the seeded generator
     "crypto::hash_password", "crypto::hash_password_with_cost", "crypto::hash_password_argon2id",
+];
+
+/// The free functions that read standard input: console sinks whose result differs between runs, so they are events.
+const STDIN_READS: &[&str] = &[
+    "io::read_line",
+    "io::read_to_string",
+    "io::read_all",
+    "io::read_lines",
 ];
 
 /// Sinks that are not events: time is read through the clock sources, sleeping is virtual, random is seeded,
@@ -43,7 +51,7 @@ fn not_an_event(path: &str, uses: &[sinks::SinkUse]) -> bool {
     if module == "cap" || path.ends_with("io::stdin") {
         return true;
     }
-    if path.ends_with("io::read_line") || path.ends_with("io::read_to_string") {
+    if STDIN_READS.iter().any(|r| path.ends_with(r)) {
         return false;
     }
     uses.iter().any(|u| matches!(u.effect, Time | Random | Console))
@@ -390,6 +398,7 @@ mod tests {
     const SOURCES: &[&str] = &[
         "SystemTime::now()", "Instant::now()", "from_entropy", "OsRng", "thread_rng", "io::stdin()", concat!("env::", "var("), "env::vars(", "env::current_dir",
         "env::temp_dir", "process::id()", "bcrypt::hash(", "getrandom", "std::net::", "TcpStream", "TcpListener", "UdpSocket",
+        "is_terminal(",
     ];
 
     /// Every place the interpreter reads one, and what makes the effect port see it. A new place must be added here with its
@@ -402,7 +411,7 @@ mod tests {
         ("builtins/std_cap.rs", "env::current_dir", "absolutizing a grant scope; the result is a check, never a program value"),
         ("builtins/std_fns.rs", concat!("env::", "var("), "host_var, reached only through env:: sinks (routed)"),
         ("builtins/std_fns.rs", "env::current_dir", "OBSERVED env::current_dir"),
-        ("builtins/std_fns.rs", "io::stdin()", "io::read_line / io::read_to_string are routed sinks; Stdin.read_line is stdin_line()"),
+        ("builtins/std_fns.rs", "io::stdin()", "the free read functions are routed sinks (STDIN_READS); Stdin.read_line is stdin_line()"),
         ("builtins/std_fns.rs", "SystemTime::now()", "dead helper `now`, unused"),
         ("builtins/std_extra.rs", "OsRng", "OBSERVED crypto::hash_password_argon2id (salt)"),
         ("builtins/std_extra.rs", "bcrypt::hash(", "OBSERVED crypto::hash_password, hash_password_with_cost (salt)"),
@@ -411,6 +420,8 @@ mod tests {
         ("caps.rs", "process::id()", "scratch directory name"),
         ("repl.rs", "env::current_dir", "the REPL is interactive and has no port"),
         ("repl.rs", "io::stdin()", "the REPL is interactive and has no port"),
+        ("repl.rs", "is_terminal(", "the REPL is interactive and has no port"),
+        ("builtins/std_fns.rs", "is_terminal(", "OBSERVED io::is_terminal"),
         ("builtins/std_fns.rs", "env::temp_dir", "OBSERVED env::temp_dir"),
         ("builtins/std_http.rs", "std::net::", "the http client behind the routed http:: sinks (the response is the event)"),
         ("builtins/std_http.rs", "TcpStream", "the http client behind the routed http:: sinks (the response is the event)"),

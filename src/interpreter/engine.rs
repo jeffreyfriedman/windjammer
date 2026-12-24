@@ -586,6 +586,30 @@ impl Interpreter {
         }
     }
 
+    /// Bytes on standard output exactly as given (`io::write_all`); captured output is text, so there other bytes are replaced.
+    pub(crate) fn write_out_bytes(&mut self, b: &[u8]) {
+        match std::str::from_utf8(b) {
+            Err(_) if !self.capture_output => {
+                if self.limits.is_some() {
+                    self.limit_output(b.len());
+                }
+                let _ = self.out.write_all(b);
+            }
+            _ => self.write_out(&String::from_utf8_lossy(b)),
+        }
+    }
+
+    /// Bytes on standard error exactly as given; captured output is text, so there other bytes are replaced.
+    pub(crate) fn write_err_bytes(&mut self, b: &[u8]) {
+        match std::str::from_utf8(b) {
+            Err(_) if self.err_output.is_none() && !self.capture_output => {
+                let _ = self.out.flush();
+                let _ = std::io::stderr().write_all(b);
+            }
+            _ => self.write_err(&String::from_utf8_lossy(b)),
+        }
+    }
+
     pub(crate) fn write_err(&mut self, s: &str) {
         if self.err_output.is_some() {
             if self.limits.is_some() {
