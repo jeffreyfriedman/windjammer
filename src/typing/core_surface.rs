@@ -417,11 +417,41 @@ impl CoreSurface {
         (!e.is_static).then_some(e)
     }
 
-    /// Does the declaration of `type_name::method` say that calling it only reads the receiver and runs no code of the
-    /// caller's: declared without `&mut self` and with no function-valued parameter? `false` when the surface does not
-    /// declare the method, so an undeclared method is never taken for a read.
+    /// Does the declaration of `type_name::method` say that calling it only reads the receiver: declared without
+    /// `&mut self`, with no function-valued parameter, and `@cannot_fail`? A method that may panic (`unwrap`, `expect`,
+    /// an overflowing integer method) has an effect even when it changes nothing, so every std method may fail unless
+    /// its declaration says it cannot. `false` when the surface does not declare the method, so an undeclared method is
+    /// never taken for a read.
     pub fn reads_without_calling(&self, type_name: &str, method: &str) -> bool {
-        self.method_entry(type_name, method).is_some_and(|e| !e.changes_receiver && !e.params.iter().any(|p| matches!(p, Type::FunctionPointer { .. })))
+        let Some(e) = self.method_entry(type_name, method) else {
+            return false;
+        };
+        let reads = !e.changes_receiver
+            && !e
+                .params
+                .iter()
+                .any(|p| matches!(p, Type::FunctionPointer { .. }));
+        reads && self.declared_cannot_fail(type_name, method)
+    }
+
+    /// Is the method that [`Self::method_entry`] finds for `type_name::method` declared `@cannot_fail`? The fact is read
+    /// on the trait that declares the method (the type's own, else `Iterator`); the enumerable rows declare no such fact.
+    fn declared_cannot_fail(&self, type_name: &str, method: &str) -> bool {
+        let declared_by = if self.has(type_name, method) {
+            type_name
+        } else if is_element_container(type_name)
+            && type_name != ITERATOR
+            && !self.enumerable().contains_key(method)
+            && self.has(ITERATOR, method)
+        {
+            ITERATOR
+        } else {
+            return false;
+        };
+        let cannot_fail = crate::parser::DecoratorKind::CannotFail.name();
+        self.decorators(declared_by, method)
+            .iter()
+            .any(|fact| fact.name == cannot_fail)
     }
 
     /// The declared signature of an associated function `type_name::function` (no `self`), uninstantiated.
@@ -834,5 +864,64 @@ mod tests {
     fn unknown_receivers_and_methods_have_no_signature() {
         assert!(method_signature(&Type::Custom("Grid".into()), "get", &[]).is_none());
         assert!(method_signature(&vec_of(Type::Int), "frobnicate", &[]).is_none());
+    }
+
+    /// A std method is a read only when it is declared `@cannot_fail` as well as without `&mut self` and function values:
+    /// `unwrap` and `expect` change nothing but may panic, and a panic is an effect (SPEC-EXEC-011).
+    #[test]
+    fn only_a_method_declared_cannot_fail_reads_without_calling() {
+        let s = CoreSurface::parse();
+        for (t, m) in [
+            ("Vec", "len"),
+            ("Vec", "is_empty"),
+            ("HashMap", "len"),
+            ("String", "len"),
+            ("Option", "is_some"),
+            ("Result", "is_err"),
+        ] {
+            assert!(
+                s.reads_without_calling(t, m),
+                "{t}::{m} is declared @cannot_fail"
+            );
+        }
+        for (t, m) in [
+            ("Option", "unwrap"),
+            ("Option", "expect"),
+            ("Result", "unwrap"),
+            ("Result", "expect"),
+            ("Result", "unwrap_err"),
+            ("Integer", "pow"),
+            ("Vec", "pop"),
+            ("Vec", "frobnicate"),
+        ] {
+            assert!(
+                !s.reads_without_calling(t, m),
+                "{t}::{m} may fail or change something"
+            );
+        }
+    }
+
+    /// `@cannot_fail` says the method only reads: one declared `&mut self` or taking a function value contradicts it.
+    #[test]
+    fn a_method_declared_cannot_fail_changes_nothing_and_takes_no_function() {
+        let s = CoreSurface::parse();
+        let cannot_fail = crate::parser::DecoratorKind::CannotFail.name();
+        let mut marked = 0;
+        for (t, m) in s.entries() {
+            if s.decorators(&t, &m)
+                .iter()
+                .any(|fact| fact.name == cannot_fail)
+            {
+                marked += 1;
+                assert!(
+                    s.reads_without_calling(&t, &m),
+                    "{t}::{m} is @cannot_fail but declared &mut self or with a function parameter"
+                );
+            }
+        }
+        assert!(
+            marked >= 10,
+            "the len / is_empty family is marked: {marked}"
+        );
     }
 }

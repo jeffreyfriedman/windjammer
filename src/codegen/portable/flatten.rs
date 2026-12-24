@@ -369,6 +369,62 @@ mod tests {
         assert!(!calls(&mut method(Ty::Vec(Box::new(Ty::Str)), "is_empty", Resolution::Builtin)));
     }
 
+    /// A panic is an effect: a std method that changes nothing but may fail (`unwrap`, `expect`, an integer method that
+    /// can overflow) is a call, because only a method declared `@cannot_fail` is a read.
+    #[test]
+    fn a_std_method_that_may_fail_is_a_call() {
+        let opt = Ty::Option(Box::new(Ty::i64()));
+        let res = Ty::Result(Box::new(Ty::i64()), Box::new(Ty::Str));
+        assert!(calls(&mut method(
+            opt.clone(),
+            "unwrap",
+            Resolution::Builtin
+        )));
+        assert!(calls(&mut method(
+            res.clone(),
+            "unwrap",
+            Resolution::Builtin
+        )));
+        assert!(calls(&mut method(
+            res.clone(),
+            "unwrap_err",
+            Resolution::Builtin
+        )));
+        assert!(!calls(&mut method(opt, "is_some", Resolution::Builtin)));
+        assert!(!calls(&mut method(res, "is_ok", Resolution::Builtin)));
+    }
+
+    /// SPEC-EXEC-011: in `m[k] += o.unwrap()` the value is worked out before the place is read, so with a missing key and
+    /// a `None` the program stops with the unwrap's panic, not the missing key's (conformance 187). The value is spilled.
+    #[test]
+    fn a_compound_map_write_whose_value_may_fail_spills_the_value() {
+        let map = PExpr::new(
+            Ty::Map(Box::new(Ty::Str), Box::new(Ty::i64())),
+            PK::Local("m".into()),
+        );
+        let target = PExpr::new(
+            Ty::i64(),
+            PK::Index(map, PExpr::new(Ty::Str, PK::Local("k".into()))),
+        );
+        let value = method(
+            Ty::Option(Box::new(Ty::i64())),
+            "unwrap",
+            Resolution::Builtin,
+        );
+        let mut f = Flatten { n: 0 };
+        let mut pre = Vec::new();
+        let stmt = f.assign(target, Some(BinKind::Add), value, &mut pre);
+        assert!(
+            matches!(&stmt, PStmt::Assign { value, .. } if matches!(&*value.kind, PK::Local(n) if n.starts_with("r__"))),
+            "{stmt:?}"
+        );
+        assert!(
+            pre.iter()
+                .any(|s| matches!(s, PStmt::Let { name, .. } if name.starts_with("r__"))),
+            "{pre:?}"
+        );
+    }
+
     #[test]
     fn a_std_method_declared_to_change_its_receiver_is_a_call() {
         assert!(calls(&mut method(Ty::Vec(Box::new(Ty::Str)), "pop", Resolution::Builtin)));

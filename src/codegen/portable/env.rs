@@ -139,9 +139,9 @@ impl StdSurface {
         params.get(index).is_some_and(|p| !matches!(p, crate::parser::Type::Reference(_) | crate::parser::Type::MutableReference(_) | crate::parser::Type::FunctionPointer { .. }))
     }
 
-    /// Whether the declaration in `std/rust_core.wji` says that `recv.name(..)` only reads its receiver and runs no function value
-    /// the caller passed: declared without `&mut self`, with no function-valued parameter. `false` for a method the surface does not
-    /// declare for this receiver, so a call with no declared fact counts as one that may change something.
+    /// Whether the declaration in `std/rust_core.wji` says that `recv.name(..)` only reads its receiver: declared without `&mut self`,
+    /// with no function-valued parameter, and `@cannot_fail` (a panic is an effect). `false` for a method the surface does not declare
+    /// for this receiver, so a call with no declared fact counts as one that may change something or fail.
     pub fn reads_without_calling(&self, recv: &Ty, name: &str) -> bool {
         let owner = match numeric_receiver(recv).filter(|(_, ct)| self.lowering.row(*ct, name).is_some()) {
             Some((_, ct)) => ct,

@@ -1,0 +1,14 @@
+// `m[k] += v` works out the value before it reads the place (SPEC-EXEC-011): when both fail, the value's failure is the
+// one the program stops with. Here the key is missing and the value is the unwrap of a None: the unwrap panics.
+// A std method that may fail (`unwrap`) counts as a call, so it is worked out first on every backend.
+// expect: 1
+// exit: 101
+// stderr-has: called `Option::unwrap()` on a `None` value
+fn main() {
+    let mut m: HashMap<string, int> = HashMap::new()
+    m["a"] = 1
+    println("${m["a"]}")
+    let o: Option<int> = None
+    m["b"] += o.unwrap()
+    println("not reached ${m.len()}")
+}
