@@ -31,9 +31,7 @@ config::get_or
 config::has_backend
 crypto::hash_password_with_cost
 csv::parse_bytes
-csv::parse_with_headers
 csv::reader_with_delimiter
-csv::write_with_headers
 csv::writer_with_delimiter
 encoding::json_decode
 encoding::json_encode
@@ -104,9 +102,6 @@ random::range_inclusive
 random::sample
 random::seeded
 regex::compile_case_insensitive
-strings::char_count
-strings::repeat
-strings::replacen
 time::duration_days
 time::duration_hours
 time::duration_minutes

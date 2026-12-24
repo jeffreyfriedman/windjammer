@@ -54,6 +54,8 @@ pub mod compress;
 #[cfg(feature = "yaml")]
 pub mod config;
 #[cfg(feature = "csv")]
+mod csv_core;
+#[cfg(feature = "csv")]
 pub mod csv_mod;
 #[cfg(feature = "db")]
 pub mod db;
@@ -84,6 +86,7 @@ pub mod random;
 pub mod regex_mod;
 pub mod setup_teardown;
 pub mod strings;
+mod strings_core;
 #[cfg(feature = "base")]
 pub mod subprocess;
 pub mod sync;

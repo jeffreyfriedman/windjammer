@@ -139,7 +139,7 @@ const MODULES: &[(&str, u8)] = &[
     ("path", WINDJAMMER | RUST),
     ("pin", RUST | PURE),
     ("platform", WINDJAMMER),
-    ("platform_core", INTERNAL),
+    ("platform_core", WINDJAMMER | INTERNAL),
     ("prelude", RUST | PURE),
     ("primitive", RUST | PURE),
     ("print", RUST_MACRO),
@@ -164,6 +164,7 @@ const MODULES: &[(&str, u8)] = &[
     ("string", RUST | PURE),
     ("stringify", RUST_MACRO),
     ("strings", WINDJAMMER),
+    ("strings_core", WINDJAMMER | INTERNAL),
     ("subprocess", WINDJAMMER),
     ("sync", WINDJAMMER | RUST | PURE),
     ("task", WINDJAMMER | RUST | PURE),
@@ -289,7 +290,8 @@ pub fn is_internal(name: &str) -> bool {
 }
 
 /// The modules internal to the runtime: the capability gate (`caps`, `caps_core`) and the bodies that run behind it
-/// (`net_core`, `durable_core`, `platform_core`), which check nothing themselves.
+/// (`net_core`, `durable_core`, `platform_core`), which check nothing themselves; and the bodies that both engines share
+/// (`strings_core` behind `std::strings`).
 pub fn internal() -> impl Iterator<Item = &'static str> {
     MODULES.iter().filter(|(_, k)| k & INTERNAL != 0).map(|(n, _)| *n)
 }
@@ -318,7 +320,7 @@ mod tests {
         assert_eq!(internal_in("std", "caps"), Some("caps"));
         assert_eq!(internal_in("windjammer_runtime", "caps"), Some("caps"));
         assert_eq!(internal_in("app", "caps"), None);
-        assert_eq!(internal().collect::<Vec<_>>(), vec!["caps", "caps_core", "durable_core", "net_core", "platform_core"]);
+        assert_eq!(internal().collect::<Vec<_>>(), vec!["caps", "caps_core", "durable_core", "net_core", "platform_core", "strings_core"]);
     }
 
     #[test]

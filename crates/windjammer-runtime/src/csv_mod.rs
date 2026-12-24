@@ -2,35 +2,24 @@
 //!
 //! Windjammer's `std::csv` module maps to these functions.
 
-use csv::Writer;
-use std::io::Cursor;
-
 /// Parse CSV string into rows
 pub fn parse(data: &str) -> Result<Vec<Vec<String>>, String> {
-    let mut reader = csv::ReaderBuilder::new()
-        .has_headers(false) // Treat all rows as data, not headers
-        .from_reader(Cursor::new(data));
-    let mut rows = Vec::new();
+    crate::csv_core::parse(data)
+}
 
-    for result in reader.records() {
-        let record = result.map_err(|e| e.to_string())?;
-        let row: Vec<String> = record.iter().map(|s| s.to_string()).collect();
-        rows.push(row);
-    }
-
-    Ok(rows)
+/// Parse CSV string into its header row and the rows under it
+pub fn parse_with_headers(data: &str) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+    crate::csv_core::parse_with_headers(data)
 }
 
 /// Write rows to CSV string
 pub fn write(rows: &[Vec<String>]) -> Result<String, String> {
-    let mut writer = Writer::from_writer(vec![]);
+    crate::csv_core::write(rows)
+}
 
-    for row in rows {
-        writer.write_record(row).map_err(|e| e.to_string())?;
-    }
-
-    let data = writer.into_inner().map_err(|e| e.to_string())?;
-    String::from_utf8(data).map_err(|e| e.to_string())
+/// Write a header row and the rows under it to CSV string
+pub fn write_with_headers(headers: &[String], rows: &[Vec<String>]) -> Result<String, String> {
+    crate::csv_core::write_with_headers(headers, rows)
 }
 
 #[cfg(test)]
@@ -46,6 +35,18 @@ mod tests {
         assert_eq!(rows[0], vec!["a", "b", "c"]);
         assert_eq!(rows[1], vec!["1", "2", "3"]);
         assert_eq!(rows[2], vec!["4", "5", "6"]);
+    }
+
+    #[test]
+    fn headers_are_the_first_row_and_nothing_else() {
+        let row = |r: &[&str]| r.iter().map(|f| f.to_string()).collect::<Vec<_>>();
+        assert_eq!(parse_with_headers("label,value\na,1\nb,2\n"), Ok((row(&["label", "value"]), vec![row(&["a", "1"]), row(&["b", "2"])])));
+        assert_eq!(parse_with_headers("label,value\n"), Ok((row(&["label", "value"]), vec![])));
+        assert_eq!(parse_with_headers(""), Ok((vec![], vec![])));
+        assert!(parse_with_headers("a,b\n1\n").is_err(), "a row of another length is an error");
+        let text = write_with_headers(&row(&["label", "value"]), &[row(&["a, b", "1"])]).unwrap();
+        assert_eq!(text, "label,value\n\"a, b\",1\n");
+        assert_eq!(parse_with_headers(&text), Ok((row(&["label", "value"]), vec![row(&["a, b", "1"])])));
     }
 
     #[test]
