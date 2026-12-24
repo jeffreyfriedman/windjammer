@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: b77ea8a63
+last_verified: ccc1804ce
 ---
 # Numeric widths: removing the legacy deciders instead of modeling their knowledge
 

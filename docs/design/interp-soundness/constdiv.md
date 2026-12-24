@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 5457283f4156
+last_verified: d97641fdfafb
 ---
 # Soundness: constant-divisor guards in the JIT (`int_arith`, resolved/jit/lower_expr.rs)
 

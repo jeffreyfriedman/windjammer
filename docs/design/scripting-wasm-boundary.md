@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: dae10c39a885
+last_verified: ef60e06e6fae
 ---
 # A language-neutral scripting boundary for the game engine (WebAssembly components and WIT)
 

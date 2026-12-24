@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 7b2696853fd6
+last_verified: ae97b9c4bb06
 ---
 # List `max()` / `min()`: std API review
 
