@@ -249,16 +249,28 @@ fn interpreter_runs_surfaced_crate_calls() {
 }
 
 #[test]
-fn interpreter_names_the_missing_import_for_a_name_only_a_glob_could_supply() {
-    // `Color` is declared by no `use` or item: the glob may not export it, so it is an unresolved name, not a call
+fn interpreter_names_the_missing_import_for_a_type_the_surface_does_not_declare() {
+    // `Color` is declared by no `use` or item and not by the crate's surface: an unresolved type (E0433), not a call
     // into the crate
     let main = "use strsim::*\n\nfn main() {\n    let c = Color::rgba(1)\n    println(\"${c}\")\n}\n";
     let p = Project::new("", main, Some(SURFACE));
     let o = p.wj(&["run", "--interpret"]);
     assert_eq!(o.status.code(), Some(2), "{}", text(&o));
     let t = text(&o);
-    assert!(t.contains("cannot find `Color` in this scope") && t.contains("use strsim::*"), "{t}");
+    assert!(t.contains("use of undeclared type `Color` (E0433)") && t.contains("[resolve.unresolved_name]"), "{t}");
     assert!(!t.contains("call into Rust crate dependency"), "{t}");
+}
+
+#[test]
+fn interpreter_keeps_the_crate_report_for_a_surfaced_function_reached_through_a_glob() {
+    // `tally` is declared by the surface but its types cannot cross: still a call into the crate, glob or not
+    let surface = "pub fn levenshtein(a: string, b: string) -> usize\npub fn tally(m: HashMap<string, int>) -> usize\n";
+    let main = "use strsim::*\nuse std::collections::HashMap\n\nfn main() {\n    let m: HashMap<string, int> = HashMap::new()\n    println(\"${tally(m)}\")\n}\n";
+    let p = Project::new("", main, Some(surface));
+    let o = p.wj(&["run", "--interpret"]);
+    assert_eq!(o.status.code(), Some(2), "{}", text(&o));
+    let t = text(&o);
+    assert!(t.contains("[deps.rust_crate]") && t.contains("`strsim::tally`"), "{t}");
 }
 
 #[test]
