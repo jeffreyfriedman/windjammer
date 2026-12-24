@@ -10,7 +10,7 @@
     feature = "interpreter_tests",
 ))]
 
-//! t-add770, t-67a82d: what `wj test --interpret` uses as the working directory, pinned.
+//! What `wj test --interpret` uses as the working directory, pinned.
 //!
 //! A test file of a project with its own `wj.toml` (`scripts/wj.toml`) run from the directory above it (`wj test --interpret
 //! scripts`) runs with `scripts/` as its working directory, not the directory `wj` was started in (26959b22e, audit
