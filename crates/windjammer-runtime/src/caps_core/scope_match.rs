@@ -231,7 +231,7 @@ pub fn name_matches(pat: &str, name: &str) -> bool {
     }
 }
 
-/// How `process::run("...")` executes a command line: (program, args). A plain command (`ls -l /tmp`) runs
+/// How the interpreter resolves the program of a command line (the `process` grant and the effect sinks): (program, args). A plain command (`ls -l /tmp`) runs
 /// directly; anything with shell syntax (`;`, `|`, `&`, `$`, quotes, redirects, globs, ...) runs through `sh -c`,
 /// so its program is `sh`. The capability check and the execution use this one function: a grant for `echo`
 /// must not cover `echo hi; rm -rf x`.

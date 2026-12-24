@@ -30,6 +30,10 @@ tests/bug_vec_index_passed_to_function.wj | error[E0063]: missing field `data` i
 tests/codegen_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/conformance/stdlib/async_runtime.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/conformance/stdlib/json_operations.wj | error[E0432]: unresolved import `serde`
+tests/conformance/stdlib/std_http_error_kinds.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
+tests/conformance/stdlib/std_mime_fallback.wj | error[E0432]: unresolved import `windjammer_runtime`
+tests/conformance/stdlib/std_process_cwd_and_status.wj | error[E0432]: unresolved import `windjammer_runtime`
+tests/conformance/stdlib/std_url_parse_format.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/conformance/stdlib/subprocess_echo.wj | error[E0432]: unresolved import `windjammer_runtime`
 tests/consistency_improvements.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/control_flow_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope

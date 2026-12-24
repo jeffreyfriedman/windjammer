@@ -1,0 +1,63 @@
+// Conformance Test: std::process working directory and exit status
+//
+// SEMANTIC CONTRACT (std/process.wj):
+// - command(program, args).cwd(dir).run() starts the child in dir
+// - fs::set_current_dir changes the directory children start in
+// - a child that exits non-zero is Ok(ProcessOutput) with status, stdout and stderr
+// - only a program that cannot start is an Err
+//
+// Unix only: the children are `pwd` and `sh`. The case makes its own directory under the run's working
+// directory (the harness gives every run a fresh one), so it names no fixed path. Where there is no
+// /bin/sh it prints the one SKIPPED line below and stops (tests/std_conformance_output_test.rs expects
+// exactly that line there).
+//
+// EXPECTED OUTPUT:
+// [process_cwd] true
+// [process_set_current_dir] true
+// [process_status] status=3 stdout=out stderr=err
+// [process_spawn_failure] true
+// [process_all] PASSED
+
+use std::fs
+use std::process
+
+fn main() {
+    if !fs::exists("/bin/sh") {
+        println("[process_all] SKIPPED no /bin/sh (not unix)")
+        return
+    }
+    let base = match fs::current_dir() {
+        Ok(b) => b,
+        Err(e) => {
+            println("[process_cwd] FAIL current_dir ${e}")
+            return
+        }
+    }
+    let dir = fs::join(base, "child")
+    let _ = fs::create_dir_all(dir)
+    let want = match fs::canonicalize(dir) {
+        Ok(w) => w,
+        Err(e) => {
+            println("[process_cwd] FAIL canonicalize ${e}")
+            return
+        }
+    }
+    match process::command("pwd", []).cwd(dir).run() {
+        Ok(o) => println("[process_cwd] ${o.stdout.trim() == want}"),
+        Err(e) => println("[process_cwd] FAIL ${e}"),
+    }
+    let _ = fs::set_current_dir(dir)
+    match process::run_with_args("pwd", []) {
+        Ok(o) => println("[process_set_current_dir] ${o.stdout.trim() == want}"),
+        Err(e) => println("[process_set_current_dir] FAIL ${e}"),
+    }
+    match process::run_with_args("sh", ["-c", "printf out; printf err >&2; exit 3"]) {
+        Ok(o) => println("[process_status] status=${o.status} stdout=${o.stdout} stderr=${o.stderr}"),
+        Err(e) => println("[process_status] FAIL ${e}"),
+    }
+    match process::run_with_args("wj-no-such-program-xyz", []) {
+        Ok(_) => println("[process_spawn_failure] false"),
+        Err(_) => println("[process_spawn_failure] true"),
+    }
+    println("[process_all] PASSED")
+}

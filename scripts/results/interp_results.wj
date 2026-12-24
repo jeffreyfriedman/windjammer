@@ -45,7 +45,7 @@ fn quote(s: string) -> string {
 }
 
 fn sh(command: string) -> Result<Out, string> {
-    match process.run_with_output("sh", ["-c", command]) {
+    match process.run_with_args("sh", ["-c", command]) {
         Ok(o) => Ok(Out { status: o.status as int, stdout: o.stdout }),
         Err(e) => Err(e),
     }

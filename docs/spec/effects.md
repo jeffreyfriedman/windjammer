@@ -55,7 +55,7 @@ fn load() -> string { fs::read_to_string("cfg.toml").unwrap_or("") }
 fn save(s: string) { let _ = fs::write("out.txt", s) }
 fn fetch() -> bool { http::get("http://api.example.com/").is_ok() }
 fn home() -> bool { env::var("HOME").is_ok() }
-fn list() -> bool { process::run("ls").is_ok() }
+fn list() -> bool { process::run_with_args("ls", []).is_ok() }
 fn stamp() -> int { time::now().timestamp() }
 fn roll() -> int { random::range(1, 7) }
 fn main() {}
@@ -271,7 +271,7 @@ Then the run stops with exit status 126 and a message containing `capability den
 ```windjammer
 use std::process
 fn main() {
-    println("${process::run("ls").is_ok()}")
+    println("${process::run_with_args("ls", []).is_ok()}")
 }
 ```
 Manifest (`wj.toml`):
@@ -631,7 +631,7 @@ fn main() {
 ```windjammer
 use std::process
 fn listing() -> string {
-    "ls says ${process::run("ls").unwrap_or("")}"
+    "ls says ${process::run_with_args("ls", []).is_ok()}"
 }
 fn main() {
     println(listing())

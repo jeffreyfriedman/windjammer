@@ -110,7 +110,7 @@ fn main() {
         seed += chunk
     }
     let head = "# Drift fuzz report\n\nseeds ${from}..${seed - 1}, ${(now() - start) / 60} minutes, ${programs} generated programs, ${all_flagged} flagged\n\n"
-    let _ = process::run_with_output("sh", ["-c", "printf %s " + quote(head + report) + " > " + quote(dir) + "/report.md"])
+    let _ = process::run_with_args("sh", ["-c", "printf %s " + quote(head + report) + " > " + quote(dir) + "/report.md"])
     println("drift fuzz: seeds ${from}..${seed - 1}, ${programs} programs, ${all_flagged} flagged (${dir}/report.md)")
     if all_flagged > 0 {
         process::exit(1)

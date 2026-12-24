@@ -4,5 +4,5 @@
 // expect-error: WJ0040: effect `process` is not granted
 use std::process
 fn main() {
-    println("${process::run("ls").is_ok()}")
+    println("${process::run_with_args("ls", []).is_ok()}")
 }

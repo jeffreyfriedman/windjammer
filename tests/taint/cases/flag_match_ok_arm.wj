@@ -6,8 +6,8 @@ use std::process
 fn main() {
     match fs::read_to_string("job.txt") {
         Ok(text) => {
-            let out = process::run(text) //~ WJ0173
-//~@32+3 ERROR WJ0173 data from file contents
+            let out = process::run_with_args(text, []) //~ WJ0173
+//~@32+13 ERROR WJ0173 data from file contents
             println("${out}")
         },
         Err(e) => println("cannot read: ${e}"),

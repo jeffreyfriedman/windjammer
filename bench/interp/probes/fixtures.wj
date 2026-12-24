@@ -8,6 +8,20 @@ use std::fs
 use std::process
 use std::strings
 
+// Run a shell line: Ok(stdout) when it exits 0, Err(stderr) otherwise (an Err also when the shell cannot start).
+fn shell_run(line: string) -> Result<string, string> {
+    match process::run_with_args("sh", ["-c", line]) {
+        Ok(o) => {
+            if o.status == 0 {
+                Ok(o.stdout)
+            } else {
+                Err(o.stderr)
+            }
+        },
+        Err(e) => Err(e),
+    }
+}
+
 /// wj-taint: sanitizer
 /// A manifest path: letters, digits, dot, dash, underscore, slash and colon (a drive letter) only; anything else ends the run.
 fn path_of(s: string) -> string {
@@ -171,7 +185,7 @@ fn main() {
             let new = path_of("${dir}/${c[4]}")
             cmd = "env WJ_NO_STALE_WARN=1 '${wj}' run --allow process --allow 'fs.read=**' ${dir}/kernels.wj -- --compare ${old} ${new} 2>&1; echo \"rc=$?\""
         }
-        let out = match process::run(cmd) {
+        let out = match shell_run(cmd) {
             Ok(o) => o,
             Err(e) => "cannot run: ${e}",
         }

@@ -125,13 +125,27 @@ fn ir_spread_over_cap(spread: int) -> bool {
     1.0 + 3.0 * (spread as f64) / 1000000.0 > IR_BAR_MAX
 }
 
+// Run a shell line: Ok(stdout) when it exits 0, Err(stderr) otherwise (an Err also when the shell cannot start).
+fn shell_run(line: string) -> Result<string, string> {
+    match process::run_with_args("sh", ["-c", line]) {
+        Ok(o) => {
+            if o.status == 0 {
+                Ok(o.stdout)
+            } else {
+                Err(o.stderr)
+            }
+        },
+        Err(e) => Err(e),
+    }
+}
+
 fn die(message: string) {
     eprintln(message)
     process::exit(1)
 }
 
 fn sh(line: string) -> string {
-    match process::run(line) {
+    match shell_run(line) {
         Ok(out) => strings.trim(out),
         Err(e) => {
             die("cannot run ${line}: ${e}")

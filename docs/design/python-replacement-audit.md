@@ -23,7 +23,7 @@ repository, ranks them, records the ports, and lists what each port taught us.
 
 ## How a port is verified
 
-A port is behaviourally identical when it prints the same bytes, exits with the same status and leaves the same files as the
+A port is behaviorally identical when it prints the same bytes, exits with the same status and leaves the same files as the
 original on the same inputs. `scripts/wj/port_gates.wj` checks exactly that:
 
 * every case lives in `tests/py_ports/<port>/<case>/`: a command line for the port (`cmd`), a command line for the original
@@ -94,7 +94,7 @@ recorded as a Python fallback.
 | Flags after the script path were captured by `wj run` (`wj run tool.wj --release`, `--record` and others belong to the tool) | `wj run argv.wj --name value` | PATH and everything after it is the program's; wj's own flags go before PATH; a leading `--` is still accepted (`tests/interpreter_cli_test.rs`) |
 | A grant could never cover generated sources or manifests: writes to `*.wj`, `wj.toml` and lock files needed an exact path | a generator writing `out/NAME.wj` for many names | a pattern whose last segment spells the file's own suffix (`./out/*.wj`, `./tmp/**/wj.toml`) grants it; `**` alone still never reaches them (unit test in `src/ir/effect_facts/manifest.rs`, documented in `docs/INTERPRETER.md`) |
 | String and char literals had no `\u{...}` escape, and `"\0"` silently became `"0"` | `"caf\u{e9}"` | lexer support, malformed escapes keep their old meaning; spec rule SPEC-LEX-016 with an executable example and `tests/lexer_tests.rs` |
-| No way to run a program on the terminal and get its status: `run_with_output` buffers, and `subprocess::read_line` treats a blank line as end of output | a test runner printing a progress line, a blank line, then results | `std::process::run_inherit(program, args) -> Result<i32, string>` (capability-gated like the other process sinks; `tests/interpreter_std_modules_test.rs`, runtime unit test) |
+| No way to run a program on the terminal and get its status: `run_with_args` buffers, and `subprocess::read_line` treats a blank line as end of output | a test runner printing a progress line, a blank line, then results | `std::process::run_inherit(program, args) -> Result<i32, string>` (capability-gated like the other process sinks; `tests/interpreter_std_modules_test.rs`, runtime unit test) |
 
 ### Answered by ecosystem packages
 
@@ -136,7 +136,7 @@ recorded as a Python fallback.
 
 ### Python fallbacks
 
-Python fallback: per-child timeout, no `process` function can stop a program after N seconds (`scripts/interpreter_coverage.py` runs the interpreter on hundreds of files with a 20 s limit each), repro: `process::run_with_output("sh", ["-c", "sleep 100"])` blocks for 100 s.
+Python fallback: per-child timeout, no `process` function can stop a program after N seconds (`scripts/interpreter_coverage.py` runs the interpreter on hundreds of files with a 20 s limit each), repro: `process::run_with_args("sh", ["-c", "sleep 100"])` blocks for 100 s.
 
 Python fallback: owned by the readiness stream, `scripts/interp_readiness.py` and `scripts/readiness/*`; ported last and only if clearly safe.
 

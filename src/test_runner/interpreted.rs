@@ -13,8 +13,11 @@ use anyhow::Result;
 use std::path::Path;
 
 /// The discovered tests as interpreter specs, filtered like the compiled run (a test is selected
-/// when its name or display path contains the filter).
-pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
+/// when its name or display path contains the filter). Each test's project is the nearest `wj.toml` at or above its
+/// file (`layout_detect::manifest_root_of`, as the compiled harness marks it); a file under no manifest uses
+/// `fallback_dir`, the layout root of the path given to `wj test`.
+pub(crate) fn specs_for(discovery: &Discovery, filter: Option<&str>, fallback_dir: &Path) -> Vec<TestSpec> {
+    let mut projects: std::collections::HashMap<std::path::PathBuf, std::path::PathBuf> = std::collections::HashMap::new();
     let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<(std::path::PathBuf, usize, usize)>> = std::collections::HashMap::new();
     select_files(&discovery.files, filter)
         .into_iter()
@@ -32,6 +35,10 @@ pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
                 TestScope::Assoc(ty) => Some(ty.clone()),
                 _ => None,
             },
+            project_dir: projects
+                .entry(t.file.clone())
+                .or_insert_with(|| super::layout_detect::manifest_root_of(&t.file).unwrap_or_else(|| fallback_dir.to_path_buf()))
+                .clone(),
             durable_sites: sites.entry(t.file.clone()).or_insert_with(|| crate::check::durable_sites::discover(&t.file).unwrap_or_default()).clone(),
         })
         .collect()
@@ -75,7 +82,10 @@ pub fn run_interpreted(
         }
         return super::report_no_tests(test_dir, allow_empty, json);
     }
-    let specs = specs_for(&discovery, filter);
+    // a test's project is its own nearest manifest; the path given to `wj test` decides only for files under none
+    // (`layout_detect::find_project_root`, like the compiled run)
+    let fallback_dir = super::layout_detect::find_project_root(test_dir)?;
+    let specs = specs_for(&discovery, filter, &fallback_dir);
     if specs.is_empty() {
         let f = filter.unwrap_or_default();
         if allow_empty {

@@ -4,6 +4,6 @@ use std::process
 
 fn main() {
     let name = fs::read_to_string("user.txt").unwrap_or("")
-    let out = process::run("echo ${name.len()}")
+    let out = process::run_with_args("echo ${name.len()}", [])
     println("${out}")
 }

@@ -5,7 +5,7 @@ use std::process
 /// wj-taint: trusted(the job file is written by the deployment tool, never by a remote user)
 fn launch() -> string {
     let job = fs::read_to_string("job.txt").unwrap_or("")
-    process::run("start ${job}").unwrap_or("")
+    process::run_with_args("start ${job}", []).map(|o| o.stdout).unwrap_or("")
 }
 
 fn main() {
