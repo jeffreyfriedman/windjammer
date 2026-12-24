@@ -204,6 +204,20 @@ fn result_json_reports_the_tools_used() {
     assert!(doc["effects_used"].as_array().unwrap().iter().any(|e| e == "mcp.demo.ping"), "{doc}");
     assert_eq!(doc["effect_calls"], 1);
     assert!(doc["steps"].as_u64().unwrap() > 0);
+    assert_eq!(doc["fuel_used"], doc["steps"], "{doc}");
+    // the peak is the process's, so a few MiB at least on any platform that reports it; 0 where it cannot
+    assert!(doc["peak_mem_mb"].is_u64(), "{doc}");
+}
+
+#[test]
+fn result_json_still_reports_use_when_a_limit_stops_the_run() {
+    let fx = Fixture::new();
+    fs::write(fx.proj().join("main.wj"), "fn main() {\n    let mut n = 0\n    loop {\n        n = n + 1\n    }\n}\n").unwrap();
+    let o = fx.wj(&["run", "--interpret", "--no-lint", "--limits", "fuel=50000", "--result-json", "r.json", "main.wj"]);
+    assert_eq!(o.code, 124, "{o:?}");
+    let doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(fx.proj().join("r.json")).unwrap()).unwrap();
+    assert_eq!(doc["exit"], 124);
+    assert!(doc["fuel_used"].as_u64().unwrap() >= 50000, "{doc}");
 }
 
 #[test]

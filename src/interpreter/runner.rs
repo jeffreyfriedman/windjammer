@@ -208,7 +208,9 @@ pub struct RunOptions {
     pub binds: Vec<String>,
     /// `--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB`.
     pub limits: Option<String>,
-    /// `--result-json FILE`: exit status, effects used and resource use, as JSON.
+    /// `--result-json FILE`: exit status, effects used and resource use, as JSON: `steps` (also `fuel_used`: what
+    /// `--limits fuel` counts), `peak_mem_mb` (peak resident memory of the process, 0 when unknown), `effect_calls`,
+    /// `output_bytes`.
     pub result_json: Option<PathBuf>,
     /// `--no-jit` / `WJ_JIT=0`: no machine code for hot integer functions (ADR-0020).
     pub no_jit: bool,
@@ -445,7 +447,7 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
         }
         if let Some(p) = &opts.result_json {
             let (steps, effect_calls, output_bytes) = it.usage();
-            let doc = serde_json::json!({ "exit": code, "effects_used": it.effects_used(), "steps": steps, "effect_calls": effect_calls, "output_bytes": output_bytes });
+            let doc = serde_json::json!({ "exit": code, "effects_used": it.effects_used(), "steps": steps, "fuel_used": steps, "peak_mem_mb": it.peak_mem_mb(), "effect_calls": effect_calls, "output_bytes": output_bytes });
             if let Err(e) = std::fs::write(p, doc.to_string()) {
                 eprintln!("error: cannot write {}: {e}", p.display());
             }

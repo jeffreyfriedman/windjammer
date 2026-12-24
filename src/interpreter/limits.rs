@@ -136,6 +136,12 @@ impl Interpreter {
         self.limits.as_ref().map_or((0, 0, 0), |l| (l.steps, l.calls_made, l.out_bytes))
     }
 
+    /// Peak resident memory of the process in MiB so far (0 when unknown), for `--result-json`. It is the whole
+    /// process's peak (the interpreter and the parsed program count), the figure `--limits mem` measures growth of.
+    pub fn peak_mem_mb(&self) -> u64 {
+        rss_mb()
+    }
+
     /// One evaluated expression.
     #[inline]
     pub(crate) fn limit_tick(&mut self) -> Result<(), Ctl> {
