@@ -13,9 +13,11 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates/windjammer-lsp/Cargo.toml ./crates/windjammer-lsp/
 COPY crates/windjammer-mcp/Cargo.toml ./crates/windjammer-mcp/
 COPY crates/windjammer-runtime/Cargo.toml ./crates/windjammer-runtime/
+COPY crates/wj-gpu-runtime/Cargo.toml ./crates/wj-gpu-runtime/
+COPY crates/wj-gpu-worker/Cargo.toml ./crates/wj-gpu-worker/
 
 # Create dummy source files to build dependencies
-RUN mkdir -p src/bin benches crates/windjammer-lsp/src crates/windjammer-lsp/benches crates/windjammer-mcp/src crates/windjammer-mcp/benches crates/windjammer-runtime/src && \
+RUN mkdir -p src/bin benches crates/windjammer-lsp/src crates/windjammer-lsp/benches crates/windjammer-mcp/src crates/windjammer-mcp/benches crates/windjammer-runtime/src crates/wj-gpu-runtime/src crates/wj-gpu-worker/src && \
     echo "fn main() {}" > build.rs && \
     echo "fn main() {}" > src/main.rs && \
     echo "pub fn dummy() {}" > src/lib.rs && \
@@ -38,6 +40,9 @@ RUN mkdir -p src/bin benches crates/windjammer-lsp/src crates/windjammer-lsp/ben
     echo "pub fn dummy() {}" > crates/windjammer-mcp/src/lib.rs && \
     echo "fn main() {}" > crates/windjammer-mcp/benches/mcp_tools_benchmarks.rs && \
     echo "pub fn dummy() {}" > crates/windjammer-runtime/src/lib.rs && \
+    echo "pub fn dummy() {}" > crates/wj-gpu-runtime/src/lib.rs && \
+    echo "pub fn dummy() {}" > crates/wj-gpu-worker/src/lib.rs && \
+    echo "fn main() {}" > crates/wj-gpu-worker/src/main.rs && \
     cargo build --release && \
     rm -rf src benches crates/*/src crates/*/benches
 
