@@ -40,7 +40,13 @@ fn wj_test(cwd: &Path, target: &str) -> (bool, String) {
         .unwrap();
     (
         o.status.success(),
-        format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+        // Windows prints `./build\d`; compare with `/` separators on every OS.
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+        .replace('\\', "/"),
     )
 }
 
@@ -48,7 +54,11 @@ fn wj_test(cwd: &Path, target: &str) -> (bool, String) {
 /// at `scripts/<test_path>`.
 fn game_shape_at(test_path: &str, test_body: &str) -> TempDir {
     let d = TempDir::new().unwrap();
-    write(d.path(), "wj.toml", "[package]\nname = \"outer\"\nversion = \"0.1.0\"\n");
+    write(
+        d.path(),
+        "wj.toml",
+        "[package]\nname = \"outer\"\nversion = \"0.1.0\"\n",
+    );
     write(
         d.path(),
         "scripts/wj.toml",
@@ -76,9 +86,18 @@ fn a_test_of_a_nested_project_runs_in_its_project_directory() {
     );
     let (ok, out) = wj_test(d.path(), "scripts");
     assert!(ok, "{out}");
-    assert!(d.path().join("scripts/here.txt").exists(), "written in scripts/\n{out}");
-    assert!(!d.path().join("here.txt").exists(), "not in the directory wj started in\n{out}");
-    assert!(!d.path().join("build/d").exists(), "the sibling build/d was removed\n{out}");
+    assert!(
+        d.path().join("scripts/here.txt").exists(),
+        "written in scripts/\n{out}"
+    );
+    assert!(
+        !d.path().join("here.txt").exists(),
+        "not in the directory wj started in\n{out}"
+    );
+    assert!(
+        !d.path().join("build/d").exists(),
+        "the sibling build/d was removed\n{out}"
+    );
 }
 
 /// The path of the root-relative spelling is the project's `build/`, which the grant does not cover: denied, and nothing in
@@ -87,8 +106,14 @@ fn a_test_of_a_nested_project_runs_in_its_project_directory() {
 fn a_root_relative_spelling_names_the_project_directory_and_is_denied() {
     let d = game_shape("    fs::remove_dir_all(\"build/d\").unwrap()");
     let (ok, out) = wj_test(d.path(), "scripts");
-    assert!(!ok && out.contains("capability denied: fs.write(./build/d)"), "{out}");
-    assert!(d.path().join("build/d/f").exists(), "the sibling build/d is untouched\n{out}");
+    assert!(
+        !ok && out.contains("capability denied: fs.write(./build/d)"),
+        "{out}"
+    );
+    assert!(
+        d.path().join("build/d/f").exists(),
+        "the sibling build/d is untouched\n{out}"
+    );
 }
 
 /// The working directory is the directory of the project's `wj.toml`, not the directory of the test file: a test at
@@ -102,9 +127,18 @@ fn a_test_file_below_the_manifest_directory_still_runs_in_the_manifest_directory
     );
     let (ok, out) = wj_test(d.path(), "scripts");
     assert!(ok, "{out}");
-    assert!(d.path().join("scripts/here.txt").exists(), "written in scripts/\n{out}");
-    assert!(!d.path().join("scripts/tests/here.txt").exists(), "not in the test file's directory\n{out}");
-    assert!(!d.path().join("here.txt").exists(), "not in the directory wj started in\n{out}");
+    assert!(
+        d.path().join("scripts/here.txt").exists(),
+        "written in scripts/\n{out}"
+    );
+    assert!(
+        !d.path().join("scripts/tests/here.txt").exists(),
+        "not in the test file's directory\n{out}"
+    );
+    assert!(
+        !d.path().join("here.txt").exists(),
+        "not in the directory wj started in\n{out}"
+    );
 }
 
 /// Started inside `scripts/` the write test behaves the same: the location `wj` was started in does not matter.
