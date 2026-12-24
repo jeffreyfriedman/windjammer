@@ -9,8 +9,10 @@ use super::value::Value;
 use crate::ir::effect_facts::grant::Grant;
 use crate::ir::effect_facts::sinks::{self, Res};
 use crate::ir::effect_facts::{CapLock, EffectKind, PackageGrants};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapMode {
@@ -47,8 +49,9 @@ pub struct CapGate {
     /// `console` is granted without a scope: printing skips the check (only `seen` is recorded).
     console_open: bool,
     console_seen: bool,
-    /// Nonzero while a capability value performs an operation it already validated (`std::cap`).
-    pub(crate) bypass: u32,
+    /// Nonzero while a capability value performs an operation it already validated (`std::cap`). Raised and lowered
+    /// only by `Interpreter::cap_bypass` (shared so its guard can lower it again on unwind).
+    pub(crate) bypass: Rc<Cell<u32>>,
     /// No `[capabilities]`, `--sandbox` or `--allow`: the project-directory default is in force (messages explain it).
     local_profile: bool,
     /// `wj test`: there are no `--allow` / `WJ_CAPS` knobs there, so messages offer only the `wj.toml` fix.
@@ -84,8 +87,23 @@ impl CapGate {
 
     pub fn new(grant: Grant, mode: CapMode) -> CapGate {
         let console_open = grant.check(&EffectKind::Console, None).is_ok()
-            && grant.scope(&EffectKind::Console).is_none_or(|s| matches!(s, crate::ir::effect_facts::Scope::Any));
-        CapGate { grant, deps: BTreeMap::new(), default_dep: None, mode, warned: HashSet::new(), seen: BTreeSet::new(), console_open, console_seen: false, bypass: 0, local_profile: false, for_tests: false, scratch: None }
+            && grant
+                .scope(&EffectKind::Console)
+                .is_none_or(|s| matches!(s, crate::ir::effect_facts::Scope::Any));
+        CapGate {
+            grant,
+            deps: BTreeMap::new(),
+            default_dep: None,
+            mode,
+            warned: HashSet::new(),
+            seen: BTreeSet::new(),
+            console_open,
+            console_seen: false,
+            bypass: Rc::new(Cell::new(0)),
+            local_profile: false,
+            for_tests: false,
+            scratch: None,
+        }
     }
 
     /// Per-package grants: each dependency's code is checked against its own grant (lexical attribution).
@@ -277,15 +295,19 @@ impl Interpreter {
     }
 
     /// Run `f` with the ambient gate bypassed: a capability value already checked the operation against its own scope.
+    /// The gate comes back when `f` returns or unwinds.
     pub(crate) fn cap_bypass<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        if let Some(g) = self.caps.as_mut() {
-            g.bypass += 1;
+        struct Restore(Rc<Cell<u32>>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() - 1);
+            }
         }
-        let r = f(self);
-        if let Some(g) = self.caps.as_mut() {
-            g.bypass -= 1;
-        }
-        r
+        let _restore = self.caps.as_ref().map(|g| {
+            g.bypass.set(g.bypass.get() + 1);
+            Restore(Rc::clone(&g.bypass))
+        });
+        f(self)
     }
 
     /// Gate a call into a host-bridge `extern fn` (effect `ffi`, resource = the function name).
@@ -371,7 +393,7 @@ impl Interpreter {
         if !gate.seen.contains(effect) {
             gate.seen.insert(effect.clone());
         }
-        if gate.bypass > 0 {
+        if gate.bypass.get() > 0 {
             return Ok(());
         }
         // only in the default local profile: an explicit grant (a [capabilities] table, --allow) keeps governing mocked calls too
@@ -454,7 +476,7 @@ impl Interpreter {
         if !gate.seen.contains(&EffectKind::FsWrite) {
             gate.seen.insert(EffectKind::FsWrite);
         }
-        if gate.bypass > 0 {
+        if gate.bypass.get() > 0 {
             return Ok(WriteOpen::ByName);
         }
         match run(gate.grant_for(package.as_deref())) {
@@ -480,7 +502,7 @@ impl Interpreter {
         if !gate.seen.contains(&EffectKind::FsRead) {
             gate.seen.insert(EffectKind::FsRead);
         }
-        if gate.bypass > 0 {
+        if gate.bypass.get() > 0 {
             return Ok(None);
         }
         match gate.grant_for(package.as_deref()).open_read(path) {

@@ -149,6 +149,16 @@ impl<'a> Collected<'a> {
         &self.defs.get(module).path
     }
 
+    /// The module declared (by a file or a `mod` item) at `path` under the root, without creating it.
+    pub fn module_at(&self, path: &[String]) -> Option<DefId> {
+        path.iter().try_fold(self.root, |cur, seg| self.child_module_named(cur, seg))
+    }
+
+    /// The module `name` declared directly in `parent` (`mod name` or the file placed there).
+    pub fn child_module_named(&self, parent: DefId, name: &str) -> Option<DefId> {
+        self.modules.get(&parent)?.items.get(name)?.iter().copied().find(|d| self.defs.get(*d).kind == DefKind::Module)
+    }
+
     pub(crate) fn module_for_path(&mut self, path: &[String]) -> DefId {
         let mut cur = self.root;
         for seg in path {

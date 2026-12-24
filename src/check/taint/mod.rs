@@ -78,7 +78,10 @@ fn body_matches(body: &[&crate::parser::ast::core::Statement<'_>], names: &[&str
             return;
         }
         let hit = match e {
-            Expression::Call { function: Expression::Identifier { name, .. }, .. } => names.contains(&name.rsplit("::").next().unwrap_or(name)),
+            Expression::Call { function: Expression::Identifier { name, .. }, .. } => {
+                // a sink named by its type and function (`Command::new`) matches the call's last two segments
+                names.contains(&name.rsplit("::").next().unwrap_or(name)) || names.iter().any(|n| n.contains("::") && (name == n || name.ends_with(&format!("::{n}"))))
+            }
             Expression::MethodCall { method, .. } => names.contains(&method.as_str()),
             _ => false,
         };

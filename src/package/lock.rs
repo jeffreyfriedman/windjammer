@@ -167,8 +167,8 @@ const REPOSITORY_VARS: &[&str] = &[
 
 /// A git command rooted at `dir` without the calling repository's variables ([`REPOSITORY_VARS`]) and with the file
 /// system monitor off.
-fn git_cmd(dir: &Path, git: &str) -> std::process::Command {
-    let mut c = std::process::Command::new(git);
+fn git_cmd(dir: &Path, git: &str) -> crate::git::GitCommand {
+    let mut c = crate::git::command_with(git, std::iter::empty::<&str>(), None);
     for k in REPOSITORY_VARS {
         c.env_remove(k);
     }
@@ -713,7 +713,7 @@ mod tests {
     fn a_git_failure_inside_a_work_tree_is_an_error_not_a_fallback() {
         let d = tempfile::tempdir().unwrap();
         let run = |args: &[&str]| {
-            assert!(std::process::Command::new("git")
+            assert!(crate::git::new()
                 .current_dir(d.path())
                 .args(["-c", "user.email=t@t", "-c", "user.name=t"])
                 .args(args)
@@ -745,7 +745,7 @@ mod tests {
 
     #[test]
     fn every_repository_variable_git_knows_is_dropped() {
-        let Ok(o) = std::process::Command::new("git")
+        let Ok(o) = crate::git::new()
             .args(["rev-parse", "--local-env-vars"])
             .output()
         else {
@@ -774,7 +774,7 @@ mod tests {
         {
             let f = d.path().join(format!("f{i}"));
             std::fs::write(&f, bytes).unwrap();
-            let o = std::process::Command::new("git")
+            let o = crate::git::new()
                 .args(["hash-object", "--no-filters"])
                 .arg(&f)
                 .output()
