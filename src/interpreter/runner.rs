@@ -704,13 +704,34 @@ fn run_seeds(spec: &TestSpec, s: &SimRun, crates: Option<&std::rc::Rc<super::cra
     TestResult { file: spec.file.clone(), name: spec.display_name.clone(), passed: true, message: String::new() }
 }
 
+/// Ends the test the watchdog is watching when it goes out of scope, on any path out of `run_one_test`.
+struct Ending<'a> {
+    watch: Option<&'a Watch>,
+    /// The test ended with the stop error (`Tracker::end`).
+    stopped: bool,
+}
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        if let Some(w) = self.watch {
+            w.end(self.stopped);
+        }
+    }
+}
+
 fn run_one_test(
     spec: &TestSpec,
     sim: Option<&super::effect_port::sim::SimConfig>,
     crates: Option<&std::rc::Rc<super::crate_host::CrateHost>>,
     share: &Shares,
 ) -> TestResult {
-    if let Some(w) = &share.watch {
+    // `end` runs on every way out of this function (the early return on a capabilities error included): a test left
+    // marked as running would be fired on by the watchdog after it had returned.
+    let mut ending = Ending {
+        watch: share.watch.as_ref(),
+        stopped: false,
+    };
+    if let Some(w) = ending.watch {
         w.begin(&spec.file, &spec.display_name);
     }
     let spec = spec.clone();
@@ -760,10 +781,9 @@ fn run_one_test(
         }
         Err(e) => Err(e),
     };
-    if let Some(w) = &share.watch {
-        // the test ended: a watchdog that fired on it counts only if the test was stopped (`Tracker::end`)
-        w.end(matches!(&outcome, Err(e) if e.kind == ErrorKind::Limit && e.message == super::limits::STOPPED));
-    }
+    // the test ended: a watchdog that fired on it counts only if the test was stopped (`Tracker::end`)
+    ending.stopped = matches!(&outcome, Err(e) if e.kind == ErrorKind::Limit && e.message == super::limits::STOPPED);
+    drop(ending);
     share.fast.borrow_mut().merge(&it.fast);
     let (passed, message) = match outcome {
         Ok(()) => (true, String::new()),
@@ -893,5 +913,43 @@ impl Interpreter {
             super::error::Ctl::Err(e) => self.annotate(*e),
             _ => RuntimeError::new(ErrorKind::Semantic, "unexpected control flow"),
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod end_guard_tests {
+    use super::*;
+
+    /// A test whose project has a manifest that does not parse returns early (the capabilities gate refuses it). The
+    /// watchdog's tracker must not be left marked as running: a watchdog that looks later would fire on a test that is gone.
+    #[test]
+    fn a_test_that_fails_on_its_capabilities_still_ends_its_tracker() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("wj.toml"), "[package\nname = ").unwrap();
+        let file = tmp.path().join("a_test.wj");
+        std::fs::write(&file, "@test\nfn t() {\n    assert(true)\n}\n").unwrap();
+        let spec = TestSpec {
+            file,
+            name: "t".into(),
+            display_name: "t".into(),
+            mods: Vec::new(),
+            assoc: None,
+            durable_sites: Vec::new(),
+        };
+        let tracker = super::super::test_watchdog::Tracker::default();
+        let shares = Shares {
+            watch: Some(tracker.clone()),
+            ..Default::default()
+        };
+        let r = run_one_test(&spec, None, None, &shares);
+        assert!(
+            !r.passed,
+            "the capabilities gate refused the manifest: {}",
+            r.message
+        );
+        assert!(
+            !tracker.is_running(),
+            "the early return left the test marked as running"
+        );
     }
 }
