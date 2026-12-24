@@ -110,8 +110,9 @@ fn name_what_the_lib_shares(body: String, own: &HashSet<String>, shared: &Shared
     };
     let globs: Vec<_> = body.lines().filter_map(globbed).collect();
     let imported = |name: &str| {
-        let words = |path: String| path.split(|c: char| !c.is_alphanumeric() && c != '_').any(|word| word == name);
-        body.lines().filter_map(import).any(words)
+        body.lines()
+            .filter_map(import)
+            .any(|path| bound_names(&path).contains(&name))
     };
     let written = |name: &&String| {
         !own.contains(*name) && !imported(name) && globs.iter().filter(|(_, names)| names.contains(*name)).count() == 1
@@ -126,6 +127,53 @@ fn name_what_the_lib_shares(body: String, own: &HashSet<String>, shared: &Shared
         }
     }
     out
+}
+
+/// The names a `use` path binds: the last segment or the alias of each import it writes (`a::get` and `a::{b, c as get}`
+/// bind `get`; `b::get::x` binds `x`). A glob binds no name of its own.
+fn bound_names(path: &str) -> Vec<&str> {
+    let path = path.trim();
+    if let Some((prefix, group)) = path.split_once('{') {
+        let group = group.strip_suffix('}').unwrap_or(group);
+        // `use a::{self, b}`: `self` is the module the group is in
+        let module = prefix
+            .trim_end_matches("::")
+            .rsplit("::")
+            .next()
+            .unwrap_or("");
+        return split_group(group)
+            .into_iter()
+            .flat_map(bound_names)
+            .map(|name| if name == "self" { module } else { name })
+            .collect();
+    }
+    let name = match path.split_once(" as ") {
+        Some((_, alias)) => alias.trim(),
+        None => path.rsplit("::").next().unwrap_or(path),
+    };
+    if name == "*" || name.is_empty() {
+        Vec::new()
+    } else {
+        vec![name]
+    }
+}
+
+/// The imports of a `{..}` group, split at its own commas (not those of a group inside it).
+fn split_group(group: &str) -> Vec<&str> {
+    let (mut parts, mut depth, mut start) = (Vec::new(), 0usize, 0);
+    for (i, c) in group.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                parts.push(&group[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&group[start..]);
+    parts.into_iter().filter(|p| !p.trim().is_empty()).collect()
 }
 
 /// The name an item gives its module, and whether other modules see it.
@@ -246,5 +294,27 @@ mod tests {
         assert_eq!(written("use a::*;\nuse c::*;\nfn main() {}\n"), "use a::get;\n");
         // imported by name already
         assert_eq!(written("use a::*;\nuse b::{get, low};\nfn main() {}\n"), "use b::{get, low};\n");
+        assert_eq!(
+            written("use a::*;\nuse b::{x as get, y as low};\nfn main() {}\n"),
+            "use b::{x as get, y as low};\n"
+        );
+        // must-fail: a path that only passes through a `get` (a module, or the name an alias renames) imports no `get`
+        assert_eq!(
+            written("use a::*;\nuse b::get::x;\nuse b::low as y;\nfn main() {}\n"),
+            "use a::get;\nuse a::low;\nuse b::get::x;\nuse b::low as y;\n"
+        );
+    }
+
+    #[test]
+    fn a_use_binds_the_last_segment_or_the_alias_of_each_import() {
+        use super::bound_names;
+        assert_eq!(bound_names("a::get"), ["get"]);
+        assert_eq!(bound_names("b::get::x"), ["x"]);
+        assert_eq!(bound_names("get::y as z"), ["z"]);
+        assert_eq!(bound_names("a::*"), Vec::<&str>::new());
+        assert_eq!(
+            bound_names("a::{b, c as d, e::{f, g::*}, self}"),
+            ["b", "d", "f", "a"]
+        );
     }
 }

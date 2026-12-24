@@ -92,3 +92,46 @@ fn main() {
     ];
     both_print(&files, "15 8 8 5\n");
 }
+
+// Must-fail: count every word of a `use` line as imported, and `use b::get::x` keeps `use one::get;` out of the
+// compiled main, where `get` is then ambiguous (WJ0099).
+#[test]
+fn a_path_through_a_module_of_the_same_name_imports_no_such_name() {
+    let main = r#"mod one
+mod two
+mod b
+use one::*
+use b::get::x
+
+fn main() {
+    println("${get(1)} ${x()}")
+}
+"#;
+    let files = [
+        ("one.wj", ONE),
+        ("two.wj", TWO),
+        ("b/mod.wj", "pub mod get\n"),
+        ("b/get.wj", "pub fn x() -> int { 40 }\n"),
+        ("main.wj", main),
+    ];
+    both_print(&files, "2 40\n");
+}
+
+// `use one::*` in a nested module file, where the package has a top-level `one` and the file's parent has a child
+// `one` too: both engines take the top-level module (the shared resolver looks in the file's own scope, then at the
+// package root; the compiled build writes `crate::one`).
+#[test]
+fn a_top_level_module_wins_over_a_sibling_of_the_same_name() {
+    let main = "mod one\nmod geo\n\nfn main() {\n    println(\"${geo::round::twice()} ${geo::one::get(0)}\")\n}\n";
+    let files = [
+        ("one.wj", ONE),
+        ("geo/mod.wj", "pub mod one\npub mod round\n"),
+        ("geo/one.wj", "pub fn get(n: int) -> int { n + 100 }\n"),
+        (
+            "geo/round.wj",
+            "use one::*\n\npub fn twice() -> int { get(4) }\n",
+        ),
+        ("main.wj", main),
+    ];
+    both_print(&files, "5 100\n");
+}
