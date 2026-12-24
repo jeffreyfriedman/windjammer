@@ -8,7 +8,8 @@
 //        take a lane (--lane N pins one; else the first free: full/linux/windows/mutants try 1,2,3,4, tests:/suite: try 3,4,1,2), make branch ci/lane-N = SHA + job-spec commit
 //        in --repo, run the public-push gates G1b-G1d, GB and the workflow and matrix gates on that branch, PUSH it to ci/lane-N of the public
 //        repository by sha (`git -C REPO push --no-follow-tags PUBLIC_URL <job commit sha>:refs/heads/ci/lane-N`, so the clone's pre-push hook checks it too),
-//        check that the remote lane is the gated commit, and write the ticket. No scrub mirror and no private checkout are involved: any clone can submit.
+//        but only while the public lane still holds what submit recorded when it took the lane (read again just before the push; no force
+//        flag is ever used), then check that the remote lane is the gated commit, and write the ticket. No scrub mirror and no private checkout are involved: any clone can submit.
 //        The job-spec commit records the PR's merge base (trailers Platform-cfg-base / Platform-cfg-allow-introduce, read by
 //        scripts/ci/platform-cfg-merge-base.sh on the lane): merge-base(SHA, next/v0.50.0), refreshed from every remote that
 //        tracks it and taking the nearest (--base REF may only name a NEARER base, never an older one; allow-introduce always sees every ref). Gate GB
@@ -22,7 +23,8 @@
 //   ci.sh free-lane [--job J] print the lane (ci/lane-1..4) a submit of J would take; exit 14 when all four are busy
 //   ci.sh selftest [NAME...]  every gate against scratch repos and fake runs, and each mutant (m1b-m10, w1-w4) shown refused; d1 (diff_scan cache keyed by
 //        the full shas, one-pass matcher, invalid-byte fixture); pd1 (a planted term in an unpublished batch commit is refused and never pushed, the
-//        same batch without it is pushed); h2 (an unwritable WJ_CI_HOME is its own error, exit 16)
+//        same batch without it is pushed); h2 (an unwritable WJ_CI_HOME is its own error, exit 16); hc1 (a term added then removed in the batch refuses under a
+//        hostile global or repository git config); hs1 (the scan reads the gated sha, not the lane name)
 //
 // Exit codes: 0 ok, 1 new failures, 3 wait timeout, 4 usage, 10 gate / workflow / push refusal, 11 wrong sha, 12 zero tests or
 // coverage hole, 13 run not found, 14 lane busy, 15 macOS cap (5 in flight, GitHub Free), 16 WJ_CI_HOME cannot be created or written.
@@ -30,7 +32,9 @@
 // Public-push gates, all run on the lane branch in --repo before anything is pushed: G1b (the lane head is one job-spec commit whose parent is
 // SHA and which touches only .ci/, scripts/ci/ and the offload workflow), G1c (every commit the push would newly publish, i.e. the lane minus
 // every head and tag `git ls-remote` reports for the public repository: no attribution trailer, no forbidden pattern in messages, idents, file
-// names, any added or removed diff line, or a blob of the head), G1d (exactly one of ci/lane-1..4, pushed to the fixed public URL), GB, and the
+// names, any added or removed diff line, or a blob of the head; every scan reads the gated job commit by sha, through gate_git, which
+// ignores the global and system git config and pins every key that changes what git prints, so color, an external diff, a textconv or
+// an attribute cannot hide a line), G1d (exactly one of ci/lane-1..4, pushed to the fixed public URL), GB, and the
 // workflow and matrix gates. The forbidden patterns come from WJ_CI_PATTERNS (the same list the privacy gate reads); without it G1c refuses.
 //
 // Locations come from the environment, never from the clone path: WJ_CI_ROOT (the checkout holding the workflow and scripts/ci,
@@ -115,6 +119,34 @@ fn out_of(cmd: string) -> string {
 
 fn git_in(dir: string, args: string) -> Out {
     run("git -C " + quote(dir) + " " + args)
+}
+
+// ---- the git the gates read -----------------------------------------------------------------------------------------------------
+// Every git command whose output a gate reads is built by gate_git (or gate_ls_remote), so no call can miss this hardening:
+// - the environment drops GIT_DIR and friends, GIT_EXTERNAL_DIFF and injected config, and ignores the global and system config
+//   (GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL=/dev/null): the submitter's ~/.gitconfig never reaches a gate;
+// - -c pins every repo-local key that changes what a scan sees: color, pager, signatures, mailmap, merge diffs, root diffs, the
+//   big-file threshold, the attributes file, path quoting;
+// - --attr-source reads attributes from the empty tree, so a .gitattributes cannot pick a textconv or a binary driver (gate_scan
+//   refuses a non-empty info/attributes, which --attr-source does not cover);
+// - log, diff and show also get --no-color --no-ext-diff --no-textconv; grep gets --no-color --no-textconv.
+const EMPTY_TREE: string = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+const GATE_GIT_ENV: string = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_EXTERNAL_DIFF -u GIT_DIFF_OPTS -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_ATTR_SOURCE -u GIT_PAGER GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "
+const GATE_GIT_PINS: string = " -c color.ui=never -c color.diff=never -c color.grep=never -c core.pager=cat -c log.showSignature=false -c log.mailmap=false -c log.diffMerges=separate -c log.showRoot=true -c core.bigFileThreshold=512m -c core.attributesFile=/dev/null -c core.quotePath=true -c diff.relative=false -c grep.fallbackToNoIndex=false"
+
+// `git <sub> <rest>` in repo, hardened as above
+fn gate_git(repo: string, sub: string, rest: string) -> string {
+    let flags = if sub == "log" || sub == "diff" || sub == "show" { " --no-color --no-ext-diff --no-textconv" } else if sub == "grep" { " --no-color --no-textconv" } else { "" }
+    GATE_GIT_ENV + "git --no-pager --attr-source=" + EMPTY_TREE + " -C " + quote(repo) + GATE_GIT_PINS + " " + sub + flags + (if rest == "" { "" } else { " " + rest })
+}
+
+fn gate_git_in(repo: string, sub: string, rest: string) -> Out {
+    run(gate_git(repo, sub, rest))
+}
+
+// `git ls-remote <url> <rest>` with no config but its own: run from / so no repository's url.<base>.insteadOf can redirect it
+fn gate_ls_remote(url: string, rest: string) -> Out {
+    run(GATE_GIT_ENV + "git -C / ls-remote " + quote(url) + (if rest == "" { "" } else { " " + rest }))
 }
 
 fn getenv_or(key: string, default: string) -> string {
@@ -288,12 +320,12 @@ struct Shape {
 
 // G1b: the lane head's single parent is the tested SHA itself; its diff touches only .ci/, scripts/ci/ and the workflow
 fn gate_shape(cfg: Cfg, lane: string, local_sha: string) -> Shape {
-    let head = git_in(cfg.repo, "rev-parse --verify -q refs/heads/" + lane + "^{commit}")
+    let head = gate_git_in(cfg.repo, "rev-parse", "--verify -q refs/heads/" + lane + "^{commit}")
     let j = strings.trim(head.out)
     if head.status != 0 || j == "" {
         return Shape { gate: refuse(10, "G1b: the repository has no " + lane), tested: "", job_commit: "" }
     }
-    let parents = strings.split_whitespace(out_of("git -C " + quote(cfg.repo) + " rev-list --parents -n 1 " + j))
+    let parents = strings.split_whitespace(out_of(gate_git(cfg.repo, "rev-list", "--parents -n 1 " + j)))
     if parents.len() != 2 {
         return Shape { gate: refuse(10, "G1b: the lane head is not a single-parent job-spec commit"), tested: "", job_commit: j }
     }
@@ -301,7 +333,7 @@ fn gate_shape(cfg: Cfg, lane: string, local_sha: string) -> Shape {
     if parent != local_sha {
         return Shape { gate: refuse(10, "G1b: the lane head's parent " + parent + " is not the tested sha " + local_sha), tested: parent, job_commit: j }
     }
-    let names = strings.split_lines(out_of("git -C " + quote(cfg.repo) + " diff --name-only " + parent + " " + j))
+    let names = strings.split_lines(out_of(gate_git(cfg.repo, "diff", "--no-renames --name-only " + parent + " " + j)))
     for p in names {
         if strings.trim(p).len() > 0 && !allowed_job_path(strings.trim(p)) {
             return Shape { gate: refuse(10, "G1b: the job-spec commit touches '" + p + "' (only .ci/**, scripts/ci/** and the offload workflow are allowed)"), tested: parent, job_commit: j }
@@ -350,7 +382,7 @@ fn alternation(pats: Vec<string>) -> string {
 // the public heads and tags (sha of each) that also exist in the repository: the range for G1c is the lane minus all of these, so
 // every commit the push would newly publish is scanned, landed-but-unpublished ancestors included. A failed ls-remote refuses.
 fn public_shas(cfg: Cfg) -> Result<Vec<string>, string> {
-    let o = run("git ls-remote " + quote(cfg.remote) + " 'refs/heads/*' 'refs/tags/*'")
+    let o = gate_ls_remote(cfg.remote, "'refs/heads/*' 'refs/tags/*'")
     if o.status != 0 {
         return Err("G1c: git ls-remote " + cfg.remote + " failed: " + strings.trim(o.err))
     }
@@ -367,7 +399,7 @@ fn public_shas(cfg: Cfg) -> Result<Vec<string>, string> {
                 dup = true
             }
         }
-        if !dup && git_in(cfg.repo, "cat-file -e " + sha + "^{commit}").status == 0 {
+        if !dup && gate_git_in(cfg.repo, "cat-file", "-e " + sha + "^{commit}").status == 0 {
             seen.push(sha)
         }
     }
@@ -380,7 +412,7 @@ fn log_range(cfg: Cfg, lane: string, shas: Vec<string>, opts: string) -> Out {
     for s in shas {
         revs = revs + "^" + s + "\n"
     }
-    run("printf '%b' " + quote(revs) + " | git -C " + quote(cfg.repo) + " log --stdin " + opts)
+    run("printf '%b' " + quote(revs) + " | " + gate_git(cfg.repo, "log", "--stdin " + opts))
 }
 
 // The name scan lists every path a commit of the delta (the lane minus the public shas, fed as revs like log_range: git's --stdin takes
@@ -391,18 +423,18 @@ fn log_range(cfg: Cfg, lane: string, shas: Vec<string>, opts: string) -> Out {
 // match". Any failure (git, a missing object, a pattern perl cannot compile, no perl) is a nonzero exit, and the gate refuses on it.
 const SCAN_PATHS: string = "BEGIN{$/=qq(\\0); $re=qr/$ENV{WJ_SCAN_RE}/i} while(<STDIN>){chomp; next unless /$re/; s/[^ -~]/?/g; print qq(path $_\\n)}"
 
-// revs on stdin of a git command in the repository: the lane minus the public shas
-fn delta_feed(cfg: Cfg, lane: string, shas: Vec<string>) -> string {
+// `git log --stdin <rest>` in the repository, the lane minus the public shas fed as its revs
+fn delta_feed(cfg: Cfg, lane: string, shas: Vec<string>, rest: string) -> string {
     let mut revs = lane + "\n"
     for s in shas {
         revs = revs + "^" + s + "\n"
     }
-    "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.repo)
+    "printf '%b' " + quote(revs) + " | " + gate_git(cfg.repo, "log", "--stdin " + rest)
 }
 
 // the paths of the delta that match `re`, one "path <p>" line each
 fn delta_paths(cfg: Cfg, lane: string, shas: Vec<string>, re: string) -> Out {
-    let script = "set -o pipefail; " + delta_feed(cfg, lane, shas) + " -c log.showRoot=true log --stdin -c --no-renames --diff-filter=d --name-only -z --format= | perl -e "
+    let script = "set -o pipefail; " + delta_feed(cfg, lane, shas, "-c --no-renames --diff-filter=d --name-only -z --format=") + " | perl -e "
         + quote(SCAN_PATHS) + " | LC_ALL=C sort -u"
     run("WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
 }
@@ -423,7 +455,7 @@ fn diff_scan_key(head: string, shas: Vec<string>, re: string, binary: bool) -> s
         return ""
     }
     let pub_list = strings.join(shas, "\n")
-    out_of("{ printf '%s\\n' scan-v3 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
+    out_of("{ printf '%s\\n' scan-v4 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
 }
 
 // short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (PCRE, case-insensitive).
@@ -435,7 +467,7 @@ fn diff_scan(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool
 // force_perl: the selftest's way to run the perl matcher on a machine that has rg
 fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary: bool, force_perl: bool) -> Out {
     // resolve the lane ONCE: the key and the scanned range use the same sha, so a lane ref that moves meanwhile cannot store one head's result under another's key
-    let resolved = out_of("git -C " + quote(cfg.repo) + " rev-parse --verify " + quote(lane + "^{commit}") + " 2>/dev/null")
+    let resolved = out_of(gate_git(cfg.repo, "rev-parse", "--verify " + quote(lane + "^{commit}")) + " 2>/dev/null")
     let head = if is_sha40(resolved) { resolved } else { lane }
     let key = diff_scan_key(resolved, shas, re, binary)
     let cache = cfg.home + "/scan-cache/" + key
@@ -450,8 +482,8 @@ fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary:
     for s in shas {
         revs = revs + "^" + s + "\n"
     }
-    let script = "set -o pipefail; " + SCAN_FILTER + "printf '%b' " + quote(revs) + " | git -C " + quote(cfg.repo) + " log --stdin -m " + (if binary { "--text " } else { "" })
-        + "-p --format='@@C %h' | body | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
+    let script = "set -o pipefail; " + SCAN_FILTER + "printf '%b' " + quote(revs) + " | " + gate_git(cfg.repo, "log", "--stdin --no-renames -m " + (if binary { "--text " } else { "" })
+        + "-p --format='@@C %h'") + " | body | scan | LC_ALL=C awk '/^@@C /{c=$2;next}{h[c]=1}END{for(k in h)print k}' | LC_ALL=C sort"
     let o = run("WJ_SCAN_NO_RG=" + (if force_perl { "1" } else { "" }) + " WJ_SCAN_RE=" + quote(re) + " bash -c " + quote(script))
     if o.status == 0 && key != "" {
         run("mkdir -p " + quote(cfg.home + "/scan-cache") + " && printf 'scan-v2 ok\\n%s' " + quote(o.out) + " > " + quote(cache + ".tmp.$$") + " && mv " + quote(cache + ".tmp.$$") + " " + quote(cache))
@@ -461,14 +493,22 @@ fn diff_scan_with(cfg: Cfg, lane: string, shas: Vec<string>, re: string, binary:
 
 // G1c: in lane minus the public refs, no commit has a trailer line or a forbidden pattern in its message or idents, no
 // commit ADDS or REMOVES a forbidden string anywhere in its diff (intermediate blobs included), and no blob of the head matches
-fn gate_scan(cfg: Cfg, lane: string) -> Gate {
+// head: the exact commit the gates read (the job commit), never the lane name, which could move; lane only names it in messages
+fn gate_scan(cfg: Cfg, lane: string, head: string) -> Gate {
+    if !is_sha40(head) {
+        return refuse(10, "G1c: the scan needs the full sha of the commit it reads, not '" + head + "'")
+    }
+    // --attr-source (gate_git) replaces the worktree .gitattributes, not info/attributes: one there could mark files binary
+    let ia = out_of(gate_git(cfg.repo, "rev-parse", "--path-format=absolute --git-path info/attributes"))
+    if ia == "" || run("test -s " + quote(ia)).status == 0 {
+        return refuse(10, "G1c: " + (if ia == "" { "the repository's info/attributes could not be located" } else { ia + " is not empty; attributes there can hide diff lines from the scan, so move it aside" }))
+    }
     let shas = match public_shas(cfg) {
         Ok(v) => v,
         Err(e) => return refuse(10, e),
     }
-    let r = "-C " + quote(cfg.repo)
     let trailer = "^\\W*(co-" + "authored-by|cla" + "ude-session|generated[ -](with|by))"
-    let t = log_range(cfg, lane, shas, "-P -i --format=%h --grep=" + quote(trailer))
+    let t = log_range(cfg, head, shas, "-P -i --format=%h --grep=" + quote(trailer))
     if t.status != 0 {
         return refuse(10, "G1c: trailer scan failed: " + strings.trim(t.err))
     }
@@ -481,7 +521,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     }
     let all = alternation(pats)
     for field in ["--grep", "--author", "--committer"] {
-        let o = log_range(cfg, lane, shas, "-P -i --format=%h " + field + "=" + quote(all))
+        let o = log_range(cfg, head, shas, "-P -i --format=%h " + field + "=" + quote(all))
         if o.status != 0 {
             return refuse(10, scan_failed(cfg, field, o.status))
         }
@@ -490,7 +530,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
         }
     }
     // names: a diff shows a pure rename, or an empty file, without a +/- line
-    let names = delta_paths(cfg, lane, shas, all)
+    let names = delta_paths(cfg, head, shas, all)
     if names.status != 0 {
         return refuse(10, scan_failed(cfg, "file name", names.status))
     }
@@ -510,7 +550,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
     // regexes by jq (git's own -G is POSIX ERE and cannot read the lookbehinds of forbidden-patterns.txt). Plain patterns also read
     // binary diffs (--text); `text:` patterns skip them.
     if plain.len() > 0 {
-        let o = diff_scan(cfg, lane, shas, alternation(plain), true)
+        let o = diff_scan(cfg, head, shas, alternation(plain), true)
         if o.status != 0 {
             return refuse(10, scan_failed(cfg, "blob history", o.status))
         }
@@ -519,7 +559,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
         }
     }
     if texty.len() > 0 {
-        let o = diff_scan(cfg, lane, shas, alternation(texty), false)
+        let o = diff_scan(cfg, head, shas, alternation(texty), false)
         if o.status != 0 {
             return refuse(10, scan_failed(cfg, "text blob history", o.status))
         }
@@ -528,7 +568,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
         }
     }
     if plain.len() > 0 {
-        let g = run("git " + r + " grep -a -l -i -P -e " + quote(alternation(plain)) + " " + quote(lane) + " --")
+        let g = gate_git_in(cfg.repo, "grep", "-a -l -i -P -e " + quote(alternation(plain)) + " " + head + " --")
         if g.status > 1 {
             return refuse(10, scan_failed(cfg, "blob", g.status))
         }
@@ -537,7 +577,7 @@ fn gate_scan(cfg: Cfg, lane: string) -> Gate {
         }
     }
     if texty.len() > 0 {
-        let g = run("git " + r + " grep -I -l -i -P -e " + quote(alternation(texty)) + " " + quote(lane) + " --")
+        let g = gate_git_in(cfg.repo, "grep", "-I -l -i -P -e " + quote(alternation(texty)) + " " + head + " --")
         if g.status > 1 {
             return refuse(10, scan_failed(cfg, "blob", g.status))
         }
@@ -939,12 +979,12 @@ fn refresh_base(repo: string, base_ref: string) -> Result<int, string> {
 // GB: the job commit records the tested commit's merge base, that base is an ancestor of the tested commit, it is no older than the
 // base branch's own merge base, and the opt-in is valid
 fn gate_base(cfg: Cfg, repo: string, local_j: string) -> Gate {
-    let lmsg = git_in(repo, "log -1 --format=%B " + local_j).out
+    let lmsg = gate_git_in(repo, "log", "-1 --format=%B " + local_j).out
     let lm = trailer_of(lmsg, BASE_TRAILER)
     if !is_sha40(lm) {
         return refuse(10, "GB: the job commit " + local_j + " has no single " + BASE_TRAILER + " trailer")
     }
-    let tested = strings.trim(git_in(repo, "rev-parse " + local_j + "^").out)
+    let tested = strings.trim(gate_git_in(repo, "rev-parse", local_j + "^").out)
     if git_in(repo, "merge-base --is-ancestor " + lm + " " + tested).status != 0 {
         return refuse(10, "GB: the recorded base " + lm + " is not an ancestor of the tested commit " + tested)
     }
@@ -1008,7 +1048,7 @@ fn eco_plumbing_refusal(repo: string, sha: string, eco: string) -> string {
     if run("git -C " + quote(repo) + " cat-file -e " + sha + ":" + wf + " 2>/dev/null").status != 0 {
         return ""
     }
-    if run("git -C " + quote(repo) + " show " + sha + ":" + wf + " | grep -q 'steps.m.outputs.eco_ref'").status == 0 {
+    if run(gate_git(repo, "show", sha + ":" + wf) + " | grep -q 'steps.m.outputs.eco_ref'").status == 0 {
         return ""
     }
     "submit: --ecosystem-ref would be ignored: " + sha[0..7].to_string() + " carries its own " + wf + " without the eco_ref plumbing and the run uses that copy. Rebase the tested commit onto a base that has the ecosystem-ref change (PR #32), or drop --ecosystem-ref"
@@ -1036,7 +1076,7 @@ fn option_plumbing_refusal(repo: string, sha: string, matrix: string) -> string 
             if run("git -C " + quote(repo) + " cat-file -e " + sha + ":" + f + " 2>/dev/null").status != 0 {
                 continue
             }
-            if run("git -C " + quote(repo) + " show " + sha + ":" + f + " | grep -q -e " + quote(pr[1])).status != 0 {
+            if run(gate_git(repo, "show", sha + ":" + f) + " | grep -q -e " + quote(pr[1])).status != 0 {
                 return "submit: " + opt + "= would be silently ignored: " + sha[0..7].to_string() + " carries its own " + f + " without " + pr[1] + " (the harness overlays a tool file only into a base that lacks it, so the run uses that older copy and would report green without honoring " + opt + "=). Merge a base that has the repeat/nocapture change (PR #54) into the tested commit, or drop " + opt + "="
             }
         }
@@ -1110,9 +1150,6 @@ struct Ticket {
     job: string,
     local_sha: string,
     local_j: string,
-    mirror_sha: string,
-    mirror_j: string,
-    scrubbed_tree: bool,
     released: bool,
 }
 
@@ -1131,8 +1168,8 @@ fn read_ticket(cfg: Cfg, id: string) -> Result<Ticket, string> {
     match parse(txt) {
         Ok(d) => Ok(Ticket {
             id: jget(d, "id"), lane: jget(d, "lane"), repo: jget(d, "repo"), job: jget(d, "job"),
-            local_sha: jget(d, "local_sha"), local_j: jget(d, "local_j"), mirror_sha: jget(d, "mirror_sha"),
-            mirror_j: jget(d, "mirror_j"), scrubbed_tree: jget(d, "scrubbed_tree") == "true", released: jget(d, "released") == "true",
+            local_sha: jget(d, "local_sha"), local_j: jget(d, "local_j"),
+            released: jget(d, "released") == "true",
         }),
         Err(e) => Err("ticket " + id + " is not JSON: " + e),
     }
@@ -1146,9 +1183,6 @@ fn write_ticket(cfg: Cfg, t: Ticket, submitted: string) {
     d = with(d, "job", from_str(t.job))
     d = with(d, "local_sha", from_str(t.local_sha))
     d = with(d, "local_j", from_str(t.local_j))
-    d = with(d, "mirror_sha", from_str(t.mirror_sha))
-    d = with(d, "mirror_j", from_str(t.mirror_j))
-    d = with(d, "scrubbed_tree", from_str(if t.scrubbed_tree { "true" } else { "false" }))
     d = with(d, "released", from_str(if t.released { "true" } else { "false" }))
     d = with(d, "submitted", from_str(submitted))
     let body = dumps(d, 2, true)
@@ -1156,14 +1190,30 @@ fn write_ticket(cfg: Cfg, t: Ticket, submitted: string) {
 }
 
 fn remote_has(cfg: Cfg, lane: string) -> bool {
-    let o = run("git ls-remote " + quote(cfg.remote) + " refs/heads/" + lane)
+    let o = gate_ls_remote(cfg.remote, "refs/heads/" + lane)
     strings.trim(o.out).len() > 0
 }
 
 // the sha the remote's lane branch names, "" when it is absent or cannot be read
 fn remote_lane_head(cfg: Cfg, lane: string) -> string {
-    let f = strings.split_whitespace(run("git ls-remote " + quote(cfg.remote) + " refs/heads/" + lane).out)
+    let f = strings.split_whitespace(gate_ls_remote(cfg.remote, "refs/heads/" + lane).out)
     if f.len() >= 1 && is_sha40(f[0]) { f[0] } else { "" }
+}
+
+// what the public repository holds at refs/heads/<lane> now, read at the push URL: Ok("") when absent, Err when ls-remote fails
+fn remote_lane_value(cfg: Cfg, lane: string) -> Result<string, string> {
+    let o = gate_ls_remote(cfg.push_url, "refs/heads/" + lane)
+    if o.status != 0 {
+        return Err("git ls-remote " + cfg.push_url + " failed: " + strings.trim(o.err))
+    }
+    let f = strings.split_whitespace(strings.replace(strings.trim(o.out), "\t", " "))
+    if f.len() == 0 {
+        return Ok("")
+    }
+    if f.len() != 2 || !is_sha40(f[0]) || f[1] != "refs/heads/" + lane {
+        return Err("git ls-remote " + cfg.push_url + " gave an unexpected answer for " + lane + ": " + strings.trim(o.out) + " (" + f.len().to_string() + " fields)")
+    }
+    Ok(f[0])
 }
 
 // which lanes a job tries, in order: --lane N pins one; targeted jobs (tests:NAMES, suite:OS:N) prefer lanes 3-4 so the full
@@ -1251,42 +1301,42 @@ fn mac_open(cfg: Cfg, except: string) -> int {
 
 // ---- the gates in order, for a lane that exists in the repository -----------------------------------------------------------------
 
-// mirror_sha / mirror_j keep their names for the ticket and result.json shape: with no scrub they are the tested sha and the job commit
+// the gate verdict, the sha the lane tests (the batch commit) and the job commit the gates read
 struct Gated {
     gate: Gate,
-    mirror_sha: string,
-    mirror_j: string,
+    tested: string,
+    job_commit: string,
 }
 
 // every public-push gate on the lane branch of cfg.repo, in order: G1b shape, G1c scan, workflow, matrix, G1d push line
 fn all_gates(cfg: Cfg, lane: string, local_sha: string) -> Gated {
     let s = gate_shape(cfg, lane, local_sha)
     if s.gate.code != 0 {
-        return Gated { gate: s.gate, mirror_sha: s.tested, mirror_j: s.job_commit }
+        return Gated { gate: s.gate, tested: s.tested, job_commit: s.job_commit }
     }
-    let g3 = gate_scan(cfg, lane)
+    let g3 = gate_scan(cfg, lane, s.job_commit)
     if g3.code != 0 {
-        return Gated { gate: g3, mirror_sha: s.tested, mirror_j: s.job_commit }
+        return Gated { gate: g3, tested: s.tested, job_commit: s.job_commit }
     }
-    let wf = run("git -C " + quote(cfg.repo) + " show " + s.job_commit + ":.github/workflows/offload.yml 2>/dev/null")
+    let wf = run(gate_git(cfg.repo, "show", s.job_commit + ":.github/workflows/offload.yml") + " 2>/dev/null")
     if wf.status != 0 {
-        return Gated { gate: refuse(10, "workflow: the lane head has no .github/workflows/offload.yml"), mirror_sha: s.tested, mirror_j: s.job_commit }
+        return Gated { gate: refuse(10, "workflow: the lane head has no .github/workflows/offload.yml"), tested: s.tested, job_commit: s.job_commit }
     }
     let g4 = gate_workflow(wf.out)
     if g4.code != 0 {
-        return Gated { gate: g4, mirror_sha: s.tested, mirror_j: s.job_commit }
+        return Gated { gate: g4, tested: s.tested, job_commit: s.job_commit }
     }
     let g4b = gate_matrix(cfg, s.job_commit)
     if g4b.code != 0 {
-        return Gated { gate: g4b, mirror_sha: s.tested, mirror_j: s.job_commit }
+        return Gated { gate: g4b, tested: s.tested, job_commit: s.job_commit }
     }
     let g5 = lane_gate_command(cfg, lane, s.job_commit)
-    Gated { gate: g5, mirror_sha: s.tested, mirror_j: s.job_commit }
+    Gated { gate: g5, tested: s.tested, job_commit: s.job_commit }
 }
 
 // the lane head's .ci/matrix.json: at most 10 shards and 4 macOS runners (the workflow's plan job checks the same numbers)
 fn gate_matrix(cfg: Cfg, job_commit: string) -> Gate {
-    let m = git_in(cfg.repo, "show " + job_commit + ":.ci/matrix.json")
+    let m = gate_git_in(cfg.repo, "show", job_commit + ":.ci/matrix.json")
     if m.status != 0 {
         return refuse(10, "matrix: the lane head has no .ci/matrix.json")
     }
@@ -1310,14 +1360,20 @@ fn lane_gate_command(cfg: Cfg, lane: string, job_commit: string) -> Gate {
 
 // The push of a gated lane. Refused before any push unless the commit the gates read (gated_j) is the job commit submit made
 // (local_j) and the local lane ref still names it; then the line pushes local_j by sha, so a ref that moves after this check still
-// cannot change what is published.
-fn push_gated(cfg: Cfg, lane: string, local_j: string, gated_j: string) -> Gate {
+// cannot change what is published. Just before the push the public lane must still hold `was` (what submit read when it took the lane;
+// "" = absent): no force flag is ever used, so a plain push also refuses a non-fast-forward, and a lane someone else wrote in between
+// is refused here, before anything is sent.
+fn push_gated(cfg: Cfg, lane: string, local_j: string, gated_j: string, was: string) -> Gate {
     if !is_sha40(local_j) || gated_j != local_j {
         return refuse(10, "G1b: the gates read " + lane + " at '" + gated_j + "', not the job commit " + local_j + " submit made; nothing pushed")
     }
-    let now_j = strings.trim(git_in(cfg.repo, "rev-parse --verify -q refs/heads/" + lane).out)
+    let now_j = strings.trim(gate_git_in(cfg.repo, "rev-parse", "--verify -q refs/heads/" + lane).out)
     if now_j != local_j {
         return refuse(10, "G1b: the local " + lane + " moved after the gates ('" + now_j + "', gated " + local_j + "); nothing pushed")
+    }
+    let now_r = match remote_lane_value(cfg, lane) { Ok(v) => v, Err(e) => { return refuse(10, e + "; nothing pushed") }, }
+    if now_r != was {
+        return refuse(10, "the public " + lane + " is '" + now_r + "', not '" + was + "' as when submit took the lane ('' = absent); nothing pushed")
     }
     let line = match push_cmd(cfg, lane, local_j) {
         Ok(c) => c,
@@ -1457,6 +1513,15 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         return 14
     }
     let lane = lane_name(n)
+    // what the public lane holds as submit takes it (take_lane saw it absent): push_gated refuses if that changed before the push
+    let lane_was = match remote_lane_value(rcfg, lane) {
+        Ok(v) => v,
+        Err(e) => {
+            say("submit: REFUSED (10): " + e)
+            free_lane(cfg, n)
+            return 10
+        },
+    }
     let made = make_job_commit(cfg, repo, sha, lane, id, job, matrix, Vec::new(), job_trailers(jb), eco)
     if made.code != 0 {
         say("submit: " + made.msg)
@@ -1477,14 +1542,13 @@ fn cmd_submit(cfg: Cfg, args: Vec<string>) -> int {
         return gb.code
     }
     // the push itself: the job commit the gates read, by sha (its parent is the batch commit), through the clone's own pre-push hook
-    let pg = push_gated(rcfg, lane, local_j, g.mirror_j)
+    let pg = push_gated(rcfg, lane, local_j, g.job_commit, lane_was)
     if pg.code != 0 {
         say("submit: REFUSED (10): " + pg.msg)
         cleanup_failed_submit(cfg, repo, lane, n)
         return 10
     }
-    write_ticket(cfg, Ticket { id: id, lane: lane, repo: repo, job: job, local_sha: sha, local_j: local_j, mirror_sha: g.mirror_sha,
-        mirror_j: g.mirror_j, scrubbed_tree: false, released: false }, now())
+    write_ticket(cfg, Ticket { id: id, lane: lane, repo: repo, job: job, local_sha: sha, local_j: local_j, released: false }, now())
     let head = remote_lane_head(cfg, lane)
     if head != local_j {
         say("submit: the remote " + lane + " is '" + head + "', not the gated job commit " + local_j + " (ticket " + id + " kept; ci.sh release " + id + ")")
@@ -1514,7 +1578,7 @@ fn find_run(cfg: Cfg, t: Ticket) -> RunInfo {
     match parse(o.out) {
         Ok(d) => {
             for r in items(d) {
-                if jget(r, "headSha") == t.mirror_j {
+                if jget(r, "headSha") == t.local_j {
                     let rid = match get(r, "databaseId") {
                         Some(v) => as_i64(v).unwrap_or(0).to_string(),
                         None => "",
@@ -1542,7 +1606,7 @@ fn cmd_status(cfg: Cfg, args: Vec<string>) -> int {
     }
     let r = find_run(cfg, t)
     if !r.found {
-        say(t.id + ": no run for head " + t.mirror_j + " on " + t.lane + " (not pushed yet, or not started)")
+        say(t.id + ": no run for head " + t.local_j + " on " + t.lane + " (not pushed yet, or not started)")
         return 13
     }
     say(t.id + ": run " + r.id + " " + r.status + (if r.conclusion != "" { " (" + r.conclusion + ")" } else { "" }))
@@ -1575,8 +1639,8 @@ fn cmd_wait(cfg: Cfg, args: Vec<string>) -> int {
     }
     // the run must be the one of the gated job commit: the remote lane still names it (nothing un-gated was pushed over it)
     let head = remote_lane_head(cfg, t.lane)
-    if head != t.mirror_j {
-        say(t.id + ": the remote lane " + t.lane + " is '" + head + "', not the gated job commit " + t.mirror_j + ": refusing to wait on an un-gated head")
+    if head != t.local_j {
+        say(t.id + ": the remote lane " + t.lane + " is '" + head + "', not the gated job commit " + t.local_j + ": refusing to wait on an un-gated head")
         return 11
     }
     let limit = parse_duration(flag(args, "--timeout", "6h"))
@@ -1610,7 +1674,7 @@ fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
     }
     let r = find_run(cfg, t)
     if !r.found {
-        say(t.id + ": no run with head sha " + t.mirror_j + " on " + t.lane)
+        say(t.id + ": no run with head sha " + t.local_j + " on " + t.lane)
         return 13
     }
     if r.status != "completed" {
@@ -1624,21 +1688,21 @@ fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
         say(t.id + ": gh run download failed: " + strings.trim(d.err))
         return 13
     }
-    let m = git_in(t.repo, "show " + t.mirror_j + ":.ci/matrix.json")
+    let m = git_in(t.repo, "show " + t.local_j + ":.ci/matrix.json")
     if m.status != 0 {
-        say(t.id + ": the repository " + t.repo + " has no job commit " + t.mirror_j)
+        say(t.id + ": the repository " + t.repo + " has no job commit " + t.local_j)
         return 11
     }
     run("printf '%s\\n' " + quote(m.out) + " > " + quote(dir + "/matrix.json"))
     run("git -C " + quote(t.repo) + " show " + t.local_sha + ":.config/known-test-failures.txt > " + quote(dir + "/known.txt") + " 2>/dev/null || : > " + quote(dir + "/known.txt"))
-    let agg = run("sh " + quote(cfg.root + "/scripts/ci/aggregate.sh") + " " + quote(dir + "/matrix.json") + " " + quote(dir + "/dl") + " " + t.mirror_sha + " " + quote(dir + "/known.txt"))
+    let agg = run("sh " + quote(cfg.root + "/scripts/ci/aggregate.sh") + " " + quote(dir + "/matrix.json") + " " + quote(dir + "/dl") + " " + t.local_sha + " " + quote(dir + "/known.txt"))
     // the run's own result.json must be about the same tree
     let res = run("cat \"$(find " + quote(dir + "/dl") + " -name result.json -type f | head -1)\" 2>/dev/null")
     if strings.trim(res.out) != "" {
         match parse(res.out) {
             Ok(rd) => {
-                if jget(rd, "tested_sha") != t.mirror_sha {
-                    say(t.id + ": REFUSED: the run's result.json tested " + jget(rd, "tested_sha") + ", the ticket tested " + t.mirror_sha)
+                if jget(rd, "tested_sha") != t.local_sha {
+                    say(t.id + ": REFUSED: the run's result.json tested " + jget(rd, "tested_sha") + ", the ticket tested " + t.local_sha)
                     return 11
                 }
             },
@@ -1667,17 +1731,17 @@ fn cmd_fetch(cfg: Cfg, args: Vec<string>) -> int {
         say(incomplete_verdict(cfg, t, r.id, nrs, strings.replace(strings.trim(run("printf '%s' " + quote(agg.out) + " | jq -r '.problems[]'").out), "\n", "; ")))
         return 12
     }
-    // green or new failures: store the result with the local sha (scrubbed_tree is always false now: the lane is the tested tree)
-    let body = run("printf '%s' " + quote(agg.out) + " | jq --arg ls " + quote(t.local_sha) + " --arg ms " + quote(t.mirror_sha) + " --arg run " + r.id
-        + " --arg conc " + quote(r.conclusion) + " --argjson scrubbed " + (if t.scrubbed_tree { "true" } else { "false" })
-        + " '{local_sha: $ls, mirror_sha: $ms, run_id: $run, conclusion: $conc, scrubbed_tree: $scrubbed, merge_evidence: ($scrubbed | not), per_os, new_failures, fixed, problems}'")
+    // green or new failures: store the result with the local sha (the lane carries the batch commit itself, so it is merge evidence)
+    let body = run("printf '%s' " + quote(agg.out) + " | jq --arg ls " + quote(t.local_sha) + " --arg run " + r.id
+        + " --arg conc " + quote(r.conclusion)
+        + " '{local_sha: $ls, run_id: $run, conclusion: $conc, per_os, new_failures, fixed, problems}'")
     run("printf '%s\\n' " + quote(body.out) + " > " + quote(dir + "/result.json"))
     say(strings.trim(body.out))
     if code == 1 {
         say(t.id + ": RED: new failures")
         return 1
     }
-    say(t.id + ": GREEN" + (if t.scrubbed_tree { " (scrubbed_tree: not merge evidence)" } else { "" }))
+    say(t.id + ": GREEN")
     0
 }
 
@@ -1729,8 +1793,7 @@ fn cmd_release(cfg: Cfg, args: Vec<string>) -> int {
     if n > 0 {
         free_lane(cfg, n)
     }
-    write_ticket(cfg, Ticket { id: t.id, lane: t.lane, repo: t.repo, job: t.job, local_sha: t.local_sha, local_j: t.local_j,
-        mirror_sha: t.mirror_sha, mirror_j: t.mirror_j, scrubbed_tree: t.scrubbed_tree, released: true }, now())
+    write_ticket(cfg, Ticket { id: t.id, lane: t.lane, repo: t.repo, job: t.job, local_sha: t.local_sha, local_j: t.local_j, released: true }, now())
     say(t.id + ": released (lane freed, local branch deleted)")
     0
 }
@@ -1743,7 +1806,7 @@ fn cmd_list(cfg: Cfg) -> int {
             match read_ticket(cfg, id) {
                 Ok(t) => {
                     let res = run("test -f " + quote(cfg.home + "/results/" + id + "/result.json")).status == 0
-                    say("  " + id + "  " + t.lane + "  " + (if t.released { "released" } else { "open" }) + "  local " + t.local_sha[0..10].to_string() + "  " + (if res { "result stored" } else { "no result" }) + (if t.scrubbed_tree { "  scrubbed_tree" } else { "" }))
+                    say("  " + id + "  " + t.lane + "  " + (if t.released { "released" } else { "open" }) + "  local " + t.local_sha[0..10].to_string() + "  " + (if res { "result stored" } else { "no result" }))
                 },
                 Err(e) => say("  " + id + ": " + e),
             }
@@ -1820,7 +1883,7 @@ fn job_on(dir: string, msg: string, on: string) -> string {
 }
 
 // replace the lane head in the world repo by a sibling: same parent, tree + one file, given message
-fn mirror_amend(w: World, path: string, content: string, msg: string) {
+fn lane_amend(w: World, path: string, content: string, msg: string) {
     let m = w.cfg.repo
     let cmd = "set -e; export GIT_INDEX_FILE=" + quote(w.dir + "/amend.idx") + " GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(m)
         + "; git read-tree refs/heads/" + w.lane + "; printf '%s\\n' " + quote(content) + " > " + quote(w.dir + "/amend.f")
@@ -1830,8 +1893,8 @@ fn mirror_amend(w: World, path: string, content: string, msg: string) {
     run(cmd)
 }
 
-// mirror_amend with printf %b content (octal escapes like \\0377 put raw bytes in the blob)
-fn mirror_amend_raw(w: World, path: string, content: string, msg: string) {
+// lane_amend with printf %b content (octal escapes like \\0377 put raw bytes in the blob)
+fn lane_amend_raw(w: World, path: string, content: string, msg: string) {
     let m = w.cfg.repo
     let cmd = "set -e; export GIT_INDEX_FILE=" + quote(w.dir + "/amend.idx") + " GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid; cd " + quote(m)
         + "; git read-tree refs/heads/" + w.lane + "; printf '%b\\n' " + quote(content) + " > " + quote(w.dir + "/amend.f")
@@ -1889,8 +1952,8 @@ fn make_run_files(real: Cfg, w: World, run_id: string, fail: string, sha: string
     run("sh " + quote(tool(real, "aggregate.sh")) + " " + quote(w.dir + "/m.json") + " " + quote(dl) + " " + sha + " " + quote(w.src + "/.config/known-test-failures.txt") + " > " + quote(dl + "/result/result.json"))
 }
 
-fn set_runs(w: World, mirror_j: string, run_id: string) {
-    let body = "[{\"databaseId\":" + run_id + ",\"headSha\":\"" + mirror_j + "\",\"status\":\"completed\",\"conclusion\":\"success\"}]"
+fn set_runs(w: World, job_commit: string, run_id: string) {
+    let body = "[{\"databaseId\":" + run_id + ",\"headSha\":\"" + job_commit + "\",\"status\":\"completed\",\"conclusion\":\"success\"}]"
     run("printf '%s\\n' " + quote(body) + " > " + quote(w.dir + "/ghstate/runs.json"))
 }
 
@@ -1902,9 +1965,9 @@ fn submit_in(w: World) -> int {
 fn fetch_world(real: Cfg, tag: string, known: string, fail: string) -> World {
     let w = make_world(real, tag, known, "suite:linux:2", 2, Vec::new())
     submit_in(w)
-    let t = read_ticket(w.cfg, "suite-linux-2-" + w.sha[0..7].to_string()) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
-    make_run_files(real, w, "777", fail, t.mirror_sha)
-    set_runs(w, t.mirror_j, "777")
+    let t = read_ticket(w.cfg, "suite-linux-2-" + w.sha[0..7].to_string()) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", released: false }
+    make_run_files(real, w, "777", fail, t.local_sha)
+    set_runs(w, t.local_j, "777")
     w
 }
 
@@ -1952,7 +2015,7 @@ fn with_root(c: Cfg, root: string) -> Cfg {
 }
 
 fn blank_ticket() -> Ticket {
-    Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+    Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", released: false }
 }
 
 // a world whose lane head is a job commit with the given matrix
@@ -1975,7 +2038,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
         // a run whose conclusion is failure/cancelled must not be accepted green on its artifacts alone
         let w = fetch_world(real, name, "", "")
         let t = read_ticket(w.cfg, tid(w)) ?? blank_ticket()
-        let body = "[{\"databaseId\":777,\"headSha\":\"" + t.mirror_j + "\",\"status\":\"completed\",\"conclusion\":\"failure\"}]"
+        let body = "[{\"databaseId\":777,\"headSha\":\"" + t.local_j + "\",\"status\":\"completed\",\"conclusion\":\"failure\"}]"
         run("printf '%s\\n' " + quote(body) + " > " + quote(w.dir + "/ghstate/runs.json"))
         let c = cmd_fetch(w.cfg, [tid(w)])
         let ok = show("g2", "a run concluded 'failure' with green-looking artifacts is not GREEN", 12, c, "")
@@ -1997,7 +2060,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
     if name == "g4" {
         // the usual agent footer starts with an emoji, so a `^generated` trailer regex never sees it
         let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
-        mirror_amend(w, ".ci/note.txt", "fine", "job\n\n\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)")
+        lane_amend(w, ".ci/note.txt", "fine", "job\n\n\u{1F916} Generated with [Claude Code](https://claude.com/claude-code)")
         let ok = gate_case("g4", "an emoji-led 'Generated with' footer on the lane commit", gates_code(w), 10, "trailer")
         drop_world(w)
         return ok
@@ -2138,9 +2201,9 @@ fn gap_case(real: Cfg, name: string) -> bool {
         // wait re-checks that the remote lane head is still the gated job commit
         let w = fetch_world(real, name, "", "")
         let t = read_ticket(w.cfg, tid(w)) ?? blank_ticket()
-        run("git -C " + quote(w.dir + "/remote.git") + " update-ref refs/heads/" + t.lane + " " + t.mirror_sha)
+        run("git -C " + quote(w.dir + "/remote.git") + " update-ref refs/heads/" + t.lane + " " + t.local_sha)
         let a = show("r3", "wait refuses when the remote lane head is no longer the gated job commit", 11, cmd_wait(w.cfg, [t.id, "--timeout", "0s", "--poll", "1"]), "")
-        run("git -C " + quote(w.dir + "/remote.git") + " update-ref refs/heads/" + t.lane + " " + t.mirror_j)
+        run("git -C " + quote(w.dir + "/remote.git") + " update-ref refs/heads/" + t.lane + " " + t.local_j)
         let b = show("r3", "wait proceeds when the lane head is unchanged", 0, cmd_wait(w.cfg, [t.id, "--timeout", "0s", "--poll", "1"]), "")
         drop_world(w)
         return a && b
@@ -2154,8 +2217,62 @@ fn gap_case(real: Cfg, name: string) -> bool {
     if name == "g8i" || name == "g8j" || name == "g8k" || name == "g8m" || name == "g8p" || name == "g8q" {
         return g8_scan_case(real, name)
     }
+    if name == "hc1" || name == "hs1" {
+        return hostile_case(real, name)
+    }
     say("unknown gap case " + name)
     false
+}
+
+// hc1: a forbidden term added in one commit and removed in the next (only history holds it) still refuses when the submitter's git
+// config would hide it: color.ui=always, an external diff that prints nothing, a textconv that blanks every file (picked by a
+// .gitattributes in the batch and the worktree, and by core.attributesFile), a 1-byte big-file threshold and no root diffs. Once
+// from the global config (GIT_CONFIG_GLOBAL), once from the repository's own config; and a non-empty info/attributes refuses.
+// hs1: the scan reads the gated sha, not the lane name: a gated commit with a forbidden blob refuses though the lane ref names a
+// clean commit.
+fn hostile_case(real: Cfg, name: string) -> bool {
+    let two = "git read-tree $L0; git update-index --add --cacheinfo 100644,$(blob '* diff=blank'),.gitattributes; git update-index --add --cacheinfo 100644,$(blob zz-forbidden-zz),h.txt; T1=$(git commit-tree $(git write-tree) -p $L0 -m add); printf '0 %040d\\t%s\\n' 0 h.txt | git update-index --index-info; TOP=$(git commit-tree $(git write-tree) -p $T1 -m remove); printf '* diff=blank\\n' > .gitattributes"
+    if name == "hs1" {
+        let w = g8_world(real, name, "git read-tree $L0; git update-index --add --cacheinfo 100644,$(blob zz-forbidden-zz),h.txt; D=$(git commit-tree $(git write-tree) -p $L0 -m dirty); git update-ref refs/heads/hs1-dirty $D; TOP=$L0")
+        let dirty = out_of("git -C " + quote(w.cfg.repo) + " rev-parse refs/heads/hs1-dirty")
+        let mut ok = gate_case(name, "the lane name alone names a clean commit (control)", g8_gate(w), 0, "")
+        ok = gate_case(name, "a gated sha with a forbidden blob refuses though the lane ref names a clean commit", Gated { gate: gate_scan(w.cfg, w.lane, dirty), tested: "", job_commit: "" }, 10, "G1c") && ok
+        ok = gate_case(name, "a lane name instead of a full sha is refused", Gated { gate: gate_scan(w.cfg, w.lane, w.lane), tested: "", job_commit: "" }, 10, "full sha") && ok
+        drop_world(w)
+        return ok
+    }
+    let w = g8_world(real, name, two)
+    let d = w.dir
+    run("printf '#!/bin/sh\\nexit 0\\n' > " + quote(d + "/nodiff.sh") + " && printf '#!/bin/sh\\necho\\n' > " + quote(d + "/blank.sh") + " && chmod +x " + quote(d + "/nodiff.sh") + " " + quote(d + "/blank.sh")
+        + " && printf '* diff=blank\\n' > " + quote(d + "/hostile.attrs"))
+    let keys = [["color.ui", "always"], ["color.diff", "always"], ["color.grep", "always"], ["diff.external", d + "/nodiff.sh"], ["diff.blank.textconv", d + "/blank.sh"],
+        ["core.attributesFile", d + "/hostile.attrs"], ["core.bigFileThreshold", "1"], ["log.showRoot", "false"], ["core.pager", "false"]]
+    let gc = d + "/hostile.gitconfig"
+    for k in keys {
+        run("git config --file " + quote(gc) + " " + k[0] + " " + quote(k[1]))
+    }
+    // the global row: the hostile file is the submitter's global config while the gate runs
+    env.set("GIT_CONFIG_GLOBAL", gc)
+    let seen = out_of("git -C " + quote(w.cfg.repo) + " config --get color.ui")
+    let shown = out_of("git -C " + quote(w.cfg.repo) + " log -p refs/heads/" + w.lane + " -2 | grep -c zz-forbidden-zz")
+    let g1 = g8_gate(w)
+    env.remove("GIT_CONFIG_GLOBAL")
+    let mut ok = show(name, "fixture: the hostile global config is in force, and a plain git log -p shows the term nowhere", 1, if seen == "always" && shown == "0" { 1 } else { 0 }, "color.ui=" + seen + " lines=" + shown)
+    ok = gate_case(name, "a term added then removed in the batch refuses under a hostile global config", g1, 10, "a forbidden pattern in a blob changed by commit") && ok
+    // the local row: the same keys in the repository's own config, which GIT_CONFIG_GLOBAL=/dev/null does not cover
+    for k in keys {
+        run("git -C " + quote(w.cfg.repo) + " config --local " + k[0] + " " + quote(k[1]))
+    }
+    let shown2 = out_of("git -C " + quote(w.cfg.repo) + " log -p refs/heads/" + w.lane + " -2 | grep -c zz-forbidden-zz")
+    ok = show(name, "fixture: with the keys in the repository config a plain git log -p shows the term nowhere", 1, if shown2 == "0" { 1 } else { 0 }, "lines=" + shown2) && ok
+    ok = gate_case(name, "and refuses under the same keys in the repository's own config", g8_gate(w), 10, "a forbidden pattern in a blob changed by commit") && ok
+    for k in keys {
+        run("git -C " + quote(w.cfg.repo) + " config --local --unset " + k[0])
+    }
+    run("ia=$(git -C " + quote(w.cfg.repo) + " rev-parse --path-format=absolute --git-path info/attributes) && mkdir -p \"$(dirname \"$ia\")\" && printf '* -diff\\n' > \"$ia\"")
+    ok = gate_case(name, "a non-empty info/attributes (which --attr-source does not replace) refuses", g8_gate(w), 10, "info/attributes") && ok
+    drop_world(w)
+    ok
 }
 
 // G1c failure modes and scale, on the lane alone (on L0, so the public leak of g8_world is not in the lane):
@@ -2222,7 +2339,7 @@ fn g8_scan_case(real: Cfg, name: string) -> bool {
     let mut c = w.cfg
     c.patterns = w.dir + "/bad-patterns.txt"
     run("printf '%s\\n' '# comment' 'zz-forbidden-zz' 'zzunclosed(' > " + quote(c.patterns))
-    let g = gate_scan(c, w.lane)
+    let g = gate_scan(c, w.lane, lane_sha(w))
     let mut ok = show(name, "a pattern that does not compile refuses (exit 10)", 10, g.code, "")
     ok = show(name, "naming its line in the patterns file", 1, if strings.contains(g.msg, "line(s) 3 of") { 1 } else { 0 }, g.msg) && ok
     ok = show(name, "and never printing the pattern", 0, if strings.contains(g.msg, "zzunclosed") { 1 } else { 0 }, "") && ok
@@ -2253,8 +2370,13 @@ fn g8_world(real: Cfg, name: string, extra: string) -> World {
     w
 }
 
+// the full sha the lane of w names now: what a test gates, as all_gates passes the job commit
+fn lane_sha(w: World) -> string {
+    out_of("git -C " + quote(w.cfg.repo) + " rev-parse --verify -q refs/heads/" + w.lane + "^{commit}")
+}
+
 fn g8_gate(w: World) -> Gated {
-    Gated { gate: gate_scan(w.cfg, w.lane), mirror_sha: "", mirror_j: "" }
+    Gated { gate: gate_scan(w.cfg, w.lane, lane_sha(w)), tested: "", job_commit: "" }
 }
 
 // The file-name scan must not fail open: the forbidden word is only in the name of a blob the public side already holds, where a
@@ -2358,7 +2480,7 @@ fn mac_case(real: Cfg, name: string) -> bool {
     } else if name == "k2" {
         // two open full tickets hold 4 macOS shards; one more shard fits (5), a second does not (6)
         for id in ["full-aaaaaaa", "full-bbbbbbb"] {
-            write_ticket(w.cfg, Ticket { id: id, lane: "ci/lane-2", repo: w.src, job: "full", local_sha: w.sha, local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }, now())
+            write_ticket(w.cfg, Ticket { id: id, lane: "ci/lane-2", repo: w.src, job: "full", local_sha: w.sha, local_j: "", released: false }, now())
         }
         ok = show("k2", "open tickets hold 4 macOS shards", 4, mac_open(w.cfg, ""), "")
         let c = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:2", "--repo", w.src, "--lane", "1"])
@@ -2368,7 +2490,7 @@ fn mac_case(real: Cfg, name: string) -> bool {
         let c2 = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:macos:2", "--repo", w.src, "--lane", "1"])
         ok = show("k2", "the same submit now fits (2 + 2 = 4) and exits 0", 0, c2, "") && ok
     } else {
-        let t = Ticket { id: "suite-macos-2-abc", lane: "ci/lane-3", repo: w.src, job: "suite:macos:2", local_sha: w.sha, local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+        let t = Ticket { id: "suite-macos-2-abc", lane: "ci/lane-3", repo: w.src, job: "suite:macos:2", local_sha: w.sha, local_j: "", released: false }
         run("printf '%s\\n' 'shard (macos-latest, suite, 1, 2)' > " + quote(w.dir + "/ghstate/jobs.txt"))
         let nrs = no_runner_names(w.cfg, "777")
         ok = show("k3", "the fake gh reports the job without a runner", 0, if nrs == "shard (macos-latest, suite, 1, 2)" { 0 } else { 1 }, nrs)
@@ -2403,7 +2525,7 @@ fn shell_case(real: Cfg) -> bool {
 
 // one selftest case; true when the gate behaved
 fn run_case(real: Cfg, name: string) -> bool {
-    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "e1" || name == "m13" || name == "a1" || name == "r2" || name == "r3" || name.starts_with("g8") {
+    if name == "g1" || name == "g2" || name == "g3" || name == "g4" || name == "g6" || name == "g7" || name == "o1" || name == "o3" || name == "e1" || name == "m13" || name == "a1" || name == "r2" || name == "r3" || name.starts_with("g8") || name == "hc1" || name == "hs1" {
         return gap_case(real, name)
     }
     if name == "z1" {
@@ -2432,7 +2554,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         run("for f in " + quote(cdir) + "/*; do printf 'scan-v2 ok\\ndeadbeef\\n' > \"$f\"; done")
         let hit = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
         ok = show("d1", "a repeat at the same shas is answered from the cache (poisoned entry returned)", 1, if strings.trim(hit.out) == "deadbeef" { 1 } else { 0 }, hit.out) && ok
-        mirror_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        lane_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
         let fresh = diff_scan(w.cfg, w.lane, Vec::new(), "zz-forbidden-zz", true)
         let fh = strings.trim(fresh.out)
         ok = show("d1", "a new lane head with a forbidden blob is scanned, not served from the old entry", 1, if fh.len() > 0 && fh != "deadbeef" { 1 } else { 0 }, fh) && ok
@@ -2447,7 +2569,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         ok = show("d1", "the text pass (no --text) also finds a forbidden line in a text blob", 1, if strings.trim(tx.out) == fh { 1 } else { 0 }, strings.trim(tx.out)) && ok
         // an invalid UTF-8 byte before the forbidden string (Latin-1 text, binary blobs): rg without --no-unicode skips the match
         let w2 = make_world(real, "d1b", "", "suite:linux:2", 0, Vec::new())
-        mirror_amend_raw(w2, ".ci/latin1.txt", "a\\0377b zz-forbidden-zz", "job")
+        lane_amend_raw(w2, ".ci/latin1.txt", "a\\0377b zz-forbidden-zz", "job")
         let inv = diff_scan(w2.cfg, w2.lane, Vec::new(), "zz-forbidden-zz", true)
         let invp = diff_scan_with(Cfg { root: w2.cfg.root, home: w2.dir + "/home-perl", repo: w2.cfg.repo, patterns: w2.cfg.patterns, slug: w2.cfg.slug, push_url: w2.cfg.push_url, remote: w2.cfg.remote, gh: w2.cfg.gh, base_ref: w2.cfg.base_ref, selftest: true }, w2.lane, Vec::new(), "zz-forbidden-zz", true, true)
         ok = show("d1", "a forbidden string after an invalid UTF-8 byte is found by the rg matcher (G1c must not fail open)", 1, if strings.trim(inv.out).len() > 0 && strings.trim(inv.out) == strings.trim(invp.out) { 1 } else { 0 }, "rg " + strings.trim(inv.out) + " perl " + strings.trim(invp.out)) && ok
@@ -2458,14 +2580,14 @@ fn run_case(real: Cfg, name: string) -> bool {
         drop_world(w2)
         // the key covers the binary flag: a forbidden string in a NUL blob shows under --text only
         let w3 = make_world(real, "d1c", "", "suite:linux:2", 0, Vec::new())
-        mirror_amend_raw(w3, ".ci/blob.bin", "zz-forbidden-zz\\0000x", "job")
+        lane_amend_raw(w3, ".ci/blob.bin", "zz-forbidden-zz\\0000x", "job")
         let bin_t = diff_scan(w3.cfg, w3.lane, Vec::new(), "zz-forbidden-zz", true)
         let bin_f = diff_scan(w3.cfg, w3.lane, Vec::new(), "zz-forbidden-zz", false)
         ok = show("d1", "the binary flag is part of the cache key (--text finds the NUL blob, the plain pass does not)", 1, if strings.trim(bin_t.out).len() > 0 && strings.trim(bin_f.out) == "" { 1 } else { 0 }, "text " + strings.trim(bin_t.out) + " plain " + strings.trim(bin_f.out)) && ok
         drop_world(w3)
         // fail closed: an entry that cannot be read as a marked scan (emptied, as after a failed or short write) is a miss, so the forbidden commit is found by a real scan
         let w4 = make_world(real, "d1d", "", "suite:linux:2", 0, Vec::new())
-        mirror_amend(w4, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        lane_amend(w4, ".ci/leak.txt", "zz-forbidden-zz", "job")
         let s4 = diff_scan(w4.cfg, w4.lane, Vec::new(), "zz-forbidden-zz", true)
         let cdir4 = w4.cfg.home + "/scan-cache"
         run("for f in " + quote(cdir4) + "/*; do : > \"$f\"; done")
@@ -2491,7 +2613,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         let cmd_ok = push_cmd(w2.cfg, "ci/lane-1", t.local_j) ?? "" == want
         let pushed = out_of("git -C " + quote(w2.dir + "/remote.git") + " rev-parse --verify -q refs/heads/ci/lane-1")
         let parent = out_of("git -C " + quote(w2.dir + "/remote.git") + " rev-parse --verify -q refs/heads/ci/lane-1^")
-        let b = show("b0", "end-to-end submit exits 0, ticket written, lane taken, and the remote lane is the job commit on the batch commit", 0, if code == 0 && t.mirror_sha == w2.sha && t.lane == "ci/lane-1" && cmd_ok && pushed == t.local_j && t.mirror_j == t.local_j && parent == w2.sha { 0 } else { 1 }, "submit exit " + code.to_string() + " remote " + pushed)
+        let b = show("b0", "end-to-end submit exits 0, ticket written, lane taken, and the remote lane is the job commit on the batch commit", 0, if code == 0 && t.local_sha == w2.sha && t.lane == "ci/lane-1" && cmd_ok && pushed == t.local_j && t.local_j == t.local_j && parent == w2.sha { 0 } else { 1 }, "submit exit " + code.to_string() + " remote " + pushed)
         drop_world(w2)
         return a && b
     }
@@ -2544,17 +2666,25 @@ fn run_case(real: Cfg, name: string) -> bool {
         let remote = quote(w.dir + "/remote.git")
         let lj = out_of("git -C " + quote(w.src) + " rev-parse refs/heads/ci/lane-1")
         let g = gates_code(w)
-        let mut ok = show("pm1", "the lane passes the gates, which read its job commit", 0, if g.gate.code == 0 && g.mirror_j == lj { 0 } else { 1 }, g.gate.msg)
+        let mut ok = show("pm1", "the lane passes the gates, which read its job commit", 0, if g.gate.code == 0 && g.job_commit == lj { 0 } else { 1 }, g.gate.msg)
         let moved = job_on(w.src, "zz-forbidden-zz", lj)
         run("git -C " + quote(w.src) + " update-ref refs/heads/ci/lane-1 " + moved)
-        let p1 = push_gated(w.cfg, "ci/lane-1", lj, g.mirror_j)
+        let p1 = push_gated(w.cfg, "ci/lane-1", lj, g.job_commit, "")
         ok = show("pm1", "a lane ref moved after the gates is refused before any push (exit 10)", 10, p1.code, p1.msg) && ok
         ok = show("pm1", "and nothing reached the remote lane", 1, run("git -C " + remote + " rev-parse --verify -q refs/heads/ci/lane-1").status, "") && ok
         run("git -C " + quote(w.src) + " update-ref refs/heads/ci/lane-1 " + lj)
-        let p2 = push_gated(w.cfg, "ci/lane-1", lj, w.sha)
+        let p2 = push_gated(w.cfg, "ci/lane-1", lj, w.sha, "")
         ok = show("pm1", "a gated commit that is not the job commit is refused before any push (exit 10)", 10, p2.code, p2.msg) && ok
         ok = show("pm1", "and nothing reached the remote lane", 1, run("git -C " + remote + " rev-parse --verify -q refs/heads/ci/lane-1").status, "") && ok
-        let p3 = push_gated(w.cfg, "ci/lane-1", lj, g.mirror_j)
+        // someone writes the public lane after submit read it absent: refused by the expected-old check, before any push, with no force flag
+        run("git -C " + quote(w.src) + " push -q " + remote + " " + w.sha + ":refs/heads/ci/lane-1")
+        let p4 = push_gated(w.cfg, "ci/lane-1", lj, g.job_commit, "")
+        ok = show("pm1", "a public lane written after submit read it absent is refused before the push (exit 10)", 10, if strings.contains(p4.msg, "as when submit took the lane") { p4.code } else { 0 }, p4.msg) && ok
+        ok = show("pm1", "and the public lane keeps what the other writer put there", 1, if out_of("git -C " + remote + " rev-parse --verify -q refs/heads/ci/lane-1") == w.sha { 1 } else { 0 }, "") && ok
+        let p5 = push_gated(w.cfg, "ci/lane-1", lj, g.job_commit, lj)
+        ok = show("pm1", "a public lane that no longer holds the recorded value is refused (exit 10)", 10, if strings.contains(p5.msg, "as when submit took the lane") { p5.code } else { 0 }, p5.msg) && ok
+        run("git -C " + remote + " update-ref -d refs/heads/ci/lane-1")
+        let p3 = push_gated(w.cfg, "ci/lane-1", lj, g.job_commit, "")
         let head = out_of("git -C " + remote + " rev-parse --verify -q refs/heads/ci/lane-1")
         ok = show("pm1", "unmoved, the gated sha itself is pushed (exit 0, remote lane == gated job commit)", 0, if p3.code == 0 && head == lj { 0 } else { 1 }, p3.msg + " remote " + head) && ok
         drop_world(w)
@@ -2563,14 +2693,14 @@ fn run_case(real: Cfg, name: string) -> bool {
     if name == "m1b" {
         // a forbidden pattern written only on the lane branch: G1c finds it in a blob
         let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
-        mirror_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
+        lane_amend(w, ".ci/leak.txt", "zz-forbidden-zz", "job")
         let ok = gate_case("m1b", "forbidden pattern in a blob of the lane", gates_code(w), 10, "G1c")
         drop_world(w)
         return ok
     }
     if name == "m1c" {
         let w = make_world(real, name, "", "suite:linux:2", 0, Vec::new())
-        mirror_amend(w, ".ci/note.txt", "fine", "job\n\nCo-" + "authored-by: Someone <someone@example.invalid>")
+        lane_amend(w, ".ci/note.txt", "fine", "job\n\nCo-" + "authored-by: Someone <someone@example.invalid>")
         let ok = gate_case("m1c", "a Co-" + "authored-by trailer on the lane commit", gates_code(w), 10, "trailer")
         drop_world(w)
         return ok
@@ -2737,7 +2867,7 @@ fn run_case(real: Cfg, name: string) -> bool {
         let known = if name == "x2" { "a_test::x" } else { "" }
         let fail = if name == "x1" || name == "x2" { "a_test::x" } else { "" }
         let w = fetch_world(real, name, known, fail)
-        let t = read_ticket(w.cfg, tid(w)) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+        let t = read_ticket(w.cfg, tid(w)) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", released: false }
         let mut ok = true
         if name == "f0" {
             ok = show("f0", "a correct green run is accepted (exit 0, result.json written)", 0, fetch_code(w), "")
@@ -3129,7 +3259,7 @@ fn run_case(real: Cfg, name: string) -> bool {
             }
         }
         let code = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3"])
-        let t = read_ticket(w.cfg, tid(w)) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", mirror_sha: "", mirror_j: "", scrubbed_tree: false, released: false }
+        let t = read_ticket(w.cfg, tid(w)) ?? Ticket { id: "", lane: "", repo: "", job: "", local_sha: "", local_j: "", released: false }
         let a = show("q1", "submit --lane 3 exits 0 and the ticket is on ci/lane-3", 0, if code == 0 && t.lane == "ci/lane-3" { 0 } else { 1 }, "exit " + code.to_string() + " lane " + t.lane)
         let held = show("q1", "lane 3 is now held, lanes 1, 2 and 4 are not", 1, if lane_is_free(w.cfg, 3) || !lane_is_free(w.cfg, 1) || !lane_is_free(w.cfg, 2) || !lane_is_free(w.cfg, 4) { 0 } else { 1 }, "")
         let w2 = make_world(real, "q1b", "", "suite:linux:2", 2, Vec::new())
@@ -3152,7 +3282,7 @@ fn run_case(real: Cfg, name: string) -> bool {
 }
 
 fn all_cases() -> Vec<string> {
-    ["e1", "b0", "h2", "pd1", "pm1", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8l", "g8n", "g8o", "g8i", "g8j", "g8k", "g8m", "g8p", "g8q", "o1", "o3", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "sc1", "z1", "e2", "e3", "e4"]
+    ["e1", "b0", "h2", "pd1", "pm1", "m1b", "m1c", "m2", "m3", "m4", "w0", "w1", "w2", "w3", "w3b", "w4", "m5", "m8", "m8b", "m8c", "m8d", "m8e", "m8f", "m8g", "f0", "m6", "m7", "m9", "m10", "x1", "x2", "n13", "r0", "r1", "l0", "d1", "g1", "g2", "g3", "g4", "g6", "g7", "g8d", "g8f", "g8g", "g8h", "g8l", "g8n", "g8o", "g8i", "g8j", "g8k", "g8m", "g8p", "g8q", "hc1", "hs1", "o1", "o3", "m13", "a1", "r2", "r3", "w5", "m4b", "q0", "q1", "i1", "n1", "t1", "k1", "k2", "k3", "s1", "v1", "v2", "pb1", "pb2", "l1", "l2", "h1", "sc1", "z1", "e2", "e3", "e4"]
 }
 
 // Case names run_case dispatches on, read from this script's own source: a case that has a body but is missing from all_cases would
