@@ -240,6 +240,9 @@ fn register_misc(r: &mut Registry) {
     r.func("fs::read_bytes", |it, a| {
         let p = arg_str(&a, 0, "read_bytes")?;
         let read = super::std_sys::read_file_bytes(it, &p)?;
+        if let Err(e) = &read {
+            it.note_read_failed(&p, e);
+        }
         Ok(match read {
             Ok(b) => Value::ok(bytes_value(&b)),
             Err(e) => Value::err(s(&e.to_string())),

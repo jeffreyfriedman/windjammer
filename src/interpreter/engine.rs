@@ -256,6 +256,8 @@ pub struct Interpreter {
     pub(crate) rng: Option<rand::rngs::StdRng>,
     /// The working directory the program set with `fs::set_current_dir` (the process keeps its own; see `virtual_cwd.rs`).
     pub(crate) virtual_cwd: Option<std::path::PathBuf>,
+    /// Files a test asked about and tried to read (`read_watch.rs`); `None` outside tests.
+    pub(crate) read_watch: Option<Box<super::read_watch::ReadWatch>>,
     /// `std::log` threshold (0 = error .. 4 = trace); `None` until `log::init`.
     pub(crate) log_level: Option<i32>,
     /// How `std::http` client calls are answered (default: refuse).
@@ -429,6 +431,7 @@ impl Interpreter {
             epoch: Epoch,
             rng: None,
             virtual_cwd: None,
+            read_watch: None,
             log_level: None,
             http: Default::default(),
             caps: None,

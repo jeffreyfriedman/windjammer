@@ -747,16 +747,25 @@ fn run_one_test(
         it.enable_durable(spec.durable_sites.clone(), Default::default());
     }
     if let Some(cfg) = sim {
-        let tmp = scratch.as_ref().map(|s| s.path().to_path_buf()).unwrap_or_else(std::env::temp_dir);
+        let tmp = simulation_tmp(scratch.as_ref().map(|s| s.path()), super::caps::system_temp_dir);
         install_simulation(&mut it, cfg, &super::caps::project_root(&spec.file), &tmp);
     }
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
+    // a test that would pass after reading a file it never probed, and that was not there, fails instead (read_watch.rs)
+    it.watch_reads(
+        scratch
+            .iter()
+            .map(|s| s.path().to_path_buf())
+            .chain([super::caps::system_temp_dir()])
+            .collect(),
+    );
     let outcome = match it.load_test_program(&spec.file) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
             it.run_test(&path, spec.assoc.as_deref(), &spec.name)
+                .and_then(|()| it.missing_read_failure().map_or(Ok(()), Err))
         }
         Err(e) => Err(e),
     };
@@ -893,5 +902,29 @@ impl Interpreter {
             super::error::Ctl::Err(e) => self.annotate(*e),
             _ => RuntimeError::new(ErrorKind::Semantic, "unexpected control flow"),
         }
+    }
+}
+
+/// The directory a simulated test writes under: the session's private scratch directory, else the system temp directory
+/// (`system` is `caps::system_temp_dir`, the virtual `/tmp` on wasm32 where the host call panics).
+fn simulation_tmp(scratch: Option<&Path>, system: impl FnOnce() -> PathBuf) -> PathBuf {
+    scratch.map(Path::to_path_buf).unwrap_or_else(system)
+}
+
+#[cfg(test)]
+mod simulation_tmp_tests {
+    use super::*;
+
+    /// `wj test --simulate` on wasm32 without a scratch directory resolves its directory through the wasm-aware helper, so
+    /// it never reaches `std::env::temp_dir` (which panics there); a scratch directory is used as is and `system` is not asked.
+    #[test]
+    fn simulation_tmp_never_asks_the_host_on_wasm32() {
+        let wasm = || super::super::caps::temp_dir_on(true, || panic!("std::env::temp_dir panics on wasm32"));
+        assert_eq!(simulation_tmp(None, wasm), PathBuf::from("/tmp"));
+        let scratch = Path::new("/scratch/one");
+        assert_eq!(
+            simulation_tmp(Some(scratch), || panic!("the scratch directory wins")),
+            PathBuf::from("/scratch/one")
+        );
     }
 }
