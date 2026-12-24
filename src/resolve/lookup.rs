@@ -26,6 +26,14 @@ const MAX_ALIAS_DEPTH: u8 = 8;
 /// The crate roots of the extern prelude: in scope everywhere, and members of no external module.
 pub(super) const EXTERN_ROOTS: &[&str] = &["std", "core", "alloc"];
 
+/// A glob of an external crate (`use krate::module::*`, `glob` its path) never supplies the head of an extern crate
+/// path: not the extern prelude's roots (`std`, `core`, `alloc`), not a declared dependency crate (`is_crate`), and not
+/// the glob's own head (`krate`). `use std::*` binds `fs`, never `std` itself, and `use a::m::*` does not make `b` or
+/// `a` a member of `m` (a same-named module there is E0659 in Rust). The one rule for `lookup_globs` and `Meanings`.
+pub(super) fn glob_withholds(glob: &[String], name: &str, is_crate: impl Fn(&str) -> bool) -> bool {
+    EXTERN_ROOTS.contains(&name) || is_crate(name) || glob.first().map(String::as_str) == Some(name)
+}
+
 pub(super) fn accepts(def: &Def, ns: Ns) -> bool {
     match ns {
         Ns::Type => def.in_type_ns(),
@@ -192,10 +200,7 @@ impl<'a> Collected<'a> {
             for target in self.resolve_use_path(module, &u.segments, Ns::Type, guard) {
                 match target {
                     Found::Def(d) => out.extend(self.member(d, name, ns, guard, 0)),
-                    // an external crate does not export the extern prelude's crate roots: `use std::*` binds `fs`, never
-                    // `std` itself (else the glob's own head would resolve through it, to `std::std`); the same holds
-                    // for any crate: `use krate::module::*` does not make `krate` a member of `module`
-                    Found::External(p) if !EXTERN_ROOTS.contains(&name) && p.first().map(String::as_str) != Some(name) => {
+                    Found::External(p) if !glob_withholds(&p, name, |n| self.crate_roots.iter().any(|r| self.defs.get(*r).name == n)) => {
                         external_glob = Some(p)
                     }
                     Found::External(_) => {}

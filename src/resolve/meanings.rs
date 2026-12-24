@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::collect::Collected;
 use super::def::{DefId, DefKind};
-use super::lookup::{accepts, Found, Ns, EXTERN_ROOTS};
+use super::lookup::{accepts, glob_withholds, Found, Ns, EXTERN_ROOTS};
 use super::uses::Binding;
 
 type Key = (DefId, String, Ns);
@@ -290,9 +290,8 @@ impl<'c, 'a> Meanings<'c, 'a> {
                         }
                     }
                     Found::Def(d) => add(&mut found, self.member(*d, name, ns, asked)),
-                    // an external crate does not export the crate roots of the extern prelude, nor its own name (`lookup_globs`)
-                    Found::External(p) if p.first().map(String::as_str) == Some(name) => {}
-                    Found::External(_) if EXTERN_ROOTS.contains(&name) => {}
+                    // an external crate's glob does not supply a crate head (`glob_withholds`)
+                    Found::External(p) if glob_withholds(p, name, |n| self.crates.contains(n)) => {}
                     Found::External(p) => {
                         let mut path = p.clone();
                         path.push(name.to_string());
@@ -363,6 +362,23 @@ mod tests {
         let found = Meanings::new(&scopes, &HashSet::from(["helper".to_string()]), small_std).of_path(module, &split(path)).expect("short enough");
         let outside = found.iter().filter_map(|f| if let Found::External(p) = f { Some(p.join("::")) } else { None });
         (outside.collect(), has_def(&found))
+    }
+
+    /// A glob of an external crate never supplies a crate head: not its own, not another declared crate's, not std's.
+    #[test]
+    fn an_external_glob_never_supplies_a_crate_head() {
+        let program = files(&[("", "use helper::m::*\nuse std::disk::*\n")]);
+        let at = |path: &str| meanings(&program, "", path);
+        assert_eq!(at("helper::f"), (vec!["helper::f".to_string()], false));
+        assert_eq!(at("std::disk::open"), (vec!["std::disk::open".to_string()], false));
+        assert_eq!(at("disk::open"), (vec!["std::disk::open".to_string()], false));
+    }
+
+    /// A glob of the program still supplies the names of its module.
+    #[test]
+    fn a_local_glob_still_resolves_its_names() {
+        let program = files(&[("", "mod own\nuse crate::own::*\n"), ("own", "pub fn f() -> int { 1 }\n")]);
+        assert_eq!(meanings(&program, "", "f"), (Vec::new(), true));
     }
 
     fn files(texts: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
