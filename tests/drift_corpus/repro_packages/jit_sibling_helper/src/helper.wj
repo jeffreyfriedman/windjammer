@@ -1,0 +1,15 @@
+pub struct Span {
+    pub hi: int,
+    pub step: int,
+}
+fn floor_div(a: int, b: int) -> int {
+    let q = a / b
+    if a % b != 0 && a < 0 { q - 1 } else { q }
+}
+fn ceil_div(a: int, b: int) -> int {
+    0 - floor_div(0 - a, b)
+}
+pub fn span(hi: int) -> Result<Span, string> {
+    let step = 10
+    Ok(Span { hi: ceil_div(hi, step) * step, step: step })
+}

@@ -1,0 +1,16 @@
+// `shared` moves into a list literal on every turn of the outer loop. The interpreter runs it; only rustc reports the use
+// after the move. The front end is to refuse it for both engines (ADR-0030).
+struct Item {
+    name: string,
+}
+
+fn main() {
+    let shared = Item { name: "s" }
+    let mut n = 0
+    for _ in 0..2 {
+        for item in [Item { name: "a" }, shared] {
+            n += item.name.len()
+        }
+    }
+    println(n)
+}

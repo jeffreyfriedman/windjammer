@@ -1,0 +1,24 @@
+// An item of a parameter's list field is returned from the loop: a valid program. The parameter is borrowed, so the
+// generated loop yields references.
+struct Item {
+    name: string,
+    n: int,
+}
+
+struct Bag {
+    items: Vec<Item>,
+}
+
+fn find(bag: Bag, n: int) -> Item {
+    for item in bag.items {
+        if item.n == n {
+            return item
+        }
+    }
+    Item { name: "none", n: 0 }
+}
+
+fn main() {
+    let bag = Bag { items: [Item { name: "a", n: 1 }, Item { name: "b", n: 2 }] }
+    println(find(bag, 2).n)
+}

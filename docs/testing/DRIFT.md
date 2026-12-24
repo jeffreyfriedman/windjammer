@@ -24,6 +24,7 @@ shared machine).
 | builtin-mutants | each shared builtin class, deliberately broken in a debug build, changes a program whose output the compiled build fixes (below) | `tests/interpreter_builtin_mutants_test.rs`, `tests/drift_corpus/mutants/` |
 | crate-host | calls into Rust crates (ADR-0031): interpreted == compiled on the interop projects (strsim, shlex, crc32fast, a path crate with every surface shape), panics, replay, grants, simulate | `tests/interpreter_rust_crates_test.rs` |
 | fuzz | generated programs on a fixed seed set the engines were not tuned to: walker == resolved, every divergence ledgered with an owner or the step fails (below) | `scripts/wj/drift_gate.wj`, `tests/drift_corpus/fuzz_divergences.txt` |
+| first-errors | with `--compiled live`: every known divergence still stops on the rustc error its ledger line names | `scripts/wj/drift_first.wj` |
 | corpus | walker, resolved and compiled on every test of the ecosystem snapshot plus the value-position programs | `scripts/wj/drift_corpus.wj`, `tests/drift_corpus/` |
 
 A cargo step that runs zero tests fails (a gate that compared nothing proves nothing); the corpus step fails below a
@@ -136,7 +137,15 @@ engines when broken, and the same again under another class's mutant.
 ## The drift budget
 
 Every ledger line names an owner stream: `case | walker=A resolved=B compiled=C | reason | owner: STREAM`. The comparer
-(`drift_ledger.wj`) and `tests/drift_contract_test.rs` fail on a line without one or with a stream outside this list:
+(`drift_ledger.wj`) and `tests/drift_contract_test.rs` fail on a line without one or with a stream outside this list.
+
+The reason ends with the first rustc error of the case's compiled build, `first=E0308@prog_lru_cache.rs:22:36`: the code and
+the place in the generated Rust. A case whose build succeeds says `first=none`. A line without it fails too: a cause that
+was guessed sent cases to the wrong stream (`docs/drift/findings.md`, section P). `wj run scripts/wj/drift_first.wj BIN
+--record` writes it, and the same command without `--record` (a step of the gate with `--compiled live`) fails when a case
+stops on another error than its line says. Its position may move with the generator, and that is only a note.
+
+The streams:
 
 | Stream | Responsible for |
 |---|---|

@@ -31,6 +31,23 @@ fn ledger_lines(text: &str) -> Vec<&str> {
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
 }
 
+/// Does a ledger line say where its compiled build stops? `first=E0308@prog.rs:22:36` in the reason: the code and the place in
+/// the generated Rust of the first rustc error, or `first=none` where the build succeeds and its output differs (the same
+/// rule as `names_first_error` in scripts/wj/drift_ledger.wj).
+fn names_first_error(signature: &str, reason: &str) -> bool {
+    let failed = signature.trim().ends_with(" compiled=exit1:0:17");
+    let Some(first) = reason.split_whitespace().find_map(|w| w.strip_prefix("first=")) else { return false };
+    if first == "none" {
+        return !failed;
+    }
+    let place = |p: &str| {
+        let f: Vec<&str> = p.split(':').collect();
+        f.len() == 3 && f[0].ends_with(".rs") && f[1..].iter().all(|n| n.parse::<u32>().is_ok())
+    };
+    let code = |c: &str| c.len() == 5 && c.starts_with('E') && c[1..].bytes().all(|b| b.is_ascii_digit());
+    failed && first.split_once('@').is_some_and(|(c, p)| code(c) && place(p))
+}
+
 /// The streams that own known divergences (the same list as `OWNERS` in scripts/wj/drift_ledger.wj).
 const OWNERS: &[&str] = &[
     "numeric-width",
@@ -66,6 +83,9 @@ fn check_ledger(text: &str, ceiling: usize) -> Result<(), String> {
         if !f[1].starts_with("walker=") || !f[1].contains(" resolved=") || !f[1].contains(" compiled=") {
             return Err(format!("ledger signature is not `walker=A resolved=B compiled=C`: {l}"));
         }
+        if !names_first_error(f[1], f[2]) {
+            return Err(format!("ledger line without `first=CODE@FILE.rs:LINE:COL` in its reason (scripts/wj/drift_first.wj --record writes it): {l}"));
+        }
         if !seen.insert(f[0].trim().to_string()) {
             return Err(format!("duplicate ledger id: {}", f[0]));
         }
@@ -85,15 +105,23 @@ fn the_divergence_ledger_stays_within_its_ceiling() {
 /// Self-test: the check notices each way a ledger can go wrong.
 #[test]
 fn the_ledger_check_notices_growth_and_malformed_lines() {
-    let good = "# header\na | walker=x resolved=x compiled=y | why | owner: codegen-types\nb | walker=x resolved=x compiled=y | why | owner: numeric-width\n";
+    let good = "# header\na | walker=x resolved=x compiled=y | why first=none | owner: codegen-types\nb | walker=x resolved=x compiled=y | why first=none | owner: numeric-width\n";
     assert!(check_ledger(good, 2).is_ok());
     assert!(check_ledger(good, 1).unwrap_err().contains("above its ceiling"), "growth must fail");
     assert!(check_ledger("a | walker=x resolved=x compiled=y | | owner: codegen-types\n", 5).is_err(), "missing reason");
-    assert!(check_ledger("a | something else | why | owner: codegen-types\n", 5).is_err(), "bad signature");
-    assert!(check_ledger("a | walker=x resolved=x compiled=y | why\n", 5).unwrap_err().contains("owner"), "no owner");
-    assert!(check_ledger("a | walker=x resolved=x compiled=y | why | owner: nobody\n", 5).unwrap_err().contains("known owner"), "unknown owner");
-    let dup = "a | walker=x resolved=x compiled=y | why | owner: codegen-types\na | walker=x resolved=x compiled=z | why | owner: codegen-types\n";
+    assert!(check_ledger("a | something else | why first=none | owner: codegen-types\n", 5).is_err(), "bad signature");
+    assert!(check_ledger("a | walker=x resolved=x compiled=y | why first=none\n", 5).unwrap_err().contains("owner"), "no owner");
+    assert!(check_ledger("a | walker=x resolved=x compiled=y | why first=none | owner: nobody\n", 5).unwrap_err().contains("known owner"), "unknown owner");
+    let dup = "a | walker=x resolved=x compiled=y | why first=none | owner: codegen-types\na | walker=x resolved=x compiled=z | why first=none | owner: codegen-types\n";
     assert!(check_ledger(dup, 5).unwrap_err().contains("duplicate"));
+
+    // the first rustc error: there, with its place, and only where the build fails
+    let failed = |reason: &str| check_ledger(&format!("a | walker=x resolved=x compiled=exit1:0:17 | {reason} | owner: codegen-types\n"), 5);
+    assert!(failed("why first=E0308@a.rs:3:4").is_ok());
+    for reason in ["why", "why first=none", "why first=E0308", "why first=WJ0003@a.rs:3:4", "why first=E0308@a.wj:3:4", "why first=E0308@a.rs:3"] {
+        assert!(failed(reason).unwrap_err().contains("first="), "{reason}");
+    }
+    assert!(check_ledger("a | walker=x resolved=x compiled=exit0:1:1 | why first=E0308@a.rs:3:4 | owner: codegen-types\n", 5).is_err(), "an error of a build that succeeds");
 }
 
 /// The contract document names the ledger and the gate it rests on.

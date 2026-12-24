@@ -1,0 +1,156 @@
+// The first rustc error of every known divergence: which generated line stops a case, not only that it stops.
+//
+//   wj run scripts/wj/drift_first.wj <wj-binary> [--record] [--only SUBSTR] [--ledger FILE]
+//
+// A case of tests/drift_corpus/known_divergences.txt whose compiled build fails (`compiled=exit1:0:17`) says so in its
+// reason: `first=E0308@prog_lru_cache.rs:22:36`, the code and the generated file, line and column of the first error
+// `cargo check` reports for it. Any other case says `first=none`: its difference is in the output. drift_ledger.wj and
+// tests/drift_contract_test.rs fail a line without it.
+//
+// Without `--record` each case is built and checked again, and a different code fails (exit 1): the case stops on another
+// cause than the ledger says. The position alone may move with the generator; that is a note. `--record` writes both.
+// WJ_CARGO_WRAPPER prefixes every cargo run.
+use std::env
+use std::fs
+use std::process
+use std::strings
+use wj_proc::quote
+use wj_proc::sh
+
+const LEDGER: string = "tests/drift_corpus/known_divergences.txt"
+const BUILD_FAILED: string = " compiled=exit1:0:17"
+const FIRST: string = "first="
+
+// `first=...` in a ledger line, without the prefix, or ""
+fn recorded_first(line: string) -> string {
+    for word in strings.split_whitespace(line) {
+        if strings.starts_with(word, FIRST) {
+            return strings.replace(word, FIRST, "")
+        }
+    }
+    ""
+}
+
+// The first `FILE:LINE:COL: error[CODE]: ..` of rustc's short format as `CODE@FILE:LINE:COL`, or ""
+fn first_error(text: string) -> string {
+    for line in strings.split_lines(text) {
+        match line.find(": error[") {
+            Some(at) => {
+                let code = strings.split(line[at + 8..], "]")[0]
+                return "${code}@${line[..at]}"
+            },
+            None => {},
+        }
+    }
+    ""
+}
+
+fn output(cmd: string) -> string {
+    match sh(cmd) {
+        Ok(r) => r.stdout,
+        Err(e) => e,
+    }
+}
+
+// Build `id` and check the Rust it generates
+fn measure(wj: string, id: string, scratch: string, n: int) -> string {
+    let out = "${scratch}/${n}"
+    let built = output("${quote(wj)} build ${quote(id)} -o ${out} --no-cargo --no-lint 2>&1")
+    if output("ls ${out}/Cargo.toml 2>/dev/null") == "" {
+        println("  ${id}: `wj build` wrote no Rust:\n${built}")
+        return ""
+    }
+    let cargo = env::var("WJ_CARGO_WRAPPER").unwrap_or("")
+    first_error(output("cd ${out} && CARGO_TARGET_DIR=${scratch}/target ${cargo} cargo check --quiet --message-format=short 2>&1"))
+}
+
+// `line` with `first` in its reason (the third field)
+fn with_first(line: string, first: string) -> string {
+    let mut fields = strings.split(line, " | ")
+    let mut words: Vec<string> = Vec::new()
+    for word in strings.split(fields[2], " ") {
+        if !strings.starts_with(word, FIRST) {
+            words.push(word)
+        }
+    }
+    words.push(FIRST + first)
+    fields[2] = strings.join(words, " ")
+    strings.join(fields, " | ")
+}
+
+fn code(first: string) -> string {
+    strings.split(first, "@")[0]
+}
+
+// A directory for the builds: one shell makes it and leaves a watcher that removes it (`trap ... EXIT`) once this process
+// is gone, however it ends.
+fn scratch_dir() -> string {
+    let dir = strings.trim(output("d=$(mktemp -d) || exit 125; w=$PPID; (trap 'rm -rf \"$d\"' EXIT; while kill -0 $w 2>/dev/null; do sleep 1; done) >/dev/null 2>&1 </dev/null & printf '%s' \"$d\""))
+    if dir == "" {
+        println("cannot make a work directory")
+        process.exit(2)
+    }
+    dir
+}
+
+fn main() {
+    let args = env::args()
+    let mut ledger = LEDGER
+    let mut only = ""
+    let mut record = false
+    let mut i = 2
+    while i < args.len() {
+        if args[i] == "--record" {
+            record = true
+        } else if args[i] == "--only" {
+            only = args[i + 1]
+            i += 1
+        } else if args[i] == "--ledger" {
+            ledger = args[i + 1]
+            i += 1
+        }
+        i += 1
+    }
+    let scratch = scratch_dir()
+    let mut lines: Vec<string> = Vec::new()
+    let mut measured = 0
+    let mut bad = 0
+    for line in strings.split_lines(fs.read_to_string(ledger).unwrap_or("")) {
+        let id = strings.trim(strings.split(line, " | ")[0])
+        if id == "" || strings.starts_with(id, "#") || !strings.contains(id, only) {
+            lines.push(line)
+            continue
+        }
+        let first = if strings.contains(line, BUILD_FAILED) { measure(args[1], id, scratch, measured) } else { "none" }
+        measured += 1
+        if first == "" {
+            println("  ${id}: the compiled build fails without a rustc error, or no longer fails")
+            bad += 1
+            lines.push(line)
+            continue
+        }
+        let old = recorded_first(line)
+        if old != first && !record {
+            if code(old) == code(first) {
+                println("  moved     ${id}  ledger: ${old}  now: ${first}")
+            } else {
+                println("  changed   ${id}  ledger: ${if old == "" { "no first=" } else { old }}  now: ${first}")
+                bad += 1
+            }
+        }
+        lines.push(with_first(line, first))
+    }
+    if record {
+        match fs.write(ledger, strings.join(lines, "\n") + "\n") {
+            Ok(_) => println("  recorded ${ledger}"),
+            Err(e) => {
+                println("cannot write ${ledger}: ${e}")
+                bad += 1
+            },
+        }
+    }
+    println("drift first errors: ${measured} cases, ${bad} wrong")
+    if bad > 0 || measured == 0 {
+        process.exit(1)
+    }
+}

@@ -1,0 +1,16 @@
+// `TcpStream::write_str` changes its receiver, so `client` needs `mut` (ADR-0002). The front end does not read the
+// `&mut self` methods the std modules declare: the interpreter runs it, and only rustc objects.
+use std::net::TcpListener
+use std::net::TcpStream
+
+fn send() -> Result<string, string> {
+    let server = TcpListener::bind("127.0.0.1:0")?
+    let client = TcpStream::connect(server.local_addr())?
+    let mut conn = server.accept()?
+    client.write_str("hello\n")?
+    conn.read_line()
+}
+
+fn main() {
+    println(send().unwrap_or("failed").trim())
+}
