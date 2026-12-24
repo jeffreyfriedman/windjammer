@@ -83,7 +83,10 @@ pub fn register(r: &mut Registry) {
             .iter()
             .map(|v| if let Value::Str(s) = v { (**s).clone() } else { String::new() })
             .collect();
-        let mut cmd = std::process::Command::new(program.as_str());
+        // `wj` names the running compiler (a child of this same build), not whatever `wj` a PATH holds: the grant
+        // `--allow process=wj` is for the tool the program runs under, which need not be installed on the PATH
+        let exe = if program.as_str() == "wj" { std::env::current_exe().ok() } else { None };
+        let mut cmd = std::process::Command::new(exe.as_deref().unwrap_or(std::path::Path::new(program.as_str())));
         it.start_in_cwd(&mut cmd);
         let spawned = cmd
             .args(&args)
