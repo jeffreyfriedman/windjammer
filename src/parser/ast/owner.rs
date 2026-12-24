@@ -84,6 +84,12 @@ impl AstOwner {
         AstOwner(vec![arenas])
     }
 
+    /// The ledgers of the arenas this owner keeps alive.
+    #[cfg(test)]
+    pub(crate) fn ledgers(&self) -> Vec<ArenaLedger> {
+        self.0.iter().map(|a| a.ledger()).collect()
+    }
+
     /// Union of owners, for programs assembled from the items of several programs.
     pub fn merge<'a>(owners: impl IntoIterator<Item = &'a AstOwner>) -> Self {
         let mut all: Vec<Arc<AstArenas>> = Vec::new();

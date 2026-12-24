@@ -3,14 +3,14 @@
 //   wj caps show [PATH]      inferred effects per dependency, and whether `.wj-capabilities.lock` covers them
 //   wj caps approve [PATH]   record the inferred effects of every dependency in `.wj-capabilities.lock`
 
-use crate::check::effects::{analyze_project, parse_app_inputs};
+use crate::check::{effects::analyze_project, Program};
 use crate::ir::effect_facts::lock::{package_effects, CapLock, PackageLock};
 use anyhow::Result;
 use std::path::Path;
 
 fn current(path: &Path) -> Result<(std::path::PathBuf, std::collections::BTreeMap<String, std::collections::BTreeSet<String>>, Option<CapLock>, std::collections::BTreeMap<String, Option<String>>)> {
-    let inputs = parse_app_inputs(path)?;
-    let a = analyze_project(path, inputs, true);
+    let program = Program::at(path)?;
+    let a = analyze_project(path, program.app_inputs()?, true);
     let effects = package_effects(&a.resolved, &a.facts, &a.dep_names);
     Ok((a.manifest_dir.clone(), effects, a.lock.clone(), a.dep_revs.clone()))
 }

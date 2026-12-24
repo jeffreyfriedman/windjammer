@@ -21,7 +21,8 @@ use std::process::{Command, Stdio};
 
 /// Why the compiled program may not run a second time, or `Ok` when it may.
 pub fn rerun_blockers(entry: &Path) -> Result<(), Vec<String>> {
-    let inputs = crate::check::effects::parse_app_inputs(entry).map_err(|e| vec![format!("{e}")])?;
+    let program = crate::check::Program::at(entry).map_err(|e| vec![format!("{e}")])?;
+    let inputs = program.app_inputs().map_err(|e| vec![format!("{e}")])?;
     let a = crate::check::effects::analyze_project(entry, inputs, false);
     let main = a.facts.fns.values().find(|f| f.path == "main" || f.path.ends_with("::main"));
     let Some(main) = main else { return Err(vec!["no `main` found by the effect analysis".into()]) };

@@ -4,10 +4,11 @@
 // `wj check` reports (WJ0040-WJ0044), and a compiled program carries a run-time guard (the installed grant) only
 // when some sink call cannot be proven inside the grant here. Zero guards otherwise.
 
-use crate::check::effects::{analyze_project, parse_app_inputs};
-use crate::check::{self, CheckOptions};
+use crate::check::effects::analyze_project;
+use crate::check::{self, CheckOptions, Program};
 use crate::diagnostics::render;
 use crate::ir::effect_facts::install::{compiled_dependency_gaps, needs_runtime_guards, render_install, render_install_go, render_install_js};
+use crate::ir::effect_facts::Grant;
 use anyhow::{bail, Result};
 use std::path::Path;
 
@@ -21,13 +22,13 @@ pub enum Flavor {
     Go,
 }
 
-/// Check the project's effects. Returns the `caps::install` statement for the generated `main` when one is needed.
-pub fn prepare(path: &Path, library: bool) -> Result<Option<String>> {
-    prepare_for(path, library, Flavor::Rust)
-}
-
-pub fn prepare_for(path: &Path, library: bool, flavor: Flavor) -> Result<Option<String>> {
-    let Ok(inputs) = parse_app_inputs(path) else { return Ok(None) }; // not a checkable project: the build reports why
+/// Check the effects of `program`, the program at `path`. Returns the grant the generated `main` must install, when it
+/// needs one ([`install_statement`]).
+pub fn prepare(program: &Program, path: &Path, library: bool) -> Result<Option<Grant>> {
+    // not a checkable project: the build reports why
+    let Ok(inputs) = program.app_inputs() else {
+        return Ok(None);
+    };
     let a = analyze_project(path, inputs, false);
     let durable = crate::ir::effect_facts::durable::analyze(&a.resolved, &a.facts);
     if !durable.compiled_blockers.is_empty() {
@@ -45,7 +46,7 @@ pub fn prepare_for(path: &Path, library: bool, flavor: Flavor) -> Result<Option<
     if a.grants.app.is_none() && !a.grants.enforce_deps {
         return Ok(None); // no [capabilities], no lock file: nothing to enforce
     }
-    let checked = check::check_path(path, &CheckOptions::default())?;
+    let checked = check::check_program(program, &CheckOptions::default());
     let source_of = |f: &str| checked.sources.get(f).cloned();
     let mut errors = 0;
     for d in checked.report.diagnostics.iter().filter(|d| d.is_error() && EFFECT_CODES.contains(&d.code.as_str())) {
@@ -64,16 +65,17 @@ pub fn prepare_for(path: &Path, library: bool, flavor: Flavor) -> Result<Option<
     if library {
         return Ok(None);
     }
-    let Some(app) = a.grants.app.as_ref() else { return Ok(None) };
-    if needs_runtime_guards(&a.resolved, &a.facts, &a.grants, &a.dep_names) {
-        // relative patterns anchor at the program's working directory at run time, like the paths it opens
-        let root = Path::new(".");
-        Ok(Some(match flavor {
-            Flavor::Rust => render_install(app, root),
-            Flavor::JavaScript => render_install_js(app, root),
-            Flavor::Go => render_install_go(app, root),
-        }))
-    } else {
-        Ok(None)
+    let guarded = needs_runtime_guards(&a.resolved, &a.facts, &a.grants, &a.dep_names);
+    Ok(a.grants.app.filter(|_| guarded))
+}
+
+/// The `caps::install` statement that installs `grant` at the start of the generated `main`.
+pub fn install_statement(grant: &Grant, flavor: Flavor) -> String {
+    // relative patterns anchor at the program's working directory at run time, like the paths it opens
+    let root = Path::new(".");
+    match flavor {
+        Flavor::Rust => render_install(grant, root),
+        Flavor::JavaScript => render_install_js(grant, root),
+        Flavor::Go => render_install_go(grant, root),
     }
 }

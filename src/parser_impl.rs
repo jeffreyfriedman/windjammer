@@ -400,6 +400,12 @@ impl Parser {
         p
     }
 
+    /// Free the token stream of a finished parse: whoever keeps the parser for its warnings and spans does not pay for it.
+    pub(crate) fn discard_tokens(&mut self) {
+        self.tokens = Vec::new();
+        self.position = 0;
+    }
+
     /// Ledger of the arena bundle currently being filled (the one the next `parse()` will seal).
     pub fn arena_ledger(&self) -> ArenaLedger {
         self.arenas.ledger()

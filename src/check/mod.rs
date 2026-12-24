@@ -14,10 +14,12 @@ mod file_cache;
 mod fix;
 pub(crate) mod front;
 mod test_api;
-pub use test_api::{compiler_identity_of, uninstall_shared_cache};
+pub use test_api::{compiler_identity_of, taint_findings_sources, uninstall_shared_cache};
 mod borrow_moves;
 pub mod moves;
 mod placement;
+mod program;
+pub use program::Program;
 pub mod locate;
 pub mod local_mut;
 mod project;
@@ -81,42 +83,43 @@ pub fn check_path(path: &Path, opts: &CheckOptions) -> Result<Checked> {
 pub fn check_path_with(path: &Path, opts: &CheckOptions, no_ignore: bool) -> Result<Checked> {
     let start = Instant::now();
     crate::debug_env::phase("check-inputs-start");
-    let (sources, keyed, scope) = inputs(path, no_ignore)?;
+    let (paths, scope) = files::collect_scoped(path, no_ignore)?;
+    let mut checked = check_program(&Program::of(path, &paths)?, opts);
+    checked.scope = scope;
+    checked.report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
+    Ok(checked)
+}
+
+/// As `check_path`, over a program that is already read (and perhaps parsed): the same diagnostics and the same cache
+/// entries, without reading or parsing it again. It is not timed.
+pub fn check_program(program: &Program, opts: &CheckOptions) -> Checked {
+    let path = program.root.as_path();
+    let fp = cache::fingerprint(&cache::relative_inputs(path, &keyed_inputs(program)));
     crate::debug_env::phase("check-inputs");
-    let fp = cache::fingerprint(&cache::relative_inputs(path, &keyed));
     let cached = if opts.use_cache { cache::load(path, &fp, opts.cwd.as_deref()) } else { None };
     let was_cached = cached.is_some();
     let diagnostics = match cached {
         Some(d) => d,
         None => {
-            let r = run_with(path, &sources, opts.use_cache, opts.cwd.as_deref());
+            let r = run_with(program, opts.use_cache, opts.cwd.as_deref());
             if opts.use_cache {
                 cache::store(path, &fp, r.use_depth, r.ambient.as_deref(), &r.diagnostics);
             }
             r.diagnostics
         }
     };
-    let mut report = Report::new("check", diagnostics);
-    report.summary.files_checked = sources.len();
-    report.summary.files_cached = if was_cached { sources.len() } else { 0 };
-    report.summary.elapsed_ms = start.elapsed().as_millis() as u64;
-    Ok(Checked {
-        report,
-        scope,
-        sources: sources.into_iter().collect(),
-    })
+    let mut checked = program.checked(diagnostics);
+    let files = program.sources.len();
+    checked.report.summary.files_checked = files;
+    checked.report.summary.files_cached = if was_cached { files } else { 0 };
+    checked
 }
 
-/// The program at `path`: its `.wj` sources, and every input of a check of it (sources, the manifest, the lock
-/// file, dependency sources, Rust crate surfaces), as (path, text) pairs.
-fn inputs(path: &Path, no_ignore: bool) -> Result<(Vec<(String, String)>, Vec<(String, String)>, scope::Scope)> {
-    let (paths, scope) = files::collect_scoped(path, no_ignore)?;
-    let mut sources: Vec<(String, String)> = Vec::with_capacity(paths.len());
-    for p in &paths {
-        sources.push((p.display().to_string(), std::fs::read_to_string(p)?));
-    }
-    // inputs that change what the effect pass reports: the manifest, the lock file and dependency sources, Rust crate surfaces (ADR-0026); every file the internal-module check reads
-    let mut keyed = sources.clone();
+/// Every input of a check of `program` as (path, text) pairs: its sources, the manifest, the lock file, dependency
+/// sources and Rust crate surfaces (ADR-0026), which change what the effect pass reports.
+fn keyed_inputs(program: &Program) -> Vec<(String, String)> {
+    let path = program.root.as_path();
+    let mut keyed = program.sources.clone();
     if let Some(manifest) = effects::manifest_path(path) {
         let dir = manifest.parent().unwrap_or(path).to_path_buf();
         for extra in [
@@ -133,13 +136,13 @@ fn inputs(path: &Path, no_ignore: bool) -> Result<(Vec<(String, String)>, Vec<(S
             }
         }
     }
-    Ok((sources, keyed, scope))
+    keyed
 }
 
-/// Every input of the program at `path` (see `inputs`) with canonical paths, so that two spellings of one
+/// Every input of the program at `path` (see `keyed_inputs`) with canonical paths, so that two spellings of one
 /// program (`main.wj`, `./main.wj`, an absolute path) give the same list. Used to key compiled verdicts.
 pub fn program_inputs(path: &Path) -> Result<Vec<(String, String)>> {
-    let (_, keyed, _) = inputs(path, false)?;
+    let keyed = keyed_inputs(&Program::at(path)?);
     let canon = |f: String| std::fs::canonicalize(&f).map(|p| p.display().to_string()).unwrap_or(f);
     let mut out: Vec<(String, String)> = keyed.into_iter().map(|(f, t)| (canon(f), t)).collect();
     out.sort();
@@ -150,35 +153,6 @@ pub fn program_inputs(path: &Path) -> Result<Vec<(String, String)>> {
 /// check caches use.
 pub fn compiler_identity() -> String {
     cache::identity()
-}
-
-/// The source files of one program, read once for every check of it.
-pub struct Program {
-    root: std::path::PathBuf,
-    sources: Vec<(String, String)>,
-}
-
-impl Program {
-    /// The program at `path` (a file or a project directory).
-    pub fn at(path: &Path) -> Result<Self> {
-        Self::of(path, &files::collect(path)?)
-    }
-
-    /// The program of the files `paths`, checked at `root`.
-    pub fn of(root: &Path, paths: &[std::path::PathBuf]) -> Result<Self> {
-        let sources = paths.iter().map(|p| Ok((p.display().to_string(), std::fs::read_to_string(p)?))).collect::<Result<_>>()?;
-        Ok(Self { root: root.to_path_buf(), sources })
-    }
-
-    fn checked(&self, found: Vec<Diagnostic>) -> Checked {
-        Checked { report: Report::new("check", found), scope: Default::default(), sources: self.sources.iter().cloned().collect() }
-    }
-}
-
-/// The parsed files of `sources`; files that do not parse are left out.
-fn parse_all(sources: &[(String, String)]) -> Vec<front::Parsed> {
-    let mut sink = Vec::new();
-    sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect()
 }
 
 /// `f` with the panic message silenced (a check that panics on a file reports nothing for it).
@@ -194,11 +168,9 @@ fn rust_crate_calls(program: &Program) -> Result<Checked> {
         .unwrap_or_default();
     let mut out = Vec::new();
     if !crates.surfaces.is_empty() {
-        let parsed = parse_all(&program.sources);
-        let refs: Vec<&front::Parsed> = parsed.iter().collect();
+        let refs: Vec<&front::Parsed> = program.parsed().iter().collect();
         // the index `wj check` builds: shaders are not part of it
-        let code: Vec<&front::Parsed> = refs.iter().copied().filter(|p| !project::is_shader(p)).collect();
-        let idx = project::semantic_index(&program.root, &code);
+        let idx = project::semantic_index(&program.root, &program.code());
         rust_calls::run(&crates, &idx, &refs, &mut out);
     }
     let mut checked = program.checked(finish(out));
@@ -214,14 +186,19 @@ pub fn local_mutability(path: &Path) -> Result<Checked> {
 
 /// The mutation diagnostics (WJ0051, WJ0203, WJ0208) of `program`, exactly as `wj check` reports them.
 fn mutability(program: &Program) -> Checked {
-    program.checked(local_mutability_at(&program.sources, Some(&program.root)))
+    program.checked(local_mutability_at(program, Some(&program.root)))
 }
 
 /// The `WJ0006` diagnostics for bare `use` of a module that does not exist (`use state_model` with no such module
 /// beside the file or in the project, in the standard library or in `wj.toml`), of `use std::<name>` std does not have,
 /// and of an internal std module named by the program or a dependency (`internal_std`), exactly as `wj check` reports them.
 fn missing_modules(program: &Program) -> Checked {
-    program.checked(silent(|| finish(project::module_imports_only(&program.root, &parse_all(&program.sources)))))
+    program.checked(silent(|| {
+        finish(project::module_imports_only(
+            &program.root,
+            program.parsed(),
+        ))
+    }))
 }
 
 /// The refusals of `internal_std` (`WJ0006`): an internal std module (`std::caps`) named by the program or a dependency,
@@ -231,8 +208,7 @@ fn missing_modules(program: &Program) -> Checked {
 /// is in `missing_modules`).
 fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
     program.checked(silent(|| {
-        let parsed = parse_all(&program.sources);
-        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+        let refs = program.code();
         let mut out = Vec::new();
         if modules {
             internal_std::run(&program.root, &refs, true, &mut out);
@@ -249,23 +225,26 @@ fn std_names(program: &Program, modules: bool, paths: bool) -> Checked {
 
 /// The `WJ0210` diagnostics (a `for` loop over a value that is not iterable), exactly as `wj check` reports them.
 fn for_iterable(program: &Program) -> Checked {
-    program.checked(silent(|| finish(project::for_iterable_only(&program.root, &parse_all(&program.sources)))))
+    program.checked(silent(|| {
+        finish(project::for_iterable_only(&program.root, program.parsed()))
+    }))
 }
 
 /// The `WJ0035` diagnostics (an iterator used as a list), exactly as `wj check` reports them.
 fn iterator_as_list(program: &Program) -> Checked {
-    program.checked(silent(|| finish(project::iterator_as_list_only(&program.root, &parse_all(&program.sources)))))
+    program.checked(silent(|| {
+        finish(project::iterator_as_list_only(
+            &program.root,
+            program.parsed(),
+        ))
+    }))
 }
 
 /// The resolver-backed diagnostics a build stops on before generating code, exactly as `wj check` reports them:
 /// `WJ0013` (a call with the wrong number of arguments), `WJ0019` (a private item called, imported or
 /// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export).
 fn resolver_errors(program: &Program) -> Checked {
-    let parsed = parse_all(&program.sources);
-    let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
-    let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
-    let mut found = Vec::new();
-    project::resolve_phase(&program.root, &refs, &by_file, &mut found);
+    let mut found = resolver_findings(program);
     // WJ0223 and the extension rule's WJ0015 (`project::extension_call_diagnostics`): one rule for both engines
     found.retain(|d| {
         matches!(
@@ -276,21 +255,22 @@ fn resolver_errors(program: &Program) -> Checked {
     program.checked(finish(found))
 }
 
+/// Every name-resolution diagnostic of `program`.
+fn resolver_findings(program: &Program) -> Vec<Diagnostic> {
+    let refs = program.code();
+    let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
+    let mut found = Vec::new();
+    project::resolve_phase(&program.root, &refs, &by_file, &mut found);
+    found
+}
+
 /// The `WJ0194` diagnostics (a name used through a module that does not re-export it, ADR-0040) of the program at
 /// `path`, with their `pub use` fixes: the input of `wj fix`.
 pub fn implicit_reexports(path: &Path) -> Result<Checked> {
-    let (sources, _, _) = inputs(path, false)?;
-    let mut found = silent(|| {
-        let mut sink = Vec::new();
-        let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
-        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
-        let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
-        let mut found = Vec::new();
-        project::resolve_phase(path, &refs, &by_file, &mut found);
-        found
-    });
+    let program = Program::at(path)?;
+    let mut found = silent(|| resolver_findings(&program));
     found.retain(|d| d.code == "WJ0194");
-    Ok(Checked { report: Report::new("check", finish(found)), scope: Default::default(), sources: sources.into_iter().collect() })
+    Ok(program.checked(finish(found)))
 }
 
 /// How this run shares its analysis (`program_analysis`): `WJ_NO_SHARED_ANALYSIS=1` makes every consumer compute for itself
@@ -309,15 +289,17 @@ pub(crate) fn analysis_mode() -> crate::program_analysis::Mode {
 
 /// `local_mutability` over in-memory sources (one program); files that do not parse are left out.
 pub fn local_mutability_sources(sources: &[(String, String)]) -> Vec<Diagnostic> {
-    local_mutability_at(sources, None)
+    local_mutability_at(
+        &Program::from_sources(Path::new(""), sources.to_vec()),
+        None,
+    )
 }
 
-/// `local_mutability_sources` for the program at `root` (its `wj.toml` names the dependencies whose traits count).
-fn local_mutability_at(sources: &[(String, String)], root: Option<&Path>) -> Vec<Diagnostic> {
+/// The local-mutability diagnostics of `program`; `root` names its project (its `wj.toml` names the dependencies whose
+/// traits count).
+fn local_mutability_at(program: &Program, root: Option<&Path>) -> Vec<Diagnostic> {
     let found = silent(|| {
-        let mut sink = Vec::new();
-        let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
-        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+        let refs = program.code();
         let tables = std::sync::Arc::new(crate::ir::stdlib_tables::StdlibTables::load_or_compute());
         local_mut::run(&refs, tables, &crate::program_analysis::ProgramAnalysis::new(analysis_mode()), root)
     });
@@ -327,21 +309,14 @@ fn local_mutability_at(sources: &[(String, String)], root: Option<&Path>) -> Vec
 /// ADR-0009: the `WJ0173` diagnostics (untrusted data reaching a command, a file path or SQL text), exactly as `wj check`
 /// reports them.
 fn taint_findings(program: &Program) -> Checked {
-    program.checked(taint_findings_sources(&program.root, &program.sources))
-}
-
-/// `taint_findings` over in-memory sources; files that do not parse are left out.
-pub fn taint_findings_sources(root: &Path, sources: &[(String, String)]) -> Vec<Diagnostic> {
     let found = silent(|| {
-        let mut sink = Vec::new();
-        let parsed: Vec<front::Parsed> = sources.iter().filter_map(|(f, t)| front::parse(f, t, &mut sink)).collect();
-        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+        let refs = program.code();
         let by_file: HashMap<String, &front::Parsed> = refs.iter().map(|p| (p.file.clone(), *p)).collect();
         let mut found = Vec::new();
-        taint::run(root, &refs, &by_file, &mut found);
+        taint::run(&program.root, &refs, &by_file, &mut found);
         found
     });
-    finish(found)
+    program.checked(finish(found))
 }
 
 /// ADR-0004 migration (`wj fix`): the WJ0191 (removed `thread { }` / `<-`) and WJ0190 (un-waited task) diagnostics
@@ -362,7 +337,7 @@ pub fn check_sources(root: &Path, sources: &[(String, String)]) -> Vec<Diagnosti
 }
 
 fn run(root: &Path, sources: &[(String, String)]) -> Vec<Diagnostic> {
-    run_with(root, sources, false, None).diagnostics
+    run_with(&Program::from_sources(root, sources.to_vec()), false, None).diagnostics
 }
 
 struct RunOutput {
@@ -372,20 +347,17 @@ struct RunOutput {
     ambient: Option<String>,
 }
 
-fn run_with(root: &Path, sources: &[(String, String)], use_cache: bool, cwd: Option<&Path>) -> RunOutput {
-    let mut out = Vec::new();
-    let mut parsed = Vec::new();
-    for (file, text) in sources {
-        if let Some(p) = front::parse(file, text, &mut out) {
-            front::file_checks(&p, &mut out);
-            parsed.push(p);
-        }
+fn run_with(program: &Program, use_cache: bool, cwd: Option<&Path>) -> RunOutput {
+    let (root, parsed) = (program.root.as_path(), program.parsed());
+    let mut out = program.syntax_errors().to_vec();
+    for p in parsed {
+        front::file_checks(p, &mut out);
     }
     crate::debug_env::phase("check-parse");
     let use_depth = ambient::use_depth(parsed.iter().map(|p| &p.program));
     let ambient = if use_cache { ambient::fingerprint(&use_depth, cwd) } else { None };
     let mut memo = ambient.as_deref().map(|a| file_cache::FileMemo::open(root, a));
-    project::run(root, &parsed, &mut out, memo.as_mut());
+    project::run(root, parsed, &mut out, memo.as_mut());
     if let Some(mut m) = memo {
         m.retain(&parsed.iter().map(|p| p.file.as_str()).collect());
         m.save();

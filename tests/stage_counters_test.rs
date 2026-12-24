@@ -77,3 +77,75 @@ const UNSHARED: [(&str, &str); 1] = [("WJ_NO_SHARED_ANALYSIS", "1")];
 const PIN_CHECK_SMALL: &str = "parse=5 analyzer_pass=4 analyzer_reused=0 numeric=2 numeric_reused=0 ir_lowering=2 registry_copy=6 facts_build=1 rust_generation=1";
 const PIN_RUN_SMALL: &str = "parse=8 analyzer_pass=4 analyzer_reused=0 numeric=2 numeric_reused=0 ir_lowering=2 registry_copy=6 facts_build=1 rust_generation=1";
 const PIN_CHECK_517: &str = "parse=12 analyzer_pass=6 analyzer_reused=0 numeric=3 numeric_reused=0 ir_lowering=4 registry_copy=10 facts_build=1 rust_generation=1";
+
+/// A package of `extra` library modules under `[capabilities]`, so `wj build` runs every check that can stop it: the
+/// build gates, the effect pass and the whole checker.
+fn package(extra: usize) -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("src")).unwrap();
+    std::fs::write(
+        d.path().join("wj.toml"),
+        "[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n[capabilities]\nfs.read = [\"./**\"]\n",
+    )
+    .unwrap();
+    let mut root = String::new();
+    for i in 0..extra {
+        root.push_str(&format!("pub mod m{i}\n"));
+        std::fs::write(
+            d.path().join(format!("src/m{i}.wj")),
+            format!("pub fn f{i}(a: int) -> int {{\n    a + {i}\n}}\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(d.path().join("src/mod.wj"), root).unwrap();
+    d
+}
+
+/// Everything that can stop `wj build` before it generates code shares one parse (`check::Program`): each more file of a
+/// program costs one parse there, however many checks run (it was 8). A target that does not exist stops the build right
+/// after those checks, so the pipeline's own parses are not counted.
+#[test]
+fn the_checks_before_a_build_parse_each_file_once() {
+    let parses = |extra: usize| {
+        let d = package(extra);
+        let r = wj(
+            d.path(),
+            &[
+                "build",
+                "src/mod.wj",
+                "--library",
+                "--no-cargo",
+                "--target",
+                "none",
+            ],
+            &[],
+        );
+        assert!(
+            r.stderr().contains("Unknown target: none"),
+            "{}",
+            r.stderr()
+        );
+        r.n("parse")
+    };
+    let (few, many) = (parses(2), parses(6));
+    assert_eq!(many - few, 4, "2 modules: {few} parses, 6 modules: {many}");
+}
+
+/// Without a `wj.toml` the scan for journaled steps reads the build's own parse: a `durable fn` costs no parse.
+#[test]
+fn a_durable_fn_without_a_manifest_costs_no_parse_before_a_build() {
+    let parses = |word: &str| {
+        let d = tempfile::tempdir().unwrap();
+        let text = format!("{word}fn job() {{\n}}\n\nfn main() {{\n    job()\n}}\n");
+        std::fs::write(d.path().join("p.wj"), text).unwrap();
+        let args = ["build", "p.wj", "--no-cargo", "--target", "none"];
+        let r = wj(d.path(), &args, &[]);
+        assert!(
+            r.stderr().contains("Unknown target: none"),
+            "{}",
+            r.stderr()
+        );
+        r.n("parse")
+    };
+    assert_eq!(parses("durable "), parses(""));
+}

@@ -17,6 +17,12 @@ pub fn predicted_moves(path: &Path) -> Vec<Diagnostic> {
     super::moves::predict(&program, &source, &file, &crate::program_analysis::ProgramAnalysis::new(super::analysis_mode()))
 }
 
+/// WJ0173 diagnostics over in-memory sources, the report `wj build` stops on; files that do not parse are left out.
+pub fn taint_findings_sources(root: &Path, sources: &[(String, String)]) -> Vec<Diagnostic> {
+    let program = super::Program::from_sources(root, sources.to_vec());
+    super::taint_findings(&program).report.diagnostics
+}
+
 /// Drop the installed shared analysis store (tests install their own and must leave none behind).
 pub fn uninstall_shared_cache() {
     *super::shared_cache::CONFIG.lock().unwrap_or_else(|e| e.into_inner()) = None;
