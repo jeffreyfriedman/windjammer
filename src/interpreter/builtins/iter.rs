@@ -1,6 +1,6 @@
 //! Iterator methods: lazy adaptors and consumers over the protocol in `interpreter/iter.rs`.
 
-use super::seq::{add_ints, call, collect_into, mul_ints, ord_from_closure, truthy};
+use super::seq::{add_ints, call, collect_into, mul_ints, ord_from_closure, truthy, FLOAT_SUM_START};
 use super::*;
 use crate::interpreter::iter::{self as proto, IterSrc};
 use std::cell::{Cell, RefCell};
@@ -210,9 +210,9 @@ fn register_consumers(r: &mut Registry) {
         }
         let xs = it.drain_iter(&s)?;
         let mut acc = match (&hint, xs.first()) {
-            (Some(h), _) if type_is_float(h).is_some() => Value::Float(0.0, type_is_float(h).unwrap()),
+            (Some(h), _) if type_is_float(h).is_some() => Value::Float(FLOAT_SUM_START, type_is_float(h).unwrap()),
             (Some(h), _) if IntTy::from_type(h).is_some() => Value::Int(0, IntTy::from_type(h).unwrap()),
-            (_, Some(Value::Float(_, t))) => Value::Float(0.0, *t),
+            (_, Some(Value::Float(_, t))) => Value::Float(FLOAT_SUM_START, *t),
             (_, Some(Value::Int(_, t))) => Value::Int(0, *t),
             _ => Value::int(0),
         };

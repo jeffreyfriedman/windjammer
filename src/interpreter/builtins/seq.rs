@@ -76,23 +76,34 @@ pub(super) fn ord_from_closure(it: &mut Interpreter, f: &Value, a: &Value, b: &V
     Err(semantic("comparator must return an Ordering"))
 }
 
+/// One step of `sum`/`sum_by`: the same `+` as the `a + b` operator. Floats go through `ops::float_binary`, so an
+/// f32 accumulator rounds to f32 after every addition exactly as compiled Rust's `Sum for f32` does; adding
+/// the f64 carriers and narrowing never would give other bits (`[16777216.0, 1.0, 1.0]` is 2^24 at f32, 2^24 + 2 at f64).
 pub(super) fn add_ints(a: &Value, b: &Value) -> R {
+    num_step(crate::parser::BinaryOp::Add, a, b, "cannot sum these values")
+}
+
+/// One step of `product`: the `*` operator (f32 rounds per step, as above).
+pub(super) fn mul_ints(a: &Value, b: &Value) -> R {
+    num_step(crate::parser::BinaryOp::Mul, a, b, "cannot multiply these values")
+}
+
+fn num_step(op: crate::parser::BinaryOp, a: &Value, b: &Value, err: &str) -> R {
+    use crate::interpreter::ops::{float_binary, int_binary};
     match (a, b) {
-        (Value::Int(x, xt), Value::Int(y, yt)) => crate::interpreter::ops::int_binary(crate::parser::BinaryOp::Add, *x, *xt, *y, *yt),
-        (Value::Float(x, xt), Value::Float(y, _)) => Ok(Value::Float(x + y, *xt)),
-        (Value::Float(x, xt), Value::Int(y, _)) => Ok(Value::Float(x + *y as f64, *xt)),
-        (Value::Int(x, _), Value::Float(y, yt)) => Ok(Value::Float(*x as f64 + y, *yt)),
-        _ => Err(semantic("cannot sum these values")),
+        (Value::Int(x, xt), Value::Int(y, yt)) => int_binary(op, *x, *xt, *y, *yt),
+        (Value::Float(x, xt), Value::Float(y, yt)) => float_binary(op, *x, *xt, *y, *yt),
+        // an untyped integer item next to a float accumulator takes the float's width, like a literal operand
+        (Value::Float(x, xt), Value::Int(y, _)) => float_binary(op, *x, *xt, *y as f64, FloatTy::Lit),
+        (Value::Int(x, _), Value::Float(y, yt)) => float_binary(op, *x as f64, FloatTy::Lit, *y, *yt),
+        _ => Err(semantic(err)),
     }
 }
 
-pub(super) fn mul_ints(a: &Value, b: &Value) -> R {
-    match (a, b) {
-        (Value::Int(x, xt), Value::Int(y, yt)) => crate::interpreter::ops::int_binary(crate::parser::BinaryOp::Mul, *x, *xt, *y, *yt),
-        (Value::Float(x, xt), Value::Float(y, _)) => Ok(Value::Float(x * y, *xt)),
-        _ => Err(semantic("cannot multiply these values")),
-    }
-}
+/// The start value of a float `sum`: `-0.0`, as Rust's `impl Sum for f32/f64` (`iter.fold(-0.0, |a, b| a + b)` in
+/// core/src/iter/traits/accum.rs). `-0.0` is the additive identity for every float, so `[-0.0, -0.0]` sums to `-0.0`
+/// and an empty sum is `-0.0`, as compiled code prints them.
+pub(super) const FLOAT_SUM_START: f64 = -0.0;
 
 /// Build the collection named by `hint` (default `Vec`) from items.
 pub fn collect_into(items: Vec<Value>, hint: Option<&Type>) -> R {

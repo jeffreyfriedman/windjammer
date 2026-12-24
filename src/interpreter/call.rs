@@ -1090,8 +1090,8 @@ impl Interpreter {
         let args = self.eval_args(arguments, user.as_ref(), true)?;
         self.mark(loc);
         self.type_hint = type_args.and_then(|t| t.first().cloned());
-        if method == "into" && self.type_hint.is_none() {
-            // `let e: AppErr = x.into()`: the declared type picks the `From` impl
+        if Self::typed_by_destination(method) && self.type_hint.is_none() {
+            // `let e: AppErr = x.into()`: the declared type picks the `From` impl (and `let s: f32 = xs.sum()` the sum's type)
             self.type_hint = self.take_expected(whole);
         }
         if let Some(f) = user {
