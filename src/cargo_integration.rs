@@ -344,11 +344,7 @@ pub fn create_cargo_toml_with_deps(
         let normalized_name = crate_name.replace('_', "-");
         if let Some(crate_dir) = config.crate_paths.get(&normalized_name) {
             if crate_dir.exists() {
-                external_deps.push(format!(
-                    "{} = {{ path = \"{}\" }}",
-                    normalized_name,
-                    crate::cargo_toml::sanitize_path_for_toml(crate_dir)
-                ));
+                external_deps.push(crate::cargo_toml::dependency_management::path_dependency_line(&normalized_name, crate_dir));
                 continue; // Skip the crates.io fallback
             }
         }
