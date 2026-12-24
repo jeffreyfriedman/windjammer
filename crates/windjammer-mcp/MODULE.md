@@ -24,4 +24,4 @@ Depends on `windjammer` and `windjammer-lsp`; nothing depends on this crate.
 `src/main.rs` (binary `windjammer-mcp`), `McpServer` in `src/server.rs`, `src/tools/registry.rs`.
 
 ## Tests
-`cargo test -p windjammer-mcp` (crates/windjammer-mcp/tests: `agent_tools_test.rs` needs a built `wj`, `manifest_test.rs` keeps `tools/manifest.json` equal to the catalog).
+`cargo test -p windjammer-mcp` (crates/windjammer-mcp/tests: `agent_tools_test.rs` needs a built `wj`, `manifest_test.rs` keeps `tools/manifest.json` equal to the catalog). Every Linux suite run on a lane runs them: step `windjammer-mcp-tests` in `scripts/ci/jobs/platform-cfg.steps`.

@@ -73,16 +73,23 @@ async fn check_code_accepts_good_and_reports_lint_with_span() {
     let (err, v) = call("check_code", serde_json::json!({"code": src})).await;
     assert!(err, "errors must set is_error");
     assert_eq!(v["success"], false);
-    assert_eq!(v["diagnostics"][0]["code"], "W0003");
-    assert_eq!(v["diagnostics"][0]["span"]["start_line"], 3);
-    assert_eq!(v["diagnostics"][0]["span"]["file"], "main.wj", "spans must not leak scratch paths");
+    // the shape is docs/diagnostics-schema.json (schema_version 2), the same report `wj check --json` prints
+    let d = &v["diagnostics"][0];
+    assert_eq!(d["code"], "W0003");
+    assert_eq!(d["primary_span"]["line_start"], 3, "{}", v);
+    assert_eq!(d["primary_span"]["file"], "main.wj", "spans must not leak scratch paths");
+    assert_eq!(d["fixes"][0]["edits"][0]["file"], "main.wj", "fix edits must not leak scratch paths: {}", v);
 }
 
 #[tokio::test]
 async fn check_code_reports_parse_errors() {
     let (err, v) = call("check_code", serde_json::json!({"code": "fn main() { let x = }"})).await;
     assert!(err);
-    assert_eq!(v["diagnostics"][0]["code"], "parse");
+    let d = &v["diagnostics"][0];
+    assert_eq!(d["code"], "WJ0011", "syntax errors are WJ0011: {}", v);
+    assert_eq!(d["category"], "syntax");
+    assert_eq!(d["primary_span"]["line_start"], 1);
+    assert_eq!(d["primary_span"]["file"], "main.wj");
 }
 
 #[tokio::test]
