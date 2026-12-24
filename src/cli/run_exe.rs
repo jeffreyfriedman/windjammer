@@ -54,6 +54,10 @@ impl RunExe {
     pub fn command(&self, args: &[String]) -> Command {
         let mut cmd = Command::new(&self.exe);
         cmd.args(args);
+        // `std::subprocess::spawn("wj", ..)` in the program means this toolchain (`resolve_program` in the runtime crate)
+        if let Ok(me) = std::env::current_exe() {
+            cmd.env("WJ_TOOLCHAIN_EXE", me);
+        }
         let var = if cfg!(windows) {
             "PATH"
         } else if cfg!(target_os = "macos") {

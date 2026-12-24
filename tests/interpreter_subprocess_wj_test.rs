@@ -42,9 +42,33 @@ fn argv_reaches_the_wj_child() {
     std::fs::write(tmp.path().join("main.wj"), main).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_wj"))
         .args(["run", "--interpret", "--no-lint", "--allow", "process=wj", "main.wj"])
+        .env("PATH", tmp.path().join("empty_path"))
         .current_dir(tmp.path())
         .output()
         .expect("wj run");
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(out.status.success() && text.contains("line: ") && !text.contains("line: wj 0."), "{text}");
+}
+
+/// The compiled program resolves `wj` the same way: the running toolchain (`WJ_TOOLCHAIN_EXE`, set by `wj run`), not a
+/// `wj` the PATH holds. A decoy `wj` first on the PATH would print `decoy`.
+#[cfg(unix)]
+#[test]
+fn the_compiled_program_spawns_the_running_toolchain_not_a_wj_on_the_path() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("main.wj"), MAIN).unwrap();
+    let decoys = tmp.path().join("decoys");
+    std::fs::create_dir_all(&decoys).unwrap();
+    std::fs::write(decoys.join("wj"), "#!/bin/sh\necho decoy\n").unwrap();
+    std::fs::set_permissions(decoys.join("wj"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", decoys.display(), std::env::var("PATH").unwrap_or_default());
+    let out = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["run", "--compiled", "--no-lint", "--allow", "process=wj", "main.wj"])
+        .env("PATH", path)
+        .current_dir(tmp.path())
+        .output()
+        .expect("wj run");
+    let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && text.contains("line: wj ") && !text.contains("decoy"), "{text}");
 }
