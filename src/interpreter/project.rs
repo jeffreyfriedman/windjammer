@@ -230,7 +230,22 @@ impl Interpreter {
         let bridged = |name: &str| self.extern_served(name, c_sigs.iter().find(|s| s.name == name));
         let std_fn = |path: &str| self.builtins.has_function(path);
         let crate_fn = |path: &str| self.is_crate_fn(path);
-        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &mut deferred);
+        // read only when a glob-reached name is about to be reported (the manifest and its surfaces are not cheap)
+        let first_file = all.first().map(|f| f.file.clone());
+        let surface = |krate: &str, name: &str| {
+            use super::preflight::Surface;
+            let root = first_file.as_deref().and_then(|f| f.parent()).and_then(crate::module_system::project::find_manifest_dir);
+            let crates = root.map(|r| crate::package::rust_surface::load(&r));
+            match crates.as_ref().and_then(|c| c.surfaces.iter().find(|s| s.crate_name == krate)) {
+                None => Surface::NoSurface,
+                // an invalid surface (WJ0050) may be missing names it meant to declare: no verdict from it
+                Some(s) if !s.problems.is_empty() => Surface::NoSurface,
+                // `skipped` lists the functions a generated surface could not map: they exist (as `wj check` also counts them)
+                Some(s) if s.fns.iter().any(|f| f.name == name) || s.types.iter().any(|t| t == name) || s.skipped.iter().any(|(n, _)| n == name) => Surface::Declared,
+                Some(_) => Surface::Absent,
+            }
+        };
+        let checked = super::preflight::check(&all, &resolved, &rust_crates, &crate_fn, &bridged, &std_fn, &surface, &mut deferred);
         self.unbridged_externs = deferred;
         checked?;
         self.finish_registration()
