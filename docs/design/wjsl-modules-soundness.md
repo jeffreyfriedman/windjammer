@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 46e3e530143f
+last_verified: d0612a68e989
 ---
 # WJSL modules: resolver invariants
 

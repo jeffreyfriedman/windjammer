@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: bb563ebca325
+last_verified: c7fefbb2309e
 ---
 # Soundness: `for` loops over a vector of structs in the closure engine (stage N4 of [interp-struct-loops-nested.md](../interp-struct-loops-nested.md), closure-engine step)
 

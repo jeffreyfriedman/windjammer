@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: b73a5629b
+last_verified: f4103cabd
 ---
 # ADR-0040: A module re-exports a name only through an explicit `pub use`
 

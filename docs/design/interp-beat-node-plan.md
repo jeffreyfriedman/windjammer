@@ -1,6 +1,6 @@
 ---
 status: draft
-last_verified: 2f56356bd4ac
+last_verified: d6477d725dbf
 ---
 # Beat-Node plan for the f32 and struct kernels
 

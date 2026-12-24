@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 50c3e7ee6456
+last_verified: 28245ac1c0f7
 ---
 # ADR-0033: Interpreted-first iteration without the final-build penalty
 

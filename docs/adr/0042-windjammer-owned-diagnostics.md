@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: c5f404e22
+last_verified: 52afaab5d
 ---
 # ADR-0042: Windjammer-owned diagnostics and run-time errors
 

@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: 46e3e530143f
+last_verified: d0612a68e989
 ---
 # WJSL modules and CPU twins: a composable shading library
 

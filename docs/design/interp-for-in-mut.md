@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 7fe0d7554
+last_verified: a37335a7c
 ---
 # Writing loops in machine code: `for p in mut v` as an index loop over element rows
 

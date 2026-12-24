@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 0827f5fa427a
+last_verified: 245a057be19f
 ---
 # ADR-0026: First-class Rust crate dependencies (wj.toml, signature surfaces, effects)
 
