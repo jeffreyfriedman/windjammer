@@ -193,8 +193,11 @@ impl<'a> Collected<'a> {
                 match target {
                     Found::Def(d) => out.extend(self.member(d, name, ns, guard, 0)),
                     // an external crate does not export the extern prelude's crate roots: `use std::*` binds `fs`, never
-                    // `std` itself (else the glob's own head would resolve through it, to `std::std`)
-                    Found::External(p) if !EXTERN_ROOTS.contains(&name) => external_glob = Some(p),
+                    // `std` itself (else the glob's own head would resolve through it, to `std::std`); the same holds
+                    // for any crate: `use krate::module::*` does not make `krate` a member of `module`
+                    Found::External(p) if !EXTERN_ROOTS.contains(&name) && p.first().map(String::as_str) != Some(name) => {
+                        external_glob = Some(p)
+                    }
                     Found::External(_) => {}
                 }
             }

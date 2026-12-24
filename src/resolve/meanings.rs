@@ -290,7 +290,8 @@ impl<'c, 'a> Meanings<'c, 'a> {
                         }
                     }
                     Found::Def(d) => add(&mut found, self.member(*d, name, ns, asked)),
-                    // an external crate does not export the crate roots of the extern prelude (`lookup_globs`)
+                    // an external crate does not export the crate roots of the extern prelude, nor its own name (`lookup_globs`)
+                    Found::External(p) if p.first().map(String::as_str) == Some(name) => {}
                     Found::External(_) if EXTERN_ROOTS.contains(&name) => {}
                     Found::External(p) => {
                         let mut path = p.clone();
