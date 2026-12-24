@@ -285,6 +285,10 @@ pub fn build_project_with_config(
         codegen.set_config(config.clone());
         codegen.set_global_signature_registry(std::sync::Arc::new(global_signatures.clone()));
         super::lone_script_modules::set_file(&mut codegen, file, path, &wj_files, library, config)?;
+        let peer_field_types = super::lone_script_modules::peer_struct_field_types(path, &wj_files, library, config)?;
+        if !peer_field_types.is_empty() {
+            codegen.set_global_struct_field_types(peer_field_types);
+        }
         codegen.set_analyzed_trait_methods(analyzer.analyzed_trait_methods.clone());
         codegen.set_copy_types_registry(copy_registry);
         codegen.set_explicit_copy_types_registry(explicit_copy);

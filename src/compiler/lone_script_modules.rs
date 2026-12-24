@@ -26,6 +26,34 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
     Ok(modules)
 }
 
+/// The struct field types of the modules a single-file build generates besides the entry (the modules it declares
+/// and those its `use crate::..` paths reach), by struct name. The entry reads them as a project build does, so a
+/// list literal for an imported struct's `Vec` field is a `vec!`, not an array.
+pub(super) fn peer_struct_field_types(
+    path: &Path,
+    wj_files: &[PathBuf],
+    library: bool,
+    config: &crate::compiler_config::CompilerConfig,
+) -> anyhow::Result<std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>> {
+    let mut out = std::collections::HashMap::new();
+    if library || !path.is_file() {
+        return Ok(out);
+    }
+    for module in lone_script_files(path, wj_files, library, config)? {
+        if wj_files.contains(&module) {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(&module) else { continue };
+        let Ok((_parser, program)) = super::parse_wj_source(&module, &source) else { continue };
+        for item in &program.items {
+            if let crate::parser::Item::Struct { decl, .. } = item {
+                out.insert(decl.name.clone(), decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect());
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// `modules` reordered so a module comes after the modules it imports with `use crate::..` (a stable depth-first
 /// order: the declared order otherwise). Each file is generated from the metadata of the files already generated, so
 /// a caller generated before its callee's module sees the callee's default signatures (`push2(g.clone(), ..)`,
