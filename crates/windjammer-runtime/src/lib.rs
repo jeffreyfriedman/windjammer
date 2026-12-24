@@ -77,6 +77,7 @@ pub mod mock;
 pub mod mock_function;
 pub mod mock_interface;
 pub mod path;
+mod path_core;
 pub mod process;
 #[cfg(feature = "base")]
 pub mod property;

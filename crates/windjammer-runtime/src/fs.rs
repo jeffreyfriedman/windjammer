@@ -58,6 +58,46 @@ pub fn canonicalize<P: AsRef<Path>>(path: P) -> Result<String, String> {
     std::fs::canonicalize(path).map(|p| p.to_string_lossy().to_string()).map_err(|e| e.to_string())
 }
 
+/// The working directory
+pub fn current_dir() -> Result<String, String> {
+    crate::env::current_dir()
+}
+
+/// Join a path and a component
+pub fn join(base: &str, component: &str) -> String {
+    crate::path_core::join(base, component)
+}
+
+/// Get the file extension
+pub fn extension(path: &str) -> Option<String> {
+    crate::path_core::extension(path)
+}
+
+/// Get the file name (last component)
+pub fn file_name(path: &str) -> Option<String> {
+    crate::path_core::file_name(path)
+}
+
+/// Get the file name without its extension
+pub fn file_stem(path: &str) -> Option<String> {
+    crate::path_core::file_stem(path)
+}
+
+/// Get the parent directory
+pub fn parent(path: &str) -> Option<String> {
+    crate::path_core::parent(path)
+}
+
+/// Check if a path is absolute
+pub fn is_absolute(path: &str) -> bool {
+    crate::path_core::is_absolute(path)
+}
+
+/// Check if a path is relative
+pub fn is_relative(path: &str) -> bool {
+    crate::path_core::is_relative(path)
+}
+
 /// Change the working directory (changes what every relative path means, so it is an environment write)
 pub fn set_current_dir<P: AsRef<Path>>(path: P) -> Result<(), String> {
     crate::caps::env_write("cwd");

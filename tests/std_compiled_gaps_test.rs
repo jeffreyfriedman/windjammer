@@ -42,3 +42,33 @@ fn main() {
 "#;
     assert_eq!(verified("strings", program), "3 5 0\n[hééhééhéé] [] []\na+b+c-d\na-b\n|a|b\nhééhee\n====\n");
 }
+
+#[test]
+fn fs_path_functions_run_in_both_engines() {
+    let program = r#"use std::fs
+
+fn main() {
+    for p in ["dir/sub/file.tar.gz", "file", ".hidden", "dir/", "..", "", "/", "/abs/x.txt"] {
+        println("${p} ${fs.file_name(p):?} ${fs.file_stem(p):?} ${fs.extension(p):?} ${fs.parent(p):?} ${fs.is_absolute(p)} ${fs.is_relative(p)}")
+    }
+    println("${fs.join("dir", "file.txt")} ${fs::join("dir", "/abs")} ${fs.join("", "x")}")
+    let name = fs.file_name("a/b.txt") ?? "none"
+    println(name)
+    match fs.current_dir() {
+        Ok(d) => println("${fs.is_absolute(d)} ${fs.file_name(d) == fs.file_name(fs.join(d, ""))}"),
+        Err(e) => println(e),
+    }
+}
+"#;
+    let text = |p: Option<&std::ffi::OsStr>| p.map(|x| x.to_string_lossy().into_owned());
+    let mut expected = String::new();
+    for p in ["dir/sub/file.tar.gz", "file", ".hidden", "dir/", "..", "", "/", "/abs/x.txt"] {
+        let q = std::path::Path::new(p);
+        let parent = text(q.parent().map(|x| x.as_os_str()));
+        let (name, stem, ext) = (text(q.file_name()), text(q.file_stem()), text(q.extension()));
+        expected += &format!("{p} {name:?} {stem:?} {ext:?} {parent:?} {} {}\n", q.is_absolute(), q.is_relative());
+    }
+    let join = |a: &str, b: &str| std::path::Path::new(a).join(b).to_string_lossy().into_owned();
+    expected += &format!("{} {} {}\nb.txt\ntrue true\n", join("dir", "file.txt"), join("dir", "/abs"), join("", "x"));
+    assert_eq!(verified("fs-paths", program), expected);
+}

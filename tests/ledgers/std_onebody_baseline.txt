@@ -128,7 +128,6 @@ mime::is_audio | 44
 mime::is_image | 44
 mime::is_text | 89
 mime::is_video | 44
-path::file_name | 67
 path::glob_match | 57
 random::choice | 95
 random::float_range | 60

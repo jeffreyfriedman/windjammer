@@ -19,6 +19,9 @@ pub(crate) mod csv_core;
 // `std::strings`: one source shared with `windjammer-runtime` (crates/windjammer-runtime/src/strings_core.rs).
 #[path = "../../crates/windjammer-runtime/src/strings_core.rs"]
 pub(crate) mod strings_core;
+// The path text functions of `std::fs`, shared the same way (crates/windjammer-runtime/src/path_core.rs).
+#[path = "../../crates/windjammer-runtime/src/path_core.rs"]
+pub(crate) mod path_core;
 pub mod debugger;
 pub mod durable_rt;
 pub mod limits;

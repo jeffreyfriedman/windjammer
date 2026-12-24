@@ -55,6 +55,18 @@ impl IntoValue for usize {
     }
 }
 
+impl IntoValue for bool {
+    fn into_value(self) -> Value {
+        Value::Bool(self)
+    }
+}
+
+impl<T: IntoValue> IntoValue for Option<T> {
+    fn into_value(self) -> Value {
+        Value::option(self.map(core_value))
+    }
+}
+
 impl<T: IntoValue> IntoValue for Vec<T> {
     fn into_value(self) -> Value {
         Value::vec(self.into_iter().map(core_value).collect())
