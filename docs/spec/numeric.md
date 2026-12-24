@@ -376,6 +376,46 @@ Output:
 3.5 3
 ```
 
+## Wrapping on purpose
+
+**SPEC-NUM-028** `x.wrapping_as::<T>()` converts an integer to the integer type `T` and keeps the low bits (two's complement), whether or not the value fits: the form for hashes, checksums and bit work. `T` is spelled out, and `x` is an integer: a float, a `bool` or a `char` is refused, as is a call without `::<T>` or with an argument.
+
+<!-- example: tests/spec/numeric/SPEC-NUM-028.wj -->
+```windjammer
+struct Header {
+    kind: u8,
+    length: u32,
+}
+
+fn checksum(bytes: Vec<int>) -> u8 {
+    let mut sum = 0
+    for b in bytes {
+        sum += b * 31
+    }
+    sum.wrapping_as::<u8>()
+}
+
+fn main() {
+    let n = 300
+    println("${n.wrapping_as::<u8>()} ${n.wrapping_as::<i8>()} ${(-1).wrapping_as::<u32>()} ${(-1).wrapping_as::<u64>()}")
+    let big: u64 = 18446744073709551615
+    println("${big.wrapping_as::<int>()} ${big.wrapping_as::<i32>()} ${(n * 1000).wrapping_as::<i16>()}")
+    let small: u8 = 200
+    println("${small.wrapping_as::<int>()} ${small.wrapping_as::<i8>()} ${small.wrapping_as::<i8>().wrapping_as::<u32>()}")
+    println("${4294967297.wrapping_as::<i32>() as usize} ${n.wrapping_as::<u8>() + 1} ${n.wrapping_as::<u8>() < 50}")
+    let h = Header { kind: 259.wrapping_as::<u8>(), length: (n - 301).wrapping_as::<u32>() }
+    println("${h.kind} ${h.length} ${checksum([200, 90, 17])}")
+}
+```
+Output:
+```text
+44 44 4294967295 18446744073709551615
+-1 -1 -27680
+200 -56 4294967240
+1 45 true
+3 4294967295 45
+```
+
 ## Shifts and bit operations
 
 **SPEC-NUM-020** Shifts and bitwise operators act on the declared width: `<<` discards high bits, `>>` is arithmetic on signed and logical on unsigned types, `!` flips every bit of the width.

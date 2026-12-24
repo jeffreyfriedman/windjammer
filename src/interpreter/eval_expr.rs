@@ -292,9 +292,17 @@ impl Interpreter {
                 })))
             }
 
-            Expression::Cast { expr, type_, location } => {
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                location,
+            } => {
                 let v = self.eval(expr)?;
                 self.mark(location.as_ref());
+                if *wrapping {
+                    return self.wrapping_cast(v, type_);
+                }
                 self.cast(v, type_)
             }
 

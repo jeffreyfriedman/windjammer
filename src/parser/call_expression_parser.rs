@@ -4,6 +4,38 @@ use crate::lexer::Token;
 use crate::parser::ast::*;
 use crate::parser_impl::Parser;
 
+/// `x.wrapping_as::<T>()` (SPEC-NUM-028): a conversion that keeps the low bits on purpose. The parser owns the name,
+/// so every engine and target runs it as the cast it is.
+const WRAPPING_AS: &str = "wrapping_as";
+
+/// The integer type `T` of `x.wrapping_as::<T>()`, spelled out.
+fn wrapping_target(type_args: Option<Vec<Type>>, arguments: usize) -> Result<Type, String> {
+    let is_integer = |t: &Type| match t {
+        Type::Int | Type::Int32 | Type::Uint => true,
+        Type::Custom(name) => {
+            matches!(
+                name.as_str(),
+                "i8" | "i16"
+                    | "i32"
+                    | "i64"
+                    | "i128"
+                    | "isize"
+                    | "u8"
+                    | "u16"
+                    | "u32"
+                    | "u64"
+                    | "u128"
+                    | "usize"
+            )
+        }
+        _ => false,
+    };
+    match type_args.as_deref() {
+        Some([t]) if arguments == 0 && is_integer(t) => Ok(t.clone()),
+        _ => Err("`wrapping_as` takes the integer type to convert to and no argument: `x.wrapping_as::<u8>()`".to_string()),
+    }
+}
+
 impl Parser {
     /// Where the postfix chain must stop (docs/design/statement-boundaries.md): `(` or `[` that
     /// start a new line begin a new statement; `as` after a prefix operator's operand applies to
@@ -103,7 +135,15 @@ impl Parser {
                                     // Method call (possibly with turbofish)
                                     self.advance();
                                     let arguments = self.parse_call_rest(Some(format!(".{field}")))?;
-                                    if let Some(lowered) =
+                                    if field == WRAPPING_AS {
+                                        let type_ = wrapping_target(type_args, arguments.len())?;
+                                        self.alloc_expr(Expression::Cast {
+                                            expr,
+                                            type_,
+                                            wrapping: true,
+                                            location: name_loc,
+                                        })
+                                    } else if let Some(lowered) =
                                         self.lower_stream_method_call(expr, &field, &arguments)
                                     {
                                         lowered
@@ -387,6 +427,7 @@ impl Parser {
                     self.alloc_expr(Expression::Cast {
                         expr,
                         type_,
+                        wrapping: false,
                         location: self.current_location(),
                     })
                 }

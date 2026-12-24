@@ -1138,8 +1138,17 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
             Expression::Closure { parameters, body, .. } => self.walk_closure(expr, parameters, body),
 
-            Expression::Cast { expr, type_, .. } => {
-                self.walk_expression(expr);
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => {
+                let operand = self.walk_expression(expr);
+                if *wrapping {
+                    self.cs
+                        .add_because(Constraint::IsInteger(operand), tagged("NUM-CLASS"));
+                }
                 let result = self.cs.fresh_var();
                 let base = parser_type_to_base_type(type_);
                 if base != BaseType::Inferred {

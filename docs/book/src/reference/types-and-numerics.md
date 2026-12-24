@@ -52,7 +52,7 @@ case. `??` is right-associative and binds looser than arithmetic and tighter tha
 | unsigned | `a - b` with `b > a` is an overflow, never a wrap |
 | bit operators | the bitwise operators and the shifts apply to integers; `>>` on a signed type is arithmetic |
 | conversion | only `as`; narrowing keeps the low bits |
-| explicit wrapping | `wrapping_add`, `checked_add` (returns an option), `saturating_add` and their siblings |
+| explicit wrapping | `wrapping_add`, `checked_add` (returns an option), `saturating_add` and their siblings; `x.wrapping_as::<u8>()` for a conversion |
 
 ```wj
 // expect: 3 -3 -3 3

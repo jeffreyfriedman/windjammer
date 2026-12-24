@@ -101,9 +101,21 @@ impl Lo<'_, '_> {
                     self.binary(*op, l, r)?
                 }
             },
-            Expression::Unary { op, operand, .. } if !matches!(operand, Expression::Range { .. }) => self.unary(*op, operand)?,
-            Expression::Cast { expr, type_, .. } => {
+            Expression::Unary { op, operand, .. }
+                if !matches!(operand, Expression::Range { .. }) =>
+            {
+                self.unary(*op, operand)?
+            }
+            Expression::Cast {
+                expr,
+                type_,
+                wrapping,
+                ..
+            } => {
                 let v = self.expr(expr)?;
+                if *wrapping && !matches!(v.ty, Ty::Int(_)) {
+                    return None;
+                }
                 self.cast(v, type_)?
             }
             Expression::FieldAccess { object, field, .. } if self.struct_valued(object) => self.struct_field(object, field)?,
