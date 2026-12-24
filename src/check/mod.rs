@@ -280,15 +280,31 @@ fn resolver_errors(program: &Program) -> Checked {
 
 /// Where every bare import of the program at `path` (a file or a project directory) starts, by the same resolution as
 /// `wj check` and the interpreter: the import writer of the compiled build reads this. Files are named canonically.
+/// Reads and parses the program; a build that has parsed it already asks `import_starts_of`.
 pub fn import_starts(path: &Path) -> ImportStarts {
     let Ok(program) = Program::at(path) else {
         return Default::default();
     };
     silent(|| {
         let parsed = parse_all(&program.sources);
-        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
-        project::import_starts(&program.root, &refs)
+        let files: Vec<(&Path, &crate::parser::Program<'static>)> =
+            parsed.iter().map(|p| (Path::new(&p.file), &p.program)).collect();
+        import_starts_of(&program.root, &files)
     })
+}
+
+/// `import_starts` for the program at `root` that the caller has parsed (each file's path with its program): no file is
+/// read or parsed again. GPU shader files are not part of the program, as in `wj check`.
+pub fn import_starts_of(
+    root: &Path,
+    files: &[(&Path, &crate::parser::Program<'static>)],
+) -> ImportStarts {
+    let code: Vec<(&Path, &crate::parser::Program<'static>)> = files
+        .iter()
+        .filter(|(_, program)| !project::is_shader_program(program))
+        .copied()
+        .collect();
+    silent(|| project::import_starts(root, &code))
 }
 
 /// The `WJ0194` diagnostics (a name used through a module that does not re-export it, ADR-0040) of the program at

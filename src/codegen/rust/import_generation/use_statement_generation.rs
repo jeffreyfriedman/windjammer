@@ -321,12 +321,8 @@ impl CodeGenerator<'_> {
             } else if is_actual_module_file {
                 format!("{}use {}::{} as {};\n", pub_prefix, self.sibling_module_scope(), rust_path, alias_name)
             } else {
-                format!(
-                    "{}use {} as {};\n",
-                    pub_prefix,
-                    self.path_with_its_root(path, rust_path),
-                    alias_name
-                )
+                let rooted = self.path_with_its_root(path, rust_path);
+                format!("{}use {} as {};\n", pub_prefix, rooted, alias_name)
             }
         } else if rust_path.ends_with("::*") {
             format!("{}use {};\n", pub_prefix, rust_path)

@@ -234,7 +234,8 @@ pub(super) fn declared_module_output(
 }
 
 /// The generator of `file` learns its source, and the extension traits (methods added to a dependency's type) the files
-/// of this build declare with the module each is in, so they answer in every module as in a project build.
+/// of this build declare with the module each is in, so they answer in every module as in a project build. `import_starts`
+/// is where the bare imports of the build's files start (`check::import_starts_of`).
 pub(super) fn set_file(
     codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
     file: &Path,
@@ -242,12 +243,13 @@ pub(super) fn set_file(
     wj_files: &[PathBuf],
     library: bool,
     config: &crate::compiler_config::CompilerConfig,
+    import_starts: &crate::check::ImportStarts,
 ) -> anyhow::Result<()> {
     use crate::codegen::rust::extension_trait_lowering::{
         file_extension_traits, has_inherent_impl,
     };
     codegen.set_source_file(file);
-    codegen.set_import_starts(crate::check::import_starts(path).of_file(file));
+    codegen.set_import_starts(import_starts.of_file(file));
     let deps = crate::module_system::project::find_manifest_dir(path)
         .map(|dir| crate::module_system::project::dependency_crate_names(&dir))
         .unwrap_or_default();
@@ -396,4 +398,34 @@ pub(crate) fn parse_lone_script(
 /// leave them in `_mod_items.rs`, which nothing merges without a `--library` build.
 pub(super) fn is_lone_module_root(library: bool, path: &Path, wj_files: &[PathBuf]) -> bool {
     !library && path.is_dir() && matches!(wj_files, [only] if only.file_name().is_some_and(|n| n == "mod.wj"))
+}
+
+/// A file of a single-file build with the parser and the program it parsed to.
+pub(super) type ParsedLoneFile = (PathBuf, crate::parser::Parser, crate::parser::Program<'static>);
+
+/// Every file of a single-file build (`lone_script_files`), parsed once (`parse_lone_script`).
+pub(super) fn parse_lone_script_files(
+    path: &Path,
+    wj_files: &[PathBuf],
+    library: bool,
+    config: &crate::compiler_config::CompilerConfig,
+) -> anyhow::Result<Vec<ParsedLoneFile>> {
+    let mut parsed = Vec::new();
+    for file in lone_script_files(path, wj_files, library, config)? {
+        let source = std::fs::read_to_string(&file)?;
+        let (parser, program) = parse_lone_script(&file, &source, path, wj_files, library, config)?;
+        parsed.push((file, parser, program));
+    }
+    Ok(parsed)
+}
+
+/// Where every bare import of the build's files starts (`check::import_starts_of`), read from the programs the build
+/// parsed: nothing is read or parsed again.
+pub(super) fn import_starts_of_files(
+    path: &Path,
+    parsed: &[ParsedLoneFile],
+) -> crate::check::ImportStarts {
+    let files: Vec<(&Path, &crate::parser::Program<'static>)> =
+        parsed.iter().map(|(file, _, program)| (file.as_path(), program)).collect();
+    crate::check::import_starts_of(path, &files)
 }

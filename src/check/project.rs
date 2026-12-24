@@ -13,7 +13,12 @@ use std::path::Path;
 /// GPU shader files (`@vertex` / `@fragment` / `@compute`) use WGSL built-ins and are compiled by
 /// the shader pipeline, not the Rust one; the build skips them and so do the semantic checks.
 pub(super) fn is_shader(p: &Parsed) -> bool {
-    p.program.items.iter().any(|i| match i {
+    is_shader_program(&p.program)
+}
+
+/// `is_shader` of a program that is already parsed.
+pub(super) fn is_shader_program(program: &crate::parser::Program<'_>) -> bool {
+    program.items.iter().any(|i| match i {
         crate::parser::Item::Function { decl, .. } => decl
             .decorators
             .iter()
@@ -136,14 +141,37 @@ pub fn run(root: &Path, all: &[Parsed], out: &mut Vec<Diagnostic>, mut memo: Opt
 
 /// The module path of every file: where the program puts it when a file is checked (`placement.rs`), else relative to the
 /// package's source root (`src/shapes.wj` is module `shapes` whether the check starts at the package root or at `src`).
-fn module_paths(root: &Path, base: &Path, parsed: &[&Parsed]) -> Vec<Vec<String>> {
-    let files: Vec<(&Path, &crate::parser::Program<'static>)> = parsed.iter().map(|p| (Path::new(&p.file), &p.program)).collect();
-    super::placement::module_paths(root, &files)
-        .unwrap_or_else(|| parsed.iter().map(|p| resolve::module_path_from_file(base, Path::new(&p.file))).collect())
+fn module_paths(
+    root: &Path,
+    base: &Path,
+    files: &[(&Path, &crate::parser::Program<'static>)],
+) -> Vec<Vec<String>> {
+    super::placement::module_paths(root, files).unwrap_or_else(|| {
+        files
+            .iter()
+            .map(|(file, _)| resolve::module_path_from_file(base, file))
+            .collect()
+    })
 }
 
 /// Name resolution of every file, the directory the modules are found in, and the files' module paths.
 fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedProgram<'a>, std::path::PathBuf, Vec<Vec<String>>) {
+    let files: Vec<(&Path, &'a crate::parser::Program<'static>)> = parsed
+        .iter()
+        .map(|p| (Path::new(&p.file), &p.program))
+        .collect();
+    resolve_programs(root, &files)
+}
+
+/// `resolve_files` over programs that are already parsed (the files' paths with their programs).
+fn resolve_programs<'a>(
+    root: &Path,
+    files: &[(&Path, &'a crate::parser::Program<'static>)],
+) -> (
+    resolve::ResolvedProgram<'a>,
+    std::path::PathBuf,
+    Vec<Vec<String>>,
+) {
     let package_src = root.join("src");
     let base = if root.is_file() {
         root.parent().unwrap_or(root)
@@ -152,15 +180,24 @@ fn resolve_files<'a>(root: &Path, parsed: &[&'a Parsed]) -> (resolve::ResolvedPr
     } else {
         root
     };
-    let paths = module_paths(root, base, parsed);
+    let paths = module_paths(root, base, files);
     let inputs: Vec<ParsedFile<'_>> =
-        parsed.iter().zip(&paths).map(|(p, module)| ParsedFile::new(module.clone(), Path::new(&p.file).to_path_buf(), &p.program)).collect();
+        files
+            .iter()
+            .zip(&paths)
+            .map(|((file, program), module)| {
+                ParsedFile::new(module.clone(), file.to_path_buf(), *program)
+            })
+            .collect();
     (resolve::resolve_program(&inputs), base.to_path_buf(), paths)
 }
 
 /// Where every bare import of the program at `root` starts, by the resolution `wj check` runs (files named canonically).
-pub(super) fn import_starts(root: &Path, parsed: &[&Parsed]) -> resolve::ImportStarts {
-    let (r, _, _) = resolve_files(root, parsed);
+pub(super) fn import_starts(
+    root: &Path,
+    files: &[(&Path, &crate::parser::Program<'static>)],
+) -> resolve::ImportStarts {
+    let (r, _, _) = resolve_programs(root, files);
     resolve::import_starts(&r, &manifest_deps(root))
         .renamed(|f| f.canonicalize().unwrap_or_else(|_| f.to_path_buf()))
 }
