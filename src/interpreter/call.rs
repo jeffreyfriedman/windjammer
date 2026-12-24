@@ -1410,3 +1410,25 @@ impl Interpreter {
     }
 }
 
+#[cfg(test)]
+mod crate_call_trap_tests {
+    use super::super::loader;
+    use super::super::project::LoadedFile;
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A package that depends on the Rust crate `regex` but makes no call into it. A path with the crate's name as its head
+    /// (`regex::compile`) is not a crate call here, so `crate_call_unserved` must say no. The earlier crate-name predicate
+    /// (first path segment equals a dependency name, and the host does not serve it) answered yes for exactly this path, so
+    /// this test fails on it; the std-call test in `tests/rust_crate_interop.rs` cannot, because `use std::regex` makes the
+    /// builtin path `std::regex::compile`, whose head is `std`. Only the load's `UnservedKind::CrateCall` record decides now.
+    #[test]
+    fn a_path_named_like_a_crate_dependency_is_not_a_crate_call_unless_the_load_recorded_it() {
+        let program = loader::parse_source("fn main() {\n    println(\"hi\")\n}\n", "main.wj").expect("parse");
+        let file = LoadedFile { module_path: Vec::new(), file: PathBuf::from("main.wj"), program: Box::leak(Box::new(program)) };
+        let mut it = Interpreter::new();
+        it.load_sources(vec![file], Vec::new(), vec!["regex".to_string()]).expect("load");
+        assert!(it.unserved_calls.is_empty(), "the program calls nothing in the crate");
+        assert!(!it.crate_call_unserved("regex::compile"), "no recorded crate call, so no trap");
+    }
+}
