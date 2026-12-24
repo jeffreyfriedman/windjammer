@@ -15,7 +15,7 @@
 //! `av: Vec<f64>` emitted `av[(((i * cols) as f64 + j) as f64) as usize]`. The push
 //! argument expects an `f64` element, and that expectation leaked into the index
 //! position, whose operands are `int`. An index is a position, never the element's value.
-//! Dogfooding source: [consumer] adapters/cpu (`run_loop` scan slices).
+//! Dogfooding source: a downstream compute project adapters/cpu (`run_loop` scan slices).
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;

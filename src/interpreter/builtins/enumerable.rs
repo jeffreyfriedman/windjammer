@@ -14,8 +14,9 @@ fn count(n: i128) -> Value {
     Value::typed(n, IntTy::I64)
 }
 
+/// A `Map` result is a `HashMap`, as in the runtime: key order by default, permuted by `--hash-seed`.
 fn map_of(m: BTreeMap<Key, Value>) -> Value {
-    Value::btree_map(m)
+    Value::hash_map(m)
 }
 
 /// Calls the key closure on every item, in order.

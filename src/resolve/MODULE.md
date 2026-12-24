@@ -15,7 +15,8 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 
 ## Pipeline (files)
 1. `collect.rs` - allocate defs, module scopes, impls, bodies.
-2. `lookup.rs`  - scope lookup (items, `use`, alias, glob, `pub use`, `crate/self/super`), impl linking.
+2. `lookup.rs`  - scope lookup (items, `use`, alias, glob, `pub use`, `crate/self/super`), impl linking. A glob of an external crate (`use std::*`) binds its members, never the extern prelude's roots (`std`, `core`, `alloc`); a type alias's members are its target's, an external target included (`type F = std::fs::File`: `F::open` is `std::fs::File::open`).
+   `meanings.rs` - everything a path can mean, std included, for the std path check: a module's own names hide its globs, a glob brings in what every module it reaches has, and a std glob what std declares.
 3. `paths.rs`   - callee paths: `f`, `mod::f`, `Type::assoc`, `Self::assoc`, `Trait::m`, `Enum::V`.
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.
 5. `visibility.rs` - Rust's privacy rule (`private_uses`): a private item called, imported (`use`) or re-exported (`pub use`) outside its module and that module's descendants. The one check `wj check`, `wj build` and the interpreter share (WJ0019).
@@ -41,7 +42,7 @@ Owns: identity and lexical resolution. Never decides: types of expressions, owne
 `crate::parser::ast`, `crate::source_map`. Not `analyzer`, `codegen`, `compiler`.
 
 ## Entry points
-`resolve_program`, `module_path_from_file`; driver hook: `compiler::resolve_project_shadow`.
+`resolve_program`, `module_path_from_file`; `collect_scopes` (the module scopes alone, for a pass that resolves paths as written, such as `check::std_calls`; `Collected::module_at`, `child_module_named` place a file or a `mod` in them); driver hook: `compiler::resolve_project_shadow`.
 
 ## Testing
 `cargo test --release --test all resolve_` (core, imports, fixtures, shadow). Shadow diffs:
