@@ -1,2 +1,8 @@
+# Every text file is LF in every checkout, also on Windows with core.autocrlf: tests, docs gates, scripts and embedded
+# sources are read byte for byte (golden files, `contains("...\n")`, README samples). text=auto leaves real binaries
+# (e.g. .gz) alone. Gate: tests/gitattributes_fixture_eol_test.rs
+* text=auto eol=lf
 bench/interp/probes/** text eol=lf
 templates/** text eol=lf
+# The lexer must see CRLF in this file: keep its stored bytes untouched.
+tests/diagnostics_oracle/lex_crlf_error.wj -text
