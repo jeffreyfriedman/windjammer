@@ -98,10 +98,21 @@ pub fn file_url(path: &Path) -> String {
     url
 }
 
-/// `path` spelled for a TOML basic string ("...") in a generated `wj.toml` or `Cargo.toml`: forward slashes and no verbatim
-/// prefix. A Windows `C:\Users\...` path written raw makes `\U` an escape, so the manifest fails to parse or points elsewhere.
-/// A no-op on Unix.
-pub fn path_to_toml_string(path: &Path) -> String {
+/// `path` with forward slashes and no verbatim prefix: the spelling that survives being written into a TOML basic string or
+/// a Windjammer string literal, where a raw `C:\Users\...` makes `\U` an escape. A no-op on Unix.
+fn forward_slashes(path: &Path) -> String {
     let text = path.display().to_string();
     text.strip_prefix(r"\\?\").unwrap_or(&text).replace('\\', "/")
+}
+
+/// `path` spelled for a TOML basic string ("...") in a generated `wj.toml` or `Cargo.toml`.
+pub fn path_to_toml_string(path: &Path) -> String {
+    forward_slashes(path)
+}
+
+/// `path` spelled to sit between the quotes of a Windjammer string literal in generated source: forward slashes, then the
+/// characters the lexer reads specially in a string escaped (`"` as `\"`, and `$` as `$$` since `${` starts an interpolation).
+/// Only those two need it: the lexer's other escapes start with the `\` that is already gone, and a bare `{` is plain text.
+pub fn path_to_wj_string_literal(path: &Path) -> String {
+    forward_slashes(path).replace('"', "\\\"").replace('$', "$$")
 }
