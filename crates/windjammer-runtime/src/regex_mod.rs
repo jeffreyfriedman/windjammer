@@ -46,7 +46,7 @@ pub fn escape(text: &str) -> String {
     regex::escape(text)
 }
 
-/// Check if pattern matches string (compiles regex each time - use new() for better performance)
+/// Check if pattern matches string (compiles regex each time - use compile() for better performance)
 pub fn is_match(pattern: &str, text: &str) -> Result<bool, String> {
     let re = Regex::new(pattern).map_err(|e| e.to_string())?;
     Ok(re.is_match(text))
