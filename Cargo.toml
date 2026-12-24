@@ -453,11 +453,17 @@ path = "tests/effects_compiled_test.rs"
 name = "caps_internal"
 path = "tests/caps_internal_test.rs"
 
-# Reads decide on the open file; checked-only names are stale for at most the TTL (stress against a swapped link)
+# Reads and writes decide on the open file or directory (stress against a swapped link)
 #   cargo test --release --test effects_fd_verify
 [[test]]
 name = "effects_fd_verify"
 path = "tests/effects_fd_verify_test.rs"
+
+# Checked-only names are stale for at most the decision cache's TTL, on a clock the test moves (its own copy: see the file)
+#   cargo test --release --test effects_decision_ttl
+[[test]]
+name = "effects_decision_ttl"
+path = "tests/effects_decision_ttl_test.rs"
 
 # Every OS-touching runtime function reaches a capability check (ADR-0021)
 #   cargo test --release --test effects_runtime_audit
