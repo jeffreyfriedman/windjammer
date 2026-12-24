@@ -5,6 +5,7 @@
 use super::collect::{base_type_name, Collected};
 use super::def::{Def, DefId, DefKind};
 use super::uses::Binding;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ns {
@@ -25,6 +26,16 @@ const MAX_ALIAS_DEPTH: u8 = 8;
 
 /// The crate roots of the extern prelude: in scope everywhere, and members of no external module.
 pub(super) const EXTERN_ROOTS: &[&str] = &["std", "core", "alloc"];
+
+/// A glob of an external crate (`use krate::module::*`, `glob` its path) never supplies the head of an extern crate
+/// path: not a crate the program declares (`crates`, [`Collected::declared_crates`]: `std`, `core`, `alloc`, every
+/// dependency and the program's own library name), and not the glob's own head (`krate`, declared or not).
+/// `use std::*` binds `fs`, never `std` itself, and `use a::m::*` makes neither `a` nor `b` a member of `m` (a
+/// same-named item there is E0659 in Rust). Decided by declaration, never by what the crate holds: the one rule for
+/// `lookup_globs` and `Meanings`.
+pub(super) fn glob_withholds(glob: &[String], name: &str, crates: &HashSet<String>) -> bool {
+    crates.contains(name) || glob.first().map(String::as_str) == Some(name)
+}
 
 pub(super) fn accepts(def: &Def, ns: Ns) -> bool {
     match ns {
@@ -192,9 +203,7 @@ impl<'a> Collected<'a> {
             for target in self.resolve_use_path(module, &u.segments, Ns::Type, guard) {
                 match target {
                     Found::Def(d) => out.extend(self.member(d, name, ns, guard, 0)),
-                    // an external crate does not export the extern prelude's crate roots: `use std::*` binds `fs`, never
-                    // `std` itself (else the glob's own head would resolve through it, to `std::std`)
-                    Found::External(p) if !EXTERN_ROOTS.contains(&name) => external_glob = Some(p),
+                    Found::External(p) if !glob_withholds(&p, name, &self.declared_crates) => external_glob = Some(p),
                     Found::External(_) => {}
                 }
             }
@@ -359,8 +368,109 @@ impl<'a> Collected<'a> {
 }
 
 impl<'a> Collected<'a> {
+    /// Add crate names to [`Self::declared_crates`] (`-` spelled `_` already, as the manifest's crate names are).
+    pub fn declare_crates<S: Into<String>>(&mut self, names: impl IntoIterator<Item = S>) {
+        self.declared_crates.extend(names.into_iter().map(Into::into));
+    }
+
     /// Resolve a qualified path whose last segment is in the value namespace.
     pub fn lookup_path_value(&self, module: DefId, segs: &[String]) -> Vec<Found> {
         self.resolve_use_path(module, segs, Ns::Value, &mut Vec::new())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Found;
+    use crate::lexer::Lexer;
+    use crate::parser::Parser;
+    use crate::resolve::{resolve_program_script, ParsedFile, ResolvedProgram};
+
+    /// The program of `(module, text)` files, resolved with `extern_crates` declared (not mounted) and `own` its
+    /// library name.
+    fn program(files: &[(&str, &str)], extern_crates: &[&str], own: Option<&str>) -> ResolvedProgram<'static> {
+        let parsed: Vec<ParsedFile<'static>> = files
+            .iter()
+            .map(|(module, text)| {
+                let parser = Box::leak(Box::new(Parser::new(Lexer::new(text).tokenize_with_locations())));
+                let program = Box::leak(Box::new(parser.parse().expect("parse")));
+                ParsedFile::new(split(module), format!("{module}.wj").into(), program)
+            })
+            .collect();
+        let extern_crates: Vec<String> = extern_crates.iter().map(|c| c.to_string()).collect();
+        resolve_program_script(&parsed, &[], &extern_crates, own, false)
+    }
+
+    fn split(path: &str) -> Vec<String> {
+        path.split("::").filter(|s| !s.is_empty()).map(str::to_string).collect()
+    }
+
+    /// What `path`, a value written at the program root, resolves to through `Collected` (`lookup_globs` for its head):
+    /// `def <path>` for the program's definitions, the full path for one outside of it.
+    fn at(rp: &ResolvedProgram<'_>, path: &str) -> Vec<String> {
+        let c = &rp.collected;
+        let found = c.lookup_path_value(c.root, &split(path));
+        found
+            .iter()
+            .map(|f| match f {
+                Found::Def(d) => format!("def {}", c.defs.get(*d).path),
+                Found::External(p) => p.join("::"),
+            })
+            .collect()
+    }
+
+    /// The glob's own head is not supplied by the glob, declared or not: the reported doubled path
+    /// `windjammer_runtime::test::windjammer_runtime::test::..`.
+    // Must-fail: drop the own-head clause of `glob_withholds` and the head becomes
+    // `windjammer_runtime::test::windjammer_runtime`.
+    #[test]
+    fn an_external_glob_does_not_supply_its_own_head() {
+        let rp = program(&[("", "use windjammer_runtime::test::*\n")], &[], None);
+        assert_eq!(at(&rp, "windjammer_runtime::test::assert_eq"), ["windjammer_runtime::test::assert_eq"]);
+        assert_eq!(at(&rp, "assert_eq"), ["windjammer_runtime::test::assert_eq"]);
+    }
+
+    /// Another declared crate is not a member of a crate module's glob: `b::f` under `use a::m::*` is `b::f`.
+    // Must-fail: leave the declared set out of `glob_withholds` and this is `a::m::b::f`.
+    #[test]
+    fn an_external_glob_does_not_supply_another_declared_crate() {
+        let rp = program(&[("", "use a::m::*\n")], &["a", "b"], None);
+        assert_eq!(at(&rp, "b::f"), ["b::f"]);
+        assert_eq!(at(&rp, "g"), ["a::m::g"]);
+    }
+
+    /// A Rust-crate dependency the manifest declares (not mounted as sources) beside a runtime glob.
+    // Must-fail: leave the interpreter's Rust crates out of `declared_crates` and this is
+    // `windjammer_runtime::test::serde_json::from_str`.
+    #[test]
+    fn a_dependency_head_is_not_supplied_by_a_runtime_glob() {
+        let rp = program(&[("", "use windjammer_runtime::test::*\n")], &["serde_json"], None);
+        assert_eq!(at(&rp, "serde_json::from_str"), ["serde_json::from_str"]);
+        assert_eq!(at(&rp, "serde_json::value::Value"), ["serde_json::value::Value"]);
+    }
+
+    /// The package's own library name under an external glob still names the program root.
+    // Must-fail: leave `own_name` out of `declared_crates` and this is `helper::m::app::f`.
+    #[test]
+    fn the_own_library_name_is_not_supplied_by_an_external_glob() {
+        let rp = program(&[("", "use helper::m::*\npub fn f() -> int { 1 }\n")], &[], Some("app"));
+        assert_eq!(at(&rp, "app::f"), ["def f"]);
+    }
+
+    /// The extern prelude's roots are declared crates too: `std::fs::read` under a crate's glob is std's.
+    #[test]
+    fn std_is_not_supplied_by_an_external_glob() {
+        let rp = program(&[("", "use helper::m::*\n")], &[], None);
+        assert_eq!(at(&rp, "std::fs::read"), ["std::fs::read"]);
+        assert_eq!(at(&rp, "core::mem::swap"), ["core::mem::swap"]);
+    }
+
+    /// A glob of a module of the program still supplies its names, a module named like a declared crate included.
+    #[test]
+    fn a_local_glob_still_resolves_its_names() {
+        let own = "pub fn f() -> int { 1 }\npub mod b {\n    pub fn g() -> int { 1 }\n}\n";
+        let rp = program(&[("", "mod own\nuse own::*\n"), ("own", own)], &["b"], None);
+        assert_eq!(at(&rp, "f"), ["def own::f"]);
+        assert_eq!(at(&rp, "b::g"), ["def own::b::g"]);
     }
 }

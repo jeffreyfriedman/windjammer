@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::collect::Collected;
 use super::def::{DefId, DefKind};
-use super::lookup::{accepts, Found, Ns, EXTERN_ROOTS};
+use super::lookup::{accepts, glob_withholds, Found, Ns};
 use super::uses::Binding;
 
 type Key = (DefId, String, Ns);
@@ -45,8 +45,6 @@ struct Name {
 pub struct Meanings<'c, 'a> {
     scopes: &'c Collected<'a>,
     judge: Judge,
-    /// The crates a path can start with besides std's. Their names are not known here.
-    crates: &'c HashSet<String>,
     /// What the globs of each module import from.
     globs: HashMap<DefId, Vec<Found>>,
     /// A glob was not followed to its end, so any answer could miss something.
@@ -83,8 +81,11 @@ fn has_def(found: &[Found]) -> bool {
 }
 
 impl<'c, 'a> Meanings<'c, 'a> {
-    pub fn new(scopes: &'c Collected<'a>, crates: &'c HashSet<String>, judge: Judge) -> Self {
-        let mut meanings = Meanings { scopes, judge, crates, globs: HashMap::new(), given_up: false, answers: RefCell::default() };
+    /// The crates a path can start with are `scopes`' declared ones ([`Collected::declared_crates`]); their names
+    /// are not known here.
+    pub fn new(scopes: &'c Collected<'a>, judge: Judge) -> Self {
+        let mut meanings =
+            Meanings { scopes, judge, globs: HashMap::new(), given_up: false, answers: RefCell::default() };
         meanings.follow_globs();
         meanings
     }
@@ -170,7 +171,7 @@ impl<'c, 'a> Meanings<'c, 'a> {
                 add(&mut guessed, at_root.guessed);
             }
         }
-        let is_crate = EXTERN_ROOTS.contains(&first.as_str()) || self.crates.contains(first);
+        let is_crate = self.scopes.declared_crates.contains(first);
         if cur.is_empty() && !is_crate {
             if asked.known_only {
                 return Vec::new();
@@ -290,8 +291,8 @@ impl<'c, 'a> Meanings<'c, 'a> {
                         }
                     }
                     Found::Def(d) => add(&mut found, self.member(*d, name, ns, asked)),
-                    // an external crate does not export the crate roots of the extern prelude (`lookup_globs`)
-                    Found::External(_) if EXTERN_ROOTS.contains(&name) => {}
+                    // an external crate's glob does not supply a crate head (`glob_withholds`)
+                    Found::External(p) if glob_withholds(p, name, &self.scopes.declared_crates) => {}
                     Found::External(p) => {
                         let mut path = p.clone();
                         path.push(name.to_string());
@@ -345,10 +346,8 @@ mod tests {
         }
     }
 
-    /// What `path` in `module` can reach outside of the program, and whether the program has it, for a program of
-    /// `(module, text)`.
-    fn meanings(files: &[(&str, String)], module: &str, path: &str) -> (Vec<String>, bool) {
-        let split = |p: &str| p.split("::").filter(|s| !s.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    /// The scopes of a program of `(module, text)` files, its declared crates `declared` (std's roots besides).
+    fn scopes_of(files: &[(&str, String)], declared: &[&str]) -> Collected<'static> {
         let parsed: Vec<ParsedFile<'static>> = files
             .iter()
             .map(|(module, text)| {
@@ -357,11 +356,81 @@ mod tests {
                 ParsedFile::new(split(module), format!("{module}.wj").into(), program)
             })
             .collect();
-        let scopes = collect_scopes(&parsed);
+        let mut scopes = collect_scopes(&parsed);
+        scopes.declare_crates(declared.iter().copied());
+        scopes
+    }
+
+    fn split(path: &str) -> Vec<String> {
+        path.split("::").filter(|s| !s.is_empty()).map(str::to_string).collect()
+    }
+
+    /// What `path` in `module` can reach outside of the program, and whether the program has it, for a program of
+    /// `(module, text)` that declares the crate `helper`.
+    fn meanings(files: &[(&str, String)], module: &str, path: &str) -> (Vec<String>, bool) {
+        let scopes = scopes_of(files, &["helper"]);
         let module = scopes.module_at(&split(module)).expect("module");
-        let found = Meanings::new(&scopes, &HashSet::from(["helper".to_string()]), small_std).of_path(module, &split(path)).expect("short enough");
+        let found = Meanings::new(&scopes, small_std).of_path(module, &split(path)).expect("short enough");
         let outside = found.iter().filter_map(|f| if let Found::External(p) = f { Some(p.join("::")) } else { None });
         (outside.collect(), has_def(&found))
+    }
+
+    /// `small_std`, and a crate module `helper::m` that declares every name: what its glob would supply is then found,
+    /// not guessed, so that only `glob_withholds` keeps a crate head out of it.
+    fn helper_declares_all(path: &[String]) -> Outside {
+        match path.split_first() {
+            Some((root, [m, ..])) if root == "helper" && m == "m" => Outside::Declared,
+            _ => small_std(path),
+        }
+    }
+
+    /// Every meaning of `path` at the root of `scopes`, exactly: `def <path>` for the program's, the full path for
+    /// others.
+    fn exact(scopes: &Collected<'_>, path: &str) -> Vec<String> {
+        let meanings = Meanings::new(scopes, helper_declares_all);
+        let found = meanings.of_path(scopes.root, &split(path)).expect("short enough");
+        found
+            .iter()
+            .map(|f| match f {
+                Found::Def(d) => format!("def {}", scopes.defs.get(*d).path),
+                Found::External(p) => p.join("::"),
+            })
+            .collect()
+    }
+
+    /// The glob's own head, a crate the program does not declare, is not a member of the glob.
+    // Must-fail: drop the own-head clause of `glob_withholds` and this is `helper::m::helper::m::g`.
+    #[test]
+    fn an_external_glob_does_not_supply_its_own_head() {
+        let scopes = scopes_of(&files(&[("", "use helper::m::*\n")]), &[]);
+        assert_eq!(exact(&scopes, "helper::m::g"), ["helper::m::g"]);
+        assert_eq!(exact(&scopes, "g"), ["helper::m::g"]);
+    }
+
+    /// Another declared crate is not a member of a crate module's glob.
+    // Must-fail: leave the declared set out of `glob_withholds` and this is `helper::m::other::f`.
+    #[test]
+    fn an_external_glob_does_not_supply_another_declared_crate() {
+        let scopes = scopes_of(&files(&[("", "use helper::m::*\n")]), &["other"]);
+        assert_eq!(exact(&scopes, "other::f"), ["other::f"]);
+        assert_eq!(exact(&scopes, "std::disk::open"), ["std::disk::open"]);
+    }
+
+    /// The package's own library name under an external glob names the program root.
+    // Must-fail: leave the own name out of the declared set and this is `helper::m::app::f`.
+    #[test]
+    fn the_own_library_name_is_not_supplied_by_an_external_glob() {
+        let mut scopes = scopes_of(&files(&[("", "use helper::m::*\npub fn f() -> int { 1 }\n")]), &["app"]);
+        scopes.own_name = Some("app".to_string());
+        assert_eq!(exact(&scopes, "app::f"), ["def f"]);
+    }
+
+    /// A glob of the program still supplies the names of its module.
+    #[test]
+    fn a_local_glob_still_resolves_its_names() {
+        let program = files(&[("", "mod own\nuse crate::own::*\n"), ("own", "pub fn f() -> int { 1 }\n")]);
+        let scopes = scopes_of(&program, &["own"]);
+        assert_eq!(exact(&scopes, "f"), ["def own::f"]);
     }
 
     fn files(texts: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
