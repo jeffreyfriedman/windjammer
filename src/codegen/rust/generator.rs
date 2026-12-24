@@ -362,6 +362,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) output_root: Option<std::path::PathBuf>,
     /// Root of the source module tree the generated tree mirrors, named by the driver.
     pub(crate) module_source_root: Option<std::path::PathBuf>,
+    /// Where each bare import of the file being generated starts, as name resolution decides it (by the path as written).
+    pub(crate) import_starts: std::collections::HashMap<String, crate::resolve::ImportStart>,
     /// Maps locally defined type names to Rust module paths (multiple entries when names collide).
     pub(crate) type_defining_modules: std::collections::HashMap<String, Vec<Vec<String>>>,
     /// `(parent_module, symbol)` → child module segment defining that symbol (multipass FFI layout).
@@ -618,6 +620,7 @@ impl<'ast> CodeGenerator<'ast> {
             library_source_root: None,
             output_root: None,
             module_source_root: None,
+            import_starts: std::collections::HashMap::new(),
             global_signature_registry: None,
             type_defining_modules: std::collections::HashMap::new(),
             extern_submodule_qualifiers: std::collections::HashMap::new(),

@@ -247,6 +247,7 @@ pub(super) fn set_file(
         file_extension_traits, has_inherent_impl,
     };
     codegen.set_source_file(file);
+    codegen.set_import_starts(crate::check::import_starts(path).of_file(file));
     let deps = crate::module_system::project::find_manifest_dir(path)
         .map(|dir| crate::module_system::project::dependency_crate_names(&dir))
         .unwrap_or_default();

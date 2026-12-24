@@ -49,3 +49,16 @@ pub(super) fn crate_partial_eq_types(
     g.collect_partial_eq_types_all(&all);
     (g.partial_eq_types_snapshot(), g.crate_derive_facts_snapshot())
 }
+
+/// Where the file's code is written (the Rust file, the output root, the source root it mirrors), the source file itself
+/// and where its bare imports start, as name resolution decides (`crate::check::import_starts`).
+pub(super) fn place_file(
+    codegen: &mut CodeGenerator<'_>,
+    file: &std::path::Path,
+    (output_file, output_root, source_root): (&std::path::Path, &std::path::Path, &std::path::Path),
+    import_starts: &crate::check::ImportStarts,
+) {
+    codegen.set_output_position(output_file, output_root, source_root);
+    codegen.set_source_file(file);
+    codegen.set_import_starts(import_starts.of_file(file));
+}

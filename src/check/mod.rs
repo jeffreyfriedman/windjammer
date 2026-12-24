@@ -42,6 +42,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+pub use crate::resolve::ImportStarts;
 pub use fix::{apply_fixes, FixOutcome};
 
 #[derive(Debug, Clone)]
@@ -275,6 +276,17 @@ fn resolver_errors(program: &Program) -> Checked {
         ) || d.message.starts_with(project::UNKNOWN_MODULE)
     });
     program.checked(finish(found))
+}
+
+/// Where every bare import of the program at `path` (a file or a project directory) starts, by the same resolution as
+/// `wj check` and the interpreter: the import writer of the compiled build reads this. Files are named canonically.
+pub fn import_starts(path: &Path) -> ImportStarts {
+    let Ok(program) = Program::at(path) else { return Default::default() };
+    silent(|| {
+        let parsed = parse_all(&program.sources);
+        let refs: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+        project::import_starts(&program.root, &refs)
+    })
 }
 
 /// The `WJ0194` diagnostics (a name used through a module that does not re-export it, ADR-0040) of the program at

@@ -273,3 +273,29 @@ fn a_compiled_run_refuses_a_call_into_a_module_that_is_not_imported() {
     let (_, _, text) = wj(&dir, &["check", "."]);
     assert!(!text.contains("cannot find module"), "the body imports it:\n{text}");
 }
+
+/// A folder at the source root that holds no module (assets, shaders) is not a module of the program: a renamed import
+/// of the package of that name means the package in `wj check`, in both engines and in the generated Rust.
+// Must-fail: with the import writer deciding by the folder on disk, the build writes `use crate::one as o` and the
+// compiled run does not build.
+#[test]
+fn a_folder_that_is_no_module_does_not_hide_a_package() {
+    let dir = program(
+        "folder-not-module",
+        &[
+            ("wj.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\none = { path = \"one\" }\n"),
+            ("src/main.wj", "mod user\nfn main() { println(user::go()) }\n"),
+            ("src/user.wj", "use one as o\npub fn go() -> string { o::get() }\n"),
+            ("src/one/shade.wgsl", "// not a module\n"),
+            ("one/wj.toml", "[package]\nname = \"one\"\nversion = \"0.1.0\"\n"),
+            ("one/src/lib.wj", "pub fn get() -> string { \"package\" }\n"),
+        ],
+    );
+    let (ok, _, text) = wj(&dir, &["check", "src"]);
+    assert!(ok, "{text}");
+    let (ok, _, text) = wj(&dir, &["build", "src/main.wj", "--no-cargo", "-o", "out"]);
+    assert!(ok, "{text}");
+    let user = std::fs::read_to_string(dir.join("out/user.rs")).unwrap();
+    assert!(user.contains("use one as o;") && !user.contains("crate::one"), "the import names the package:\n{user}");
+    prints(&dir, "src/main.wj", &["package"]);
+}

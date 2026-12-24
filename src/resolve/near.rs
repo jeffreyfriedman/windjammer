@@ -11,7 +11,8 @@ use super::lookup::{Found, EXTERN_ROOTS};
 use super::uses::{Binding, UseDecl};
 use super::ResolvedProgram;
 use crate::source_map::Location;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// Error code of an import whose first word names two modules.
 pub const UNCLEAR_IMPORT: &str = "WJ0225";
@@ -171,6 +172,83 @@ impl Collected<'_> {
         };
         Some(UnclearImport { head: head.clone(), near: self.path_in_crate(near), other, location: &u.location })
     }
+}
+
+/// Where a bare import starts: what the compiled build writes it from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportStart {
+    /// A module or item of the program's own crate: its path from the crate root (`one`, `a::one`).
+    Program(String),
+    /// A package the program depends on: the import names it as written.
+    Package,
+}
+
+/// The start of every bare import of a program that the resolver decides, by the file it is written in and the path as
+/// written (`one::get`). An import that names neither the program nor one of its packages has no entry.
+#[derive(Debug, Clone, Default)]
+pub struct ImportStarts(HashMap<PathBuf, HashMap<String, ImportStart>>);
+
+impl ImportStarts {
+    /// The starts of the imports written in `file`, for a table whose files are named canonically ([`Self::renamed`]).
+    pub fn of_file(&self, file: &Path) -> HashMap<String, ImportStart> {
+        let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+        self.0.get(&file).cloned().unwrap_or_default()
+    }
+
+    /// The same table with each file named by `name` (a caller that compares canonical paths).
+    pub fn renamed(self, name: impl Fn(&Path) -> PathBuf) -> Self {
+        let mut out: HashMap<PathBuf, HashMap<String, ImportStart>> = HashMap::new();
+        for (file, starts) in self.0 {
+            out.entry(name(&file)).or_default().extend(starts);
+        }
+        Self(out)
+    }
+}
+
+impl Collected<'_> {
+    /// Where the bare import `u` of `module` starts: the module near the file that [`place_imports`] writes it from, else
+    /// what its first word names from `module`.
+    fn import_start(&self, module: DefId, u: &UseDecl, packages: &HashSet<String>) -> Option<ImportStart> {
+        let head = bare_head(u)?;
+        if let Some(near) = self.near_module(module, u) {
+            return Some(ImportStart::Program(self.path_in_crate(near)));
+        }
+        let own = self.crate_root_of(module);
+        let found = self.resolve_type_path(module, std::slice::from_ref(head));
+        let def = found.iter().find_map(|f| match f {
+            Found::Def(d) if self.crate_root_of(*d) == own && !self.crate_roots.contains(d) => Some(*d),
+            _ => None,
+        });
+        match def {
+            Some(d) => Some(ImportStart::Program(self.path_in_crate(d))),
+            // outside the program: a package, mounted at the root of the program or not
+            None if packages.contains(head) && found.iter().all(|f| match f {
+                Found::Def(d) => self.crate_roots.contains(d),
+                Found::External(_) => true,
+            }) => Some(ImportStart::Package),
+            None => None,
+        }
+    }
+}
+
+/// Where every bare import of the program starts, at the top of a file or in a function body (the import writer of the
+/// compiled build reads this, so it starts each import where `wj check` and the interpreter do). `packages` are the names of
+/// the program's packages. A path that two imports of one file give different starts has no entry.
+pub fn import_starts(r: &ResolvedProgram<'_>, packages: &HashSet<String>) -> ImportStarts {
+    let c = &r.collected;
+    let at_top = c.modules.iter().flat_map(|(module, scope)| scope.uses.iter().map(move |u| (*module, u)));
+    let in_bodies = r.body_uses.iter().map(|(module, u)| (*module, u));
+    let mut out: HashMap<PathBuf, HashMap<String, Option<ImportStart>>> = HashMap::new();
+    for (module, u) in at_top.chain(in_bodies) {
+        let Some(file) = u.location.as_ref().map(|l| l.file.clone()) else { continue };
+        let Some(start) = c.import_start(module, u, packages) else { continue };
+        let entry = out.entry(file).or_default().entry(u.written.join("::")).or_insert_with(|| Some(start.clone()));
+        if entry.as_ref() != Some(&start) {
+            *entry = None;
+        }
+    }
+    let decided = out.into_iter().map(|(file, starts)| (file, starts.into_iter().filter_map(|(path, s)| Some((path, s?))).collect()));
+    ImportStarts(decided.collect())
 }
 
 /// The first word of an import that does not say where it starts.
