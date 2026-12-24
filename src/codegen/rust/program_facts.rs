@@ -108,9 +108,7 @@ impl<'ast> CodeGenerator<'ast> {
         idiom.dependency_crates = if self.current_wj_file.as_os_str().is_empty() {
             HashSet::new()
         } else {
-            crate::module_system::project::find_manifest_dir(&self.current_wj_file)
-                .map(|root| crate::module_system::project::dependency_crate_names(&root))
-                .unwrap_or_default()
+            crate::module_system::project::dependency_crates_of(&self.current_wj_file)
         };
         idiom.file_scope_fn_names.clear();
         idiom.file_scope_is_open = false;

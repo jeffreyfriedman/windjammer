@@ -349,6 +349,10 @@ types `WJ0003`); `string` parameters are passed as `&str`. Functions whose Rust 
 yet (generic, trait-bound, returning a borrow, crate-defined types) are listed at the end of the surface as
 `// skipped <name>: <reason>`, and calling one says why.
 
+The functions of the crate's public modules stand in the surface as in the crate, in `pub mod deep { .. }` blocks, and are
+called the same way: `vs::deep::low(..)`, or `deep::low(..)` after `use vs::deep`. A module that only one target
+compiles, or that is `#[doc(hidden)]`, is left out.
+
 **Pinning and curating.** `wj rust-surface strsim --write` (optionally `--fn levenshtein --fn jaro`) writes an
 editable copy to `rust/strsim.wji`. That file is source: commit it, edit it, add hand-written declarations for
 skipped functions. A `rust/<crate>.wji` always takes precedence over the generated one, and if it carries the

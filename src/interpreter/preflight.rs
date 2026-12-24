@@ -75,7 +75,8 @@ pub fn check(
                     // name the call (`strsim::levenshtein`), not only the import (`strsim`): ADR-0026
                     let called = match call.callee.split_once("::") {
                         Some((_, rest)) if !path.ends_with(&format!("::{rest}")) => format!("{}::{}", path, rest),
-                        _ if !call.callee.contains("::") && !path.ends_with(&format!("::{}", call.callee)) => format!("{}::{}", path, call.callee),
+                        // `use vs::deep::low as seven`: the import names the function itself
+                        _ if !call.callee.contains("::") && !crate_fn(path) && !path.ends_with(&format!("::{}", call.callee)) => format!("{}::{}", path, call.callee),
                         _ => path.clone(),
                     };
                     // ADR-0031: a function the crate host serves runs interpreted

@@ -96,8 +96,8 @@ fn crate_effects(manifest_dir: &Path) -> crate::ir::effect_facts::CrateEffects {
         out.add_crate(n);
     }
     for s in &crates.surfaces {
-        for f in &s.fns {
-            out.declare(&s.crate_name, &f.name, crate::ir::effect_facts::analysis::declared_effects(f));
+        for (path, f) in s.free_fns() {
+            out.declare(&s.crate_name, path, crate::ir::effect_facts::analysis::declared_effects(f));
         }
     }
     out

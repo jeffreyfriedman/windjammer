@@ -55,6 +55,11 @@ pub fn dependency_crate_names(root: &Path) -> std::collections::HashSet<String> 
         .collect()
 }
 
+/// [`dependency_crate_names`] of the project the file (or directory) at `path` is in.
+pub fn dependency_crates_of(path: &Path) -> std::collections::HashSet<String> {
+    find_manifest_dir(path).map(|root| dependency_crate_names(&root)).unwrap_or_default()
+}
+
 /// The name the package's library is imported by (`use app::money` in its tests): `[lib] name`, else the package
 /// name, `-` spelled `_` (Cargo's rule, which the compiled test crate follows).
 pub fn own_lib_name(root: &Path) -> Option<String> {

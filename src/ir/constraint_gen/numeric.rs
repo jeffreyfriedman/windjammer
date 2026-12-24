@@ -146,7 +146,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             Expression::Call { function, arguments, .. } => {
                 let name = Self::extract_callee_name(function)?;
                 let sig = self.resolve_free_callee_signature(&name, arguments.len())?;
-                sig.return_type.as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred)
+                self.declared_result(&name, sig).as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred)
             }
             // `let parts = strings.split(text, "-")`: a module function's declared return type.
             Expression::MethodCall { object, method, arguments, .. } => {
@@ -154,8 +154,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 if self.param_vars.contains_key(name) || self.scopes.iter().any(|s| s.contains_key(name)) {
                     return None;
                 }
-                let sig = self.resolve_callee_signature(&format!("{}::{}", name, method), arguments.len())?;
-                sig.return_type.as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred)
+                let callee = format!("{name}::{method}");
+                let sig = self.resolve_callee_signature(&callee, arguments.len())?;
+                self.declared_result(&callee, sig).as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred)
             }
             other => {
                 let fields = self.struct_field_types.unwrap_or_else(|| empty_struct_field_types());
@@ -471,8 +472,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                             let ty = ret.unwrap_or_else(|| crate::typing::core_surface::self_type(type_name, &generics));
                             return Some(ty).filter(|t| !contains_generic(t));
                         }
-                        let sig = self.resolve_callee_signature(&format!("{}::{}", name, method), arguments.len())?;
-                        return sig.return_type.clone();
+                        let callee = format!("{name}::{method}");
+                        return self.declared_result(&callee, self.resolve_callee_signature(&callee, arguments.len())?);
                     }
                 }
                 let receiver = self.static_type(object)?;
@@ -524,7 +525,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     let ty = ret.unwrap_or_else(|| crate::typing::core_surface::self_type(type_name, &generics));
                     return Some(ty).filter(|t| !contains_generic(t));
                 }
-                self.resolve_free_callee_signature(&name, arguments.len())?.return_type.clone()
+                self.declared_result(&name, self.resolve_free_callee_signature(&name, arguments.len())?)
             }
             other => {
                 let fields = self.struct_field_types.unwrap_or_else(|| empty_struct_field_types());
@@ -543,8 +544,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         // The struct the file imports under this name (a homonym in another module is another struct), or the path
         // the type is written with (`Vec<crate::port::MaterialData>`).
         let imported = self.analyzed.imported_paths.get(base.rsplit("::").next().unwrap_or(&base));
-        let written = base.strip_prefix("crate::").filter(|b| b.contains("::")).and_then(|b| fields.get(b));
-        let by_identity = written.or_else(|| imported.and_then(|p| fields.get(p.as_str()).or_else(|| fields.get(&format!("crate::{p}")))));
+        let written = Some(base.strip_prefix("crate::").unwrap_or(&base)).filter(|b| b.contains("::")).and_then(|b| fields.get(b).or_else(|| fields.get(&self.declared_type_path(b))));
+        let by_identity = Some(self.name_in_own_module(&base)).filter(|own| *own != base).and_then(|own| fields.get(own.as_ref())).or(written).or_else(|| imported.and_then(|p| fields.get(p.as_str()).or_else(|| fields.get(&format!("crate::{p}")))));
         let ty = by_identity
             .or_else(|| crate::type_inference::struct_field_registry::lookup_struct_field_map(fields, &base, &HashMap::new(), &HashMap::new()))?
             .get(field)?;
@@ -578,7 +579,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let enum_variant = format!("{enum_name}::{variant}");
         if segs.next().is_some() {
             return fields
-                .get(stripped)
+                .get(self.name_in_own_module(stripped).as_ref())
                 .or_else(|| fields.get(&enum_variant))
                 .cloned();
         }
@@ -654,7 +655,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let base = base.strip_prefix("crate::").unwrap_or(base);
         let leaf = base.rsplit("::").next().unwrap_or(base);
         let path = if base.contains("::") {
-            Some(base.to_string())
+            Some(self.declared_type_path(base))
         } else {
             self.analyzed.imported_paths.get(leaf).cloned().or_else(|| {
                 (!self.analyzed.module_path.is_empty()).then(|| format!("{}::{leaf}", self.analyzed.module_path.join("::")))
@@ -678,7 +679,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let base = base.strip_prefix("crate::").unwrap_or(base);
         let leaf = base.rsplit("::").next().unwrap_or(base);
         let path = if base.contains("::") {
-            Some(base.to_string())
+            Some(self.declared_type_path(base))
         } else {
             self.analyzed.imported_paths.get(leaf).cloned().or_else(|| {
                 (!self.analyzed.module_path.is_empty()).then(|| format!("{}::{leaf}", self.analyzed.module_path.join("::")))
@@ -696,7 +697,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     /// The declared return type of method `method` of a user type (a homonym with no unique signature: `None`).
     pub(super) fn user_method_return(&self, receiver: &Type, method: &str, arg_count: usize) -> Option<Type> {
         let base = crate::ir::receiver_type::type_to_struct_base(receiver)?;
-        let ret = self.resolve_type_member(&base, method, arg_count)?.return_type.clone()?;
+        let ret = self.declared_by_type(&base, self.resolve_type_member(&base, method, arg_count)?.return_type.clone()?);
         let ret = if is_self_type(&ret) { Type::Custom(base) } else { ret };
         Some(ret).filter(|t| !contains_generic(t) && *t != Type::Infer)
     }

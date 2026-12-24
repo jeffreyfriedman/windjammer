@@ -54,7 +54,7 @@ impl<'ast> CodeGenerator<'ast> {
                 if !args[0].starts_with('&') {
                     // D-CLONE-REDUNDANT: borrowing needs no copy (`&a.1`, not `&a.1.clone()`).
                     let place = args[0].strip_suffix(".clone()").unwrap_or(&args[0]).to_string();
-                    args[0] = format!("&{place}");
+                    args[0] = crate::codegen::rust::expression_utilities::shared_borrow(&place);
                 }
             }
         }

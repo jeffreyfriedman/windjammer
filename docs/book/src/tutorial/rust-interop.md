@@ -73,7 +73,7 @@ pub fn levenshtein(a: string, b: string) -> usize
 ```
 
 A hand-written `rust/strsim.wji` is the source of truth and wins over the generated one. It holds body-less function
-declarations in Windjammer types, where `string` parameters are passed as Rust `&str` and explicit widths such as
+declarations in Windjammer types (a function of the crate's module `deep` stands in a `pub mod deep { .. }` block), where `string` parameters are passed as Rust `&str` and explicit widths such as
 `usize` mean exactly that Rust type. Commit it, and every call to the crate is checked against it: a misspelled
 function name, a wrong argument count or a wrong literal type is a diagnostic at the call, not a rustc error in
 generated code.

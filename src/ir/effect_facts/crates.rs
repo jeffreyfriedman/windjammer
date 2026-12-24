@@ -34,7 +34,7 @@ impl CrateEffects {
     pub fn uses(&self, path: &str) -> Option<Vec<(EffectKind, Resource)>> {
         let (head, rest) = path.split_once("::").unwrap_or((path, ""));
         let fns = self.crates.get(head)?;
-        let declared = if rest.contains("::") { None } else { fns.get(rest).cloned().flatten() };
+        let declared = fns.get(rest).cloned().flatten();
         Some(match declared {
             Some(ks) => ks.into_iter().map(|k| (k, Resource::None)).collect(),
             None => vec![(EffectKind::Ffi, Resource::Lit(head.to_string()))],
@@ -52,8 +52,10 @@ mod tests {
         c.add_crate("bare");
         c.declare("strsim", "levenshtein", Some(BTreeSet::new()));
         c.declare("strsim", "osa", None);
+        c.declare("strsim", "deep::low", Some(BTreeSet::new()));
         c.declare("netc", "get", Some([EffectKind::NetConnect].into_iter().collect()));
         assert_eq!(c.uses("strsim::levenshtein"), Some(vec![]));
+        assert_eq!(c.uses("strsim::deep::low"), Some(vec![]));
         let ffi = |n: &str| Some(vec![(EffectKind::Ffi, Resource::Lit(n.to_string()))]);
         assert_eq!(c.uses("strsim::osa"), ffi("strsim"));
         assert_eq!(c.uses("strsim::not_declared"), ffi("strsim"));

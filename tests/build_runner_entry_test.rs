@@ -30,7 +30,8 @@ fn read(p: &Path) -> String {
 fn assert_runner_crate(out: &Path, expect_unrelated_built: bool) {
     let runner = read(&out.join("runner.rs"));
     assert!(runner.contains("fn main"), "the runner's main is kept:\n{runner}");
-    assert!(runner.contains("runner_build::lib_a::double"), "the runner imports the library crate by name:\n{runner}");
+    assert!(runner.contains("use runner_build::*;"), "the runner imports the library crate by name:\n{runner}");
+    assert!(runner.contains("use crate::lib_a::double;"), "and finds the module through that import:\n{runner}");
     assert!(out.join("lib_a.rs").is_file(), "the imported module is built");
     let lib = read(&out.join("lib.rs"));
     assert!(lib.contains("pub mod lib_a;"), "{lib}");
@@ -45,6 +46,8 @@ fn assert_runner_crate(out: &Path, expect_unrelated_built: bool) {
 fn building_one_file_includes_the_modules_it_imports() {
     let d = Scratch::new("runner-file");
     write_project(d.path());
+    let o = Command::new(WJ).args(["run", "--compiled", "runner.wj"]).current_dir(d.path()).output().unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout).ends_with("42\n"), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     let out = d.join("out");
     build(&d.join("runner.wj"), &out);
     assert_runner_crate(&out, false);

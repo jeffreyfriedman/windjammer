@@ -103,7 +103,7 @@ impl CodeGenerator<'_> {
                 .replace('.', "::")
                 .trim_end_matches("::")
                 .to_string();
-            return format!("{}use {}::*;\n", pub_prefix, rust_path);
+            return format!("{}use {}::*;\n", pub_prefix, self.module_path_in_reach(rust_path));
         }
 
         // Handle braced imports: module::{A, B, C} or module.{A, B, C}
@@ -387,6 +387,29 @@ impl CodeGenerator<'_> {
 }
 
 impl CodeGenerator<'_> {
+    /// `one` in `use one::*`, as Rust finds it from the file being generated: a module file reaches the module beside it
+    /// through their parent, and one at the top of the package through the crate root. The crate root itself declares
+    /// its modules, and any other path (`super::one`, a crate, a module of this file) is right as written.
+    fn module_path_in_reach(&self, path: String) -> String {
+        let first = path.split("::").next().unwrap_or("");
+        let as_written = !self.is_module
+            || matches!(first, "self" | "super" | "crate")
+            || self.inline_module_names.contains(first)
+            || self.idiom.dependency_crates.contains(first);
+        if as_written {
+            return path;
+        }
+        let dir = self.current_wj_file.parent();
+        let at_root = dir.is_some_and(|dir| self.library_source_root.as_deref() == Some(dir));
+        if !at_root && self.source_module_declares_child(&[], first) {
+            format!("crate::{path}")
+        } else if self.module_stands_beside(first) {
+            format!("{}::{path}", self.sibling_module_scope())
+        } else {
+            path
+        }
+    }
+
     /// Path root under which a sibling `.wj` module file is reachable from the file being generated:
     /// the crate root for `main.wj` (a sibling is a crate-level module, never `super::`), `self` from a
     /// `mod.rs`, `super` from any other module file.

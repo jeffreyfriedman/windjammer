@@ -61,12 +61,50 @@ pub fn scan(crate_dir: &Path, lib_rel: &str, features: &BTreeSet<String>) -> Res
             _ => {}
         }
     }
+    nested(crate_dir, &root, "", features, &mut s);
     if macro_calls > 0 {
         s.notes.push(format!(
             "the crate root has {macro_calls} macro invocation(s); functions a macro defines are not visible to the generator"
         ));
     }
     Ok(s)
+}
+
+/// The public functions of the public modules below `module`, by their path below the crate (`deep::low`).
+fn nested(crate_dir: &Path, module: &Module, path: &str, features: &BTreeSet<String>, s: &mut Scan) {
+    for item in &module.items {
+        let Item::Mod(m) = item else { continue };
+        if !is_pub(&m.vis) || hidden(&m.attrs) {
+            continue;
+        }
+        let path = format!("{path}{}", m.ident);
+        match cfg::of(&m.attrs, features) {
+            Cfg::Off => continue,
+            Cfg::Unknown(why) => {
+                s.notes.push(format!("the module `{path}`, compiled only under `{why}`, was not read"));
+                continue;
+            }
+            Cfg::On => {}
+        }
+        let Some(child) = open(crate_dir, m, &module.child_dir, s) else {
+            s.notes.push(format!("the source of the module `{path}` was not found"));
+            continue;
+        };
+        for item in &child.items {
+            let Item::Fn(f) = item else { continue };
+            let name = format!("{path}::{}", f.sig.ident);
+            match cfg::of(&f.attrs, features) {
+                Cfg::On if is_pub(&f.vis) => s.fns.push(Found { name, item: f.clone() }),
+                Cfg::Unknown(why) if is_pub(&f.vis) => s.skipped.push((name, format!("only compiled under `{why}`"))),
+                _ => {}
+            }
+        }
+        nested(crate_dir, &child, &format!("{path}::"), features, s);
+    }
+}
+
+fn hidden(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|a| a.path().is_ident("doc") && super::map::show(&a.meta).contains("hidden"))
 }
 
 fn read_module(crate_dir: &Path, file: &Path, s: &mut Scan) -> Result<Vec<Item>, String> {
@@ -165,29 +203,33 @@ fn root_has_mod(root: &Module, name: &str) -> bool {
 
 /// The module at `path` below the root, parsed (inline `mod m { .. }`, `m.rs`, `m/mod.rs`, `#[path]`).
 fn descend(crate_dir: &Path, root: &Module, path: &[&str], features: &BTreeSet<String>, s: &mut Scan) -> Option<Module> {
-    let mut items = root.items.clone();
-    let mut dir = root.child_dir.clone();
+    let mut module = Module { items: root.items.clone(), child_dir: root.child_dir.clone() };
     for seg in path {
-        let m = items.iter().find_map(|i| match i {
-            Item::Mod(m) if m.ident == *seg && cfg::of(&m.attrs, features) == Cfg::On => Some(m.clone()),
+        let m = module.items.iter().find_map(|i| match i {
+            Item::Mod(m) if m.ident == *seg && cfg::of(&m.attrs, features) == Cfg::On => Some(m),
             _ => None,
         })?;
-        if let Some((_, inline)) = m.content {
-            items = inline;
-            dir = dir.join(seg);
-            continue;
-        }
-        let explicit = m.attrs.iter().find_map(path_attr);
-        let candidates = match &explicit {
-            Some(p) => vec![dir.join(p)],
-            None => vec![dir.join(format!("{seg}.rs")), dir.join(seg).join("mod.rs")],
-        };
-        let file = candidates.into_iter().find(|c| c.is_file())?;
-        items = read_module(crate_dir, &file, s).ok()?;
-        dir = if explicit.is_some() || file.ends_with("mod.rs") { file.parent()?.to_path_buf() } else { dir.join(seg) };
-        collect_aliases(&items, &mut s.aliases);
+        module = open(crate_dir, m, &module.child_dir, s)?;
     }
-    Some(Module { items, child_dir: dir })
+    Some(module)
+}
+
+/// The module `m`, declared in a module whose children live in `dir`.
+fn open(crate_dir: &Path, m: &syn::ItemMod, dir: &Path, s: &mut Scan) -> Option<Module> {
+    let name = m.ident.to_string();
+    if let Some((_, inline)) = &m.content {
+        return Some(Module { items: inline.clone(), child_dir: dir.join(name) });
+    }
+    let explicit = m.attrs.iter().find_map(path_attr);
+    let candidates = match &explicit {
+        Some(p) => vec![dir.join(p)],
+        None => vec![dir.join(format!("{name}.rs")), dir.join(&name).join("mod.rs")],
+    };
+    let file = candidates.into_iter().find(|c| c.is_file())?;
+    let items = read_module(crate_dir, &file, s).ok()?;
+    let child_dir = if explicit.is_some() || file.ends_with("mod.rs") { file.parent()?.to_path_buf() } else { dir.join(name) };
+    collect_aliases(&items, &mut s.aliases);
+    Some(Module { items, child_dir })
 }
 
 fn path_attr(a: &syn::Attribute) -> Option<String> {

@@ -36,6 +36,16 @@ impl Overloads {
 }
 
 impl SignatureRegistry {
+    /// The signature registered under exactly `key` (a declaration key from the registry's own key lists).
+    pub fn signature_declared_at(&self, key: &str) -> Option<&FunctionSignature> {
+        self.layers().find_map(|r| r.signatures.get(key))
+    }
+
+    /// The registered keys that begin with `prefix` (`vs::deep::`), in this layer and the layers below.
+    pub(crate) fn keys_below<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.layers().flat_map(move |r| r.signatures.range(prefix.to_string()..).map(|(k, _)| k.as_str()).take_while(move |k| k.starts_with(prefix)))
+    }
+
     /// Every declaration of method key `key` when several impls of one type define it with different formals
     /// (this layer, then the layers below); empty when the key has one declaration.
     pub fn overloads_at(&self, key: &str) -> &[FunctionSignature] {

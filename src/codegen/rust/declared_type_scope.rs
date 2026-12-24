@@ -4,7 +4,7 @@
 //! that this file does not import is not this file's `Map`.
 
 use super::CodeGenerator;
-use crate::parser::{Item, Program};
+use crate::parser::{Item, Program, Type};
 use crate::type_inference::struct_field_registry as registry;
 use std::collections::HashMap;
 
@@ -76,6 +76,41 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
         self.idiom.imported_crate_types = found;
+    }
+
+    /// `ret`, the declared result of the function a call writes as `callee`, as the declaring module means it: the
+    /// `Pair` of `geo::make_own` is geo's, whatever `Pair` this file imports.
+    pub(super) fn result_as_declared(&self, callee: &str, ret: &Type) -> Type {
+        let Some(scopes) = self.type_scopes() else { return ret.clone() };
+        let path = crate::parser::use_imports::through_imports(&self.imported_fn_names, callee);
+        scopes.as_declared_from(&self.current_module_path, path.as_deref().unwrap_or(callee), ret.clone())
+    }
+
+    /// `ret`, the declared result of a method of the type `owner`, as the module that declares the type means it.
+    pub(super) fn method_result_as_declared(&self, owner: &str, ret: &Type) -> Type {
+        let Some(scopes) = self.type_scopes() else { return ret.clone() };
+        let path = crate::parser::use_imports::type_through_imports(&self.imported_fn_names, owner);
+        match scopes.module_of_type(path.as_deref().unwrap_or(owner)) {
+            Some(module) => scopes.as_declared_in(module, ret.clone()),
+            None => ret.clone(),
+        }
+    }
+
+    /// The fields of the struct that `written` names inside the inline module the current function stands in
+    /// (`mod wide { .. }`), where the file's own imports are not in scope.
+    pub(super) fn fields_in_own_module(&self, written: &str) -> Option<&std::collections::HashMap<String, Type>> {
+        let module = Some(&self.current_module_path).filter(|m| !m.is_empty())?;
+        self.struct_field_types.get(&format!("{}::{written}", module.join("::")))
+    }
+
+    /// `written`, the path of a type (`g::Pair` after `use geo as g`), as the path of its declaration.
+    pub(super) fn declared_type_path(&self, written: String) -> String {
+        let imported = written.contains("::").then(|| crate::parser::use_imports::type_through_imports(&self.imported_fn_names, &written));
+        imported.flatten().unwrap_or(written)
+    }
+
+    fn type_scopes(&self) -> Option<&crate::analyzer::TypeScopes> {
+        self.signature_registry.type_scopes().or_else(|| self.global_signature_registry.as_ref()?.type_scopes())
     }
 
     /// Does `written` (a receiver type as written: generics ignored, `::` or `.` paths) denote a type the program
