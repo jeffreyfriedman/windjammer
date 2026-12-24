@@ -167,6 +167,20 @@ fn main() {
 }
 
 #[test]
+fn a_nan_probability_is_never_true_and_does_not_panic_in_both_engines() {
+    let program = r#"use std::random
+
+fn main() {
+    let nan = 0.0 / 0.0
+    println("${random.bool_with_probability(nan)} ${random.bool_with_probability(-nan)}")
+    let n = 5
+    println("${random.alphanumeric(n).len()} ${random.ascii(n).len()} ${random.bytes(n).len()}")
+}
+"#;
+    assert_eq!(verified("random-nan", program), "false false\n5 5 5\n");
+}
+
+#[test]
 fn a_seeded_generator_gives_the_same_values_in_both_engines() {
     let program = r#"use std::random
 

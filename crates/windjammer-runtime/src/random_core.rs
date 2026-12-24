@@ -22,8 +22,12 @@ pub fn bytes(length: usize, mut rng: impl Rng) -> Vec<u8> {
     (0..length).map(|_| rng.gen()).collect()
 }
 
-/// `true` with the given probability; one outside `0.0..=1.0` counts as the nearer end
+/// `true` with the given probability; one outside `0.0..=1.0` counts as the nearer end, and NaN counts as `0.0` (never
+/// `true`), so no input panics
 pub fn bool_with_probability(probability: f64, mut rng: impl Rng) -> bool {
+    if probability.is_nan() {
+        return false;
+    }
     rng.gen_bool(probability.clamp(0.0, 1.0))
 }
 
@@ -32,4 +36,20 @@ pub fn sample<T>(mut list: Vec<T>, count: i64, mut rng: impl Rng) -> Vec<T> {
     list.shuffle(&mut rng);
     list.truncate(count.max(0) as usize);
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+
+    #[test]
+    fn a_probability_outside_the_range_or_nan_does_not_panic() {
+        let rng = || rand::rngs::StdRng::seed_from_u64(7);
+        assert!(!bool_with_probability(f64::NAN, rng()));
+        assert!(!bool_with_probability(-1.0, rng()));
+        assert!(bool_with_probability(2.0, rng()));
+        assert!(!bool_with_probability(f64::NEG_INFINITY, rng()));
+        assert!(bool_with_probability(f64::INFINITY, rng()));
+    }
 }
