@@ -203,14 +203,15 @@ fn result_json_reports_the_tools_used() {
     assert_eq!(doc["exit"], 0);
     assert!(doc["effects_used"].as_array().unwrap().iter().any(|e| e == "mcp.demo.ping"), "{doc}");
     assert_eq!(doc["effect_calls"], 1);
-    assert!(doc["steps"].as_u64().unwrap() > 0);
-    assert_eq!(doc["fuel_used"], doc["steps"], "{doc}");
-    // the peak is the process's, so a few MiB at least on any platform that reports it; 0 where it cannot
-    assert!(doc["peak_mem_mb"].is_u64(), "{doc}");
+    assert!(doc["fuel_used"].as_u64().unwrap() > 0);
+    assert!(doc.get("steps").is_none(), "one name for the fuel count: {doc}");
+    // native hosts report the process's peak; a host that cannot says null
+    assert!(doc["peak_mem_mb"].as_u64().unwrap() > 0, "{doc}");
 }
 
 #[test]
 fn result_json_still_reports_use_when_a_limit_stops_the_run() {
+    // a pin test: the file is written after the run ends however it ends, and nothing else leaves a temp file behind
     let fx = Fixture::new();
     fs::write(fx.proj().join("main.wj"), "fn main() {\n    let mut n = 0\n    loop {\n        n = n + 1\n    }\n}\n").unwrap();
     let o = fx.wj(&["run", "--interpret", "--no-lint", "--limits", "fuel=50000", "--result-json", "r.json", "main.wj"]);
@@ -218,6 +219,8 @@ fn result_json_still_reports_use_when_a_limit_stops_the_run() {
     let doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(fx.proj().join("r.json")).unwrap()).unwrap();
     assert_eq!(doc["exit"], 124);
     assert!(doc["fuel_used"].as_u64().unwrap() >= 50000, "{doc}");
+    let leftovers: Vec<_> = fs::read_dir(fx.proj()).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.contains(".tmp")).collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
 }
 
 #[test]

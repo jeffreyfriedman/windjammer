@@ -208,9 +208,9 @@ pub struct RunOptions {
     pub binds: Vec<String>,
     /// `--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB`.
     pub limits: Option<String>,
-    /// `--result-json FILE`: exit status, effects used and resource use, as JSON: `steps` (also `fuel_used`: what
-    /// `--limits fuel` counts), `peak_mem_mb` (peak resident memory of the process, 0 when unknown), `effect_calls`,
-    /// `output_bytes`.
+    /// `--result-json FILE`: exit status, effects used and resource use, as JSON: `fuel_used` (what `--limits fuel`
+    /// counts), `peak_mem_mb` (peak resident memory of the process; null when the host cannot say), `effect_calls`,
+    /// `output_bytes`. Written to a temporary file and renamed, so a reader never sees a half-written result.
     pub result_json: Option<PathBuf>,
     /// `--no-jit` / `WJ_JIT=0`: no machine code for hot integer functions (ADR-0020).
     pub no_jit: bool,
@@ -446,13 +446,24 @@ pub fn run_entry(entry: &Path, args: Vec<String>, opts: EntryOptions) -> RunOutc
             eprintln!("{}", it.fallback.line());
         }
         if let Some(p) = &opts.result_json {
-            let (steps, effect_calls, output_bytes) = it.usage();
-            let doc = serde_json::json!({ "exit": code, "effects_used": it.effects_used(), "steps": steps, "fuel_used": steps, "peak_mem_mb": it.peak_mem_mb(), "effect_calls": effect_calls, "output_bytes": output_bytes });
-            if let Err(e) = std::fs::write(p, doc.to_string()) {
+            let (fuel_used, effect_calls, output_bytes) = it.usage();
+            let doc = serde_json::json!({ "exit": code, "effects_used": it.effects_used(), "fuel_used": fuel_used, "peak_mem_mb": it.peak_mem_mb(), "effect_calls": effect_calls, "output_bytes": output_bytes });
+            if let Err(e) = write_atomically(p, &doc.to_string()) {
                 eprintln!("error: cannot write {}: {e}", p.display());
             }
         }
         RunOutcome::Exited(code)
+    })
+}
+
+/// Write `text` to a sibling temporary file and rename it over `path`.
+fn write_atomically(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".tmp{}", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
     })
 }
 

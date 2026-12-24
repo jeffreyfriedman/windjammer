@@ -488,7 +488,7 @@ JSON form as an export.
 
 **Limits (`--limits fuel=N,wall=SECS,output=BYTES,calls=N,mem=MB`).** Fuel counts evaluated expressions in the tree walker (limits force `--engine walker`: the compiled engine does not tick), wall time and resident memory are polled every few thousand steps, output counts bytes written, calls counts gated effect calls. Exceeding one stops the run with exit status 124 and a message naming the limit; like exit 126 it cannot be caught by the script.
 
-**Entry points.** `wj run --interpret --sandbox --bind ... --allow ... --limits ... script.wj`, `--result-json FILE` (stdout, exit status, tools called, steps used), and `windjammer-mcp`'s `execute` tool, which calls `windjammer::cli::code_mode::execute` in process with the same grant and limits, so any MCP client gets code mode.
+**Entry points.** `wj run --interpret --sandbox --bind ... --allow ... --limits ... script.wj`, `--result-json FILE` (stdout, exit status, tools called, fuel used), and `windjammer-mcp`'s `execute` tool, which calls `windjammer::cli::code_mode::execute` in process with the same grant and limits, so any MCP client gets code mode.
 
 **What is not claimed.** Prompt injection is contained, not prevented: injected text can steer a script only within its grant, and a script that is granted both a read tool and a send tool can still be told to move data between them (information-flow labels are stage E6). Memory limiting is a poll of the process's resident size, adequate for a one-shot sandbox process and a coarse bound in a long-lived server.
 

@@ -47,7 +47,8 @@ pub struct Limits {
     spec: LimitSpec,
     /// Read only when a wall limit is set: a host without a clock (wasm32-unknown-unknown) runs fuel-only limits.
     started: Option<Instant>,
-    pub steps: u64,
+    /// Evaluated expressions so far: what `--limits fuel` budgets.
+    pub fuel_used: u64,
     pub out_bytes: usize,
     pub calls_made: usize,
     exceeded: Option<String>,
@@ -98,7 +99,7 @@ impl Interpreter {
 
     pub fn set_limits(&mut self, spec: LimitSpec) {
         let started = spec.wall.map(|_| Instant::now());
-        self.limits = Some(Box::new(Limits { spec, started, steps: 0, out_bytes: 0, calls_made: 0, exceeded: None, rss_base_mb: 0 }));
+        self.limits = Some(Box::new(Limits { spec, started, fuel_used: 0, out_bytes: 0, calls_made: 0, exceeded: None, rss_base_mb: 0 }));
     }
 
     /// Stop the run, cooperatively, once `flag` is set. The one stop contract of both engines: the tree walker polls
@@ -131,31 +132,32 @@ impl Interpreter {
         Ok(())
     }
 
-    /// Steps, effect calls and output bytes used so far (for `--result-json`).
+    /// Fuel used, effect calls and output bytes so far (for `--result-json`).
     pub fn usage(&self) -> (u64, usize, usize) {
-        self.limits.as_ref().map_or((0, 0, 0), |l| (l.steps, l.calls_made, l.out_bytes))
+        self.limits.as_ref().map_or((0, 0, 0), |l| (l.fuel_used, l.calls_made, l.out_bytes))
     }
 
-    /// Peak resident memory of the process in MiB so far (0 when unknown), for `--result-json`. It is the whole
-    /// process's peak (the interpreter and the parsed program count), the figure `--limits mem` measures growth of.
-    pub fn peak_mem_mb(&self) -> u64 {
-        rss_mb()
+    /// Peak resident memory of the process in MiB so far, for `--result-json`; `None` when the host cannot say. It is
+    /// the whole process's peak (the interpreter and the parsed program count), the figure `--limits mem` measures
+    /// growth of.
+    pub fn peak_mem_mb(&self) -> Option<u64> {
+        Some(rss_mb()).filter(|mb| *mb > 0)
     }
 
     /// One evaluated expression.
     #[inline]
     pub(crate) fn limit_tick(&mut self) -> Result<(), Ctl> {
         let Some(l) = self.limits.as_mut() else { return Ok(()) };
-        l.steps += 1;
+        l.fuel_used += 1;
         if let Some(m) = &l.exceeded {
             return Err(limit_error(m.clone()));
         }
         if let Some(f) = l.spec.fuel {
-            if l.steps > f {
+            if l.fuel_used > f {
                 return Err(limit_error(format!("limit exceeded: fuel ({f} steps); raise it with --limits fuel=N")));
             }
         }
-        if l.steps % 1024 == 0 {
+        if l.fuel_used % 1024 == 0 {
             if self.stop.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(limit_error(STOPPED.to_string()));
             }
@@ -165,7 +167,7 @@ impl Interpreter {
                 }
             }
         }
-        if l.steps % 8192 == 0 {
+        if l.fuel_used % 8192 == 0 {
             if let Some(m) = l.spec.mem_mb {
                 if rss_mb().saturating_sub(l.rss_base_mb) > m {
                     return Err(limit_error(format!("limit exceeded: memory ({m} MiB); raise it with --limits mem=MIB")));
