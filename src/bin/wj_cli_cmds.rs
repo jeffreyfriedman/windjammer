@@ -142,6 +142,7 @@ fn cmd_mcp_bind(server: &str, tools: Option<std::path::PathBuf>, stdio: Option<S
 
 /// `wj run --pair-list FILE`: run every listed program interpreted and exit with the batch status.
 fn run_pair_list_and_exit(list: &std::path::Path, (hash_seed, sched_seed): (u64, u64), no_jit: bool, jit_loop_hot: Option<u32>, caps: String) -> ! {
+    windjammer::test_runner::session::share_caches();
     let opts = windjammer::interpreter::runner::RunOptions { hash_seed, sched_seed, no_jit, jit_loop_hot, caps_mode: caps, ..Default::default() };
     std::process::exit(windjammer::interpreter::runner::run_pair_list(list, opts))
 }
@@ -673,6 +674,7 @@ fn cmd_validate_wjsl(path: &std::path::Path) -> Result<()> {
 
 /// Run the Windjammerscript REPL (state persists between inputs).
 fn run_repl() -> Result<()> {
+    windjammer::test_runner::session::share_caches();
     // ADR-0031: calls into the surfaced Rust crates of the project around the working directory
     let crates = windjammer::cli::crate_host_build::host_for_repl(std::path::Path::new("."), &mut |m| eprintln!("{m}")).unwrap_or_else(|e| {
         eprintln!("wj: Rust crate calls are not available in this REPL: {e}");
@@ -737,10 +739,8 @@ fn run_interpreted_tests(path: Option<std::path::PathBuf>, filter: Option<String
     // ADR-0031: the crate host for the project's surfaced Rust crates (built once, cached)
     let here = path.clone().unwrap_or_else(|| std::path::PathBuf::from("."));
     let crates = if list { None } else { windjammer::cli::crate_host_build::host_for_path(&here, &mut |m| eprintln!("{m}")).map_err(|e| anyhow::anyhow!(e))? };
-    if !list {
-        // the literal widths of a file are kept by content next to the cached runs, so a repeat run and every test of this one reuse them (`wj run` shares the same entries)
-        windjammer::cli::check::share_run_facts();
-    }
+    // the stores a repeat run reuses: the std tables, per-file analysis and the literal widths of a file (`wj run` shares the same entries)
+    windjammer::test_runner::session::share_caches();
     windjammer::test_runner::interpreted::run_interpreted(path.as_deref(), filter.as_deref(), list, allow_empty, json, sim, crates, switches, timeout)
 }
 

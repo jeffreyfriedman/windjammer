@@ -20,6 +20,7 @@ mod test_reporting;
 mod util;
 
 pub mod interpreted;
+pub mod session;
 pub use options::TestRunOptions;
 pub use test_execution::rewrite_test_crate_imports;
 pub use util::{copy_dir_recursive, path_to_toml_string};
@@ -420,6 +421,7 @@ fn report_no_tests(dir: &Path, allow_empty: bool, json: bool) -> Result<()> {
 /// Opening of `wj test --json`: schema version, command and the shared-schema front-end
 /// diagnostics (docs/diagnostics-schema.json) for the tested sources.
 fn print_json_envelope(test_dir: &Path) {
+    crate::test_runner::session::share_caches();
     let diagnostics = crate::check::check_path(test_dir, &crate::check::CheckOptions::default())
         .map(|c| c.report.diagnostics)
         .unwrap_or_default();
