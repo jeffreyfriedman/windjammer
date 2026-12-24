@@ -401,6 +401,63 @@ pub mod units {
     assert!(!rust.contains("_f64"), "D3: no literal in this program is f64. Got:\n{rust}");
 }
 
+/// ADR-0051 D3 (NUM-ALIAS): a `const` and a typed `let` inside a function body take their element widths through a
+/// generic tuple alias. The function returns nothing, so no return type supplies a fallback width.
+///
+/// Must fail without the element-wise walk in float inference (`constrain_value_to_declared`): the f32 constraint
+/// then lands only on the tuple as a whole, both literals in each tuple print `_f64`, and the first assertion
+/// (`(0.25_f32, 0.75_f32)`) fails.
+#[test]
+fn test_tuple_alias_in_function_body_takes_element_width() {
+    let source = r#"
+pub type Pair<T> = (T, T)
+
+pub fn touch() {
+    const P: Pair<f32> = (0.25, 0.75)
+    let q: Pair<f32> = (3.5, 4.5)
+}
+"#;
+
+    let rust = test_utils::compile_single(source);
+    assert!(
+        rust.contains("(0.25_f32, 0.75_f32)"),
+        "D3: a const in a function body takes each element's width from a generic tuple alias. Got:\n{rust}"
+    );
+    assert!(
+        rust.contains("(3.5_f32, 4.5_f32)"),
+        "D3: a typed let takes each element's width from a generic tuple alias. Got:\n{rust}"
+    );
+    assert!(!rust.contains("_f64"), "D3: no literal in this program is f64. Got:\n{rust}");
+}
+
+/// ADR-0051 D3 (NUM-ALIAS): the element walk recurses. A tuple of tuple aliases and an array of tuple aliases constrain
+/// every leaf literal.
+///
+/// Must fail without the element-wise walk in float inference (`constrain_value_to_declared`): the nested tuple's
+/// leaves default to f64, and the first assertion (`((0.5_f32, 1.5_f32), (2.5_f32, 3.5_f32))`) fails.
+#[test]
+fn test_nested_tuple_alias_takes_element_width() {
+    let source = r#"
+pub type Pair<T> = (T, T)
+pub type Segment = (Pair<f32>, Pair<f32>)
+
+pub const SEG: Segment = ((0.5, 1.5), (2.5, 3.5))
+
+pub const PTS: [Pair<f32>; 2] = [(4.5, 5.5), (6.5, 7.5)]
+"#;
+
+    let rust = test_utils::compile_single(source);
+    assert!(
+        rust.contains("((0.5_f32, 1.5_f32), (2.5_f32, 3.5_f32))"),
+        "D3: a nested tuple alias constrains every leaf. Got:\n{rust}"
+    );
+    assert!(
+        rust.contains("[(4.5_f32, 5.5_f32), (6.5_f32, 7.5_f32)]"),
+        "D3: an array of tuple aliases constrains every leaf. Got:\n{rust}"
+    );
+    assert!(!rust.contains("_f64"), "D3: no literal in this program is f64. Got:\n{rust}");
+}
+
 /// ADR-0051 D3 (NUM-ALIAS): an alias named by its module path (`units::Meters`) resolves to the alias that module
 /// declares, in a `const`, a `static`, a struct field and a function formal. Unresolved, each literal would default to
 /// f64.
