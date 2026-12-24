@@ -21,8 +21,8 @@ mod installed_sandbox;
 
 #[path = "common/rel_key.rs"]
 mod rel_key;
+use installed_sandbox::{plain_dir, real_wj, write, Sandbox};
 use rel_key::rel_key;
-use installed_sandbox::{real_wj, write, Sandbox};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -49,6 +49,19 @@ fn strip_elapsed(line: &str) -> String {
         }
     }
     line.to_string()
+}
+
+/// The ways a command prints `p`: as is, and as Rust's `{:?}` quotes it (`"C:\\Users\\.."` on Windows, where each
+/// `\` doubles). Escaped first: it is the longer, and the plain spelling must not eat into it.
+fn spellings(p: &Path) -> Vec<String> {
+    let plain = p.to_string_lossy().to_string();
+    let quoted = format!("{p:?}");
+    let escaped = quoted.trim_matches('"').to_string();
+    if escaped == plain {
+        vec![plain]
+    } else {
+        vec![escaped, plain]
+    }
 }
 
 fn normalize(s: &str, subs: &[(String, &str)]) -> String {
@@ -152,7 +165,7 @@ struct Case {
 
 fn run_case(sb: &Sandbox, case: &Case, cwd_label: &str, cwd: &Path) -> Outcome {
     let scratch = TempDir::new().unwrap();
-    let w = scratch.path().canonicalize().unwrap();
+    let w = plain_dir(scratch.path());
     (case.setup)(&w, sb);
     let args: Vec<String> = case
         .args
@@ -175,12 +188,11 @@ fn run_case(sb: &Sandbox, case: &Case, cwd_label: &str, cwd: &Path) -> Outcome {
         }
     }
     let out = child.wait_with_output().unwrap();
-    let subs = vec![
-        (w.to_string_lossy().to_string(), "<W>"),
-        (cwd.to_string_lossy().to_string(), "<CWD>"),
-        (sb.home.to_string_lossy().to_string(), "<HOME>"),
-        (cwd_label.to_string(), "<LABEL>"),
-    ];
+    let mut subs = Vec::new();
+    for (p, to) in [(w.as_path(), "<W>"), (cwd, "<CWD>"), (sb.home.as_path(), "<HOME>")] {
+        subs.extend(spellings(p).into_iter().map(|s| (s, to)));
+    }
+    subs.push((cwd_label.to_string(), "<LABEL>"));
     let mut text = String::from_utf8_lossy(&out.stdout).to_string();
     text.push_str("\n--stderr--\n");
     text.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -423,7 +435,7 @@ fn new_is_cwd_independent_for_every_template() {
         let mut trees = Vec::new();
         for (label, cwd) in &sb.cwds {
             let scratch = TempDir::new().unwrap();
-            let w = scratch.path().canonicalize().unwrap();
+            let w = plain_dir(scratch.path());
             // `wj new` creates `./<name>`; the cwd under test must not matter, so run it
             // from the scratch dir, then also from each cwd into a unique name.
             let out = sb
@@ -481,7 +493,7 @@ fn new_templates_survive_full_toolchain_free_pipeline() {
     let sb = Sandbox::new(&real_wj());
     for t in TEMPLATES {
         let scratch = TempDir::new().unwrap();
-        let w = scratch.path().canonicalize().unwrap();
+        let w = plain_dir(scratch.path());
         let run = |args: &[&str]| {
             let o = sb.command(&w.join("p")).args(args).output().unwrap();
             (
@@ -536,7 +548,7 @@ fn wj_test_inside_compiler_checkout_does_not_use_src_as_library() {
     // printed "Using pre-built library at <checkout>/src" and cargo failed.
     let sb = Sandbox::new(&real_wj());
     let scratch = TempDir::new().unwrap();
-    let w = scratch.path().canonicalize().unwrap();
+    let w = plain_dir(scratch.path());
     new_project(&w, &sb, "lib");
     let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let o = sb
@@ -578,7 +590,7 @@ fn compiled_wj_test_is_cwd_independent() {
     let mut results = Vec::new();
     for (label, cwd) in &sb.cwds {
         let scratch = TempDir::new().unwrap();
-        let w = scratch.path().canonicalize().unwrap();
+        let w = plain_dir(scratch.path());
         new_project(&w, &sb, "lib");
         let o = sb
             .command(cwd)
@@ -604,19 +616,62 @@ fn compiled_wj_test_is_cwd_independent() {
 }
 
 #[test]
+fn sandbox_paths_take_slash_joined_names() {
+    // t-77cc01: the cases spell files as `{w}/proj/src/main.wj`. On Windows a verbatim `\\?\C:\..` directory reads that
+    // `/` literally, so every such case failed with "Path does not exist". Each directory the sandbox and the cases
+    // hand out must name the file a `/`-joined spelling names, and carry no verbatim prefix.
+    let sb = Sandbox::new(&real_wj());
+    let scratch = TempDir::new().unwrap();
+    let w = plain_dir(scratch.path());
+    let mut dirs: Vec<(String, PathBuf)> =
+        vec![("scratch".into(), w), ("home".into(), sb.home.clone())];
+    dirs.extend(
+        sb.cwds
+            .iter()
+            .filter(|(l, _)| *l != "compiler-checkout")
+            .map(|(l, p)| (l.to_string(), p.clone())),
+    );
+    for (label, d) in dirs {
+        assert!(
+            !d.to_string_lossy().starts_with(r"\\?\"),
+            "{label}: verbatim path {}",
+            d.display()
+        );
+        write(&d.join("sub").join("probe.wj"), "fn main() {}\n");
+        let spelled = format!("{}/sub/probe.wj", d.display());
+        assert!(
+            Path::new(&spelled).is_file(),
+            "{label}: {spelled} does not name the file written under it"
+        );
+    }
+    let bin = sb.bin.to_string_lossy().to_string();
+    assert!(!bin.starts_with(r"\\?\"), "bin: verbatim path {bin}");
+}
+
+#[test]
 fn mutant_cwd_sensitive_binary_is_detected() {
     // Self-test of the gate: a wrapper that reintroduces the historical cwd sensitivity
     // (treat ./src/lib.rs as a pre-built library) must make the comparator fail.
     let scratch = TempDir::new().unwrap();
-    let mutant = scratch.path().join("wj-mutant");
-    fs::write(
-        &mutant,
+    // Windows runs no `#!/bin/sh` script ("not a valid Win32 application", t-77cc01): there the mutant is a batch
+    // file, and the sandbox keeps its `.cmd` so Windows will start it.
+    #[cfg(windows)]
+    let (mutant, text) = (
+        scratch.path().join("wj-mutant.cmd"),
+        format!(
+            "@echo off\r\nif exist src\\lib.rs (\r\n  echo Using pre-built library at %CD%\\src 1>&2\r\n  exit /b 101\r\n)\r\n\"{}\" %*\r\nexit /b %ERRORLEVEL%\r\n",
+            real_wj().display()
+        ),
+    );
+    #[cfg(not(windows))]
+    let (mutant, text) = (
+        scratch.path().join("wj-mutant"),
         format!(
             "#!/bin/sh\nif [ -f src/lib.rs ]; then echo \"Using pre-built library at $PWD/src\" >&2; exit 101; fi\nexec {} \"$@\"\n",
             real_wj().display()
         ),
-    )
-    .unwrap();
+    );
+    fs::write(&mutant, text).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
