@@ -48,7 +48,12 @@ type Tab = HashMap<HKey, (Key, Value), BuildHasherDefault<Fx>>;
 /// removing the least key returns to it; the next `any_value` finds the least key once (one pass) and keeps it.
 /// Inserting a key compares it with the kept one (one probe), so a table that only grows never scans again.
 #[derive(Clone, Debug, Default)]
-struct Least(std::cell::RefCell<Option<HKey>>);
+struct Least(
+    std::cell::RefCell<Option<HKey>>,
+    /// How many times the least key was found by a pass over the table (tests only).
+    #[cfg(test)]
+    std::cell::Cell<usize>,
+);
 
 impl Least {
     /// A new key `k` (hash `h`) entered `t` (before the insert): it becomes the least when it is below the kept one.
@@ -87,7 +92,7 @@ impl Least {
             return Some(e);
         }
         #[cfg(test)]
-        LEAST_SCANS.with(|n| n.set(n.get() + 1));
+        self.1.set(self.1.get() + 1);
         let (h, e) = t.iter().min_by(|a, b| a.1 .0.cmp(&b.1 .0))?;
         *c = Some(h.clone());
         Some(e)
@@ -213,11 +218,14 @@ pub struct KMap {
     pub hashed: bool,
     /// This map was a typed array once and turned back: it is not promoted again (no flip-flop).
     int_off: bool,
+    /// The most entries the table of this map held (tests only: the growth the typed array is there to avoid).
+    #[cfg(test)]
+    table_peak: usize,
 }
 
 impl Default for KMap {
     fn default() -> KMap {
-        KMap { store: Store::Tree(BTreeMap::new()), hashed: false, int_off: false }
+        KMap { store: Store::Tree(BTreeMap::new()), hashed: false, int_off: false, #[cfg(test)] table_peak: 0 }
     }
 }
 
@@ -266,14 +274,6 @@ const INT_SPAN: usize = 12;
 /// [`dense_fits`] for the typed array.
 fn int_fits(max: usize, len: usize) -> bool {
     max < (INT_SPAN * len).max(16)
-}
-
-#[cfg(test)]
-thread_local! {
-    /// The most entries any table of this thread held (the growth the typed array is there to avoid).
-    static TABLE_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// How many times a table's least key was found by a pass over the table.
-    static LEAST_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// A small multiplicative hasher (keys are integers and short strings; the order is never observed).
@@ -330,13 +330,13 @@ fn seeded_hash(seed: u64, k: &Key) -> u64 {
 
 impl From<BTreeMap<Key, Value>> for KMap {
     fn from(m: BTreeMap<Key, Value>) -> KMap {
-        KMap { store: Store::Tree(m), hashed: false, int_off: false }
+        KMap { store: Store::Tree(m), hashed: false, int_off: false, #[cfg(test)] table_peak: 0 }
     }
 }
 
 impl KMap {
     pub fn hash_map(m: BTreeMap<Key, Value>) -> KMap {
-        let mut k = KMap { store: Store::Tree(m), hashed: true, int_off: false };
+        let mut k = KMap { store: Store::Tree(m), hashed: true, int_off: false, #[cfg(test)] table_peak: 0 };
         k.tabulate();
         k
     }
@@ -740,7 +740,7 @@ impl KMap {
                             least.entered(t, &h, &k);
                             t.insert(h, (k, v));
                             #[cfg(test)]
-                            TABLE_PEAK.with(|p| p.set(p.get().max(t.len())));
+                            self.table_peak = self.table_peak.max(t.len());
                             self.condense();
                             None
                         }
@@ -1004,13 +1004,12 @@ mod tests {
     #[test]
     fn scattered_int_keys_do_not_grow_the_table_to_half_their_count() {
         const N: i128 = 300_007; // prime, so `i * 7919 % N` visits every key once
-        TABLE_PEAK.with(|p| p.set(0));
         let mut m = KMap::hash_map(BTreeMap::new());
         for i in 0..N {
             m.insert(int((i * 7919) % N), Value::Int(i, IntTy::I64));
         }
         assert_eq!(m.store_kind(), "intdense");
-        let peak = TABLE_PEAK.with(|p| p.get());
+        let peak = m.table_peak;
         // before: the table reached 262144 entries (the first power of two with `max < 2n`); now 32768
         assert!(peak <= 65_536, "the table grew to {peak} entries");
         // and every entry is still there
@@ -1046,7 +1045,11 @@ mod tests {
         }
         assert_eq!(m.store_kind(), "table");
         assert_eq!(val(&m), format!("{:?}", Some(Value::Int(2, IntTy::I64)))); // "c"
-        LEAST_SCANS.with(|n| n.set(0));
+        let scans = |m: &KMap| match &m.store {
+            Store::Table(_, l) => l.1.get(),
+            _ => panic!("not a table"),
+        };
+        let base = scans(&m);
         // a table that only grows, read after every insert: never a pass over it
         for i in 0..2000i128 {
             m.insert(key(&format!("k{i:05}")), Value::Int(100 + i, IntTy::I64));
@@ -1054,16 +1057,16 @@ mod tests {
         }
         m.insert(key("a"), Value::Int(-1, IntTy::I64)); // below the least: becomes it
         assert_eq!(val(&m), format!("{:?}", Some(Value::Int(-1, IntTy::I64))));
-        assert_eq!(LEAST_SCANS.with(|n| n.get()), 0, "a growing table was scanned");
+        assert_eq!(scans(&m) - base, 0, "a growing table was scanned");
         // removing a key that is not the least keeps it; removing the least finds the next once
         m.remove(&key("x"));
         assert_eq!(val(&m), format!("{:?}", Some(Value::Int(-1, IntTy::I64))));
-        assert_eq!(LEAST_SCANS.with(|n| n.get()), 0);
+        assert_eq!(scans(&m) - base, 0);
         m.remove(&key("a"));
         for _ in 0..100 {
             assert_eq!(val(&m), format!("{:?}", Some(Value::Int(2, IntTy::I64)))); // "c" again
         }
-        assert_eq!(LEAST_SCANS.with(|n| n.get()), 1, "the next least key is found once and kept");
+        assert_eq!(scans(&m) - base, 1, "the next least key is found once and kept");
         m.clear();
         assert_eq!(val(&m), "None");
         m.insert(key("z"), Value::Unit);

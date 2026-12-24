@@ -1,6 +1,8 @@
+---
+status: current
+last_verified: ca1f45d5b3d3
+---
 # KMap: form the typed array before the table grows
-
-Status: current.
 
 ## Problem
 A hashed map with integer keys in `0..n` filled in scattered order starts as a hashbrown table. It condensed to an
