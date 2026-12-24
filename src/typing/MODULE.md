@@ -6,15 +6,15 @@ typed surface of the Rust core types (`std/rust_core.wji`): `Vec`, `VecDeque`, `
 `BTreeSet`, `Option`, `Result`, `String`, and the methods of every integer and float type (`Integer<T>`, `Float<T>`: `T` is the receiver's own type).
 
 The typed IR, part 1 (one front end), types every expression of a function body from the core surface and the program's own declarations. It is shadow only: no refusal and no code comes from it. Each module uses only modules above it (`tests/typed_declarations_test.rs`):
-- `value_type.rs` what a value is; `type_parameters.rs` what `T` stands for in one use
+- `value_type.rs` what a value is; `type_parameters.rs` what `T` stands for in one use (open in a call: no argument fixes it yet)
 - `signature.rs` what a call takes and gives; `declarations.rs` the program's fields, variants and signatures
-- `typed_body.rs` what is recorded per expression
-- `operand_types.rs` literals and operators; `scope.rs` the locals; `names.rs` every other name
-- `expr_types.rs` the walk over statements and expressions, the only recursive part; calls, closures and the parts of a pattern are `Opaque`
+- `typed_body.rs` what is recorded per expression; `core_signatures.rs` the core surface as signatures
+- `operand_types.rs` literals and operators; `pattern_types.rs` the names a pattern binds; `scope.rs` the locals; `names.rs` every other name
+- `expr_types.rs` the walk over statements and expressions, the only recursive part
 
 ## Inputs/Outputs
 In: a receiver's static type, a method name, a turbofish. Out: the instantiated parameter and result types.
-In: a function, `Declarations`, the solver's widths and ownership facts (`Solved`, filled by `ir::typed`). Out: `TypedBody`, per expression its `ValueType`, the width it is converted to, and what a read does to the value (`Use`).
+In: a function, `Declarations`, the solver's widths and ownership facts (`Solved`, `ParamUses`, filled by `ir::typed`). Out: `TypedBody`, per expression its `ValueType`, the width it is converted to, and what a read does to the value (`Use`).
 
 ## Invariants
 - The surface is data (`std/rust_core.wji`, Windjammer syntax), parsed once with the Windjammer parser.

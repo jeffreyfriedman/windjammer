@@ -248,6 +248,22 @@ impl ValueType {
         }
     }
 
+    /// The surface that declares this type's methods, with the arguments of the surface's own type parameters.
+    pub fn surface(&self) -> Option<(&'static str, Vec<ValueType>)> {
+        Some(match self {
+            ValueType::List(t) | ValueType::FixedList(t, _) => ("Vec", vec![(**t).clone()]),
+            ValueType::Range(t) => ("Iterator", vec![(**t).clone()]),
+            ValueType::Optional(t) => ("Option", vec![(**t).clone()]),
+            ValueType::Outcome(t, e) => ("Result", vec![(**t).clone(), (**e).clone()]),
+            ValueType::Text => ("String", Vec::new()),
+            ValueType::Char => ("Char", Vec::new()),
+            ValueType::Int { .. } => ("Integer", vec![self.clone()]),
+            ValueType::Float { .. } => ("Float", vec![self.clone()]),
+            ValueType::Core(c, args) => (CORE_NAMES.iter().find(|(k, _)| k == c)?.1, args.clone()),
+            _ => return None,
+        })
+    }
+
     /// The type of the values a `for` loop over this one yields.
     pub fn element(&self) -> ValueType {
         match self {
@@ -363,6 +379,39 @@ impl ValueType {
                 });
                 whole.then_some(merged)
             }
+            _ => None,
+        }
+    }
+}
+
+/// The constructors of an option and an outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrapper {
+    Some,
+    Ok,
+    Err,
+}
+
+const WRAPPERS: [(Wrapper, [&str; 2]); 3] = [
+    (Wrapper::Some, ["Some", "Option::Some"]),
+    (Wrapper::Ok, ["Ok", "Result::Ok"]),
+    (Wrapper::Err, ["Err", "Result::Err"]),
+];
+
+impl Wrapper {
+    pub fn named(path: &str) -> Option<Wrapper> {
+        WRAPPERS
+            .iter()
+            .find(|(_, names)| names.contains(&path))
+            .map(|(w, _)| *w)
+    }
+
+    /// The type of what it holds in a value of type `whole`.
+    pub fn payload(self, whole: &ValueType) -> Option<&ValueType> {
+        match (self, whole) {
+            (Wrapper::Some, ValueType::Optional(t))
+            | (Wrapper::Ok, ValueType::Outcome(t, _))
+            | (Wrapper::Err, ValueType::Outcome(_, t)) => Some(t),
             _ => None,
         }
     }

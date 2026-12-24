@@ -10,9 +10,10 @@ use crate::analyzer::AnalyzedFunction;
 use crate::parser::ast::core::Item;
 use crate::parser::ast::types::TypeParam;
 use crate::parser::{Program, Type};
+use crate::typing::core_surface::CoreSurface;
 use crate::typing::declarations::Declarations;
 use crate::typing::expr_types::{type_constant, type_function};
-use crate::typing::typed_body::{Solved, TypedBody};
+use crate::typing::typed_body::{ParamUses, Solved, TypedBody, Use};
 use crate::typing::value_type::{Core, ValueType, Why};
 use std::collections::{BTreeMap, HashMap};
 
@@ -45,9 +46,16 @@ impl TypedModule {
 pub fn type_module(program: &Program<'_>) -> Result<TypedModule, String> {
     let context = analyze_and_lower(program).map_err(|e| e.to_string())?;
     let declarations = Declarations::of(program);
+    let core = CoreSurface::parse();
     let mut outer = HashMap::new();
     impl_parameters(&program.items, &mut outer);
     let functions = &context.module.functions;
+    let uses: ParamUses = context
+        .analyzed
+        .iter()
+        .zip(functions)
+        .map(|(a, f)| (qualified(a), parameter_uses(a, f)))
+        .collect();
     let mut bodies = Vec::new();
     for (a, f) in context.analyzed.iter().zip(functions) {
         let of = a
@@ -59,11 +67,21 @@ pub fn type_module(program: &Program<'_>) -> Result<TypedModule, String> {
             .unwrap_or(&[]);
         bodies.push((
             qualified(a),
-            type_function(&declarations, &solved(a, f, &declarations), &a.decl, of),
+            type_function(
+                &declarations,
+                &core,
+                &uses,
+                &solved(a, f, &declarations),
+                &a.decl,
+                of,
+            ),
         ));
     }
     constants(&program.items, &mut |name, ty, value| {
-        bodies.push((name.to_string(), type_constant(&declarations, ty, value)))
+        bodies.push((
+            name.to_string(),
+            type_constant(&declarations, &core, &uses, ty, value),
+        ))
     });
     Ok(TypedModule { bodies })
 }
@@ -101,6 +119,23 @@ fn constants<'p, 'ast>(
             _ => {}
         }
     }
+}
+
+/// What a function does with each parameter, by the solver's decision for it.
+fn parameter_uses(a: &AnalyzedFunction<'_>, f: &IrFunction) -> Vec<Use> {
+    let receiver = f.param_types.contains_key("self").then_some("self");
+    let named = a
+        .decl
+        .parameters
+        .iter()
+        .map(|p| p.name.as_str())
+        .filter(|n| *n != "self");
+    let mode = |n: &str| match f.param_types.get(n).map(|t| &t.ownership) {
+        Some(OwnedType::MutRef(_)) => Use::Changed,
+        Some(OwnedType::Owned) => Use::Moved,
+        _ => Use::Shared,
+    };
+    receiver.into_iter().chain(named).map(mode).collect()
 }
 
 fn solved(a: &AnalyzedFunction<'_>, f: &IrFunction, declarations: &Declarations) -> Solved {

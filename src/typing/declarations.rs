@@ -411,6 +411,15 @@ impl Declarations {
         })
     }
 
+    /// The signature that makes the variant or tuple struct `path` names.
+    pub(super) fn constructor(&self, path: &str) -> Option<Signature> {
+        let (made, f) = match self.variant(path) {
+            Some((e, f)) => (e, f),
+            None => (path.rsplit("::").next()?, self.fields(path)?),
+        };
+        Some(f.literal(made, f.fields.iter().map(|(n, _)| n.as_str())))
+    }
+
     /// The result of the operator `method` that the user type `ty` implements.
     pub(super) fn operator(&self, ty: &ValueType, method: &str) -> ValueType {
         let ValueType::User(name, _) = ty else {

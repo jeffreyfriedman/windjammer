@@ -22,4 +22,12 @@ impl ValueType {
             _ => self.map_parts(&mut |t| t.substitute(bound)),
         }
     }
+
+    /// Add the type parameters `self` mentions to `names`.
+    pub fn parameters(&self, names: &mut Vec<String>) {
+        match self {
+            ValueType::Param(n) if !names.contains(n) => names.push(n.clone()),
+            _ => self.parts().into_iter().for_each(|t| t.parameters(names)),
+        }
+    }
 }
