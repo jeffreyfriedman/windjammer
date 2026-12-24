@@ -178,9 +178,9 @@ fn a_crate_imported_in_a_function_body() {
     );
 }
 
-/// Only a type that the module's own scope binds hides a crate glob's `Counter::new`: a `Counter` declared in a module
-/// that `main` never imports does not. Must fail: deciding by the program-wide type table (any `Counter` anywhere) makes
-/// the interpreter reject `Counter::new` here while the compiled build runs the crate's.
+/// Only a type that the module's own scope binds hides a crate glob's `Counter::new`: a private `Counter` declared in
+/// another module, which `main` never imports, does not. Must fail: deciding by the program-wide type table (any
+/// `Counter` anywhere) makes the interpreter reject `Counter::new` here while the compiled build runs the crate's.
 #[test]
 fn a_type_of_an_unrelated_module_does_not_hide_the_glob() {
     both_engines_print(
@@ -191,7 +191,7 @@ fn a_type_of_an_unrelated_module_does_not_hide_the_glob() {
             ),
             (
                 "other.wj",
-                "pub struct Counter { pub k: i64 }\n\nimpl Counter {\n    pub fn make(k: i64) -> Counter { Counter { k: k } }\n}\n\npub fn count() -> i64 { Counter::make(40).k + 2 }\n",
+                "struct Counter { pub k: i64 }\n\nimpl Counter {\n    pub fn make(k: i64) -> Counter { Counter { k: k } }\n}\n\npub fn count() -> i64 { Counter::make(40).k + 2 }\n",
             ),
         ],
         "3 42\n",
