@@ -29,13 +29,16 @@ type ByName<T> = HashMap<String, HashMap<(DefId, Ns, bool), T>>;
 /// The memo of `lookup_in_module` (docs/design/resolve-lookup-memo.md). Glob imports are solved per strongly connected
 /// component of the glob graph, so each (module, name, namespace) is computed once.
 pub(crate) struct LookupMemo {
-    /// Answers that do not depend on the cycle guard: the same from any caller.
-    done: RefCell<ByName<Vec<Found>>>,
-    /// Answers that depend on a cycle cut at guard position `floor` (or above): valid while that guard frame is live,
-    /// dropped when the component solve that owns the frame ends. A solve also publishes each component it answers
-    /// here, at its own frame, so a later lookup of a member during the same solve reads that answer.
+    /// Answers that do not depend on the cycle guard, with whether their computation came back to one of their own
+    /// keys (`cyclic`). An acyclic answer is the same from any caller. A cyclic one is what a fresh lookup computes,
+    /// but a caller with keys on the guard can stand on that cycle and see it cut elsewhere, so it is read only from
+    /// an empty guard; other callers compute it again.
+    done: RefCell<ByName<(Vec<Found>, bool)>>,
+    /// Answers that depend on a cycle cut at guard position `floor` (a key still open below their own): valid while
+    /// that guard frame is live, dropped when the component that owns the frame is answered or its solve ends.
     provisional: RefCell<ByName<(Vec<Found>, usize)>>,
-    /// The lowest guard position a cycle cut (or a provisional answer) reached during the current solve.
+    /// The lowest guard position a cycle cut (or a provisional answer) reached in the current measurement
+    /// (`floor_of`).
     cut_floor: Cell<usize>,
     /// Lookups computed (not answered from the memo): the bound the must-fail test pins.
     pub(crate) computed: Cell<u64>,
@@ -62,6 +65,16 @@ impl LookupMemo {
         self.cut_floor.set(self.cut_floor.get().min(at));
     }
 
+    /// Run `f` and return the lowest guard position its cuts reached (`usize::MAX`: none). The enclosing measurement
+    /// still sees them.
+    fn floor_of<T>(&self, f: impl FnOnce() -> T) -> (T, usize) {
+        let outer = self.cut_floor.replace(usize::MAX);
+        let out = f();
+        let floor = self.cut_floor.get();
+        self.cut_floor.set(outer.min(floor));
+        (out, floor)
+    }
+
     /// Drop the provisional answers that lean on guard position `from` or above: those frames are gone.
     fn drop_provisional_from(&self, from: usize) {
         let mut prov = self.provisional.borrow_mut();
@@ -73,34 +86,56 @@ impl LookupMemo {
         }
     }
 
-    /// Publish the answers of a component answered by the solve whose frame starts at guard position `here`, for the
-    /// rest of that solve: provisional at `here`, so they last until the solve ends and files them for good.
-    fn publish(
+    /// Keep the answers of a component whose key sits at guard position `slot` and whose cuts reached `floor` at the
+    /// lowest. Cut at or above its own slot (or not at all), the answer leans on nothing still open below it: it is
+    /// filed for good. Cut below its slot, it leaned on an open ancestor: provisional at that floor.
+    fn keep(
         &self,
         name: &str,
         ns: Ns,
         explicit_only: bool,
-        here: usize,
+        slot: usize,
+        floor: usize,
         answers: impl Iterator<Item = (DefId, Vec<Found>)>,
     ) {
-        let mut prov = self.provisional.borrow_mut();
-        let by_key = prov.entry(name.to_string()).or_default();
-        for (module, answer) in answers {
-            by_key.insert((module, ns, explicit_only), (answer, here));
+        if floor >= slot {
+            let cyclic = floor != usize::MAX;
+            let mut done = self.done.borrow_mut();
+            let by_key = done.entry(name.to_string()).or_default();
+            for (module, answer) in answers {
+                by_key.insert((module, ns, explicit_only), (answer, cyclic));
+            }
+        } else {
+            let mut prov = self.provisional.borrow_mut();
+            let by_key = prov.entry(name.to_string()).or_default();
+            for (module, answer) in answers {
+                by_key.insert((module, ns, explicit_only), (answer, floor));
+            }
         }
     }
 
     /// A known answer for the key, or `None` when it must be computed. A key on the guard is a cycle cut: empty.
-    fn known(&self, module: DefId, name: &str, ns: Ns, explicit_only: bool, guard: &Guard) -> Option<Vec<Found>> {
+    fn known(
+        &self,
+        module: DefId,
+        name: &str,
+        ns: Ns,
+        explicit_only: bool,
+        guard: &Guard,
+    ) -> Option<Vec<Found>> {
         let k = (module, ns, explicit_only);
-        if let Some(hit) = self.done.borrow().get(name).and_then(|m| m.get(&k)) {
-            return Some(hit.clone());
+        if let Some((hit, cyclic)) = self.done.borrow().get(name).and_then(|m| m.get(&k)) {
+            if !*cyclic || guard.is_empty() {
+                return Some(hit.clone());
+            }
         }
         if let Some((hit, floor)) = self.provisional.borrow().get(name).and_then(|m| m.get(&k)) {
             self.cut_at(*floor);
             return Some(hit.clone());
         }
-        let at = guard.iter().position(|(m, n, s)| *m == module && *s == ns && n == name)?;
+        let at = guard
+            .iter()
+            .position(|(m, n, s)| *m == module && *s == ns && n == name)?;
         self.cut_at(at);
         Some(Vec::new())
     }
@@ -111,6 +146,8 @@ struct GlobNode {
     module: DefId,
     /// The guard position of this node's key while its component is unanswered.
     slot: usize,
+    /// The lowest guard position its own visit and glob steps cut at; once answered, its component's floor.
+    floor: usize,
     /// Items and named imports: when any, they shadow every glob and the node has no glob edges.
     direct: Vec<Found>,
     /// What each glob target gives, in `use` order.
@@ -169,11 +206,20 @@ impl<'a> Collected<'a> {
         self.modules.get(&module).and_then(|m| m.parent)
     }
 
-    pub(super) fn lookup_in_module(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
+    pub(super) fn lookup_in_module(
+        &self,
+        module: DefId,
+        name: &str,
+        ns: Ns,
+        guard: &mut Guard,
+    ) -> Vec<Found> {
         if let Some(special) = self.special_segment(module, name) {
             return if ns == Ns::Type { special } else { Vec::new() };
         }
-        if let Some(known) = self.lookup_memo.known(module, name, ns, self.explicit_only.get(), guard) {
+        if let Some(known) =
+            self.lookup_memo
+                .known(module, name, ns, self.explicit_only.get(), guard)
+        {
             return known;
         }
         self.solve_globs(module, name, ns, guard)
@@ -194,21 +240,37 @@ impl<'a> Collected<'a> {
         let mut index_of: HashMap<DefId, usize> = HashMap::new();
         let mut stack: Vec<usize> = Vec::new();
         let mut components = 0usize;
-        let root = self.glob_node(module, name, ns, guard, &mut nodes, &mut index_of, &mut stack);
+        let root = self.glob_node(
+            module,
+            name,
+            ns,
+            guard,
+            &mut nodes,
+            &mut index_of,
+            &mut stack,
+        );
         let mut dfs: Vec<(usize, usize)> = vec![(root, 0)];
         while let Some(&(v, next)) = dfs.last() {
             if next < nodes[v].steps.len() {
                 dfs.last_mut().expect("dfs top").1 += 1;
-                let Step::Module(t) = nodes[v].steps[next] else { continue };
+                let Step::Module(t) = nodes[v].steps[next] else {
+                    continue;
+                };
                 if let Some(&w) = index_of.get(&t) {
                     nodes[v].steps[next] = Step::Node(w);
                     if nodes[w].on_stack {
                         nodes[v].low = nodes[v].low.min(w);
                     }
-                } else if let Some(found) = memo.known(t, name, ns, explicit_only, guard) {
+                    continue;
+                }
+                let (known, floor) =
+                    memo.floor_of(|| memo.known(t, name, ns, explicit_only, guard));
+                if let Some(found) = known {
+                    nodes[v].floor = nodes[v].floor.min(floor);
                     nodes[v].steps[next] = Step::Found(found);
                 } else {
-                    let w = self.glob_node(t, name, ns, guard, &mut nodes, &mut index_of, &mut stack);
+                    let w =
+                        self.glob_node(t, name, ns, guard, &mut nodes, &mut index_of, &mut stack);
                     nodes[v].steps[next] = Step::Node(w);
                     dfs.push((w, 0));
                 }
@@ -222,7 +284,10 @@ impl<'a> Collected<'a> {
                 continue;
             }
             // `v` roots a component: its members are on the stack above it, every successor component is answered
-            let at = stack.iter().rposition(|&x| x == v).expect("component root on the stack");
+            let at = stack
+                .iter()
+                .rposition(|&x| x == v)
+                .expect("component root on the stack");
             let mut members = stack.split_off(at);
             members.sort_unstable();
             let id = components;
@@ -231,47 +296,49 @@ impl<'a> Collected<'a> {
                 nodes[m].on_stack = false;
                 nodes[m].component = id;
             }
-            let answer = self.component_answer(&nodes, &members, id, name, ns, guard);
+            let (answer, mut floor) =
+                memo.floor_of(|| self.component_answer(&nodes, &members, id, name, ns, guard));
+            // The component's floor: its members' own cuts and those of the components its globs reach.
+            for &m in &members {
+                floor = floor.min(nodes[m].floor);
+                for step in &nodes[m].steps {
+                    if let Step::Node(w) = step {
+                        if nodes[*w].component != id {
+                            floor = floor.min(nodes[*w].floor);
+                        }
+                    }
+                }
+            }
             for &m in &members {
                 nodes[m].answer = answer.clone();
+                nodes[m].floor = floor;
             }
             // The component is answered, and so is every node visited after its root: their keys leave the guard, so
-            // a later named import back to one (a sibling's `use crate::b::g`) is no cycle and reads the published
-            // answer instead of a cut. Answers that leaned on those frames go with them.
+            // a later named import back to one (a sibling's `use crate::b::g`) is no cycle and reads the kept answer
+            // instead of a cut. Answers that leaned on those frames go with them.
             let slot = nodes[v].slot;
             guard.truncate(slot);
             memo.drop_provisional_from(slot);
-            memo.publish(
+            memo.keep(
                 name,
                 ns,
                 explicit_only,
-                here,
+                slot,
+                floor,
                 members.iter().map(|&m| (nodes[m].module, answer.clone())),
             );
         }
         guard.truncate(here);
-        let floor = memo.cut_floor.get();
-        let kept = floor >= here;
-        // answers that leaned on this solve's guard frames (and the ones it published) are stale now
+        // answers that leaned on this solve's guard frames are stale now
         memo.drop_provisional_from(here);
-        let answer = nodes[root].answer.clone();
-        if kept {
-            // every cut inside hit a key of this solve or one inside it: the answers are the same from any caller
-            let mut done = memo.done.borrow_mut();
-            let by_key = done.entry(name.to_string()).or_default();
-            for n in nodes {
-                by_key.insert((n.module, ns, explicit_only), n.answer);
-            }
-            memo.cut_floor.set(outer_floor);
+        // the caller depends on a guard position below this solve only through the root's component
+        let floor = nodes[root].floor;
+        memo.cut_floor.set(if floor >= here {
+            outer_floor
         } else {
-            let mut prov = memo.provisional.borrow_mut();
-            let by_key = prov.entry(name.to_string()).or_default();
-            for n in nodes {
-                by_key.insert((n.module, ns, explicit_only), (n.answer, floor));
-            }
-            memo.cut_floor.set(outer_floor.min(floor));
-        }
-        answer
+            outer_floor.min(floor)
+        });
+        nodes.swap_remove(root).answer
     }
 
     /// Visit `module` in a glob-component solve: put its key on the guard, find its items and named imports, and,
@@ -291,12 +358,15 @@ impl<'a> Collected<'a> {
         memo.computed.set(memo.computed.get() + 1);
         let slot = guard.len();
         guard.push((module, name.to_string(), ns));
-        let direct = self.lookup_direct(module, name, ns, guard);
-        let (steps, external) = if direct.is_empty() {
-            self.glob_steps(module, name, ns, guard)
-        } else {
-            (Vec::new(), None)
-        };
+        let ((direct, steps, external), floor) = memo.floor_of(|| {
+            let direct = self.lookup_direct(module, name, ns, guard);
+            let (steps, external) = if direct.is_empty() {
+                self.glob_steps(module, name, ns, guard)
+            } else {
+                (Vec::new(), None)
+            };
+            (direct, steps, external)
+        });
         let i = nodes.len();
         nodes.push(GlobNode {
             module,
@@ -304,6 +374,7 @@ impl<'a> Collected<'a> {
             direct,
             steps,
             external,
+            floor,
             low: i,
             on_stack: true,
             component: usize::MAX,
@@ -337,13 +408,21 @@ impl<'a> Collected<'a> {
                     Step::Node(w) if nodes[*w].component == id => {}
                     Step::Node(w) => found.extend(nodes[*w].answer.iter().cloned()),
                     Step::Found(f) => found.extend(f.iter().cloned()),
-                    Step::Module(_) => unreachable!("every glob step is visited before its component is answered"),
+                    Step::Module(_) => {
+                        unreachable!("every glob step is visited before its component is answered")
+                    }
                 }
             }
         }
         if found.is_empty() {
             for &m in members {
-                found.extend(self.glob_fallback(nodes[m].module, nodes[m].external.clone(), name, ns, guard));
+                found.extend(self.glob_fallback(
+                    nodes[m].module,
+                    nodes[m].external.clone(),
+                    name,
+                    ns,
+                    guard,
+                ));
             }
         }
         dedupe(found)
@@ -351,7 +430,14 @@ impl<'a> Collected<'a> {
 
     /// What `module` answers when no glob finds the name in the program: the last external glob (`use std::*` binds
     /// `std::name`), else the implicit child re-exports (ADR-0040), else the package's own library name.
-    fn glob_fallback(&self, module: DefId, external: Option<Vec<String>>, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
+    fn glob_fallback(
+        &self,
+        module: DefId,
+        external: Option<Vec<String>>,
+        name: &str,
+        ns: Ns,
+        guard: &mut Guard,
+    ) -> Vec<Found> {
         if let Some(mut p) = external {
             p.push(name.to_string());
             return vec![Found::External(p)];
@@ -360,7 +446,11 @@ impl<'a> Collected<'a> {
         if !self.explicit_only.get() {
             found = self.lookup_child_reexports(module, name, ns, guard);
         }
-        if found.is_empty() && ns == Ns::Type && self.own_name.as_deref() == Some(name) && self.crate_root_of(module) == self.root {
+        if found.is_empty()
+            && ns == Ns::Type
+            && self.own_name.as_deref() == Some(name)
+            && self.crate_root_of(module) == self.root
+        {
             // the package's own library name (`use app::money::cents` in a test of `app`), as the compiled test
             // crate sees it: the program root; a module or import of that name above wins, as in Rust
             found = vec![Found::Def(self.root)];
@@ -409,7 +499,9 @@ impl<'a> Collected<'a> {
         let target = match name {
             "self" => Some(module),
             "crate" => Some(self.crate_root_of(module)),
-            "super" => self.parent_of(module).or((self.script_root && module == self.root).then_some(module)),
+            "super" => self
+                .parent_of(module)
+                .or((self.script_root && module == self.root).then_some(module)),
             _ => return None,
         };
         Some(target.map(Found::Def).into_iter().collect())
@@ -437,7 +529,13 @@ impl<'a> Collected<'a> {
     /// makes `crate::adapters::serve` the same function as `crate::adapters::http::serve`). The generated Rust module
     /// still declares `pub use self::child::*` for every child, so resolution stays lenient and `reexports.rs`
     /// reports (WJ0194) every use that depends on it; with `explicit_only` set this lookup is skipped.
-    pub(super) fn lookup_child_reexports(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> Vec<Found> {
+    pub(super) fn lookup_child_reexports(
+        &self,
+        module: DefId,
+        name: &str,
+        ns: Ns,
+        guard: &mut Guard,
+    ) -> Vec<Found> {
         let mut out = Vec::new();
         let mut children: Vec<DefId> = self.modules[&module]
             .items
@@ -469,7 +567,13 @@ impl<'a> Collected<'a> {
 
     /// What each glob of `module` gives for `name`: a module target is a graph edge (`solve_globs`), an enum or alias
     /// target its member now; also the last external crate glob, for the fallback.
-    fn glob_steps(&self, module: DefId, name: &str, ns: Ns, guard: &mut Guard) -> (Vec<Step>, Option<Vec<String>>) {
+    fn glob_steps(
+        &self,
+        module: DefId,
+        name: &str,
+        ns: Ns,
+        guard: &mut Guard,
+    ) -> (Vec<Step>, Option<Vec<String>>) {
         let mut steps = Vec::new();
         let mut external_glob: Option<Vec<String>> = None;
         for u in &self.modules[&module].uses {
@@ -478,7 +582,9 @@ impl<'a> Collected<'a> {
             }
             for target in self.resolve_use_path(module, &u.segments, Ns::Type, guard) {
                 match target {
-                    Found::Def(d) if self.defs.get(d).kind == DefKind::Module => steps.push(Step::Module(d)),
+                    Found::Def(d) if self.defs.get(d).kind == DefKind::Module => {
+                        steps.push(Step::Module(d))
+                    }
                     Found::Def(d) => steps.push(Step::Found(self.member(d, name, ns, guard, 0))),
                     // an external crate does not export the extern prelude's crate roots: `use std::*` binds `fs`, never
                     // `std` itself (else the glob's own head would resolve through it, to `std::std`)
@@ -701,8 +807,15 @@ mod memo_tests {
         );
         for i in 0..n {
             let m = c.defs.find_one(&format!("m{i}")).expect("ring module");
-            assert_eq!(c.lookup(m, "only_in_last", Ns::Value).len(), 1, "m{i} sees the one `only_in_last`");
-            assert!(c.lookup(m, "in_nobody", Ns::Value).is_empty(), "m{i} finds no `in_nobody`");
+            assert_eq!(
+                c.lookup(m, "only_in_last", Ns::Value).len(),
+                1,
+                "m{i} sees the one `only_in_last`"
+            );
+            assert!(
+                c.lookup(m, "in_nobody", Ns::Value).is_empty(),
+                "m{i} finds no `in_nobody`"
+            );
         }
         work
     }
@@ -717,10 +830,21 @@ mod memo_tests {
         let (small, large) = (ring_work(4), ring_work(8));
         let bound = |n: usize| (8 * n * n) as u64;
         eprintln!("lookups computed: ring of 4: {small}, ring of 8: {large}");
-        assert!(small <= bound(4), "{small} lookups computed for a ring of 4 globbing modules (bound {})", bound(4));
-        assert!(large <= bound(8), "{large} lookups computed for a ring of 8 globbing modules (bound {})", bound(8));
+        assert!(
+            small <= bound(4),
+            "{small} lookups computed for a ring of 4 globbing modules (bound {})",
+            bound(4)
+        );
+        assert!(
+            large <= bound(8),
+            "{large} lookups computed for a ring of 8 globbing modules (bound {})",
+            bound(8)
+        );
         // doubling the ring at most quadruples the work (quadratic, not factorial)
-        assert!(large <= 5 * small, "ring of 8: {large} lookups, ring of 4: {small}; the work grows faster than n^2");
+        assert!(
+            large <= 5 * small,
+            "ring of 8: {large} lookups, ring of 4: {small}; the work grows faster than n^2"
+        );
     }
 
     /// Modules from (path, source) pairs under a root that declares them.
@@ -763,9 +887,17 @@ mod memo_tests {
         let c = &rp.collected;
         for m in ["a", "b", "c"] {
             let d = c.defs.find_one(m).expect("module");
-            assert_eq!(paths(c, &c.lookup(d, "g", Ns::Value)), ["x::g", "y::g"], "`g` from {m}");
+            assert_eq!(
+                paths(c, &c.lookup(d, "g", Ns::Value)),
+                ["x::g", "y::g"],
+                "`g` from {m}"
+            );
         }
-        assert_eq!(rp.report.ambiguous, 1, "the call `g()` in b is ambiguous: {:?}", rp.report.diagnostics);
+        assert_eq!(
+            rp.report.ambiguous, 1,
+            "the call `g()` in b is ambiguous: {:?}",
+            rp.report.diagnostics
+        );
     }
 
     #[test]
@@ -774,12 +906,19 @@ mod memo_tests {
         // `g` (two defs: ambiguous); `k` is reached from every member through two globs, and is one answer
         let rp = resolve_program(&program(&[
             ("a", "use crate::b::*\nuse crate::x::*\n"),
-            ("b", "use crate::c::*\nuse crate::x::*\npub fn g() -> int { 0 }\n"),
+            (
+                "b",
+                "use crate::c::*\nuse crate::x::*\npub fn g() -> int { 0 }\n",
+            ),
             ("c", "use crate::a::*\n"),
             ("x", "pub fn g() -> int { 1 }\npub fn k() -> int { 2 }\n"),
         ]));
         let c = &rp.collected;
-        let (a, b, cm) = (c.defs.find_one("a").unwrap(), c.defs.find_one("b").unwrap(), c.defs.find_one("c").unwrap());
+        let (a, b, cm) = (
+            c.defs.find_one("a").unwrap(),
+            c.defs.find_one("b").unwrap(),
+            c.defs.find_one("c").unwrap(),
+        );
         assert_eq!(paths(c, &c.lookup(b, "g", Ns::Value)), ["b::g"]);
         assert_eq!(paths(c, &c.lookup(a, "g", Ns::Value)), ["b::g", "x::g"]);
         assert_eq!(paths(c, &c.lookup(cm, "g", Ns::Value)), ["b::g", "x::g"]);
@@ -798,7 +937,11 @@ mod memo_tests {
         let c = &rp.collected;
         for m in ["a", "b"] {
             let d = c.defs.find_one(m).expect("module");
-            assert_eq!(paths(c, &c.lookup(d, "HashMap", Ns::Type)), ["std::collections::HashMap"], "from {m}");
+            assert_eq!(
+                paths(c, &c.lookup(d, "HashMap", Ns::Type)),
+                ["std::collections::HashMap"],
+                "from {m}"
+            );
         }
     }
 
@@ -826,7 +969,10 @@ mod memo_tests {
         // b first; a's named import then looks b up during the same solve and must read b's answer, not a cycle cut
         // (b's key stayed on the guard), which would keep an empty `g` for a for good.
         let files = vec![
-            parsed(&[], "mod a\nmod b\nuse crate::b::*\nuse crate::a::*\nfn main() { g() }\n"),
+            parsed(
+                &[],
+                "mod a\nmod b\nuse crate::b::*\nuse crate::a::*\nfn main() { g() }\n",
+            ),
             parsed(&["a"], "use crate::b::g\nfn h() { g() }\n"),
             parsed(&["b"], "pub fn g() { }\n"),
         ];
@@ -835,8 +981,77 @@ mod memo_tests {
         let a = c.defs.find_one("a").expect("a");
         // the root first, from an empty memo, whatever order the whole-program resolve took
         c.lookup_memo.clear();
-        assert_eq!(paths(c, &c.lookup(c.root, "g", Ns::Value)), ["b::g"], "`g` from the root");
-        assert_eq!(paths(c, &c.lookup(a, "g", Ns::Value)), ["b::g"], "`g` from a, after the root");
+        assert_eq!(
+            paths(c, &c.lookup(c.root, "g", Ns::Value)),
+            ["b::g"],
+            "`g` from the root"
+        );
+        assert_eq!(
+            paths(c, &c.lookup(a, "g", Ns::Value)),
+            ["b::g"],
+            "`g` from a, after the root"
+        );
+    }
+
+    /// The root globs a, then b; b defines `g`; a imports `crate::g` by name, so a's `g` runs through the root's.
+    fn named_import_cycle() -> Vec<ParsedFile<'static>> {
+        vec![
+            parsed(
+                &[],
+                "mod a\nmod b\nuse crate::a::*\nuse crate::b::*\nfn main() { g() }\n",
+            ),
+            parsed(&["a"], "use crate::g\nfn h() { g() }\n"),
+            parsed(&["b"], "pub fn g() { }\n"),
+        ]
+    }
+
+    /// The answers for `g` from the root and from a, looked up from an empty memo in the order given.
+    fn named_import_cycle_answers(root_first: bool) -> (Vec<String>, Vec<String>) {
+        let rp = resolve_program(&named_import_cycle());
+        let c = &rp.collected;
+        let a = c.defs.find_one("a").expect("a");
+        c.lookup_memo.clear();
+        let order = if root_first { [c.root, a] } else { [a, c.root] };
+        let mut found: HashMap<DefId, Vec<String>> = HashMap::new();
+        for m in order {
+            found.insert(m, paths(c, &c.lookup(m, "g", Ns::Value)));
+        }
+        // a second lookup reads the memo: it must give the same answers
+        for m in order {
+            assert_eq!(
+                paths(c, &c.lookup(m, "g", Ns::Value)),
+                found[&m],
+                "a repeated lookup from the memo"
+            );
+        }
+        (
+            found.remove(&c.root).expect("root"),
+            found.remove(&a).expect("a"),
+        )
+    }
+
+    // Must-fail: keep a component cut at an open ancestor (the root, still on the guard when a's `use crate::g` looks
+    // `g` up there) and a's cut answer `crate::g` is kept for good, so `g` from a no longer finds b's `g`.
+    #[test]
+    fn a_named_import_cycle_through_the_root_answers_the_same_when_the_root_is_looked_up_first() {
+        // From the root, a's import of `crate::g` is the cycle back to the root: cut, it names the outside path, as
+        // the guard walk does. From a, the root is not open, so the import reaches b's `g` through the root's glob.
+        let (root, a) = named_import_cycle_answers(true);
+        assert_eq!(
+            root,
+            ["b::g", "crate::g"],
+            "`g` from the root, looked up first"
+        );
+        assert_eq!(a, ["b::g"], "`g` from a, after the root");
+    }
+
+    // Must-fail: read a's answer (computed with a at the bottom of the guard, its cycle through the root closed at a)
+    // inside the root's solve, and the root loses the cut view of a that a fresh root lookup has.
+    #[test]
+    fn a_named_import_cycle_through_the_root_answers_the_same_when_the_module_is_looked_up_first() {
+        let (root, a) = named_import_cycle_answers(false);
+        assert_eq!(root, ["b::g", "crate::g"], "`g` from the root, after a");
+        assert_eq!(a, ["b::g"], "`g` from a, looked up first");
     }
 
     #[test]
@@ -852,9 +1067,16 @@ mod memo_tests {
         for m in ["a", "b"] {
             let d = c.defs.find_one(m).expect("module");
             let found = c.lookup(d, "HashMap", Ns::Type);
-            assert_eq!(paths(c, &found), ["std::collections::HashMap", "std::fmt::HashMap"], "from {m}");
+            assert_eq!(
+                paths(c, &found),
+                ["std::collections::HashMap", "std::fmt::HashMap"],
+                "from {m}"
+            );
             assert!(
-                matches!(super::super::paths::found_to_res(found, "HashMap"), Res::Unresolved(Reason::External(_))),
+                matches!(
+                    super::super::paths::found_to_res(found, "HashMap"),
+                    Res::Unresolved(Reason::External(_))
+                ),
                 "from {m}: two external answers must stay one outside path"
             );
         }

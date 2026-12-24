@@ -36,19 +36,31 @@ connected component at a time, successors first.
 
 ## Cycles through other names
 
-Finding a module's named imports and glob targets looks other keys up, and those can come back to a key of the solve
-in progress. That is a *cut*: it answers empty and records its guard position (`cut_floor`), as before.
+Finding a module's named imports and glob targets looks other keys up, and those can come back to a key still open
+(on the guard). That is a *cut*: it answers empty and records its guard position. Each component of the solve gets a
+*floor*: the lowest guard position its members' visits cut at, folded with the floors of the components its globs
+reach (and of any provisional answer it read).
 
-- A module's key is on the guard only while its component is unanswered (on the DFS path or the Tarjan stack). When
-  a component is answered, its members' keys (and every key pushed after them, all answered too) leave the guard,
-  and the answer is published as provisional at the solve's own frame. A later lookup of that module in the same
-  solve (a sibling's `use crate::b::g` back into an answered `b`) reads the answer instead of a cut.
-- A solve whose cuts all hit its own keys (or keys inside it) is the same from any caller: its answers are kept. A cut
-  only ever hits a key still on the DFS path or the Tarjan stack, where a cycle really is in progress.
-- A solve cut below its own keys depends on the caller. Its answers are kept as *provisional*, with the cut position;
-  a lookup that uses one inherits that position, and provisional answers are dropped when the solve owning that
-  position ends.
+- A module's key is on the guard only while its component is unanswered. When a component is answered, its members'
+  keys (and every key pushed after them, all answered too) leave the guard, and answers that leaned on those frames
+  are dropped.
+- A component with no cut at all is the same from any caller: it is filed for good, and a later lookup in the same
+  solve (a sibling's `use crate::b::g` back into an answered `b`) reads it instead of a cut.
+- A component cut at or above its own slot closed a cycle through one of its own keys (a named import that comes
+  back to it). Its answer is what a fresh lookup of it computes, and it is filed, marked *cyclic*. A caller with keys
+  on the guard may stand on that cycle (the root of `use crate::a::*` where `a` has `use crate::g`): from there the
+  cycle is cut at the caller, not at the module. So a cyclic answer is read only from an empty guard; any other caller
+  computes it again.
+- A component cut below its own slot leaned on an ancestor that is still open: its answer depends on the caller. It is
+  kept as *provisional* at that floor, a lookup that reads it inherits the floor, and it is dropped when the component
+  that owns that position is answered. It is never filed.
+- A solve reports to its caller only the floor of its root's component, and only when it is below the solve's own
+  frame.
 - `link_impls` clears the memo (the only `&mut self` step after collection that can add scopes).
+
+Together these make every kept answer independent of lookup order. `a_named_import_cycle_through_the_root_answers_the_same_when_the_root_is_looked_up_first`
+and `a_named_import_cycle_through_the_root_answers_the_same_when_the_module_is_looked_up_first` pin it: the same
+program, an empty memo, the two orders, the same answers (the guard walk's).
 
 ## The bound
 
@@ -59,5 +71,6 @@ guard-only walk is factorial and fails both. The semantics are pinned by `two_gl
 `an_item_in_a_ring_member_shadows_its_globs_and_one_def_reached_twice_is_one_answer`,
 `a_ring_with_an_external_glob_answers_the_external_path_from_every_member`,
 `an_answer_cut_by_a_cycle_is_not_kept_for_other_callers`,
-`a_named_import_back_into_an_answered_component_reads_its_answer` and
-`a_ring_with_two_external_globs_answers_both_paths_and_is_not_ambiguous`.
+`a_named_import_back_into_an_answered_component_reads_its_answer`,
+`a_ring_with_two_external_globs_answers_both_paths_and_is_not_ambiguous` and the two
+`a_named_import_cycle_through_the_root_answers_the_same_when_*` tests.
