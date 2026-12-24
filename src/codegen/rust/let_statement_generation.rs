@@ -677,6 +677,9 @@ impl<'ast> CodeGenerator<'ast> {
                 self.collect_declared_list_from_adapter(value, t, &mut value_str);
                 self.convert_usize_into_declared_int(&mut value_str, value, t);
 
+                if is_string_type {
+                    self.own_text_view(value, &mut value_str);
+                }
                 // Convert string literals OR identifiers to String when target is String
                 if is_string_type && value_str != "String::new()" {
                     let should_convert = matches!(
@@ -1125,6 +1128,9 @@ impl<'ast> CodeGenerator<'ast> {
                 let is_string_type = matches!(t, Type::String)
                     || matches!(t, Type::Custom(name) if name == "String" || name == "string");
 
+                if is_string_type {
+                    self.own_text_view(value, &mut value_str);
+                }
                 // Convert string literals OR identifiers to String when target is String
                 if is_string_type && value_str != "String::new()" {
                     if let Expression::Literal {

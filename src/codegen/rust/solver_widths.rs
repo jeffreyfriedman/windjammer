@@ -390,6 +390,9 @@ impl<'ast> CodeGenerator<'ast> {
 
     /// Coerces a printed struct-literal field value into its declared numeric field type.
     pub(in crate::codegen::rust) fn coerce_struct_field_value(&self, expr: &Expression<'ast>, expr_str: &mut String, field_type: &Type) {
+        if crate::codegen::rust::types::is_windjammer_text_type(field_type) {
+            self.own_text_view(expr, expr_str);
+        }
         let arg_ty = self.infer_expression_type(expr);
         let facts = &mut self.arg_facts(expr);
         crate::codegen::rust::type_casting::coerce_struct_field_numeric(expr, expr_str, facts, field_type, arg_ty.as_ref());
