@@ -233,7 +233,22 @@ impl<'ast> CodeGenerator<'ast> {
         // E0507: borrowed `Option` adapters that Rust implements by-value
         // (`map` / `and_then` / …) lower via `.as_ref()` so `&T` methods stay borrowed.
         // Driven by Option stdlib_meta + method registry — not a bare method-name list.
-        if self.expression_traces_to_borrowed_non_list_param(object)
+        // A receiver whose type is known and is not an `Option` (a user type with its own `map`) is left alone.
+        let receiver_is_known_non_option = self.infer_expression_type(object).is_some_and(|t| {
+            use crate::parser::Type;
+            let mut t = &t;
+            while let Type::Reference(inner) | Type::MutableReference(inner) = t {
+                t = inner;
+            }
+            match t {
+                Type::Custom(n) | Type::Parameterized(n, _) => {
+                    n != "Option" && !n.starts_with("Option<")
+                }
+                _ => false,
+            }
+        });
+        if !receiver_is_known_non_option
+            && self.expression_traces_to_borrowed_non_list_param(object)
             && !obj_str.contains(".as_ref()")
             && crate::codegen::rust::stdlib_method_traits::option_adapter_needs_as_ref(
                 method,
