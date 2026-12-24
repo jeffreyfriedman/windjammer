@@ -12,6 +12,7 @@ The sample runner of The Windjammer Book (`docs/book`), in interpreted Windjamme
 - `wj.toml`: the capability grant (scratch space and the programs it starts).
 - `--wasm RUNNER` / `--ts-playground RUNNER` (ADR-0034): every Windjammer sample also runs through the browser playground's wasm interpreter (`docs/book/playground/run-node.mjs`) and must equal native `wj run --interpret --sandbox --simulate --seed 0 --limits ...`; every `ts,run` companion also runs through the playground's TypeScript path (`run-ts-node.mjs`) and must equal `node --experimental-strip-types`.
 - `playground_check.wj`: builds the wasm interpreter (`crates/windjammer-playground`), checks the generated `ts-sandbox.html`, extracts the samples and runs the two playground passes.
+- `tests/page_script_hash_test.rs` (in `--test all`, no Node needed): every tracked page whose Content-Security-Policy names scripts by hash allows exactly its inline scripts, `ts-sandbox.html` first of all.
 
 ## Invariants
 - The extraction (hidden `~` lines, `// expect:` lines, which fences count) is `tools/docs_truth/book.rs`; the runner knows nothing about Markdown.
