@@ -294,22 +294,9 @@ impl<'ast> CodeGenerator<'ast> {
                                 }
                                 (other, _) => other,
                             };
-                            let enclosing_mut = self.inferred_mut_borrowed_params.contains("self");
                             match ownership {
                                 crate::analyzer::OwnershipMode::Borrowed
                                 | crate::analyzer::OwnershipMode::MutBorrowed => false,
-                                crate::analyzer::OwnershipMode::Owned if enclosing_mut => {
-                                    // Analyzer may mark mutating methods Owned (field
-                                    // move into a helper). From `&mut self`, prefer
-                                    // reborrowing `self.field` unless the method
-                                    // returns the receiver type (builder / consume).
-                                    let returns_recv_self = matches!(
-                                        sig.return_type.as_ref(),
-                                        Some(crate::parser::Type::Custom(name))
-                                            if name == &tn || name == base
-                                    );
-                                    returns_recv_self
-                                }
                                 crate::analyzer::OwnershipMode::Owned => true,
                             }
                         });
