@@ -317,6 +317,9 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
+
+      - name: Fetch the trunk for the ratchet base guard
+        uses: ./.github/actions/fetch-ratchet-base
       
       - name: Install Rust toolchain
         # The stable leg is the pin (rust-toolchain.toml); beta and nightly are early-warning legs. RUSTUP_TOOLCHAIN beats
@@ -361,7 +364,8 @@ jobs:
       - name: Install Node.js (for JS backend tests)
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Optimize Windows runner
         if: runner.os == 'Windows'
@@ -499,7 +503,8 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          # node --experimental-strip-types (the TypeScript backend oracle) needs 22.6 or later
+          node-version: '22'
       
       - name: Cache cargo dependencies
         uses: actions/cache@v6

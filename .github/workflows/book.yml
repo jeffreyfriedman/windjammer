@@ -43,11 +43,6 @@ jobs:
             target
           key: book-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
 
-      - name: Book gates (structure, links, promise coverage, generated pages, every sample interpreted and compiled)
-        run: |
-          cargo test --release --features cli --test book
-          cargo test --release --features cli --test docs_truth
-
       # ADR-0034: the interpreter compiled to wasm32 must print what the native interpreter prints on every sample of the
       # book (single files and multi-file projects), exit status included, and the TypeScript sandbox must match node.
       # scripts/book/playground_check.wj builds the wasm, extracts the samples and runs both interpreters on each.
@@ -55,6 +50,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Book gates (structure, links, promise coverage, generated pages, every sample interpreted and compiled)
+        run: |
+          cargo test --release --features cli --test book
+          cargo test --release --features cli --test docs_truth
 
       - name: Playground parity (wasm interpreter against the native interpreter on every book sample)
         run: |
