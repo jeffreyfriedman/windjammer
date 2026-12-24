@@ -420,7 +420,29 @@ pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &
         return Vec::new();
     }
     let Some((_, root)) = found.first() else { return Vec::new() };
-    let declared: HashSet<&str> = root.items().iter().filter_map(declared_name).collect();
+    // every name the root module binds: what it declares and what it imports (`pub use model::Thing` makes
+    // `crate::Thing` a path), and a glob import binds names this walk cannot list, so nothing is reported then
+    let mut declared: HashSet<String> = HashSet::new();
+    for item in root.items() {
+        match item {
+            Item::Use { path, alias, .. } => {
+                let text = path.join("::");
+                for p in ungrouped(&text) {
+                    match p.rsplit("::").next() {
+                        Some("*") => return Vec::new(),
+                        Some(last) => {
+                            declared.insert(last.to_string());
+                        }
+                        None => {}
+                    }
+                }
+                declared.extend(alias.iter().cloned());
+                // `{a as b, c}`: the aliases of a group
+                declared.extend(text.split(" as ").skip(1).map(|r| r.split(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or("").to_string()));
+            }
+            other => declared.extend(declared_name(other).map(str::to_string)),
+        }
+    }
     let dir = start.roots.first().cloned().unwrap_or_else(|| roots_first(entry));
     let mut out: Vec<MissingCrateModule> = Vec::new();
     for (source, walked) in found {
@@ -453,7 +475,12 @@ fn declared_name<'a>(item: &'a Item<'_>) -> Option<&'a str> {
         Item::Struct { decl, .. } => Some(&decl.name),
         Item::Enum { decl, .. } => Some(&decl.name),
         Item::Trait { decl, .. } => Some(&decl.name),
-        Item::Const { name, .. } | Item::Static { name, .. } | Item::Mod { name, .. } | Item::TypeAlias { name, .. } => Some(name),
+        Item::Const { name, .. }
+        | Item::Static { name, .. }
+        | Item::Mod { name, .. }
+        | Item::TypeAlias { name, .. }
+        | Item::ExternLet { name, .. }
+        | Item::BoundAlias { name, .. } => Some(name),
         _ => None,
     }
 }
@@ -514,5 +541,24 @@ mod tests {
         std::fs::write(d.path().join("wj.toml"), "[package]\nname = \"p\"\nversion = \"0.1.0\"\n").unwrap();
         std::fs::write(d.path().join("tests/t.wj"), "use crate::rendering::graph::ShaderFile\n\npub fn test_a() {}\n").unwrap();
         assert!(missing_crate_modules(&d.path().join("tests/t.wj")).is_empty());
+    }
+
+    #[test]
+    fn a_crate_path_to_a_name_the_entry_imports_is_not_missing() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("main.wj"), "mod other\npub use model::Thing\npub use model::{Gadget as Widget}\n\nfn main() {}\n").unwrap();
+        std::fs::write(d.path().join("model.wj"), "pub struct Thing {}\npub struct Gadget {}\n").unwrap();
+        std::fs::write(d.path().join("other.wj"), "use crate::Thing\nuse crate::Widget\n").unwrap();
+        let got = missing_crate_modules(&d.path().join("main.wj"));
+        assert!(got.is_empty(), "{got:?}");
+    }
+
+    #[test]
+    fn a_glob_import_in_the_entry_silences_the_rule() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("main.wj"), "mod other\npub use model::*\n\nfn main() {}\n").unwrap();
+        std::fs::write(d.path().join("model.wj"), "pub struct Thing {}\n").unwrap();
+        std::fs::write(d.path().join("other.wj"), "use crate::Thing\n").unwrap();
+        assert!(missing_crate_modules(&d.path().join("main.wj")).is_empty());
     }
 }
