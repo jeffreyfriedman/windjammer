@@ -34,11 +34,11 @@ Shared code compiles the same way on every OS. OS differences live behind one sm
 
 ## Decision: C library lookup (`platform::extra_c_libraries`)
 
-`symbol()` searches the process image first, then `platform::extra_c_libraries() -> Vec<Library>`. On glibc Linux (`target_os = "linux", target_env = "gnu"`) that is `libm.so.6`, because glibc keeps libm separate. On musl, macOS and the BSDs the vector is empty, because libm is part of libc / the system library the process already exports. The split is by `target_env` at build time, so there is no hard-coded fallback name and no runtime guessing. Windows has no implementation yet (see follow-up).
+`platform::CLibraries::symbol` searches the process image first, then `platform::extra_c_libraries() -> Vec<Library>` (the interpreter's `CLibrary` opens them once and remembers found addresses). On glibc Linux (`target_os = "linux", target_env = "gnu"`) that is `libm.so.6`, because glibc keeps libm separate. On musl, macOS and the BSDs the vector is empty, because libm is part of libc / the system library the process already exports. The split is by `target_env` at build time, so there is no hard-coded fallback name and no runtime guessing. Windows has no implementation yet (see follow-up).
 
 ### Follow-up: Windows `symbol()` is `None`
 
-`symbol()` is `#[cfg(unix)]`, so on Windows interpreted `extern fn` cannot call C at all. Proposed design: make `symbol()` portable over a `platform::` pair `load_process_symbol(name) -> Option<*const ()>` and `extra_c_libraries()`, using `libloading::os::windows::Library` (`Library::this()` = GetModuleHandle(NULL) plus `Library::open_already_loaded` for `ucrtbase.dll`, then `msvcrt.dll`; symbols by GetProcAddress). The compiled path links the same names against the UCRT. It needs a Windows build to verify, so it is not part of this change.
+`platform::CLibraries` has no Windows lookup (its `symbol` returns `None`), so on Windows interpreted `extern fn` cannot call C at all. Proposed design: make `symbol()` portable over a `platform::` pair `load_process_symbol(name) -> Option<*const ()>` and `extra_c_libraries()`, using `libloading::os::windows::Library` (`Library::this()` = GetModuleHandle(NULL) plus `Library::open_already_loaded` for `ucrtbase.dll`, then `msvcrt.dll`; symbols by GetProcAddress). The compiled path links the same names against the UCRT. It needs a Windows build to verify, so it is not part of this change.
 
 ## Gate
 

@@ -241,11 +241,10 @@ impl HostLib {
 }
 
 impl Interpreter {
-    /// True when a loaded host library provides `extern fn name`.
     /// Can anything run this `extern fn`: the host bridge, the crate host, or the C library (a scalar signature whose symbol
     /// exists). The one predicate behind both the load warning and the call's trap.
     pub(crate) fn extern_served(&self, name: &str, sig: Option<&ExternSig>) -> bool {
-        self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || sig.is_some_and(super::c_library::callable)
+        self.has_host_fn(name) || self.crate_host.as_ref().is_some_and(|h| h.extern_path(name).is_some()) || sig.is_some_and(|s| self.c_library.callable(s))
     }
 
     /// The static warning for each `extern fn` the load preflight found unserved, one line each (empty when all are served).
@@ -261,6 +260,7 @@ impl Interpreter {
         out
     }
 
+    /// True when a loaded host library provides `extern fn name`.
     pub(crate) fn has_host_fn(&self, name: &str) -> bool {
         self.host.as_ref().is_some_and(|h| h.has(name))
     }

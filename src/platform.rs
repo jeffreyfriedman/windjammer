@@ -135,6 +135,42 @@ pub fn extra_c_libraries() -> Vec<libloading::os::unix::Library> {
     Vec::new()
 }
 
+/// The C libraries an `extern fn` symbol is looked up in: the process image, then `extra_c_libraries`. They are opened by
+/// `open` and stay open while the value lives, so an address `symbol` returns stays valid as long as the value does.
+#[cfg(unix)]
+pub struct CLibraries(Vec<libloading::os::unix::Library>);
+
+/// Windows has no C library lookup yet (docs/design/platform-boundary.md, follow-up): nothing is opened.
+#[cfg(not(unix))]
+pub struct CLibraries;
+
+#[cfg(unix)]
+impl CLibraries {
+    pub fn open() -> Self {
+        CLibraries(std::iter::once(libloading::os::unix::Library::this()).chain(extra_c_libraries()).collect())
+    }
+
+    /// The address of C symbol `name` in the first library that exports it.
+    pub fn symbol(&self, name: &str) -> Option<*const ()> {
+        self.0.iter().find_map(|lib| {
+            // SAFETY: only the address is taken; the caller calls it after checking the declared signature.
+            let p = *unsafe { lib.get::<*const ()>(name.as_bytes()) }.ok()?;
+            (!p.is_null()).then_some(p)
+        })
+    }
+}
+
+#[cfg(not(unix))]
+impl CLibraries {
+    pub fn open() -> Self {
+        CLibraries
+    }
+
+    pub fn symbol(&self, _name: &str) -> Option<*const ()> {
+        None
+    }
+}
+
 // ---- files ------------------------------------------------------------------------------------------------------
 
 /// The file name of the executable `stem` on this platform: `wj` on Unix, `wj.exe` on Windows. Every installed or
