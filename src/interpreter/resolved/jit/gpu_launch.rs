@@ -19,7 +19,7 @@ use crate::interpreter::engine::Interpreter;
 use crate::interpreter::int::IntTy;
 use crate::interpreter::resolved::osr::{OsrSite, Reg, SlotKind};
 use crate::interpreter::value::{FloatTy, Value};
-use crate::interpreter::vecbody::{Packed, VecBody};
+use crate::interpreter::vecbody::Packed;
 use crate::parser::BinaryOp;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -299,11 +299,8 @@ fn floats(v: &Value) -> Option<&[f64]> {
 /// A uniquely owned packed float vector's elements, its unpacked cache dropped.
 fn floats_mut(v: &mut Value) -> Option<&mut Vec<f64>> {
     let Value::Vec(b) = v else { return None };
-    match Rc::get_mut(b)? {
-        VecBody::Packed(Packed::Float(v, _), cache) => {
-            cache.take();
-            Some(v)
-        }
+    match Rc::get_mut(b)?.packed_mut()? {
+        Packed::Float(v, _) => Some(v),
         _ => None,
     }
 }
@@ -500,10 +497,9 @@ mod tests {
     use super::*;
     use crate::interpreter::value::{FloatTy, Value};
     use crate::interpreter::vecbody::{Packed, VecBody};
-    use std::cell::OnceCell;
 
     fn floats_value(v: Vec<f64>) -> Value {
-        Value::Vec(Rc::new(VecBody::Packed(Packed::Float(v, FloatTy::F64), OnceCell::new())))
+        Value::Vec(Rc::new(VecBody::from_packed(Packed::Float(v, FloatTy::F64))))
     }
 
     fn pending(lo: usize, lanes: Vec<f64>) -> Pending {
