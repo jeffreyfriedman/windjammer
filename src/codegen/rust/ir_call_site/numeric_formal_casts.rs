@@ -200,7 +200,8 @@ impl<'ast> CodeGenerator<'ast> {
         let formal = cast_sig
             .formal_param_type(pidx)
             .or_else(|| cast_sig.param_types.get(pidx));
-        // Owns the fallback `usize` formal so `formal_for_usize` can borrow it; assigned only in the branches that borrow it.
+        // Owns the fallback `usize` formal so `formal_for_usize` can borrow it;
+        // assigned only in the branches that borrow it.
         let fallback_usize_formal: Option<Type>;
         let collection_elem_usize = inferred_recv
             .as_ref()
