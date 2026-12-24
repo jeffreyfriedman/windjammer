@@ -96,12 +96,29 @@ pub struct EnumVal {
     pub payload: Payload,
 }
 
+impl EnumVal {
+    /// The variant name and payload of a value of the standard library's enum `ty`. A builtin's identity is its static
+    /// name, so a program's own enum of that name is `None`, like any other type.
+    pub fn std_variant(&self, ty: &str) -> Option<(&str, &Payload)> {
+        (self.ty.is_builtin() && &*self.ty == ty).then_some((&*self.variant, &self.payload))
+    }
+}
+
 /// A type or variant name: the standard library's are static (building an `Option` allocates no
 /// name), a program's are interned in its definitions (`EnumDef`).
 #[derive(Clone, Debug)]
 pub enum Name {
     Static(&'static str),
     Shared(Rc<str>),
+}
+
+impl Name {
+    /// True for a name the standard library built (`Name::Static`); a program's own types carry `Name::Shared`.
+    /// Builtin behavior keyed on a type name must check this first, so a program's `enum HttpError` is its own type.
+    #[inline]
+    pub fn is_builtin(&self) -> bool {
+        matches!(self, Name::Static(_))
+    }
 }
 
 impl std::ops::Deref for Name {
@@ -368,6 +385,29 @@ impl Value {
     /// A standard-library enum value (static names: no allocation for them).
     pub fn std_enum(ty: &'static str, variant: &'static str, idx: u32, payload: Payload) -> Value {
         Value::Enum(Rc::new(EnumVal { ty: Name::Static(ty), variant: Name::Static(variant), idx, payload }))
+    }
+    /// A standard-library struct value.
+    pub fn std_struct(name: &str, fields: Vec<(&str, Value)>) -> Value {
+        Value::Struct(Rc::new(StructVal {
+            name: Rc::from(name),
+            fields: fields.into_iter().map(|(n, v)| (Rc::from(n), v)).collect(),
+            copy: false,
+            uid: 0,
+        }))
+    }
+    /// [`EnumVal::std_variant`] of an enum value; `None` for any other kind.
+    pub fn std_variant(&self, ty: &str) -> Option<(&str, &Payload)> {
+        match self {
+            Value::Enum(e) => e.std_variant(ty),
+            _ => None,
+        }
+    }
+    /// Field `name` of a struct value.
+    pub fn struct_field(&self, name: &str) -> Option<&Value> {
+        match self {
+            Value::Struct(sv) => sv.fields.iter().find(|(n, _)| &**n == name).map(|(_, x)| x),
+            _ => None,
+        }
     }
     pub fn some(v: Value) -> Value {
         Value::std_enum("Option", "Some", 1, Payload::Tuple(vec![v]))

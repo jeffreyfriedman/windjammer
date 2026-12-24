@@ -650,14 +650,12 @@ impl Grant {
             },
             EffectKind::EnvRead | EffectKind::EnvWrite => pats.iter().any(|pat| m::name_matches(pat, res)),
             EffectKind::Process => {
-                // a bare name is looked up on PATH and matched by name; a path (./echo, /bin/ls) only by that exact path,
-                // so a local binary cannot borrow the name of a granted program
-                let prog = res.split_whitespace().next().unwrap_or("");
-                if prog.contains('/') {
-                    pats.iter().any(|pat| pat == prog)
-                } else {
-                    pats.iter().any(|pat| m::name_matches(pat, prog))
-                }
+                // `res` is the program exactly as it is executed, so all of it is matched: `echo /../bin/sh` is a path, not
+                // `echo` (t-dfa8c1). A bare name is looked up on PATH and matched by name; a path only by the same
+                // absolute path; a batch file only by its exact absolute path; trailing dots and spaces never borrow a
+                // granted name (`m::program_covered`)
+                let base = Self::base_for(res);
+                pats.iter().any(|pat| m::program_covered(pat, res, &base, cfg!(windows)))
             }
             EffectKind::Ffi => pats.iter().any(|pat| m::name_matches(pat, res)),
             _ => true,
@@ -710,7 +708,6 @@ impl Grant {
                 Some((h, _)) => h,
                 None => res.to_string(),
             },
-            EffectKind::Process => res.split_whitespace().next().unwrap_or(res).to_string(),
             _ => res.to_string(),
         }
     }

@@ -230,6 +230,25 @@ mod tests {
         assert!(g.check(&EffectKind::Process, Some("sh")).is_err());
     }
 
+    /// t-dfa8c1: the grant matches all of the program string that is executed, so nothing after a granted first word,
+    /// and no Windows path spelling, borrows the grant. The denial names the whole program.
+    #[test]
+    fn process_grants_match_the_whole_program_that_is_executed() {
+        let g = g("process = [\"echo\", \"git*\", \"/opt/my tools/run\"]");
+        for ok in ["echo", "git", "git-lfs", "git.exe", "/opt/my tools/run"] {
+            assert!(g.check(&EffectKind::Process, Some(ok)).is_ok(), "{ok}");
+        }
+        let denied = [
+            "echo /../../bin/sh", "echo\t/../bin/sh", "echo ", " echo", "echo hi", "/opt/my", "",
+            "git /../bin/sh", "git/../sh", "git\\..\\..\\cmd.exe", "git\\cmd.exe", ".\\git", "git:cmd.exe", "C:git",
+        ];
+        for bad in denied {
+            let d = g.check(&EffectKind::Process, Some(bad)).expect_err(bad);
+            assert_eq!(d.subject(), format!("process({bad})"));
+        }
+        assert!(g.derive_scope(&EffectKind::Process, Some(&["echo /../bin/sh".to_string()])).is_err(), "narrowing cannot widen");
+    }
+
     #[test]
     fn manifest_and_sources_are_not_writable_through_globs() {
         let g = Grant::local_profile(&root());

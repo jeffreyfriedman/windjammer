@@ -1223,7 +1223,7 @@ fn option_plumbing_refusal(repo: string, sha: string, matrix: string) -> string 
 }
 
 // `trailers` ("" or job_trailers) end the commit message.
-// `eco` is "" (the runners check out the ecosystem sibling at its default branch) or a full commit sha of jeffreyfriedman/windjammer-ecosystem, carried as `ecosystem_ref` in .ci/job.toml
+// `eco` is "" (the runners check out the ecosystem commit the tested tree pins in scripts/ci/ecosystem.ref; its default branch for a tree without that file) or a full commit sha of jeffreyfriedman/windjammer-ecosystem, carried as `ecosystem_ref` in .ci/job.toml
 fn make_job_commit(cfg: Cfg, repo: string, sha: string, lane: string, id: string, job: string, matrix: string, extra: Vec<string>, trailers: string, eco: string) -> Gate {
     make_job_commit_f(cfg, repo, sha, lane, id, job, matrix, extra, trailers, eco, env.get_or("WJ_CI_FORCE_TOOLS", "") != "")
 }
@@ -2388,12 +2388,12 @@ fn gap_case(real: Cfg, name: string) -> bool {
         let a = show("e1", "the job-spec commit carries ecosystem_ref", 0, if strings.contains(spec, "ecosystem_ref = \"" + eco + "\"") { 0 } else { 1 }, spec)
         let j0 = make_job_commit(w.cfg, w.src, w.sha, "ci/lane-2", "selftest", "suite:linux:2", m, Vec::new(), "", "")
         let spec0 = out_of("git -C " + quote(w.src) + " show " + j0.msg + ":.ci/job.toml")
-        let b = show("e1", "without --ecosystem-ref the spec has no ecosystem_ref (default branch)", 0, if strings.contains(spec0, "ecosystem_ref") { 1 } else { 0 }, spec0)
+        let b = show("e1", "without --ecosystem-ref the spec has no ecosystem_ref (the plan job reads the tested tree's scripts/ci/ecosystem.ref)", 0, if strings.contains(spec0, "ecosystem_ref") { 1 } else { 0 }, spec0)
         let wf = out_of("git -C " + quote(w.src) + " show " + j.msg + ":.github/workflows/offload.yml")
         let c = show("e1", "the workflow passes the plan job's eco_ref as the ref of the ecosystem checkout", 0, if strings.contains(wf, "repository: jeffreyfriedman/windjammer-ecosystem\n          ref: ") && strings.contains(wf, "needs.plan.outputs.eco_ref }}\n          path: windjammer-ecosystem") { 0 } else { 1 }, "")
         let d = show("e1", "the plan job reads ecosystem_ref from .ci/job.toml and writes eco_ref to GITHUB_OUTPUT", 0, if strings.contains(wf, "echo \"eco_ref=$eco\" >> \"$GITHUB_OUTPUT\"") && strings.contains(wf, "ecosystem_ref") { 0 } else { 1 }, "")
         let o = show("e1", "jobs.plan.outputs maps eco_ref from the step output (the chain: outputs mapping, GITHUB_OUTPUT line, shard ref)", 0, if strings.contains(wf, "steps.m.outputs.matrix }}\n      eco_ref: ") && strings.contains(wf, "steps.m.outputs.eco_ref }}\n    steps:") { 0 } else { 1 }, "")
-        let ff = show("e1", "the plan job fails closed on an ecosystem_ref line it cannot parse", 0, if strings.contains(wf, "grep -q '^ecosystem_ref' .ci/job.toml && [ -z \"$eco\" ]") && strings.contains(wf, "exit 1; fi\n          echo \"eco_ref=$eco\"") { 0 } else { 1 }, "")
+        let ff = show("e1", "the plan job fails closed on an ecosystem_ref line it cannot parse", 0, if strings.contains(wf, "grep -q '^ecosystem_ref' .ci/job.toml && [ -z \"$eco\" ]; then echo \"malformed ecosystem_ref in .ci/job.toml (want a full 40-hex sha)\"; exit 1; fi") { 0 } else { 1 }, "")
         let bad = cmd_submit(w.cfg, ["--sha", w.sha, "--job", "suite:linux:2", "--repo", w.src, "--lane", "3", "--ecosystem-ref", "main"])
         let e = show("e1", "a branch name or short sha is refused with exit 4 (full 40-hex sha only)", 4, bad, "")
         let em = show("e1", "the refusal message names --ecosystem-ref", 0, if strings.contains(eco_arg_refusal("main"), "--ecosystem-ref") && eco_arg_refusal(eco) == "" { 0 } else { 1 }, eco_arg_refusal("main"))

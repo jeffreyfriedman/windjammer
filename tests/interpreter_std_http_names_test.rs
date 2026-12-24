@@ -96,6 +96,18 @@ fn post_json_error_paths_are_the_err_value() {
     assert!(out.starts_with("error ") && out.contains("no response recorded for POST http://api.test/other"), "{out}{err}");
 }
 
+/// A body that has no JSON text is the runtime's `HttpError::Other`, not a bare string: the program can match on it.
+#[test]
+fn post_json_of_an_unencodable_body_is_an_http_error() {
+    let (code, out, err) = run(
+        "unencodable",
+        &["--interpret", "--caps", "off"],
+        "    let m = HashMap::from([((1, 2), 3)])\n    match http::post_json(\"http://127.0.0.1:9/none\", m) {\n        Ok(_) => println(\"sent\"),\n        Err(e) => println(\"${e.is_retryable()} ${e}\"),\n    }",
+    );
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("false ") && !out.contains("network access"), "{out}{err}");
+}
+
 #[test]
 fn parse_query_string_is_form_urlencoded() {
     let (code, out, err) = run(

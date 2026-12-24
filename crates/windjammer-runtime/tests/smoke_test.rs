@@ -14,7 +14,7 @@ fn test_all_modules_exist_and_work() {
     let _ = json::parse(r#"{"test": 1}"#);
 
     // std::mime
-    let mime_type = mime::from_filename("test.html");
+    let mime_type = mime::from_path("test.html");
     assert!(!mime_type.is_empty());
 
     // std::cli - TODO: implement cli::app
@@ -51,7 +51,7 @@ fn test_all_modules_exist_and_work() {
     assert_eq!(math::sqrt(4.0), 2.0);
 
     // std::process
-    let _ = process::run("echo", &[String::from("test")]);
+    let _ = process::run_with_args("echo", &[String::from("test")]);
 
     // std::random
     use rand::Rng;

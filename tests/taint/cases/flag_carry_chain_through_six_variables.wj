@@ -13,8 +13,8 @@ fn main() {
     let mut e = ""
     let mut f = ""
     for item in items {
-        let out = process::run(a) //~ WJ0173
-//~@28+3 ERROR WJ0173 data from file contents
+        let out = process::run_with_args(a, []) //~ WJ0173
+//~@28+13 ERROR WJ0173 data from file contents
         println("${out} ${item}")
         a = b
         b = c

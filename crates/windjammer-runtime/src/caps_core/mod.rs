@@ -11,4 +11,5 @@
 pub mod fdio;
 pub mod grant;
 pub mod kind;
+pub mod program;
 pub mod scope_match;

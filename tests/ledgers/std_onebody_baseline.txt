@@ -1,11 +1,11 @@
 # std_onebody_gate baseline: every std function that still has a runtime body AND an interpreter native with logic.
-# `key | size` (interpreter + runtime body significant tokens; class7 rows count methods / names). Only goes down; target 0. Regenerate: wj run --interpret scripts/wj/std_onebody_gate.wj --write
+# `key | size` (interpreter + runtime body significant tokens; class7 rows count methods / names). Only goes down; target 0. Regenerate: WJ_ECOSYSTEM=DIR wj run --interpret scripts/wj/std_onebody_gate.wj --write
 CliMatches.get | 122
 CliMatches.get_many | 119
 CliMatches.is_present | 114
 ClientRequest.body | 64
 ClientRequest.header | 92
-ClientRequest.send | 350
+ClientRequest.send | 333
 ClientRequest.timeout_secs | 85
 Connection.execute | 280
 Connection.query | 301
@@ -32,7 +32,6 @@ Request.header | 52
 Request.method | 37
 Request.path | 39
 Response.bytes | 65
-Response.is_success | 52
 Response.text | 84
 Router.delete | 100
 Router.get | 100
@@ -64,7 +63,7 @@ ServerResponse.unauthorized | 46
 ServerResponse.with_status | 54
 Task.is_finished | 108
 Task.wait | 209
-class7::effect_port_sim_names | 42
+class7::effect_port_sim_names | 40
 class7::runtime_cap_methods | 21
 compress::gzip_encode | 173
 config::merge | 65
@@ -94,20 +93,22 @@ encoding::hex_decode | 111
 encoding::hex_decode_string | 125
 encoding::hex_encode | 56
 encoding::hex_encode_string | 43
+encoding::utf8_decode | 84 | t-f1c58a
+env::temp_dir | 48 | t-e58f17
 http::request | 116
 http::serve | 149
 http::serve_fn | 134
 http::server_serve | 370
 json::array | 35
-json::as_bool | 54
-json::as_f64 | 54
-json::as_i64 | 64
-json::as_str | 59
+json::as_bool | 54 | t-e24c1b
+json::as_f64 | 54 | t-e24c1b
+json::as_i64 | 64 | t-e24c1b
+json::as_str | 59 | t-e24c1b
 json::boolean | 48
-json::get | 87
-json::get_index | 84
-json::is_empty | 89
-json::keys | 90
+json::get | 87 | t-e24c1b
+json::get_index | 84 | t-e24c1b
+json::is_empty | 89 | t-e24c1b
+json::keys | 90 | t-e24c1b
 json::len | 110
 json::null | 29
 json::number_i64 | 45
@@ -124,8 +125,6 @@ jwt::sign_hs256_scoped | 284
 jwt::verify_hs256 | 367
 log::init | 33
 log::init_with_level | 96
-mime::from_extension | 61
-mime::from_path | 103
 mime::is_audio | 44
 mime::is_image | 44
 mime::is_text | 89
@@ -174,9 +173,7 @@ time::format_duration_ms | 166
 time::parse | 148
 time::parse_duration_ms | 358
 time::parse_rfc3339 | 99
-url::format | 326
 url::join | 134
-url::parse | 144
 uuid::v7 | 57
 uuid::v7_from_timestamp | 251
 yaml::parse | 156

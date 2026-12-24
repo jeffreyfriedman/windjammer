@@ -1,0 +1,8 @@
+// allow: process=pwd
+use std::process
+fn main() {
+    match process::command("pwd", []).cwd("/").run() {
+        Ok(out) => println("ok: ${out.status} ${out.stdout.trim()}"),
+        Err(e) => println("failed: ${e}"),
+    }
+}

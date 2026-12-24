@@ -133,7 +133,6 @@ sha1 = "0.10"
 base64 = "0.22"
 rand = "0.8"
 libc = "0.2"
-mime_guess = "2"
 serde_yaml = "0.9"
 flate2 = "1"
 bcrypt = "0.17"
@@ -368,6 +367,11 @@ path = "tests/location_dependence_ratchet_test.rs"
 [[test]]
 name = "bare_name_lookup_ratchet"
 path = "tests/bare_name_lookup_ratchet_test.rs"
+
+# One pinned windjammer-ecosystem commit (scripts/ci/ecosystem.ref), read by every workflow that checks it out: cargo test --release --test ecosystem_pin
+[[test]]
+name = "ecosystem_pin"
+path = "tests/ecosystem_pin_test.rs"
 
 # One meaning, one implementation: std functions with both a runtime body and an interpreter native may only shrink: cargo test --release --test std_onebody_gate
 [[test]]
@@ -714,6 +718,12 @@ path = "tests/incremental_registry_size_test.rs"
 name = "http_request_builder"
 path = "tests/http_request_builder_test.rs"
 
+# std conformance cases print their EXPECTED OUTPUT on both engines (interpreted and compiled)
+#   cargo test --release --test std_conformance_output
+[[test]]
+name = "std_conformance_output"
+path = "tests/std_conformance_output_test.rs"
+
 # std/*.wj declarations vs the compiled runtime (shrink-only ledger tests/std_runtime_gaps.txt)
 #   cargo test --release --test std_runtime_parity
 [[test]]
@@ -793,3 +803,8 @@ path = "tests/interpreter_std_sync_names_test.rs"
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# t-3c3e65: a narrow process grant covers one program, not every program a shell line runs: cargo test --test process_grant_shell
+[[test]]
+name = "process_grant_shell"
+path = "tests/process_grant_shell_test.rs"

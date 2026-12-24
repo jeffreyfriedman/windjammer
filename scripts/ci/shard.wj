@@ -465,7 +465,7 @@ fn run_tee(cmdline: string, args: Vec<string>) -> int {
     }
     // On Windows a bare `bash` is the WSL launcher in System32; Git for Windows' `sh` is bash itself (PIPESTATUS works).
     let mut shell = "bash"
-    match process.run_with_output("sh", ["-c", "[ -n \"" + "$" + "BASH_VERSION\" ]"]) {
+    match process.run_with_args("sh", ["-c", "[ -n \"" + "$" + "BASH_VERSION\" ]"]) {
         Ok(o) => {
             if o.status == 0 {
                 shell = "sh"
@@ -586,14 +586,14 @@ fn dedupe_listed(names: Vec<string>) -> Listed {
 
 fn capture_list(cargo: string) -> Listed {
     let cmd = cargo + " test --release --test all -- --list 2>/dev/null"
-    match process.run_with_output("sh", ["-c", cmd]) {
+    match process.run_with_args("sh", ["-c", cmd]) {
         Ok(o) => dedupe_listed(parse_list(o.stdout)),
         Err(_) => Listed { names: Vec::new(), dups: Vec::new() },
     }
 }
 
 fn head_parent() -> string {
-    match process.run_with_output("sh", ["-c", "git rev-parse HEAD^ 2>/dev/null"]) {
+    match process.run_with_args("sh", ["-c", "git rev-parse HEAD^ 2>/dev/null"]) {
         Ok(o) => strings.trim(o.stdout),
         Err(_) => "",
     }
@@ -800,7 +800,7 @@ fn main() {
         let mut failed_set: HashSet<string> = HashSet::new()
         let mut ignored_set: HashSet<string> = HashSet::new()
         let mut ok_order: Vec<string> = Vec::new()
-        let _ = process.run_with_output("sh", ["-c", "mkdir -p target/shard-logs"])
+        let _ = fs.create_dir_all("target/shard-logs")
         let mut it = 1
         while it <= reps {
             let code = run_tee(cargo + " test --release --test all -- --test-threads=4 --logfile " + RESULTS_FILE + flag + " \"$@\"", argv)
@@ -903,7 +903,7 @@ fn main() {
             have_ignored.insert(x)
         }
         let mut tlisted = 0
-        match process.run_with_output("sh", ["-c", cargo + " test --release " + tsel + " -- --list " + tfilter + " 2>/dev/null"]) {
+        match process.run_with_args("sh", ["-c", cargo + " test --release " + tsel + " -- --list " + tfilter + " 2>/dev/null"]) {
             Ok(o) => {
                 for x in parse_list(o.stdout) {
                     tlisted += 1

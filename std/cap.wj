@@ -65,24 +65,24 @@ impl Net {
         Net {}
     }
 
-    fn get(self, url: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn get(self, url: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 
-    fn post(self, url: string, body: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn post(self, url: string, body: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 
-    fn put(self, url: string, body: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn put(self, url: string, body: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 
-    fn delete(self, url: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn delete(self, url: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 
-    fn head(self, url: string) -> Result<Response, string> {
-        Err("cap::Net requires the Windjammer runtime")
+    fn head(self, url: string) -> Result<Response, HttpError> {
+        Err(HttpError::Other("cap::Net requires the Windjammer runtime"))
     }
 }
 
@@ -135,6 +135,8 @@ impl Process {
         Process {}
     }
 
+    /// Run a granted program: `Ok(stdout)` when it exits 0, `Err(stderr)` for any other exit.
+    /// A program that cannot start, or whose output is not valid UTF-8, is an `Err` that says so, as in `std::process`.
     fn run(self, program: string, args: Vec<string>) -> Result<string, string> {
         Err("cap::Process requires the Windjammer runtime")
     }

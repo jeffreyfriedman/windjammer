@@ -13,12 +13,12 @@ repository = "https://github.com/jeffreyfriedman/windjammer"
 # `base`: the dependencies of the modules most programs never touch (json, url, uuid, encoding, random, arena, durable,
 # platform, ...). A program whose generated code names only io/fs/env/process/thread/sync builds the runtime with no
 # feature and no third-party crate except libc (docs/economics C2). Every other feature implies `base`.
-base = ["dep:serde", "dep:serde_json", "dep:serde_path_to_error", "dep:mime_guess", "dep:async-trait", "dep:anyhow", "dep:thiserror", "dep:once_cell", "dep:url", "dep:uuid", "dep:base64", "dep:hex", "dep:urlencoding", "dep:dirs", "dep:rand", "dep:getrandom", "dep:bumpalo"]
+base = ["dep:serde", "dep:serde_json", "dep:serde_path_to_error", "dep:async-trait", "dep:anyhow", "dep:thiserror", "dep:once_cell", "dep:url", "dep:uuid", "dep:base64", "dep:hex", "dep:urlencoding", "dep:dirs", "dep:rand", "dep:getrandom", "dep:bumpalo"]
 default = ["db", "full", "base"]
 full = ["base", "net", "async", "cli", "crypto", "datetime", "jwt", "regex", "parallel", "yaml", "compress", "csv", "log"]
 server = ["base", "tower", "tower-http"]
 async = ["base", "dep:tokio"]
-net = ["base", "async", "dep:axum", "dep:reqwest"]
+net = ["base", "async", "dep:axum", "dep:reqwest", "dep:hyper"]
 db = ["base", "async", "dep:sqlx"]
 cli = ["base", "dep:clap"]
 crypto = ["base", "dep:argon2", "dep:bcrypt", "dep:sha1", "dep:sha2", "dep:hmac", "dep:subtle"]
@@ -47,7 +47,6 @@ serde_json = { version = "1.0", optional = true }
 serde_path_to_error = { version = "0.1", optional = true }
 
 # MIME types
-mime_guess = { version = "2.0", optional = true }
 
 # File system (uses std::fs, no extra deps needed)
 
@@ -139,6 +138,8 @@ uuid = { version = "1", features = ["v4", "v7", "js"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.12", features = ["json", "blocking"], optional = true }
+# Only for `hyper::Error::is_canceled`: the one typed signal for a canceled request (same single version reqwest uses)
+hyper = { version = "1", default-features = false, optional = true }
 
 # Lints configuration
 [lints.rust]

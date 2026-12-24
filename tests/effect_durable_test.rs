@@ -188,6 +188,28 @@ fn the_replay_corpus_survives_crashes_when_wrapped_in_a_durable_fn() {
     assert!(run >= 30, "only {run} programs ran");
 }
 
+/// `process::command` and a socket are values a journal cannot hold, so `wj check` refuses them as steps (it once passed
+/// them and the run stopped halfway). A helper function that returns the child's output is a step like any other.
+#[test]
+fn a_handle_made_in_a_durable_body_is_refused_by_the_check() {
+    let check = |body: &str, helper: &str| {
+        let d = tmp_with(&format!(
+            "use std::net::TcpStream\nuse std::process\n\n{helper}durable fn job() -> string {{\n    {body}\n}}\n\nfn main() {{\n    println(\"${{job()}}\")\n}}\n"
+        ));
+        let o = wj(d.path(), &["check", "main.wj"], &[]);
+        (o.code, format!("{}{}", o.stdout, o.stderr))
+    };
+    let child = "match process::command(\"echo\", [\"hi\"]).cwd(\"/\").run() {\n        Ok(o) => o.stdout,\n        Err(e) => e,\n    }";
+    let socket = "match TcpStream::connect(\"127.0.0.1:1\") {\n        Ok(_) => \"up\",\n        Err(_) => \"down\",\n    }";
+    for body in [child, socket] {
+        let (code, out) = check(body, "");
+        assert!(code != 0 && out.contains("WJ0045"), "{body}\n{out}");
+    }
+    let helper = format!("fn listing() -> string {{\n    {child}\n}}\n\n");
+    let (code, out) = check("listing()", &helper);
+    assert_eq!(code, 0, "{out}");
+}
+
 const MARK: &str = "    let wj_taint = \"\"";
 
 /// Mutations that inject non-determinism into the durable body. `Rejected` ones must be stopped by `wj check`; the rest

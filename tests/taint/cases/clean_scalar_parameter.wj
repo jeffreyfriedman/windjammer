@@ -3,7 +3,7 @@ use std::fs
 use std::process
 
 fn pause(seconds: int) -> string {
-    process::run("sleep ${seconds}").unwrap_or("")
+    process::run_with_args("sleep ${seconds}", []).map(|o| o.stdout).unwrap_or("")
 }
 
 fn main() {

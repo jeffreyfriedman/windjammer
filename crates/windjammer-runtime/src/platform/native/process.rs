@@ -22,8 +22,9 @@ pub fn execute(command: String, args: Vec<String>) -> Result<CommandOutput, Stri
         .output()
         .map_err(|e| format!("Failed to execute command: {}", e))?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    // output that is not UTF-8 is an error naming the stream, as in `std::process::run_with_args`
+    let (stdout, stderr) =
+        crate::process_core::decode_output(&command, output.stdout, output.stderr)?;
     let status = output.status.code().unwrap_or(-1);
 
     Ok(CommandOutput {

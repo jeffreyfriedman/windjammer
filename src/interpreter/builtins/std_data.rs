@@ -4,11 +4,13 @@
 
 use super::*;
 use crate::interpreter::native::{downcast, Native};
+use crate::interpreter::{mime_core, url_core};
 use crate::parser::Type;
 use std::any::Any;
 
-fn s(v: &str) -> Value {
-    Value::str(v.to_string())
+/// A string value.
+pub(super) fn s(v: &str) -> Value {
+    crate::interpreter::value::Value::str(v)
 }
 
 macro_rules! native {
@@ -24,20 +26,8 @@ macro_rules! native {
     };
 }
 
-fn struct_val(name: &str, fields: Vec<(&str, Value)>) -> Value {
-    Value::Struct(Rc::new(StructVal {
-        name: Rc::from(name),
-        fields: fields.into_iter().map(|(n, v)| (Rc::from(n), v)).collect(),
-        copy: false,
-        uid: 0,
-    }))
-}
-
 fn field(v: &Value, name: &str) -> Option<Value> {
-    match v {
-        Value::Struct(sv) => sv.fields.iter().find(|(n, _)| &**n == name).map(|(_, x)| x.clone()),
-        _ => None,
-    }
+    v.struct_field(name).cloned()
 }
 
 fn strings_of(it: &mut Interpreter, v: Value) -> R<Vec<String>> {
@@ -277,7 +267,14 @@ fn re_of(v: &Value) -> R<&regex::Regex> {
 }
 
 fn match_val(m: regex::Match) -> Value {
-    struct_val("Match", vec![("text", s(m.as_str())), ("start", Value::Int(m.start() as i128, IntTy::I64)), ("end", Value::Int(m.end() as i128, IntTy::I64))])
+    Value::std_struct(
+        "Match",
+        vec![
+            ("text", s(m.as_str())),
+            ("start", Value::Int(m.start() as i128, IntTy::I64)),
+            ("end", Value::Int(m.end() as i128, IntTy::I64)),
+        ],
+    )
 }
 
 fn captures_val(re: &regex::Regex, c: &regex::Captures) -> Value {
@@ -288,7 +285,13 @@ fn captures_val(re: &regex::Regex, c: &regex::Captures) -> Value {
             named.insert(Key(s(n)), s(m.as_str()));
         }
     }
-    struct_val("Captures", vec![("groups", Value::vec(groups)), ("named", Value::btree_map(named))])
+    Value::std_struct(
+        "Captures",
+        vec![
+            ("groups", Value::vec(groups)),
+            ("named", Value::btree_map(named)),
+        ],
+    )
 }
 
 fn build(pattern: &str, ci: bool) -> Value {
@@ -426,51 +429,25 @@ fn register_csv_url_mime(r: &mut Registry) {
     });
 
     r.func("url::parse", |_, a| {
-        Ok(match url::Url::parse(arg_str(&a, 0, "parse")?.as_str()) {
-            Ok(u) => Value::ok(struct_val(
-                "Url",
-                vec![
-                    ("scheme", s(u.scheme())),
-                    ("host", s(u.host_str().unwrap_or(""))),
-                    ("path", s(u.path())),
-                    ("query", Value::option(u.query().map(s))),
-                    ("fragment", Value::option(u.fragment().map(s))),
-                ],
-            )),
-            Err(e) => Value::err(s(&e.to_string())),
-        })
+        Ok(
+            match crate::interpreter::url_core::parse(&crate::interpreter::builtins::arg_str(
+                &a, 0, "parse",
+            )?) {
+                Ok(u) => crate::interpreter::value::Value::ok(
+                    crate::interpreter::builtins::std_data::url_value(&u),
+                ),
+                Err(e) => crate::interpreter::value::Value::err(
+                    crate::interpreter::builtins::std_data::s(&e),
+                ),
+            },
+        )
     });
     r.func("url::format", |_, a| {
-        let u = arg(&a, 0, "format")?;
-        let f = |n: &str| match field(&u, n) {
-            Some(Value::Str(t)) => (*t).clone(),
-            _ => String::new(),
-        };
-        let opt = |n: &str| match field(&u, n) {
-            Some(v) => v.as_option().and_then(|o| o.cloned()).and_then(|x| if let Value::Str(t) = x { Some((*t).clone()) } else { None }),
-            None => None,
-        };
-        let (scheme, host, path) = (f("scheme"), f("host"), f("path"));
-        let mut out = String::new();
-        if !scheme.is_empty() {
-            out.push_str(&scheme);
-            out.push_str("://");
-        }
-        out.push_str(&host);
-        if path.is_empty() && !host.is_empty() {
-            out.push('/');
-        } else {
-            out.push_str(&path);
-        }
-        if let Some(q) = opt("query") {
-            out.push('?');
-            out.push_str(&q);
-        }
-        if let Some(fr) = opt("fragment") {
-            out.push('#');
-            out.push_str(&fr);
-        }
-        Ok(s(&out))
+        Ok(crate::interpreter::builtins::std_data::s(
+            &crate::interpreter::url_core::format(&crate::interpreter::builtins::std_data::url_of(
+                &crate::interpreter::builtins::arg(&a, 0, "format")?,
+            )?),
+        ))
     });
     r.func("url::join", |_, a| {
         let rel = arg_str(&a, 1, "join")?;
@@ -483,16 +460,21 @@ fn register_csv_url_mime(r: &mut Registry) {
     for (n, v) in MIME_CONSTS {
         r.add_const(format!("mime::{}", n), s(v));
     }
-    r.func("mime::from_extension", |_, a| Ok(s(&mime_for_ext(arg_str(&a, 0, "from_extension")?.as_str()))));
+    r.func("mime::from_extension", |_, a| {
+        Ok(crate::interpreter::builtins::std_data::s(
+            crate::interpreter::mime_core::from_extension(&crate::interpreter::builtins::arg_str(
+                &a,
+                0,
+                "from_extension",
+            )?),
+        ))
+    });
     r.func("mime::from_path", |_, a| {
-        let p = arg_str(&a, 0, "from_path")?;
-        let path = std::path::Path::new(p.as_str());
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            if let Some(m) = known_mime(&ext.trim().trim_start_matches('.').to_ascii_lowercase()) {
-                return Ok(s(m));
-            }
-        }
-        Ok(s(mime_guess::from_path(path).first_or_octet_stream().as_ref()))
+        Ok(crate::interpreter::builtins::std_data::s(
+            crate::interpreter::mime_core::from_path(std::path::Path::new(
+                &*crate::interpreter::builtins::arg_str(&a, 0, "from_path")?,
+            )),
+        ))
     });
     r.func("mime::is_text", |_, a| {
         let m = arg_str(&a, 0, "is_text")?;
@@ -501,6 +483,104 @@ fn register_csv_url_mime(r: &mut Registry) {
     r.func("mime::is_image", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_image")?.starts_with("image/"))));
     r.func("mime::is_audio", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_audio")?.starts_with("audio/"))));
     r.func("mime::is_video", |_, a| Ok(Value::Bool(arg_str(&a, 0, "is_video")?.starts_with("video/"))));
+}
+
+/// A `Url` value from the shared core's parts, in the field order of `std/url.wj`.
+fn url_value(u: &url_core::Url) -> Value {
+    crate::interpreter::value::Value::std_struct(
+        "Url",
+        std::vec::Vec::from([
+            (
+                "scheme",
+                crate::interpreter::builtins::std_data::s(&u.scheme),
+            ),
+            ("host", crate::interpreter::builtins::std_data::s(&u.host)),
+            (
+                "port",
+                crate::interpreter::value::Value::option(std::option::Option::map(u.port, |p| {
+                    crate::interpreter::value::Value::Int(
+                        std::primitive::i128::from(p),
+                        crate::interpreter::int::IntTy::U16,
+                    )
+                })),
+            ),
+            ("path", crate::interpreter::builtins::std_data::s(&u.path)),
+            (
+                "query",
+                crate::interpreter::builtins::std_data::opt_text(&u.query),
+            ),
+            (
+                "fragment",
+                crate::interpreter::builtins::std_data::opt_text(&u.fragment),
+            ),
+        ]),
+    )
+}
+
+/// An optional text as an `Option<string>` value.
+fn opt_text(t: &Option<String>) -> Value {
+    crate::interpreter::value::Value::option(std::option::Option::map(
+        std::option::Option::as_deref(t),
+        crate::interpreter::builtins::std_data::s,
+    ))
+}
+
+/// The shared core's parts of a `Url` value (the inverse of `url_value`).
+fn url_of(v: &Value) -> R<url_core::Url> {
+    Ok(crate::interpreter::url_core::Url {
+        scheme: crate::interpreter::builtins::std_data::text_field(v, "scheme")?,
+        host: crate::interpreter::builtins::std_data::text_field(v, "host")?,
+        port: std::option::Option::transpose(std::option::Option::map(
+            crate::interpreter::builtins::std_data::option_field(v, "port")?,
+            |p| crate::interpreter::builtins::u16_of(&p, "port"),
+        ))?,
+        path: crate::interpreter::builtins::std_data::text_field(v, "path")?,
+        query: std::option::Option::transpose(std::option::Option::map(
+            crate::interpreter::builtins::std_data::option_field(v, "query")?,
+            |t| crate::interpreter::builtins::text_of(&t, "query"),
+        ))?,
+        fragment: std::option::Option::transpose(std::option::Option::map(
+            crate::interpreter::builtins::std_data::option_field(v, "fragment")?,
+            |t| crate::interpreter::builtins::text_of(&t, "fragment"),
+        ))?,
+    })
+}
+
+/// Field `name` of a struct value, with references followed.
+fn some_field(v: &Value, name: &str) -> R<Value> {
+    crate::interpreter::place::deref_value(std::clone::Clone::clone(
+        std::option::Option::ok_or_else(
+            crate::interpreter::value::Value::struct_field(v, name),
+            || {
+                crate::interpreter::error::wrong_kind(
+                    name,
+                    "a struct with that field",
+                    &crate::interpreter::value::Value::type_name(v),
+                )
+            },
+        )?,
+    ))
+}
+
+/// The text in field `name` of a struct value.
+fn text_field(v: &Value, name: &str) -> R<String> {
+    crate::interpreter::builtins::text_of(
+        &crate::interpreter::builtins::std_data::some_field(v, name)?,
+        name,
+    )
+}
+
+/// The `Option` in field `name` of a struct value.
+fn option_field(v: &Value, name: &str) -> R<Option<Value>> {
+    std::option::Option::ok_or_else(
+        std::option::Option::map(
+            crate::interpreter::value::Value::as_option(
+                &crate::interpreter::builtins::std_data::some_field(v, name)?,
+            ),
+            |o| std::option::Option::map(o, std::clone::Clone::clone),
+        ),
+        || crate::interpreter::error::wrong_kind(name, "an Option", "another type"),
+    )
 }
 
 fn rows_of(it: &mut Interpreter, v: Value) -> R<Vec<Vec<String>>> {
@@ -547,81 +627,41 @@ fn csv_write(head: Option<Vec<String>>, rows: &[Vec<String>]) -> R {
 }
 
 const MIME_CONSTS: &[(&str, &str)] = &[
-    ("TEXT_HTML", "text/html; charset=utf-8"),
-    ("TEXT_PLAIN", "text/plain; charset=utf-8"),
-    ("TEXT_CSS", "text/css; charset=utf-8"),
-    ("TEXT_XML", "text/xml; charset=utf-8"),
-    ("TEXT_CSV", "text/csv; charset=utf-8"),
-    ("APPLICATION_JSON", "application/json; charset=utf-8"),
-    ("APPLICATION_JAVASCRIPT", "application/javascript; charset=utf-8"),
-    ("APPLICATION_WASM", "application/wasm"),
-    ("APPLICATION_PDF", "application/pdf"),
-    ("APPLICATION_ZIP", "application/zip"),
-    ("APPLICATION_OCTET_STREAM", "application/octet-stream"),
-    ("APPLICATION_XML", "application/xml; charset=utf-8"),
-    ("APPLICATION_TYPESCRIPT", "application/x-typescript"),
-    ("APPLICATION_SOURCEMAP", "application/json"),
-    ("IMAGE_PNG", "image/png"),
-    ("IMAGE_JPEG", "image/jpeg"),
-    ("IMAGE_GIF", "image/gif"),
-    ("IMAGE_SVG", "image/svg+xml"),
-    ("IMAGE_WEBP", "image/webp"),
-    ("IMAGE_ICO", "image/x-icon"),
-    ("AUDIO_MPEG", "audio/mpeg"),
-    ("AUDIO_OGG", "audio/ogg"),
-    ("AUDIO_WAV", "audio/wav"),
-    ("AUDIO_WEBM", "audio/webm"),
-    ("VIDEO_MP4", "video/mp4"),
-    ("VIDEO_WEBM", "video/webm"),
-    ("VIDEO_OGG", "video/ogg"),
-    ("FONT_WOFF", "font/woff"),
-    ("FONT_WOFF2", "font/woff2"),
-    ("FONT_TTF", "font/ttf"),
-    ("FONT_OTF", "font/otf"),
+    ("TEXT_HTML", mime_core::TEXT_HTML),
+    ("TEXT_PLAIN", mime_core::TEXT_PLAIN),
+    ("TEXT_CSS", mime_core::TEXT_CSS),
+    ("TEXT_XML", mime_core::TEXT_XML),
+    ("TEXT_CSV", mime_core::TEXT_CSV),
+    ("APPLICATION_JSON", mime_core::APPLICATION_JSON),
+    ("APPLICATION_JAVASCRIPT", mime_core::APPLICATION_JAVASCRIPT),
+    ("APPLICATION_WASM", mime_core::APPLICATION_WASM),
+    ("APPLICATION_PDF", mime_core::APPLICATION_PDF),
+    ("APPLICATION_ZIP", mime_core::APPLICATION_ZIP),
+    (
+        "APPLICATION_OCTET_STREAM",
+        mime_core::APPLICATION_OCTET_STREAM,
+    ),
+    ("APPLICATION_XML", mime_core::APPLICATION_XML),
+    ("APPLICATION_TYPESCRIPT", mime_core::APPLICATION_TYPESCRIPT),
+    ("APPLICATION_SOURCEMAP", mime_core::APPLICATION_SOURCEMAP),
+    ("IMAGE_PNG", mime_core::IMAGE_PNG),
+    ("IMAGE_JPEG", mime_core::IMAGE_JPEG),
+    ("IMAGE_GIF", mime_core::IMAGE_GIF),
+    ("IMAGE_SVG", mime_core::IMAGE_SVG),
+    ("IMAGE_WEBP", mime_core::IMAGE_WEBP),
+    ("IMAGE_ICO", mime_core::IMAGE_ICO),
+    ("AUDIO_MPEG", mime_core::AUDIO_MPEG),
+    ("AUDIO_OGG", mime_core::AUDIO_OGG),
+    ("AUDIO_WAV", mime_core::AUDIO_WAV),
+    ("AUDIO_WEBM", mime_core::AUDIO_WEBM),
+    ("VIDEO_MP4", mime_core::VIDEO_MP4),
+    ("VIDEO_WEBM", mime_core::VIDEO_WEBM),
+    ("VIDEO_OGG", mime_core::VIDEO_OGG),
+    ("FONT_WOFF", mime_core::FONT_WOFF),
+    ("FONT_WOFF2", mime_core::FONT_WOFF2),
+    ("FONT_TTF", mime_core::FONT_TTF),
+    ("FONT_OTF", mime_core::FONT_OTF),
 ];
-
-fn known_mime(ext: &str) -> Option<&'static str> {
-    let c = |n: &str| MIME_CONSTS.iter().find(|(k, _)| *k == n).map(|(_, v)| *v);
-    match ext {
-        "html" | "htm" => c("TEXT_HTML"),
-        "txt" => c("TEXT_PLAIN"),
-        "css" => c("TEXT_CSS"),
-        "xml" => c("APPLICATION_XML"),
-        "csv" => c("TEXT_CSV"),
-        "js" | "mjs" => c("APPLICATION_JAVASCRIPT"),
-        "json" => c("APPLICATION_JSON"),
-        "wasm" => c("APPLICATION_WASM"),
-        "pdf" => c("APPLICATION_PDF"),
-        "zip" => c("APPLICATION_ZIP"),
-        "png" => c("IMAGE_PNG"),
-        "jpg" | "jpeg" => c("IMAGE_JPEG"),
-        "gif" => c("IMAGE_GIF"),
-        "svg" => c("IMAGE_SVG"),
-        "webp" => c("IMAGE_WEBP"),
-        "ico" => c("IMAGE_ICO"),
-        "mp3" => c("AUDIO_MPEG"),
-        "ogg" => c("AUDIO_OGG"),
-        "wav" => c("AUDIO_WAV"),
-        "mp4" => c("VIDEO_MP4"),
-        "webm" => c("VIDEO_WEBM"),
-        "ogv" => c("VIDEO_OGG"),
-        "woff" => c("FONT_WOFF"),
-        "woff2" => c("FONT_WOFF2"),
-        "ttf" => c("FONT_TTF"),
-        "otf" => c("FONT_OTF"),
-        "ts" => c("APPLICATION_TYPESCRIPT"),
-        "map" => c("APPLICATION_SOURCEMAP"),
-        _ => None,
-    }
-}
-
-fn mime_for_ext(ext: &str) -> String {
-    let n = ext.trim().trim_start_matches('.').to_ascii_lowercase();
-    match known_mime(&n) {
-        Some(m) => m.to_string(),
-        None => mime_guess::from_ext(&n).first_or_octet_stream().to_string(),
-    }
-}
 
 // =================================================================== crypto
 

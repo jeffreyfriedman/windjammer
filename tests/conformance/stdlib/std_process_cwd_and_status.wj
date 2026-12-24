@@ -1,0 +1,81 @@
+// Conformance Test: std::process working directory, exit status and output text
+//
+// SEMANTIC CONTRACT (std/process.wj):
+// - command(program, args).cwd(dir).run() starts the child in dir
+// - fs::set_current_dir changes the directory children start in
+// - a child that exits non-zero is Ok(ProcessOutput) with status, stdout and stderr
+// - a program that cannot start is an Err that says so
+// - output that is not valid UTF-8 is an Err, whatever the exit status: it names the stream (stdout before stderr) and
+//   the index of the first invalid byte, and no byte is replaced
+//
+// Unix only: the children are `pwd` and `sh`. The case makes its own directory under the run's working
+// directory (the harness gives every run a fresh one), so it names no fixed path. Where there is no
+// /bin/sh it prints the one SKIPPED line below and stops (tests/std_conformance_output_test.rs expects
+// exactly that line there).
+//
+// EXPECTED OUTPUT:
+// [process_cwd] true
+// [process_set_current_dir] true
+// [process_status] status=3 stdout=out stderr=err
+// [process_spawn_failure] true
+// [process_utf8] é
+// [process_not_utf8] stdout of `sh` is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 1
+// [process_not_utf8] stderr of `sh` is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 1
+// [process_not_utf8] stdout of `sh` is not valid UTF-8: invalid utf-8 sequence of 1 bytes from index 1
+// [process_all] PASSED
+
+use std::fs
+use std::process
+
+fn show(result: Result<ProcessOutput, string>) {
+    match result {
+        Ok(o) => println("[process_utf8] ${o.stdout}${o.stderr}"),
+        Err(e) => println("[process_not_utf8] ${e}"),
+    }
+}
+
+fn main() {
+    if !fs::exists("/bin/sh") {
+        println("[process_all] SKIPPED no /bin/sh (not unix)")
+        return
+    }
+    let base = match fs::current_dir() {
+        Ok(b) => b,
+        Err(e) => {
+            println("[process_cwd] FAIL current_dir ${e}")
+            return
+        }
+    }
+    let dir = fs::join(base, "child")
+    let _ = fs::create_dir_all(dir)
+    let want = match fs::canonicalize(dir) {
+        Ok(w) => w,
+        Err(e) => {
+            println("[process_cwd] FAIL canonicalize ${e}")
+            return
+        }
+    }
+    match process::command("pwd", []).cwd(dir).run() {
+        Ok(o) => println("[process_cwd] ${o.stdout.trim() == want}"),
+        Err(e) => println("[process_cwd] FAIL ${e}"),
+    }
+    let _ = fs::set_current_dir(dir)
+    match process::run_with_args("pwd", []) {
+        Ok(o) => println("[process_set_current_dir] ${o.stdout.trim() == want}"),
+        Err(e) => println("[process_set_current_dir] FAIL ${e}"),
+    }
+    match process::run_with_args("sh", ["-c", "printf out; printf err >&2; exit 3"]) {
+        Ok(o) => println("[process_status] status=${o.status} stdout=${o.stdout} stderr=${o.stderr}"),
+        Err(e) => println("[process_status] FAIL ${e}"),
+    }
+    match process::run_with_args("wj-no-such-program-xyz", []) {
+        Ok(_) => println("[process_spawn_failure] false"),
+        Err(e) => println("[process_spawn_failure] ${e.starts_with("cannot start `wj-no-such-program-xyz`: ")}"),
+    }
+    // octal escapes of the shell's printf: \303\251 is é, \377 is a byte no UTF-8 text has
+    show(process::run_with_args("sh", ["-c", "printf '\\303\\251'"]))
+    show(process::run_with_args("sh", ["-c", "printf 'a\\377b'"]))
+    show(process::run_with_args("sh", ["-c", "printf ok; printf 'a\\377b' >&2"]))
+    show(process::command("sh", ["-c", "printf 'a\\377b' >&2; printf 'a\\377b'; exit 3"]).run())
+    println("[process_all] PASSED")
+}

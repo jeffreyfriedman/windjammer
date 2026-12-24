@@ -231,27 +231,42 @@ pub fn name_matches(pat: &str, name: &str) -> bool {
     }
 }
 
-/// How `process::run("...")` executes a command line: (program, args). A plain command (`ls -l /tmp`) runs
-/// directly; anything with shell syntax (`;`, `|`, `&`, `$`, quotes, redirects, globs, ...) runs through `sh -c`,
-/// so its program is `sh`. The capability check and the execution use this one function: a grant for `echo`
-/// must not cover `echo hi; rm -rf x`.
-pub fn parse_command(cmd: &str) -> (String, Vec<String>) {
-    const SHELL_META: &[char] = &[';', '&', '|', '<', '>', '(', ')', '$', '`', '\\', '"', '\'', '*', '?', '[', ']', '{', '}', '~', '!', '#', '\n', '\r'];
-    if !cmd.contains(char::is_whitespace) {
-        return (cmd.to_string(), Vec::new());
-    }
-    if cmd.contains(SHELL_META) {
-        return ("sh".to_string(), vec!["-c".to_string(), cmd.to_string()]);
-    }
-    let mut words = cmd.split_whitespace().map(str::to_string);
-    let prog = words.next().unwrap_or_default();
-    (prog, words.collect())
+/// Is `program` a path rather than a bare name that is looked up on PATH? `\` and `:` count on every OS: on Windows
+/// `git\..\..\cmd.exe` and `C:cmd.exe` are paths, and a grant must decide the same way wherever it is checked. Elsewhere
+/// this can only deny more (a glob such as `git*` no longer covers a file name with a backslash or a colon in it).
+pub fn is_program_path(program: &str) -> bool {
+    program.contains(['/', '\\', ':'])
 }
 
-/// Program name for a grant: the file name of the program path (`/usr/bin/git` -> `git`).
-pub fn program_name(cmd: &str) -> String {
-    let first = cmd.split_whitespace().next().unwrap_or("");
-    Path::new(first).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| first.to_string())
+
+/// Does the `process` grant pattern `pat` cover `program`, as Windows resolves it? Decided the same way on every OS
+/// (`windows` only chooses whether path spellings are folded to ASCII lowercase, as NTFS does), so a Unix test run pins
+/// what a Windows run decides (see `program.rs`).
+/// - a path (`/`, `\`, `:` in it) is covered only by a path pattern that is the same absolute path once `.` and `..` are
+///   resolved against `base`; a bare name never covers a path, and a glob never covers one;
+/// - a `.bat` or `.cmd` file runs through `cmd.exe`: it is covered only by the exact absolute path, never by a bare name
+///   or a glob, and a bare `x.bat` is covered by nothing (it would be found on `PATH`, not named);
+/// - a name that ends in a dot or a space is another spelling of the name without them: only the exact same string covers it;
+/// - any other bare name is covered by the name or by a `PREFIX*` glob.
+pub fn program_covered(pat: &str, program: &str, base: &Path, windows: bool) -> bool {
+    use super::program as p;
+    let folded = |s: &str| if windows { s.to_ascii_lowercase() } else { s.to_string() };
+    if is_program_path(program) {
+        if !is_program_path(pat) || pat.ends_with('*') || (p::is_batch(program) && !p::is_absolute_anywhere(pat)) {
+            return false;
+        }
+        if p::has_tail_trap(program) || p::has_tail_trap(pat) {
+            return pat == program;
+        }
+        return folded(&lexical_abs(pat, base).to_string_lossy()) == folded(&lexical_abs(program, base).to_string_lossy());
+    }
+    if p::is_batch(program) {
+        return false;
+    }
+    if p::has_tail_trap(program) {
+        return pat == program;
+    }
+    name_matches(pat, program)
 }
 
 #[cfg(test)]
@@ -418,22 +433,38 @@ mod tests {
     }
 
     #[test]
-    fn shell_syntax_means_sh() {
-        assert_eq!(parse_command("ls"), ("ls".to_string(), vec![]));
-        assert_eq!(parse_command("ls -l /tmp"), ("ls".to_string(), vec!["-l".to_string(), "/tmp".to_string()]));
-        assert_eq!(parse_command("echo hi; id").0, "sh");
-        assert_eq!(parse_command("echo $(id)").0, "sh");
-        assert_eq!(parse_command("echo hi | cat").0, "sh");
-        assert_eq!(parse_command("echo 'a b'").0, "sh");
-        assert_eq!(parse_command("echo a\nid").0, "sh");
+    fn program_grants_decide_as_windows_resolves() {
+        let base = Path::new("/work");
+        let cov = |pat: &str, prog: &str| program_covered(pat, prog, base, true);
+        // names and globs
+        assert!(cov("target", "target") && cov("tar*", "target") && cov("tar*", "target.exe"));
+        // PATHEXT ordering and shims: a batch file is never a bare name's neighbor
+        for prog in ["target.bat", "target.cmd", "TARGET.BAT", "target.cmd.", "target.bat "] {
+            assert!(!cov("target", prog) && !cov("tar*", prog) && !cov(prog, prog), "{prog:?}");
+        }
+        // case and tail tricks: another spelling is another program unless it is the granted string itself
+        assert!(!cov("target", "TARGET.EXE") && !cov("target", "target.") && !cov("target", "target ") && !cov("tar*", "target."));
+        assert!(!cov("tar*", "target "));
+        assert!(cov("target.", "target."));
+        // paths: the same absolute path, not a name, not a glob, not a path that only starts alike
+        assert!(cov("/opt/t/tool", "/opt/t/../t/./tool") && cov("/OPT/t/Tool", "/opt/T/tool"));
+        assert!(!cov("tool", "/opt/t/tool") && !cov("/opt/t/*", "/opt/t/tool") && !cov("/opt/t/tool", "/opt/t/tool2"));
+        assert!(!program_covered("/opt/t/Tool", "/opt/t/tool", base, false));
+        // a batch file by path: only the exact absolute path
+        assert!(cov("/opt/t/run.bat", "/opt/t/run.bat"));
+        assert!(!cov("./run.bat", "./run.bat") && !cov("/opt/t/run.bat", "/opt/t/RUN.BAT.") && !cov("/opt/t/run.*", "/opt/t/run.bat"));
     }
 
     #[test]
     fn names_and_programs() {
         assert!(name_matches("AWS_*", "AWS_KEY"));
         assert!(!name_matches("AWS_*", "HOME"));
-        assert_eq!(program_name("/usr/bin/git status"), "git");
-        assert_eq!(program_name("ls"), "ls");
+        for path in ["/usr/bin/git", "./git", "git/../sh", "git\\..\\..\\cmd.exe", ".\\git", "C:cmd.exe", "git /../bin/sh"] {
+            assert!(is_program_path(path), "{path}");
+        }
+        for name in ["git", "git.exe", "git status", ""] {
+            assert!(!is_program_path(name), "{name}");
+        }
     }
 }
 
