@@ -204,6 +204,22 @@ fn dense_fits(max: usize, len: usize) -> bool {
     max < (2 * len).max(16)
 }
 
+/// How many slots of the typed array one table entry pays for: a table entry is about 100 bytes, a typed slot 8 bytes
+/// and a bit, so a typed array of up to 12 slots an entry is no larger than the table it replaces
+/// (`docs/design/kmap-int-span.md`).
+const INT_SPAN: usize = 12;
+
+/// [`dense_fits`] for the typed array.
+fn int_fits(max: usize, len: usize) -> bool {
+    max < (INT_SPAN * len).max(16)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The most entries any table of this thread held (the growth the typed array is there to avoid).
+    static TABLE_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A small multiplicative hasher (keys are integers and short strings; the order is never observed).
 #[derive(Default)]
 struct Fx(u64);
@@ -325,6 +341,9 @@ impl KMap {
     /// An array to a table (a hash-exact key without a slot, or too far past the others, arrives).
     fn spread(&mut self) {
         self.demote();
+        if matches!(self.store, Store::Table(_)) {
+            return;
+        }
         if let Store::Dense { slots, .. } = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) {
             self.store = Store::Table(slots.into_iter().flatten().map(|(k, v)| (HKey::of(&k.0).expect("an integer key"), (k, v))).collect());
         }
@@ -335,14 +354,26 @@ impl KMap {
     fn condense(&mut self) {
         let Store::Table(t) = &self.store else { return };
         let n = t.len();
-        if n < 8 || !n.is_power_of_two() || !t.values().all(|(k, _)| index(&k.0).is_some_and(|i| dense_fits(i, n))) {
+        if n < 8 || !n.is_power_of_two() {
             return;
         }
-        if !self.int_off {
+        let mut max = 0usize;
+        for (k, _) in t.values() {
+            match index(&k.0) {
+                Some(i) => max = max.max(i),
+                None => return,
+            }
+        }
+        // the typed array is no larger than the table at 12 slots an entry, so it forms far earlier than an array of
+        // `Option<(Key, Value)>` does (a scattered `0..n` kernel reaches `max < 2n` only at half its keys)
+        if !self.int_off && int_fits(max, n) {
             if let Some(d) = IntDense::from_entries(t.values().map(|(k, v)| (k, v))) {
                 self.store = Store::IntDense(d);
                 return;
             }
+        }
+        if !dense_fits(max, n) {
+            return;
         }
         let Store::Table(t) = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) else { unreachable!() };
         self.store = Self::dense(t.into_values());
@@ -371,9 +402,20 @@ impl KMap {
                 unreachable!()
             };
             let len = d.len;
-            self.store = Store::Dense {
-                slots: d.into_slots(),
-                len,
+            let max = (0..d.vals.len()).rev().find(|&i| d.has(i)).unwrap_or(0);
+            let slots = d.into_slots();
+            // a typed array may be up to `INT_SPAN` slots an entry: as an array of entries (64 bytes a slot) that would
+            // be larger than a table, so a sparse one becomes a table
+            self.store = if dense_fits(max, len) {
+                Store::Dense { slots, len }
+            } else {
+                Store::Table(
+                    slots
+                        .into_iter()
+                        .flatten()
+                        .map(|(k, v)| (HKey::of(&k.0).expect("an integer key"), (k, v)))
+                        .collect(),
+                )
             };
             self.int_off = true;
         }
@@ -416,7 +458,8 @@ impl KMap {
     pub fn any_value(&self) -> Option<Cow<'_, Value>> {
         match &self.store {
             Store::Tree(t) => t.values().next().map(Cow::Borrowed),
-            Store::Table(t) => t.values().next().map(|(_, v)| Cow::Borrowed(v)),
+            // the entry of the least key, as the ordered stores answer (the table's own order depends on its history)
+            Store::Table(t) => t.values().min_by(|a, b| a.0.cmp(&b.0)).map(|(_, v)| Cow::Borrowed(v)),
             Store::Dense { slots, .. } => {
                 slots.iter().flatten().next().map(|(_, v)| Cow::Borrowed(v))
             }
@@ -583,7 +626,7 @@ impl KMap {
                         // an equal key keeps the stored key (BTreeMap::insert's rule); the value is replaced
                         return d.put(i, xv).map(|o| Value::Int(o as i128, d.vt));
                     }
-                    if *kt == d.kt && (i < d.vals.len() || dense_fits(i, d.len + 1)) {
+                    if *kt == d.kt && (i < d.vals.len() || int_fits(i, d.len + 1)) {
                         d.grow(i + 1);
                         d.put(i, xv);
                         return None;
@@ -634,6 +677,8 @@ impl KMap {
                         Some((_, old)) => Some(std::mem::replace(old, v)),
                         None => {
                             t.insert(h, (k, v));
+                            #[cfg(test)]
+                            TABLE_PEAK.with(|p| p.set(p.get().max(t.len())));
                             self.condense();
                             None
                         }
@@ -884,6 +929,40 @@ mod tests {
             s.insert(int(i * 1000), Value::Unit);
         }
         assert!(matches!(s.store, Store::Table(_)));
+    }
+
+    /// Counting into a scattered `0..n` with `i64` values must not grow the table to the half of `n` the plain array
+    /// needs: the typed array forms at 12 slots an entry, so the table stays far smaller. Counts the most
+    /// entries the table held, not time.
+    #[test]
+    fn scattered_int_keys_do_not_grow_the_table_to_half_their_count() {
+        const N: i128 = 300_007; // prime, so `i * 7919 % N` visits every key once
+        TABLE_PEAK.with(|p| p.set(0));
+        let mut m = KMap::hash_map(BTreeMap::new());
+        for i in 0..N {
+            m.insert(int((i * 7919) % N), Value::Int(i, IntTy::I64));
+        }
+        assert_eq!(m.store_kind(), "intdense");
+        let peak = TABLE_PEAK.with(|p| p.get());
+        // before: the table reached 262144 entries (the first power of two with `max < 2n`); now 32768
+        assert!(peak <= 65_536, "the table grew to {peak} entries");
+        // and every entry is still there
+        assert_eq!(m.len(), N as usize);
+        assert!(m.get(&int(12_345)).is_some());
+    }
+
+    /// A typed array that became sparse (keys removed or far apart) is not demoted into an array of entries larger
+    /// than a table.
+    #[test]
+    fn a_sparse_typed_array_demotes_to_a_table() {
+        let mut m = KMap::hash_map(BTreeMap::new());
+        for i in 0..64i128 {
+            m.insert(int(i * 11), Value::Int(i, IntTy::I64));
+        }
+        assert_eq!(m.store_kind(), "intdense");
+        m.insert(int(5), Value::Unit); // a value the typed array cannot hold
+        assert_eq!(m.store_kind(), "table");
+        assert_eq!(m.len(), 65);
     }
 
     macro_rules! same {
