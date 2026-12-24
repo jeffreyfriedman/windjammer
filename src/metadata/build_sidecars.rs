@@ -41,12 +41,69 @@ impl Unwritten {
     }
 }
 
-/// A hash of what `meta` says.
-pub(super) fn facts_of(meta: &ModuleMetadata) -> u64 {
+/// `value` with the keys of every object in sorted order, whatever order the maps were serialized in.
+fn canonical(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Object(map) => {
+            let sorted: BTreeMap<String, Value> = map.into_iter().map(|(k, v)| (k, canonical(v))).collect();
+            Value::Object(sorted.into_iter().collect())
+        }
+        Value::Array(items) => Value::Array(items.into_iter().map(canonical).collect()),
+        other => other,
+    }
+}
+
+/// A hash of what `meta` says, the same for the same facts however a read left the order of its maps.
+pub fn facts_of(meta: &ModuleMetadata) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut said = meta.clone();
     said.analysis_fingerprint = None;
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_string(&said).unwrap_or_default().hash(&mut h);
+    let canonical = serde_json::to_value(&said).map(canonical).unwrap_or_default();
+    canonical.to_string().hash(&mut h);
     h.finish()
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::analyzer::FunctionSignature;
+    use std::collections::HashMap;
+
+    /// A sidecar as a build reads it from disk: through its file text, so its maps are freshly built.
+    pub(crate) fn read_back(meta: &ModuleMetadata) -> ModuleMetadata {
+        serde_json::from_str(&serde_json::to_string(meta).unwrap()).unwrap()
+    }
+
+    pub(crate) fn peer_with_functions(n: usize) -> ModuleMetadata {
+        let functions: HashMap<String, FunctionSignature> =
+            (0..n).map(|i| (format!("f{i}"), FunctionSignature { name: format!("f{i}"), ..Default::default() })).collect();
+        let structs = (0..n).map(|i| (format!("S{i}"), (0..n).map(|j| (format!("x{j}"), "int".to_string())).collect())).collect();
+        ModuleMetadata {
+            module_path: "peer".to_string(),
+            functions,
+            structs,
+            trait_impls: HashMap::new(),
+            copy_structs: Vec::new(),
+            non_copy_structs: Vec::new(),
+            version: String::new(),
+            analysis_fingerprint: None,
+        }
+    }
+
+    #[test]
+    fn the_facts_of_a_sidecar_do_not_depend_on_the_order_of_its_maps_after_a_read() {
+        let meta = peer_with_functions(12);
+        let first = facts_of(&meta);
+        for _ in 0..20 {
+            assert_eq!(facts_of(&read_back(&meta)), first);
+        }
+    }
+
+    #[test]
+    fn the_canonical_form_sorts_the_keys_of_every_object() {
+        let value: serde_json::Value = serde_json::from_str(r#"{"b":{"y":1,"x":2},"a":[{"d":1,"c":2}]}"#).unwrap();
+        assert_eq!(canonical(value).to_string(), r#"{"a":[{"c":2,"d":1}],"b":{"x":2,"y":1}}"#);
+    }
 }

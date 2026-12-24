@@ -149,4 +149,32 @@ mod tests {
         });
         assert!(generated.len() <= 2 * super::MAX_ROUNDS);
     }
+
+    /// The peer is read from its sidecar on disk at every visit, which leaves its maps in a new order each time. A caller
+    /// generated before its peer is generated again once, with what the peer said, and then the build has settled.
+    #[test]
+    fn a_peer_read_again_from_disk_does_not_keep_the_build_going() {
+        use crate::metadata::build_sidecars::{facts_of, tests::{peer_with_functions, read_back}};
+        let peer = peer_with_functions(3);
+        let files = vec![PathBuf::from("caller.wj"), PathBuf::from("peer.wj")];
+        let mut s = Settling::new(files.clone(), Path::new("no-cache"));
+        let mut peer_written = false;
+        let mut caller_generations = 0;
+        while let Some(f) = s.next() {
+            let facts: PeerFacts = if f == files[0] && peer_written {
+                std::iter::once((files[1].clone(), facts_of(&read_back(&peer)))).collect()
+            } else {
+                PeerFacts::new()
+            };
+            if s.is_news(facts) {
+                if f == files[0] {
+                    caller_generations += 1;
+                } else {
+                    peer_written = true;
+                }
+                s.finished(Ok(()));
+            }
+        }
+        assert!(caller_generations <= 2, "the caller was generated {caller_generations} times");
+    }
 }
