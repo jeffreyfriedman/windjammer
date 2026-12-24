@@ -1102,8 +1102,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
         }
 
-        self.current_impl_generic_type_params =
-            codegen_helpers::impl_block_type_param_names(impl_block);
+        self.note_impl_type_params(impl_block);
 
         for func in &impl_block.functions {
             self.register_impl_ast_method_formals(&impl_block.type_name, func);
@@ -1528,6 +1527,19 @@ impl<'ast> CodeGenerator<'ast> {
 }
 
 impl<'ast> CodeGenerator<'ast> {
+    /// The current `impl` block's type parameters and the bounds it declares itself (`impl<T: Eq> ..`, its `where`
+    /// clause): what a method's inferred bounds are checked against. Overwritten at the next `impl`; read only while
+    /// `current_impl_generic_type_params` is not empty, which is cleared when the block ends.
+    fn note_impl_type_params(&mut self, impl_block: &ImplBlock<'_>) {
+        self.current_impl_generic_type_params = codegen_helpers::impl_block_type_param_names(impl_block);
+        self.current_impl_declared_bounds = impl_block
+            .type_params
+            .iter()
+            .map(|p| (p.name.clone(), p.bounds.clone()))
+            .chain(impl_block.where_clause.iter().cloned())
+            .collect();
+    }
+
     /// `#[..]` attributes for an impl block's decorators (Windjammer decorators mapped to Rust attributes).
     fn impl_decorator_attributes(&mut self, impl_block: &ImplBlock<'ast>) -> String {
         let mut output = String::new();
