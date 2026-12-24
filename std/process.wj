@@ -1,49 +1,51 @@
 // std/process - Process management
 // Wraps std::process from Rust
 
-/// Execute a command and return its output as a string
-/// Returns Result<string, string> (Ok(output) or Err(error))
-pub fn run(command: string) -> Result<string, string> {
-    let output = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
-        .output();
-    
-    match output {
-        Ok(out) => {
-            if out.status.success() {
-                std::encoding::utf8_decode(out.stdout)
-            } else {
-                match std::encoding::utf8_decode(out.stderr) {
-                    Ok(text) => Err(text),
-                    Err(e) => Err(e),
-                }
-            }
-        }
-        Err(e) => Err("${e}")
+/// What a finished child left behind: its exit status and everything it wrote.
+/// A child that exits non-zero is a finished child, so its status, stdout and stderr are all here.
+pub struct ProcessOutput {
+    /// Exit status (`-1` when a signal ended the child)
+    pub status: i32,
+    pub stdout: string,
+    pub stderr: string,
+}
+
+/// A child process under construction: `process::command(program, args).cwd(dir).run()`.
+pub struct ProcessCommand {
+    // Private: wraps the program, its arguments and the directory it starts in
+}
+
+impl ProcessCommand {
+    /// Start the child in this directory (a relative path is relative to the program's working directory).
+    pub fn cwd(self, dir: string) -> ProcessCommand {
+        // Wraps: std::process::Command::current_dir
+        self
+    }
+
+    /// Run the child to completion. Every finished child is `Ok(ProcessOutput)`, whatever its exit status;
+    /// `Err` means only that the program could not be started.
+    pub fn run(self) -> Result<ProcessOutput, string> {
+        // Wraps: std::process::Command::output
+        Err("import std::process")
     }
 }
 
-/// Execute a command with arguments
-/// Returns Result<string, string>
-pub fn run_with_args(program: string, args: Vec<string>) -> Result<string, string> {
-    let output = std::process::Command::new(program)
-        .args(args)
-        .output();
-    
-    match output {
-        Ok(out) => {
-            if out.status.success() {
-                std::encoding::utf8_decode(out.stdout)
-            } else {
-                match std::encoding::utf8_decode(out.stderr) {
-                    Ok(text) => Err(text),
-                    Err(e) => Err(e),
-                }
-            }
-        }
-        Err(e) => Err("${e}")
-    }
+/// Describe a program and its arguments (no shell). Nothing runs until `.run()`.
+///
+/// Working directory: a child starts in the directory given to `.cwd(dir)`; without it, in the program's
+/// current directory, which `fs::set_current_dir` changes. This holds in the interpreter (where
+/// `set_current_dir` is a per-run virtual directory) and in compiled programs (the real one).
+pub fn command(program: string, args: Vec<string>) -> ProcessCommand {
+    // Wraps: std::process::Command::new(program).args(args)
+    ProcessCommand {}
+}
+
+/// Execute a program with arguments (no shell) in the program's working directory.
+/// Returns the exit status, stdout and stderr in every case where the program started;
+/// only a failure to start it is an `Err`. The child starts in the current directory (see `command`);
+/// for another directory use `command(..).cwd(dir).run()`.
+pub fn run_with_args(program: string, args: Vec<string>) -> Result<ProcessOutput, string> {
+    command(program, args).run()
 }
 
 /// Get the current process ID

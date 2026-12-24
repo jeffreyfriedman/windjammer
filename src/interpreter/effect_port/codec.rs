@@ -95,6 +95,12 @@ fn decode_object(m: &Map<String, Json>, bad: &dyn Fn(&str) -> String) -> Result<
         let n: i128 = m.get("v").and_then(|v| v.as_str()).and_then(|v| v.parse().ok()).ok_or_else(|| bad("integer"))?;
         return Ok(Value::Int(n, ty));
     }
+    // a struct also carries an `f` key (its fields), so it is decided before the float tag
+    if let Some(n) = m.get("st") {
+        let fields = named(m.get("f").ok_or_else(|| bad("struct"))?)?;
+        let copy = m.get("copy").and_then(|c| c.as_bool()).unwrap_or(false);
+        return Ok(Value::Struct(Rc::new(StructVal { name: Rc::from(n.as_str().ok_or_else(|| bad("struct name"))?), fields, copy, uid: 0 })));
+    }
     if let Some(t) = m.get("f") {
         let ty = match t.as_str() {
             Some("f32") => FloatTy::F32,
@@ -117,11 +123,6 @@ fn decode_object(m: &Map<String, Json>, bad: &dyn Fn(&str) -> String) -> Result<
     }
     if let Some(v) = m.get("tup") {
         return Ok(Value::tuple(list(v, "tuple")?));
-    }
-    if let Some(n) = m.get("st") {
-        let fields = named(m.get("f").ok_or_else(|| bad("struct"))?)?;
-        let copy = m.get("copy").and_then(|c| c.as_bool()).unwrap_or(false);
-        return Ok(Value::Struct(Rc::new(StructVal { name: Rc::from(n.as_str().ok_or_else(|| bad("struct name"))?), fields, copy, uid: 0 })));
     }
     if let Some(ty) = m.get("en") {
         let p = &m["p"];

@@ -85,8 +85,7 @@ static SINKS: &[(&str, &[SinkUse])] = &[
     ("log::init", &[u(EnvRead, Res::Fixed("RUST_LOG"))]),
     ("log::init_with_level", &[u(EnvRead, Res::Fixed("RUST_LOG"))]),
     // processes
-    ("process::run", &[u(Process, Res::CmdArg(0))]),
-    ("process::run_with_output", &[u(Process, Res::CmdArg(0))]),
+    ("process::command", &[u(Process, P0)]),
     ("process::run_inherit", &[u(Process, Res::CmdArg(0))]),
     ("process::run_with_args", &[u(Process, P0)]),
     ("subprocess::spawn", &[u(Process, P0)]),

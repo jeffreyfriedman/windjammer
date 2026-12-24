@@ -1,0 +1,467 @@
+// cargo-audit gate (SECURITY.md, t-bd3b65): every tracked `Cargo.lock` is audited against the RustSec advisory
+// database, and any vulnerability fails the gate. Locks are found with `git ls-files '*Cargo.lock'`, so a new
+// lock (a benchmark, an example, a playground crate) cannot escape the audit by living outside the root workspace.
+//
+// Warnings (unmaintained, unsound, yanked) are allowed: `cargo audit` exits 0 for them unless `-D warnings` is
+// passed, and this gate never passes it. They are counted and printed so they stay visible.
+//
+// The audit config is an allowlist, not a deny list: `.cargo/audit.toml` (what cargo-audit reads from its working
+// directory, the repository root in CI) and `audit.toml` at the repository root may hold only blank lines, `#` comment
+// lines, `[advisories]`, `ignore = [`, `]`, and one `"RUSTSEC-YYYY-NNNN", # t-xxxxxx reason` entry per line (the full
+// grammar is at `config_findings`). Any other line (another table such as `[database]` or `[target]`, another key such
+// as `severity_threshold`, a dotted, quoted or inline-table spelling, a single-quoted id, two ids on one line, an entry
+// without a tracker id) fails the gate (exit 1) and the message names file:line and the line.
+//
+// Usage: wj run scripts/wj/cargo_audit_gate.wj [repo-dir [--no-fetch]]       (the grants are scripts/wj/wj.toml's)
+//        wj run scripts/wj/cargo_audit_gate.wj --selftest
+// Exit: 0 every lock has no vulnerability and the audit configs follow the grammar, 1 a vulnerability or a refused config line,
+//       2 the gate could not run (no cargo-audit, no tracked lock, an audit that did not scan): never a pass.
+// Needs cargo-audit on PATH (CI installs `cargo install cargo-audit --locked --version 0.23.0`) and, on the first
+// run, network access to fetch the advisory database. There is no skip: a missing tool or database is exit 2.
+use std::process
+use std::env
+use std::fs
+use std::strings
+
+// 0 clean (warnings allowed), 1 vulnerabilities, 2 the audit did not run to a verdict.
+fn classify(status: int, output: string) -> int {
+    let scanned = strings.contains(output, "Scanning ")
+    if status == 0 && scanned {
+        return 0
+    }
+    if status != 0 && scanned && strings.contains(output, "vulnerabilit") && strings.contains(output, "found") {
+        return 1
+    }
+    2
+}
+
+fn count_lines(output: string, needle: string) -> int {
+    let mut n = 0
+    for line in strings.split_lines(output) {
+        if line.starts_with(needle) {
+            n = n + 1
+        }
+    }
+    n
+}
+
+fn is_hex(c: char) -> bool {
+    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+}
+
+fn is_digit(c: char) -> bool {
+    c >= '0' && c <= '9'
+}
+
+// TOML whitespace is space and tab only; nothing else is stripped (a form feed or a no-break space stays and fails).
+fn is_ws(c: char) -> bool {
+    c == ' ' || c == '\t'
+}
+
+// The line without one trailing CR (a Windows autocrlf checkout turns every `\n` into `\r\n`); a second CR, or a CR
+// anywhere else, stays and is refused by the grammar.
+fn drop_one_cr(line: string) -> string {
+    let chars: Vec<char> = line.chars().collect()
+    if chars.len() == 0 || chars[chars.len() - 1] != '\r' {
+        return line
+    }
+    let mut out = ""
+    let mut i = 0
+    while i < chars.len() - 1 {
+        out = out + chars[i].to_string()
+        i = i + 1
+    }
+    out
+}
+
+// The line without leading and trailing spaces and tabs.
+fn strip_ws(line: string) -> string {
+    let chars: Vec<char> = line.chars().collect()
+    let mut a = 0
+    while a < chars.len() && is_ws(chars[a]) {
+        a = a + 1
+    }
+    let mut b = chars.len()
+    while b > a && is_ws(chars[b - 1]) {
+        b = b - 1
+    }
+    let mut out = ""
+    let mut i = a
+    while i < b {
+        out = out + chars[i].to_string()
+        i = i + 1
+    }
+    out
+}
+
+// `ignore = [`: the bare key, `=` and `[` with optional spaces or tabs between them, nothing after.
+fn is_ignore_open(s: string) -> bool {
+    if !s.starts_with("ignore") {
+        return false
+    }
+    let chars: Vec<char> = s.chars().collect()
+    let mut i = 6
+    while i < chars.len() && is_ws(chars[i]) {
+        i = i + 1
+    }
+    if i >= chars.len() || chars[i] != '=' {
+        return false
+    }
+    i = i + 1
+    while i < chars.len() && is_ws(chars[i]) {
+        i = i + 1
+    }
+    i == chars.len() - 1 && chars[i] == '['
+}
+
+// `t-` and six lowercase hex digits, then the end of the line or a space or tab before free text.
+fn label_ok(comment: string) -> bool {
+    let chars: Vec<char> = comment.chars().collect()
+    if chars.len() < 8 || chars[0] != 't' || chars[1] != '-' {
+        return false
+    }
+    let mut i = 2
+    while i < 8 {
+        if !is_hex(chars[i]) {
+            return false
+        }
+        i = i + 1
+    }
+    chars.len() == 8 || is_ws(chars[8])
+}
+
+// One ignore entry, the whole (stripped) line: `"RUSTSEC-YYYY-NNNN"`, an optional `,`, then `# t-xxxxxx` and free
+// text. Returns 0 when the line is not an entry, 1 for an entry with its comma, 2 for one without (the last entry).
+fn entry_kind(s: string) -> int {
+    let chars: Vec<char> = s.chars().collect()
+    let n = chars.len()
+    // `"RUSTSEC-` (9) + 4 digits + `-` + 4 digits + `"` = 19 characters
+    if n < 19 || !s.starts_with("\"RUSTSEC-") {
+        return 0
+    }
+    let mut i = 9
+    while i < 18 {
+        if i == 13 {
+            if chars[i] != '-' {
+                return 0
+            }
+        } else if !is_digit(chars[i]) {
+            return 0
+        }
+        i = i + 1
+    }
+    if chars[18] != '"' {
+        return 0
+    }
+    i = 19
+    while i < n && is_ws(chars[i]) {
+        i = i + 1
+    }
+    let mut kind = 2
+    if i < n && chars[i] == ',' {
+        kind = 1
+        i = i + 1
+        while i < n && is_ws(chars[i]) {
+            i = i + 1
+        }
+    }
+    if i >= n || chars[i] != '#' {
+        return 0
+    }
+    i = i + 1
+    while i < n && is_ws(chars[i]) {
+        i = i + 1
+    }
+    let mut rest = ""
+    while i < n {
+        rest = rest + chars[i].to_string()
+        i = i + 1
+    }
+    if !label_ok(rest) {
+        return 0
+    }
+    kind
+}
+
+fn refuse(path: string, n: int, line: string, why: string) -> string {
+    "${path}:${n}: `${line}` is not allowed in an audit config: ${why}"
+}
+
+// The audit-config grammar (an allowlist; SECURITY.md). Every line of the file is one of:
+//   a blank line (spaces and tabs only), a comment line (`#` after optional spaces or tabs),
+//   `[advisories]`, `ignore = [` (spaces or tabs allowed around `=`), `]`, or one entry
+//   `"RUSTSEC-YYYY-NNNN", # t-xxxxxx free text` (the comma may be left off the last entry).
+// Each line may have leading and trailing spaces or tabs and nothing else. The structure is fixed too: at most one
+// `[advisories]`, before anything else that is not blank or a comment; at most one `ignore = [`, right after it
+// (blank and comment lines aside); entries only inside that array; one `]` closes it; an entry without a comma must be
+// the last. Anything else (another table, key, spelling, quote style, or an array left open) is refused with its line.
+fn config_findings(path: string, text: string) -> Vec<string> {
+    let mut out: Vec<string> = []
+    // 0 before `[advisories]`, 1 in `[advisories]` before `ignore`, 2 inside the ignore array, 3 after its `]`
+    let mut state = 0
+    let mut last_without_comma = false
+    let mut open_line = 0
+    let mut n = 0
+    for raw0 in text.split("\n") {
+        n = n + 1
+        // one trailing CR per line (a Windows autocrlf checkout); any other CR stays and is refused
+        let raw = drop_one_cr(raw0)
+        let s = strip_ws(raw)
+        if s.len() == 0 || s.starts_with("#") {
+            continue
+        }
+        if s == "[advisories]" {
+            if state != 0 {
+                out.push(refuse(path, n, raw, "a second `[advisories]` table"))
+            }
+            state = 1
+        } else if is_ignore_open(s) {
+            if state == 0 {
+                out.push(refuse(path, n, raw, "`ignore = [` outside `[advisories]`"))
+            } else if state != 1 {
+                out.push(refuse(path, n, raw, "a second `ignore` array"))
+            } else {
+                state = 2
+                open_line = n
+                last_without_comma = false
+            }
+        } else if s == "]" {
+            if state != 2 {
+                out.push(refuse(path, n, raw, "`]` without an open `ignore = [`"))
+            } else {
+                state = 3
+            }
+        } else {
+            let kind = entry_kind(s)
+            if kind == 0 {
+                out.push(refuse(path, n, raw, "the only accepted lines are blank, `# comment`, `[advisories]`, `ignore = [`, `]` and one `\"RUSTSEC-YYYY-NNNN\", # t-xxxxxx reason` entry per line (double quotes, a tracker id: t- and six lowercase hex digits)"))
+            } else if state != 2 {
+                out.push(refuse(path, n, raw, "an ignore entry outside `[advisories]` `ignore = [` ... `]`"))
+            } else if last_without_comma {
+                out.push(refuse(path, n, raw, "the entry before it has no comma, so it must be the last"))
+            } else {
+                last_without_comma = kind == 2
+            }
+        }
+    }
+    if state == 2 {
+        out.push("${path}:${open_line}: the `ignore = [` array opened here is never closed with `]`")
+    }
+    out
+}
+
+// Findings for the repository's audit configs: `.cargo/audit.toml` (what cargo-audit reads from its working directory,
+// the repository root in CI) and `audit.toml`. A config that exists but cannot be read is a finding, not an empty file.
+fn audit_config_findings(repo: string) -> Vec<string> {
+    let mut out: Vec<string> = []
+    for rel in [".cargo/audit.toml", "audit.toml"] {
+        let full = repo + "/" + rel
+        if fs.exists(full) {
+            match fs.read_to_string(full) {
+                Ok(text) => {
+                    for f in config_findings(rel, text) {
+                        out.push(f)
+                    }
+                },
+                Err(e) => out.push("${rel}: exists but cannot be read (${e}); an audit config must be a readable file"),
+            }
+        }
+    }
+    out
+}
+
+fn selftest() -> bool {
+    let mut ok = true
+    let clean = "    Scanning Cargo.lock for vulnerabilities (4 crate dependencies)\n"
+    let warned = clean + "Crate:     chrono\nWarning:   unmaintained\nwarning: 1 allowed warning found\n"
+    let vuln = "    Scanning Cargo.lock for vulnerabilities (2 crate dependencies)\nCrate:     smallvec\nID:        RUSTSEC-2021-0003\nerror: 1 vulnerability found!\n"
+    let cases: Vec<(string, int, string, int)> = [
+        ("clean lock passes", 0, clean, 0),
+        ("warnings only pass (no -D warnings)", 0, warned, 0),
+        ("a vulnerability fails", 1, vuln, 1),
+        ("exit 0 without a scan is not a pass", 0, "", 2),
+        ("exit 0 with an unrelated message is not a pass", 0, "all good\n", 2),
+        ("a database fetch failure is a tool error, not a verdict", 1, "error: couldn't fetch advisory database\n", 2),
+        ("a crash without output is a tool error", 101, "", 2),
+    ]
+    for c in cases {
+        let got = classify(c.1, c.2)
+        if got != c.3 {
+            println("selftest FAIL: ${c.0}: classify gave ${got}, want ${c.3}")
+            ok = false
+        }
+    }
+    if count_lines(warned, "Warning:") != 1 {
+        println("selftest FAIL: warning count")
+        ok = false
+    }
+    // Every evasion of round 2 of the t-bd3b65 review, and the structural mistakes: each must be refused at its line.
+    let entry = "  \"RUSTSEC-2026-0001\", # t-abc123 waiting on upstream\n"
+    let refused: Vec<(string, string, int)> = [
+        ("single-quoted id", "[advisories]\nignore = [\n  'RUSTSEC-2026-0001', # t-abc123 x\n]\n", 3),
+        ("dotted key advisories.ignore", "advisories.ignore = [\"RUSTSEC-2026-0001\"] # t-abc123 x\n", 1),
+        ("dotted key advisories.ignore, multi-line", "advisories.ignore = [\n" + entry + "]\n", 1),
+        ("inline table advisories = { ignore = [...] }", "advisories = { ignore = [\"RUSTSEC-2026-0001\"] } # t-abc123 x\n", 1),
+        ("quoted key \"ignore\"", "[advisories]\n\"ignore\" = [\n" + entry + "]\n", 2),
+        ("literal-quoted key 'ignore'", "[advisories]\n'ignore' = [\n" + entry + "]\n", 2),
+        ("severity_threshold", "[advisories]\nseverity_threshold = \"critical\"\n", 2),
+        ("dotted key advisories.severity_threshold", "advisories.severity_threshold = \"critical\"\n", 1),
+        ("inline table severity_threshold", "advisories = { severity_threshold = \"critical\" }\n", 1),
+        ("quoted key \"severity_threshold\"", "[advisories]\n\"severity_threshold\" = \"critical\"\n", 2),
+        ("a second CR at a line end (only one trailing CR is dropped)", "[advisories]\r\r\n", 1),
+        ("a CR inside a line", "[advi\rsories]\r\n", 1),
+        ("[database] url at an empty fork", "[database]\nurl = \"https://example.invalid/empty-advisory-db.git\"\n", 1),
+        ("[database] path at an empty local db", "[database]\npath = \"/tmp/empty-advisory-db\"\n", 1),
+        ("[database] fetch = false", "[database]\nfetch = false\n", 1),
+        ("[database] stale", "[database]\nstale = true\n", 1),
+        ("dotted key database.url", "database.url = \"https://example.invalid/x.git\"\n", 1),
+        ("[target] arch and os filters", "[target]\narch = [\"wasm32\"]\nos = [\"none\"]\n", 1),
+        ("two ids sharing one label on one line", "[advisories]\nignore = [\n  \"RUSTSEC-2026-0001\", \"RUSTSEC-2026-0002\", # t-abc123 x\n]\n", 3),
+        ("an entry without a tracker id", "[advisories]\nignore = [\n  \"RUSTSEC-2026-0001\",\n]\n", 3),
+        ("a label on a line of its own", "[advisories]\nignore = [\n  # t-abc123 x\n  \"RUSTSEC-2026-0001\",\n]\n", 4),
+        ("a label of five hex digits", "[advisories]\nignore = [\n  \"RUSTSEC-2026-0001\", # t-abc12 x\n]\n", 3),
+        ("a label of seven hex digits", "[advisories]\nignore = [\n  \"RUSTSEC-2026-0001\", # t-abc1234\n]\n", 3),
+        ("an upper-case label", "[advisories]\nignore = [\n  \"RUSTSEC-2026-0001\", # t-ABC123\n]\n", 3),
+        ("a one-line ignore list", "[advisories]\nignore = [\"RUSTSEC-2026-0001\"] # t-abc123 x\n", 2),
+        ("an empty one-line ignore list", "[advisories]\nignore = []\n", 2),
+        ("a non-RUSTSEC id", "[advisories]\nignore = [\n  \"GHSA-xxxx-xxxx-xxxx\", # t-abc123 x\n]\n", 3),
+        ("an escaped id", "[advisories]\nignore = [\n  \"RUSTSEC-2026-000\\u0031\", # t-abc123 x\n]\n", 3),
+        ("a multi-line string id", "[advisories]\nignore = [\n  \"\"\"RUSTSEC-2026-0001\"\"\", # t-abc123 x\n]\n", 3),
+        ("`ignore = [` outside [advisories]", "ignore = [\n" + entry + "]\n", 1),
+        ("a second [advisories]", "[advisories]\n[advisories]\n", 2),
+        ("a second ignore array", "[advisories]\nignore = [\n" + entry + "]\nignore = [\n]\n", 5),
+        ("an entry outside the array", "[advisories]\n" + entry, 2),
+        ("an array left open", "[advisories]\nignore = [\n" + entry, 2),
+        ("a comma-less entry that is not the last", "[advisories]\nignore = [\n  \"RUSTSEC-2026-0001\" # t-abc123 x\n  \"RUSTSEC-2026-0002\", # t-abc123 x\n]\n", 4),
+        ("spaces inside the table header", "[ advisories ]\n", 1),
+        ("a comment after the table header", "[advisories] # x\n", 1),
+        ("a key after the array", "[advisories]\nignore = [\n" + entry + "]\ninformational_warnings = [\"unmaintained\"]\n", 5),
+        ("[output] table", "[output]\nquiet = true\n", 1),
+        ("[yanked] table", "[yanked]\nenabled = false\n", 1),
+    ]
+    for c in refused {
+        let got = config_findings("audit.toml", c.1)
+        let want = "audit.toml:${c.2}:"
+        let mut named = false
+        for f in got {
+            if f.starts_with(want) {
+                named = true
+            }
+        }
+        if !named {
+            println("selftest FAIL: ${c.0} was not refused at ${want} (findings: ${got.join(" | ")})")
+            ok = false
+        }
+    }
+    let accepted: Vec<(string, string)> = [
+        ("an empty file", ""),
+        ("comments and blank lines only", "# no ignores yet\n\n   # indented comment\n\t\n"),
+        ("[advisories] alone", "[advisories]\n"),
+        ("an empty multi-line ignore list", "[advisories]\nignore = [\n]\n"),
+        ("a labeled list", "# accepted advisories\n[advisories]\nignore = [\n" + entry + "  # the next one is tracked too\n  \"RUSTSEC-2025-0042\", # t-0a1b2c\n]\n"),
+        ("whitespace variations and a comma-less last entry", "  [advisories]  \nignore=[\n\t\"RUSTSEC-2026-0001\" ,#t-abc123\n]\t\n"),
+        ("a Windows autocrlf checkout of a labeled list", "# accepted advisories\r\n[advisories]\r\nignore = [\r\n  \"RUSTSEC-2026-0001\", # t-abc123 x\r\n]\r\n"),
+        ("a comma-less last entry", "[advisories]\nignore =   [\n  \"RUSTSEC-2026-0001\", # t-abc123 a\n  \"RUSTSEC-2026-0002\"   # t-def456 b\n]\n"),
+    ]
+    for c in accepted {
+        let got = config_findings("audit.toml", c.1)
+        if got.len() != 0 {
+            println("selftest FAIL: ${c.0} was refused: ${got.join(" | ")}")
+            ok = false
+        }
+    }
+    println("selftest: ${refused.len()} audit-config forms refused at their line, ${accepted.len()} accepted")
+    for bad in ["# t-abc12", "t-abcdeg", "t-abc1234", "t-abc123x", "t-abc123,", "tracker", "", "T-abc123", "t-ABC123"] {
+        if label_ok(bad) {
+            println("selftest FAIL: label_ok accepted `${bad}`")
+            ok = false
+        }
+    }
+    if !label_ok("t-abc123") || !label_ok("t-0a1b2c waiting") || !label_ok("t-0a1b2c\twaiting") {
+        println("selftest FAIL: label_ok refused a good label")
+        ok = false
+    }
+    ok
+}
+
+fn main() {
+    let args = env::args()
+    if args.len() >= 2 && args[args.len() - 1] == "--selftest" {
+        if selftest() {
+            println("cargo-audit gate selftest: vulnerabilities fail, warnings pass, an audit that did not scan is never a pass, the audit config is an allowlist (any other line is refused with its file:line)")
+            return
+        }
+        println("cargo-audit gate selftest: FAILED")
+        process.exit(1)
+    }
+    let repo = if args.len() > 1 { args[1] } else { "." }
+    // `--no-fetch` (second argument, optional): audit against the advisory database already in CARGO_HOME. CI never passes
+    // it (every run fetches); tests/cargo_audit_gate.rs does, after fetching once per run under a cross-process lock.
+    let no_fetch = args.len() > 2 && args[2] == "--no-fetch"
+    let version = match process.run_with_args("cargo-audit", ["--version"]) {
+        Ok(o) => if o.status == 0 { strings.trim(o.stdout) } else { "" },
+        Err(_) => "",
+    }
+    if version.len() == 0 {
+        println("cargo-audit gate: `cargo-audit` is not installed (cargo install cargo-audit --locked --version 0.23.0); the gate has no skip")
+        process.exit(2)
+    }
+    println("cargo-audit gate: ${version}")
+    let listing = match process.run_with_args("git", ["-C", repo, "ls-files", "-z", "*Cargo.lock"]) {
+        Ok(o) => if o.status == 0 { o.stdout } else { "" },
+        Err(_) => "",
+    }
+    let mut locks: Vec<string> = []
+    for path in listing.split("\0") {
+        if path.len() > 0 {
+            locks.push(path)
+        }
+    }
+    if locks.len() == 0 {
+        println("cargo-audit gate: git lists no tracked Cargo.lock in ${repo} (the root lock alone should exist)")
+        process.exit(2)
+    }
+    let mut vulnerable = 0
+    let mut broken = 0
+    let mut unlabeled = 0
+    for f in audit_config_findings(repo) {
+        println("FAIL  ${f}")
+        unlabeled = unlabeled + 1
+    }
+    for lock in locks {
+        let file = repo + "/" + lock
+        // `--color never`: CI sets CARGO_TERM_COLOR=always, and color codes around "Scanning" hide the verdict lines
+        // from `classify`. The flag is the one mechanism; an audit without a verdict stays exit 2 with its raw output.
+        let audit_args: Vec<string> = if no_fetch { ["audit", "--color", "never", "--no-fetch", "-f", file] } else { ["audit", "--color", "never", "-f", file] }
+        match process.run_with_args("cargo-audit", audit_args) {
+            Ok(o) => {
+                let text = o.stdout + o.stderr
+                let verdict = classify(o.status, text)
+                let warnings = count_lines(text, "Warning:")
+                if verdict == 0 {
+                    println("PASS  ${lock}: no vulnerabilities (${warnings} allowed warnings)")
+                } else if verdict == 1 {
+                    println("FAIL  ${lock}: vulnerabilities found")
+                    println(text)
+                    vulnerable = vulnerable + 1
+                } else {
+                    println("ERROR ${lock}: cargo audit exit ${o.status} without a verdict")
+                    println(text)
+                    broken = broken + 1
+                }
+            },
+            Err(e) => {
+                println("ERROR ${lock}: cannot run cargo audit: ${e}")
+                broken = broken + 1
+            },
+        }
+    }
+    println("cargo-audit gate: ${locks.len()} lock(s), ${vulnerable} with vulnerabilities, ${broken} unaudited, ${unlabeled} refused audit-config lines")
+    if vulnerable > 0 || unlabeled > 0 {
+        println("fix: `cargo update -p <crate>` in the lock's directory (or bump the requirement), then re-run; an audit config may hold only `[advisories]`, `ignore = [`, `]` and `\"RUSTSEC-YYYY-NNNN\", # t-xxxxxx reason` lines (SECURITY.md)")
+        process.exit(1)
+    }
+    if broken > 0 {
+        process.exit(2)
+    }
+}

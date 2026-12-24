@@ -53,9 +53,14 @@ jobs:
           jq -e '[.include[] | select(has("repeat") or has("nocapture")) | select(.kind != "tests" or ((.repeat // 1) | type != "number" or . < 1 or . > 100 or . != floor) or ((.nocapture // 0) | . != 0 and . != 1))] | length == 0' .ci/matrix.json > /dev/null || { echo "bad repeat/nocapture option in .ci/matrix.json"; exit 1; }
           echo "tested tree: $(git rev-parse HEAD^)"
           echo "matrix=$(jq -c . .ci/matrix.json)" >> "$GITHUB_OUTPUT"
-          # the ecosystem sibling the shards check out: a full commit sha from .ci/job.toml, or empty for its default branch
+          # the ecosystem sibling the shards check out: the full commit sha .ci/job.toml names (--ecosystem-ref), else the one the tested
+          # tree pins in scripts/ci/ecosystem.ref; only a tree older than that file gets the default branch (empty)
           eco=$(sed -n 's/^ecosystem_ref = "\([0-9a-f]\{40\}\)"$/\1/p' .ci/job.toml | head -1)
           if grep -q '^ecosystem_ref' .ci/job.toml && [ -z "$eco" ]; then echo "malformed ecosystem_ref in .ci/job.toml (want a full 40-hex sha)"; exit 1; fi
+          if [ -z "$eco" ] && [ -f scripts/ci/ecosystem.ref ]; then
+            eco=$(grep -xE '[0-9a-f]{40}' scripts/ci/ecosystem.ref) || { echo "scripts/ci/ecosystem.ref names no full 40-hex sha"; exit 1; }
+          fi
+          echo "ecosystem: ${eco:-default branch}"
           echo "eco_ref=$eco" >> "$GITHUB_OUTPUT"
 
   shard:
@@ -83,7 +88,7 @@ jobs:
         uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:
           go-version: stable
-      - name: Check out the ecosystem sibling (the commit named by the submission's --ecosystem-ref; empty means its default branch)
+      - name: Check out the ecosystem sibling (the submission's --ecosystem-ref, else the tested tree's scripts/ci/ecosystem.ref)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: jeffreyfriedman/windjammer-ecosystem
@@ -106,6 +111,26 @@ jobs:
             target/release/build
           key: ${{ runner.os }}-offload-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: ${{ runner.os }}-offload-${{ hashFiles('Cargo.lock') }}-
+      - name: Cache pinned cargo-audit (tests/cargo_audit_gate.rs runs in `all` and needs it)
+        if: matrix.kind != 'mutants'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/cargo-audit
+            ~/.cargo/bin/cargo-audit.exe
+          key: ${{ runner.os }}-cargo-audit-0.23.0
+      - name: Install pinned cargo-audit 0.23.0 (skipped when the cached binary already reports it)
+        if: matrix.kind != 'mutants'
+        shell: bash
+        run: |
+          set -eu
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if cargo audit --version 2>/dev/null | grep -Eq 'cargo-audit(-audit)? 0\.23\.0$'; then
+            echo "cargo-audit 0.23.0 already installed"
+          else
+            cargo install cargo-audit --locked --version 0.23.0
+          fi
+          cargo audit --version
       - name: Windows runner prep (same exclusions as test.yml)
         if: runner.os == 'Windows'
         shell: powershell

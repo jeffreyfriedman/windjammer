@@ -1,0 +1,16 @@
+use windjammer_runtime::url;
+use windjammer_runtime::url::Url;
+fn main() {
+    windjammer_runtime::io::println(&format!("[url_bad] err={}", url::parse("not a url").is_err()));
+    windjammer_runtime::io::println(&format!("[url_ok] ok={}", url::parse("https://example.com/a/b").is_ok()));
+    match url::parse("https://example.com:8080/x?q=1") {
+        Ok(u) => windjammer_runtime::io::println(&format!("[url_format] {}", url::format(&u))),
+        Err(e) => windjammer_runtime::io::println(&format!("[url_format] error {}", e)),
+    }
+    match url::join("https://example.com/a/b", "c") {
+        Ok(s) => windjammer_runtime::io::println(&format!("[url_join] {}", s)),
+        Err(e) => windjammer_runtime::io::println(&format!("[url_join] error {}", e)),
+    }
+    windjammer_runtime::io::println("[url_all] PASSED");
+}
+

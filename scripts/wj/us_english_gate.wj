@@ -435,8 +435,14 @@ fn run_git(repo: string, args: Vec<string>) -> string {
     for a in args {
         full.push(a)
     }
-    match process.run_with_output("git", full) {
-        Ok(o) => o.stdout,
+    match process.run_with_args("git", full) {
+        Ok(o) => {
+            if o.status != 0 {
+                println("us-english gate: git failed (status ${o.status}) listing the files of ${repo}: ${o.stderr}")
+                process.exit(2)
+            }
+            o.stdout
+        },
         Err(e) => {
             println("us-english gate: cannot list the files of ${repo}: ${e}")
             process.exit(2)

@@ -46,7 +46,7 @@ fn main() {
     for t in targets() {
         cmd = cmd + " '" + t + "'"
     }
-    let out = match process.run_with_output("sh", ["-c", cmd]) {
+    let out = match process.run_with_args("sh", ["-c", cmd]) {
         Ok(o) => o.stdout,
         Err(e) => {
             println("ERR running the sweep: ${e}")

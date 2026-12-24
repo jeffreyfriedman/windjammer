@@ -610,8 +610,8 @@ mod tests {
             "HTTP response constructors are not request taint sources"
         );
         assert!(
-            taint_sink_for_callee("process::run").is_some(),
-            "process::run must be effect-driven sink"
+            taint_sink_for_callee("process::run_with_args").is_some(),
+            "process::run_with_args must be effect-driven sink"
         );
     }
 }

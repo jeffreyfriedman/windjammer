@@ -91,10 +91,17 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
+      - name: Read the pinned ecosystem commit (scripts/ci/ecosystem.ref)
+        id: eco_pin
+        run: |
+          ref=$(grep -xE '[0-9a-f]{40}' scripts/ci/ecosystem.ref)
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
       - name: Check out the ecosystem packages (the scripts under scripts/wj use them)
         uses: actions/checkout@v6
         with:
           repository: jeffreyfriedman/windjammer-ecosystem
+          ref: ${{ steps.eco_pin.outputs.ref }}
           path: windjammer-ecosystem
 
       - name: Install Rust toolchain
@@ -352,6 +359,24 @@ jobs:
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
       
+      - name: Cache pinned cargo-audit (tests/cargo_audit_gate.rs runs in `all` and needs it)
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/cargo-audit
+            ~/.cargo/bin/cargo-audit.exe
+          key: ${{ runner.os }}-cargo-audit-0.23.0
+      - name: Install pinned cargo-audit 0.23.0 (skipped when the cached binary already reports it)
+        shell: bash
+        run: |
+          set -eu
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if cargo audit --version 2>/dev/null | grep -Eq 'cargo-audit(-audit)? 0\.23\.0$'; then
+            echo "cargo-audit 0.23.0 already installed"
+          else
+            cargo install cargo-audit --locked --version 0.23.0
+          fi
+          cargo audit --version
       - name: Install Go (for backend tests)
         uses: actions/setup-go@v5
         with:

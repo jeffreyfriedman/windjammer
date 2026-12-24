@@ -27,10 +27,24 @@ fn path_of(s: string) -> string {
     s
 }
 
+// Run a shell line: Ok(stdout) when it exits 0, Err(stderr) otherwise (an Err also when the shell cannot start).
+fn shell_run(line: string) -> Result<string, string> {
+    match process::run_with_args("sh", ["-c", line]) {
+        Ok(o) => {
+            if o.status == 0 {
+                Ok(o.stdout)
+            } else {
+                Err(o.stderr)
+            }
+        },
+        Err(e) => Err(e),
+    }
+}
+
 // exit code and the hashes of stdout and stderr of one run, in a scratch directory (`file` is an absolute path)
 fn triple(scratch: string, wj: string, hot: string, sw: string, extra: string, file: string) -> string {
     let cmd = "d='${scratch}'; rm -rf $d; mkdir -p $d; (cd $d && timeout 60 env -u WJ_JIT_INLINE_STEP ${sw} ${hot} ${extra} '${wj}' run --interpret --no-lint --deterministic-time --engine resolved '${file}' </dev/null >$d/o 2>$d/e; echo \"rc=$? out=$(md5sum <$d/o | cut -c1-12) err=$(md5sum <$d/e | cut -c1-12)\"); rm -rf $d"
-    match process::run(cmd) {
+    match shell_run(cmd) {
         Ok(o) => strings.trim(o),
         Err(e) => "cannot run: ${e}",
     }
@@ -60,7 +74,7 @@ fn main() {
     // the runs' scratch directory: under std's temp directory (rooted in TMPDIR on every OS), one per process
     let scratch = path_of("${env::temp_dir()}/wj-corpus-${process::pid()}")
     // the tools the runs use must exist: say so, loudly
-    match process::run("for t in timeout md5sum mkdir find sort realpath; do command -v $t >/dev/null || echo missing $t; done; mkdir -p '${scratch}' && rmdir '${scratch}' || echo cannot make ${scratch}") {
+    match shell_run("for t in timeout md5sum mkdir find sort realpath; do command -v $t >/dev/null || echo missing $t; done; mkdir -p '${scratch}' && rmdir '${scratch}' || echo cannot make ${scratch}") {
         Ok(o) => {
             if strings.trim(o) != "" {
                 eprintln("BAD  a tool the check needs is missing: ${strings.trim(o)} (GNU coreutils: timeout, md5sum, realpath)")
@@ -74,7 +88,7 @@ fn main() {
     }
     let parent = path_of(words[words.len() - if self_test { 1 } else { 2 }])
     let new = path_of(words[words.len() - 1])
-    let root = match process::run("pwd") {
+    let root = match shell_run("pwd") {
         Ok(o) => path_of(strings.trim(o)),
         Err(e) => {
             eprintln("cannot find the working directory: ${e}")
@@ -83,7 +97,7 @@ fn main() {
         },
     }
     for b in [parent, new] {
-        match process::run("test -x '${b}' && echo ok || echo no") {
+        match shell_run("test -x '${b}' && echo ok || echo no") {
             Ok(o) => {
                 if strings.trim(o) != "ok" {
                     eprintln("BAD  not an executable: ${b}")
@@ -96,7 +110,7 @@ fn main() {
             },
         }
     }
-    let found = match process::run("find tests/engine_parity tests/f32_parity tests/drift_corpus tests/conformance bench/interp -maxdepth 3 -name '*.wj' -not -path '*/scaling/*' | sort") {
+    let found = match shell_run("find tests/engine_parity tests/f32_parity tests/drift_corpus tests/conformance bench/interp -maxdepth 3 -name '*.wj' -not -path '*/scaling/*' | sort") {
         Ok(o) => o,
         Err(e) => {
             eprintln("cannot list the corpus: ${e}")

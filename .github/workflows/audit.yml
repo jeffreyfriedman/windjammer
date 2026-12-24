@@ -1,0 +1,87 @@
+name: Dependency audit
+
+# cargo-audit over every tracked Cargo.lock (scripts/wj/cargo_audit_gate.wj; SECURITY.md). A vulnerability fails the
+# job; warnings (unmaintained, unsound, yanked) are reported and allowed; the audit config is an allowlist grammar
+# (labeled `ignore` entries only; any other line fails).
+# The weekly run audits main and next/v0.50.0 (the schedule only runs the default branch's workflow file, so the
+# refs are named explicitly) and catches advisories published after the last commit. PR and push runs (main, next/**, train/**)
+# audit their own ref. tests/cargo_audit_gate.rs is a module of the `all` suite (with its own [[test]] target), so it runs everywhere `all` runs,
+# where the lanes and test.yml install the same pinned cargo-audit; this workflow also runs it by name.
+on:
+  push:
+    branches: [ main, 'next/**', 'train/**' ]
+  pull_request:
+    branches: [ main, 'next/**' ]
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: "sccache"
+
+jobs:
+  cargo-audit:
+    name: cargo-audit (every tracked Cargo.lock) @ ${{ matrix.ref }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # a scheduled run has no PR or push ref of its own: audit both trunks; otherwise the event's own ref.
+        # RELEASE CHECKLIST: remove the "next/v0.50.0" leg (and its mention in the header comment above and in
+        # SECURITY.md) when that branch is retired, or the weekly run goes red on a missing ref; add the next one.
+        ref: ${{ github.event_name == 'schedule' && fromJSON('["main", "next/v0.50.0"]') || fromJSON(format('["{0}"]', github.sha)) }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.ref }}
+
+      - name: Read the pinned ecosystem commit (scripts/ci/ecosystem.ref)
+        id: eco_pin
+        run: |
+          ref=$(grep -xE '[0-9a-f]{40}' scripts/ci/ecosystem.ref)
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the ecosystem packages (the scripts under scripts/wj use them)
+        uses: actions/checkout@v6
+        with:
+          repository: jeffreyfriedman/windjammer-ecosystem
+          ref: ${{ steps.eco_pin.outputs.ref }}
+          path: windjammer-ecosystem
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run sccache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
+      - name: Install cargo-audit (pinned)
+        run: cargo install cargo-audit --locked --version 0.23.0
+
+      - name: Build wj
+        run: cargo build --release --bin wj
+
+      - name: Gate selftest (vulnerability fails, warning passes, no scan never passes, audit config is an allowlist)
+        env:
+          # a CARGO_HOME of the gate's own: "Build wj" ran dependency build scripts, which could have written a
+          # ~/.cargo/audit.toml that silences advisories without any diff in the repository
+          CARGO_HOME: ${{ runner.temp }}/audit-cargo-home
+        run: ./target/release/wj run scripts/wj/cargo_audit_gate.wj --selftest
+
+      - name: Audit every tracked Cargo.lock
+        env:
+          # a CARGO_HOME of the gate's own: "Build wj" ran dependency build scripts, which could have written a
+          # ~/.cargo/audit.toml that silences advisories without any diff in the repository
+          CARGO_HOME: ${{ runner.temp }}/audit-cargo-home
+        run: ./target/release/wj run scripts/wj/cargo_audit_gate.wj .
+
+      - name: Planted vulnerable lock and audit-config evasions turn the gate red (tests/cargo_audit_gate.rs)
+        run: cargo test --release --test cargo_audit_gate

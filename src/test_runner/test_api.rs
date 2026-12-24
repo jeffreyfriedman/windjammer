@@ -9,5 +9,6 @@ use std::path::Path;
 
 /// Every test under `dir` as interpreter specs (the discovery `wj test --interpret` runs).
 pub fn discover_specs(dir: &Path) -> Result<Vec<TestSpec>> {
-    Ok(specs_for(&test_discovery::discover(dir)?, None))
+    let fallback_dir = super::layout_detect::find_project_root(dir)?;
+    Ok(specs_for(&test_discovery::discover(dir)?, None, &fallback_dir))
 }

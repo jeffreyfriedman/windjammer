@@ -30,7 +30,7 @@ fn effects() -> Vec<Effect> {
         Effect { kind: "net.listen", module: "http", call: "http::serve_fn(\"127.0.0.1:0\", handler)", prelude: "fn handler(r: http::Request) -> http::ServerResponse {\n    http::ServerResponse::ok(\"x\")\n}\n\n", enforced: true },
         Effect { kind: "env.read", module: "env", call: "env::get(\"HOME\")", prelude: "", enforced: true },
         Effect { kind: "env.write", module: "env", call: "env::set(\"A\", \"b\")", prelude: "", enforced: true },
-        Effect { kind: "process", module: "process", call: "process::run(\"true\")", prelude: "", enforced: true },
+        Effect { kind: "process", module: "process", call: "process::run_with_args(\"true\", [])", prelude: "", enforced: true },
         Effect { kind: "time", module: "time", call: "time::now()", prelude: "", enforced: false },
         Effect { kind: "random", module: "random", call: "random::bool()", prelude: "", enforced: false },
     ]

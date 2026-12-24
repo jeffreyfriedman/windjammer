@@ -11,7 +11,7 @@ struct Case {
 }
 
 const CASES: &[Case] = &[
-    Case { code: "WJ0040", manifest: "[capabilities]\n", source: "use std::process\nfn main() {\n    println(\"${process::run(\"ls\") ?? \"\"}\")\n}\n" },
+    Case { code: "WJ0040", manifest: "[capabilities]\n", source: "use std::process\nfn main() {\n    println(\"${process::run_with_args(\"ls\", []).is_ok()}\")\n}\n" },
     Case { code: "WJ0041", manifest: "[capabilities]\nnet.connect = [\"api.example.com\"]\n", source: "use std::http\nfn main() {\n    println(\"${http::get(\"http://evil.example/\").is_ok()}\")\n}\n" },
     Case { code: "WJ0042", manifest: "", source: "use std::fs\n@pure\nfn size() -> int {\n    fs::read_to_string(\"x\").unwrap_or(\"\").len()\n}\nfn main() {\n    println(\"${size()}\")\n}\n" },
     Case {
@@ -38,7 +38,7 @@ const CASES: &[Case] = &[
         source: "use std::collections::HashMap\ndurable fn first_key(m: HashMap<string, int>) -> string {\n    let mut out = \"\"\n    for (k, v) in m {\n        if out == \"\" { out = k }\n    }\n    out\n}\nfn main() {\n    let mut m = HashMap::new()\n    m.insert(\"a\", 1)\n    println(first_key(m))\n}\n",
     },
     // an effect only inside an interpolation, and a tool call (code mode): same rules, same span quality
-    Case { code: "WJ0040", manifest: "[capabilities]\n", source: "use std::process\nfn listing() -> string {\n    \"ls says ${process::run(\"ls\") ?? \"\"}\"\n}\nfn main() {\n    println(listing())\n}\n" },
+    Case { code: "WJ0040", manifest: "[capabilities]\n", source: "use std::process\nfn listing() -> string {\n    \"ls says ${process::run_with_args(\"ls\", []).is_ok()}\"\n}\nfn main() {\n    println(listing())\n}\n" },
     Case { code: "WJ0040", manifest: "[capabilities]\n", source: "use std::mcp\nfn main() {\n    println(\"${mcp::call(\"demo\", \"ping\", \"{}\") ?? \"\"}\")\n}\n" },
 ];
 

@@ -22,7 +22,7 @@ pub fn quote(s: string) -> string {
 
 /// Run `program` with `args`; Err when it cannot be started. A non-zero exit is an Ok(Output) with the status.
 pub fn capture(program: string, args: Vec<string>) -> Result<Output, string> {
-    match process.run_with_output(program, args) {
+    match process.run_with_args(program, args) {
         Ok(o) => Ok(Output { status: o.status as int, stdout: o.stdout, stderr: o.stderr }),
         Err(e) => Err(e),
     }
