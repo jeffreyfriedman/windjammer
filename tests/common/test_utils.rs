@@ -16,6 +16,9 @@
 //! eliminating race conditions in parallel test execution.
 #![allow(dead_code)]
 
+#[path = "capped.rs"]
+mod capped;
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,6 +79,7 @@ where
         {
             let mut cmd = Command::new(wj_binary());
             cmd.args(args);
+            capped::capped(&mut cmd);
             cmd
         },
         SUBPROCESS_TIMEOUT,
@@ -106,6 +110,7 @@ pub fn cargo_check_generated(build_dir: &Path) {
         .env("CARGO_INCREMENTAL", "0")
         .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .args(["check", "--quiet"]);
+    capped::capped(&mut cmd);
 
     let output = run_with_timeout(cmd, SUBPROCESS_TIMEOUT)
         .unwrap_or_else(|e| panic!("cargo check failed to run: {}", e));
@@ -133,6 +138,7 @@ pub fn cargo_build_generated(build_dir: &Path) -> PathBuf {
         .env("CARGO_INCREMENTAL", "0")
         .env("CARGO_PROFILE_DEV_DEBUG", "0")
         .args(["build", "--quiet"]);
+    capped::capped(&mut cmd);
 
     let output = run_with_timeout(cmd, SUBPROCESS_TIMEOUT)
         .unwrap_or_else(|e| panic!("cargo build failed to run: {}", e));

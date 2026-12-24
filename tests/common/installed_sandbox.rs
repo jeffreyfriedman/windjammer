@@ -8,6 +8,8 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
+#[path = "capped.rs"]
+mod capped;
 #[path = "exec_copy.rs"]
 mod exec_copy;
 
@@ -117,6 +119,7 @@ impl Sandbox {
             .env("PATH", &self.empty_path)
             .env("HOME", &self.home)
             .env("NO_COLOR", "1");
+        capped::capped(&mut c);
         // An installed `wj` on Windows always has a temp dir and a profile; with neither, `temp_dir()` falls back to
         // `C:\Windows`, which is not writable, and the embedded std cannot be materialized (t-77cc01). Unix needs
         // nothing here: `temp_dir()` falls back to `/tmp`.

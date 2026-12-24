@@ -1,5 +1,6 @@
 //! Job caps for nested and parallel `wj` runs: `wj test --jobs N` / `WJ_TEST_JOBS`, the child marker
-//! `WJ_PARENT_JOBS`, and the size of the compiler's rayon pool. See MODULE.md.
+//! `WJ_PARENT_JOBS`, the size of the compiler's rayon pool, and the `CARGO_BUILD_JOBS` every spawned cargo inherits.
+//! See MODULE.md.
 
 use super::env;
 
@@ -31,18 +32,32 @@ pub fn pool_threads(rayon_env: Option<&str>, test_jobs: Option<usize>, parent_jo
     test_jobs.or(parent_jobs).map(|n| (cores / n.max(1)).max(1))
 }
 
+/// The `CARGO_BUILD_JOBS` every cargo child of this process should inherit, or `None` to leave it alone.
+/// An explicit valid `CARGO_BUILD_JOBS` always wins; then a test job cap or a parent marker gives the same share of
+/// the cores as the rayon pool (`cores / n`, at least 1). With no cap, cargo keeps its default (all cores).
+pub fn cargo_jobs(env_cargo_jobs: Option<&str>, test_jobs: Option<usize>, parent_jobs: Option<usize>, cores: usize) -> Option<usize> {
+    if env_cargo_jobs.is_some_and(|v| parse_jobs(v).is_ok()) {
+        return None;
+    }
+    test_jobs.or(parent_jobs).filter(|n| *n >= 1).map(|n| (cores / n).max(1))
+}
+
 fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
 /// Called once at startup, before any rayon use. `flag` is `wj test --jobs`. Exports the child marker
-/// (so every process this `wj` spawns shares the cap) and builds the global rayon pool when a cap applies.
+/// (so every process this `wj` spawns shares the cap), exports `CARGO_BUILD_JOBS` (so every cargo child inherits
+/// its share, including the spawn sites that bypass `configure_cargo_command`) and builds the global rayon pool when a cap applies.
 /// Returns the pool size when it was set here.
 pub fn init(flag: Option<usize>) -> Option<usize> {
     let jobs = resolve_test_jobs(flag, env::get(TEST_JOBS_ENV).as_deref());
     let parent = env::get(PARENT_JOBS_ENV).and_then(|v| parse_jobs(&v).ok());
     if let Some(n) = jobs {
         std::env::set_var(PARENT_JOBS_ENV, n.to_string());
+    }
+    if let Some(n) = cargo_jobs(env::get("CARGO_BUILD_JOBS").as_deref(), jobs, parent, cores()) {
+        std::env::set_var("CARGO_BUILD_JOBS", n.to_string());
     }
     let n = pool_threads(env::get("RAYON_NUM_THREADS").as_deref(), jobs, parent, cores())?;
     rayon::ThreadPoolBuilder::new().num_threads(n).build_global().ok()?;
@@ -81,5 +96,17 @@ mod tests {
         assert_eq!(pool_threads(None, None, Some(4), 8), Some(2));
         assert_eq!(pool_threads(None, None, Some(16), 8), Some(1));
         assert_eq!(pool_threads(Some("3"), Some(2), Some(4), 8), None);
+    }
+
+    #[test]
+    fn cargo_jobs_share_rules() {
+        assert_eq!(cargo_jobs(None, Some(2), None, 8), Some(4));
+        assert_eq!(cargo_jobs(None, None, Some(16), 8), Some(1));
+        assert_eq!(cargo_jobs(Some("3"), Some(2), None, 8), None);
+        assert_eq!(cargo_jobs(None, Some(2), None, 1), Some(1));
+        assert_eq!(cargo_jobs(None, None, None, 8), None);
+        // a junk or empty value is not an explicit cap
+        assert_eq!(cargo_jobs(Some("zero"), Some(2), None, 8), Some(4));
+        assert_eq!(cargo_jobs(Some(""), None, Some(4), 8), Some(2));
     }
 }
