@@ -2725,7 +2725,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< HEAD
     fn a_local_module_named_like_a_dependency_is_not_reported_as_an_undeclared_sibling() {
         let tmp = tempfile::tempdir().unwrap();
         sibling(tmp.path(), "types");
@@ -2754,7 +2753,9 @@ mod tests {
         );
         let why = undeclared_sibling_error(&absolute).expect("`::types` is the dependency");
         assert!(why.contains("'types'"), "{why}");
-=======
+    }
+
+    #[test]
     fn an_absolute_path_names_the_sibling_even_beside_a_local_module_of_the_same_name() {
         let tmp = tempfile::tempdir().unwrap();
         sibling(tmp.path(), "types");
@@ -2789,7 +2790,6 @@ mod tests {
             .map(|s| s.key.as_str())
             .collect();
         assert_eq!(keys, vec!["types"], "{:?}", halves.notes);
->>>>>>> origin/interp/sibling-items
     }
 
     #[test]
