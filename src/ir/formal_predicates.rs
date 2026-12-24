@@ -5,15 +5,7 @@
 use crate::analyzer::FunctionSignature;
 use crate::parser::{Parameter, Type};
 
-/// Windjammer text types (`string`, `String`, `str`, and references thereto).
-pub fn is_windjammer_text_type(t: &Type) -> bool {
-    matches!(t, Type::String)
-        || matches!(
-            t,
-            Type::Custom(name) if matches!(name.as_str(), "string" | "String" | "str")
-        )
-        || matches!(t, Type::Reference(inner) if is_windjammer_text_type(inner))
-}
+pub use crate::type_classification::is_windjammer_text_type;
 
 /// True when `ty` is Windjammer/Rust owned string (`string` / `String`).
 pub fn type_is_owned_string(ty: &Type) -> bool {

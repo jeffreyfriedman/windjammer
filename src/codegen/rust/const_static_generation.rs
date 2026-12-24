@@ -164,6 +164,17 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// `copy_const_args` over a method call's finished arguments.
+    pub(in crate::codegen::rust) fn with_const_args_copied(&self, arguments: &[(Option<String>, &'ast Expression<'ast>)], mut args: Vec<String>) -> Vec<String> {
+        self.copy_const_args(arguments, &mut args);
+        args
+    }
+
+    /// `iterable` is such a constant: a loop reads it in place, since its elements can't be moved out of a `static`.
+    pub(in crate::codegen::rust) fn is_const_built_once(&self, iterable: &Expression<'ast>) -> bool {
+        matches!(iterable, Expression::Identifier { name, .. } if self.names_const_built_once(name))
+    }
+
     /// `generated` as an operand of a comparison: `LIST == xs` reads such a constant in place.
     pub(in crate::codegen::rust) fn compared_const_in_place(&self, operand: &Expression<'ast>, generated: String) -> String {
         match (operand, generated.strip_suffix(".clone()")) {

@@ -73,6 +73,17 @@ pub fn is_copy_pass_by_value_formal(ty: &crate::parser::ast::types::Type) -> boo
     }
 }
 
+/// Windjammer text types (`string`, `String`, `str`, and references thereto).
+pub fn is_windjammer_text_type(t: &crate::parser::ast::types::Type) -> bool {
+    use crate::parser::ast::types::Type;
+    matches!(t, Type::String)
+        || matches!(
+            t,
+            Type::Custom(name) if matches!(name.as_str(), "string" | "String" | "str")
+        )
+        || matches!(t, Type::Reference(inner) if is_windjammer_text_type(inner))
+}
+
 /// Valid numeric literal suffixes in the lexer.
 pub fn is_numeric_suffix(name: &str) -> bool {
     matches!(

@@ -67,7 +67,7 @@ fn collect<'p, 'ast>(item: &'p Item<'ast>, inline: Option<&str>, out: &mut Vec<C
         Item::Const { name, type_, value, .. } | Item::Static { name, type_, value, mutable: false, .. } => {
             let file = file_of(item);
             let module = inline.map(str::to_string).or_else(|| super::const_table::module_of_file(&file));
-            let is_text = crate::codegen::rust::types::is_windjammer_text_type(type_);
+            let is_text = crate::type_classification::is_windjammer_text_type(type_);
             out.push(Constant { file, module, name, is_text, value });
         }
         Item::Enum { decl, .. } => {

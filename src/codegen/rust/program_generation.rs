@@ -294,13 +294,7 @@ impl<'ast> CodeGenerator<'ast> {
         for name in Self::stdlib_string_const_names() {
             self.module_string_consts.insert(name);
         }
-        if !self.library_consts_known {
-            let external = std::mem::take(&mut self.computed_consts);
-            self.computed_consts = crate::type_inference::computed_consts::computed_consts(std::slice::from_ref(program), external);
-        }
-        for item in &program.items {
-            self.register_module_const_metadata(item);
-        }
+        self.register_module_consts(program);
 
         // PRE-PASS: Collect types that implement Drop (cannot derive Copy, Rust E0184)
         for item in &program.items {
@@ -1375,6 +1369,17 @@ async fn tauri_invoke<T: serde::de::DeserializeOwned>(cmd: &str, args: serde_jso
         for ty in types {
             self.copy_types_registry.remove(&ty);
             self.non_copy_types_registry.insert(ty);
+        }
+    }
+
+    /// The constants this file declares or imports, with those of them that are built at run time.
+    fn register_module_consts(&mut self, program: &Program<'ast>) {
+        if !self.library_consts_known {
+            let external = std::mem::take(&mut self.computed_consts);
+            self.computed_consts = crate::type_inference::computed_consts::computed_consts(std::slice::from_ref(program), external);
+        }
+        for item in &program.items {
+            self.register_module_const_metadata(item);
         }
     }
 
