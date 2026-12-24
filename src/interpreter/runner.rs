@@ -766,7 +766,7 @@ fn run_one_test(
     }
     share.fast.borrow_mut().merge(&it.fast);
     let (passed, message) = match outcome {
-        Ok(()) => (true, String::new()),
+        Ok(()) => (true, it.property_cases.map(|n| format!("{n} cases")).unwrap_or_default()),
         Err(e) => (false, e.render()),
     };
     TestResult { file: spec.file, name: spec.display_name, passed, message }
@@ -821,7 +821,8 @@ pub fn report_tests(results: &[TestResult]) -> i32 {
 /// `TIMEOUT` line), and it counts as a failure: the summary never says `ok` for a run that did not finish.
 pub fn report_tests_timed_out(results: &[TestResult], timed_out: bool) -> i32 {
     for r in results {
-        println!("test {}::{} ... {}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
+        let note = if r.passed && !r.message.is_empty() { format!(" ({})", r.message) } else { String::new() };
+        println!("test {}::{} ... {}{note}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
     }
     let failed: Vec<_> = results.iter().filter(|r| !r.passed).collect();
     for r in &failed {
@@ -854,7 +855,7 @@ impl Interpreter {
         };
         let f = found.ok_or_else(|| RuntimeError::new(ErrorKind::Semantic, format!("no test named {}", name)))?;
         if f.decorators.iter().any(|d| d.name == "property_test") {
-            return Err(RuntimeError::new(ErrorKind::Unsupported, "`@property_test` (generated inputs) is not interpreted; use `wj test`"));
+            return self.run_property_test(&f);
         }
         let cases = f.decorators.iter().find(|d| d.name == "test_cases");
         let mut calls: Vec<Vec<Value>> = Vec::new();
