@@ -6,7 +6,7 @@ fn winner(b: &Vec<String>) -> String {
             return format!("{} wins", &b[l[0] as usize]);
         }
     }
-    if b.iter().any(|m| *m == *".") {
+    if b.iter().zip(std::iter::repeat::<&str>(&".")).any(|(e, needle)| *e == *needle) {
         String::from("in progress")
     } else {
         String::from("draw")

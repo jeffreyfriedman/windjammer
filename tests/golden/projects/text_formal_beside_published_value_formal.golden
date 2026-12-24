@@ -25,7 +25,7 @@ pub struct Hub {
 impl Hub {
 #[inline]
 pub fn replay(&self, me: Conn, room: &str) -> Frame {
-        if !me.rooms.iter().any(|m| *m == *room) {
+        if !me.rooms.iter().zip(std::iter::repeat::<&str>(&room)).any(|(e, needle)| *e == *needle) {
             return Frame { room: String::new(), n: 0_i64 };
         }
         let mut out = Frame { room: String::new(), n: me.id };
