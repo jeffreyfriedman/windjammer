@@ -48,6 +48,13 @@ Handle lifetime (`lifetime.rs`, plus the unit tests in `src/device.rs`) tests re
    (`wj-gpu-mutant-<id>`).
 Commands 2 and 3 are required because the fake-backend tests never compile the wgpu path. `Cargo.lock` is committed and `--locked` enforces it.
 
+9. OF0 feature census (design `wj-gpu-optional-features.md` §12): `cargo run --release -p wj_gpu --example gpu_census -- --out DIR`
+   prints, per adapter the instance offers (hardware or software, each reported as itself), a `GPU-CENSUS-ADAPTER:` line and
+   one JSON document: adapter info, every feature flag and limit, subgroup sizes, downlevel flags, the cooperative matrix
+   shape list with a compile-and-run probe per shape (experimental opt-in on a census-only device), and the device open
+   time with every non-experimental feature against none. Code: `tests/census/mod.rs`; checks: `tests/gpu_census.rs`
+   (`WJ_REQUIRE_GPU=1` makes a missing adapter fail).
+
 ## Mutants (each must turn its named test red; the script restores the file)
 | id | planted bug | test that goes red |
 |---|---|---|
@@ -79,6 +86,7 @@ lifecycle entries made without the lock), so they fail on any driver, not only t
 | instance-per-open | each open creates its own instance (job 42) | `real_lifecycle::every_open_shares_one_instance` |
 | device-leak | Drop never runs `ManuallyDrop::drop` on the queue and device | `real_lifecycle::eight_devices_dropped_at_once_are_all_destroyed` |
 | open-admits-software | `Device::open` takes the test switch | `conformance::real_only::open_refuses_what_only_the_test_switch_admits` (killed only where the only adapter is software) |
+| census-hardcoded | the OF0 census (`tests/census/mod.rs`) prints a hard-coded feature set instead of `adapter.features()` | `gpu_census::printed_features_equal_adapter_features` |
 
 ## Not done (tracked)
 - The fake runs only registered programs (`FakeBackend::with_shader`); render passes only apply clears. It is test-only and is not on the `.wji`.
