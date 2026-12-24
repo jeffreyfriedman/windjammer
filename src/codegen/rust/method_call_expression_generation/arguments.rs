@@ -448,24 +448,23 @@ impl<'ast> CodeGenerator<'ast> {
                             p.name == *name && matches!(p.type_, Type::FunctionPointer { .. })
                         });
                         if is_fn_ptr_param {
-                            // The adapter hands the closure its element; the same decision as a written closure.
-                            let elem_decl = self
-                                .adapter_closure_param_types(object, method, i, &receiver_type_inferred)
-                                .and_then(|tys| tys.into_iter().next());
+                            // The receiver method's own declaration says what the closure is handed (`Option<T>::map`:
+                            // an owned `T`; an iterator adapter: its item); the same decision as a written closure.
+                            let declared = self.closure_params_by_declaration(object, method, i, &receiver_type_inferred);
                             let formal = self
                                 .fn_pointer_binding_formals(name)
                                 .and_then(|f| f.first())
                                 .cloned();
-                            let elem = match (formal, elem_decl) {
-                                (Some(formal), Some(decl)) => {
-                                    self.realize_borrowed_element_for_fn_pointer(name, 0, &formal, &decl, "__e")
+                            let elem = match (formal, declared) {
+                                (Some(formal), super::ClosureElement::Declared(params)) if params.len() == 1 => {
+                                    self.realize_borrowed_element_for_fn_pointer(name, 0, &formal, &params[0], "__e")
                                 }
-                                (Some(formal), None) => {
-                                    // The element's type is unknown: an owned formal cannot be realized.
+                                (Some(formal), super::ClosureElement::UnknownIteratorElement) => {
+                                    // An iterator adapter whose item type is unknown: an owned formal cannot be realized.
                                     self.report_unknown_adapter_element(name, &formal, method);
                                     "__e".to_string()
                                 }
-                                (None, _) => "__e".to_string(),
+                                _ => "__e".to_string(),
                             };
                             arg_str = format!("|__e| {}({})", arg_str, elem);
                         }

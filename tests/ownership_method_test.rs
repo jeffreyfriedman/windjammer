@@ -449,7 +449,14 @@ impl Grid {
         "any hands &Cell: a Copy element is read through one deref. Generated:\n{}",
         generated
     );
-    assert!(!generated.contains(".clone("), "A Copy element is not cloned. Generated:\n{}", generated);
+    for line in generated.lines().filter(|l| l.contains("predicate(")) {
+        assert!(
+            !line.contains(".clone(") && !line.contains("::clone("),
+            "A Copy element is not cloned: {}\nGenerated:\n{}",
+            line,
+            generated
+        );
+    }
 }
 
 #[test]
@@ -472,8 +479,13 @@ impl Inventory {
 "#;
     let (generated, _) = test_utils::compile_via_cli_with_stderr(source);
     assert!(
-        generated.contains("predicate"),
-        "expected the predicate to be used. Generated:\n{}",
+        generated.contains("|__e| predicate(__e)"),
+        "into_iter hands an owned Item: it moves into the owned formal. Generated:\n{}",
+        generated
+    );
+    assert!(
+        !generated.contains("compile_error!"),
+        "An owned element is not a diagnostic. Generated:\n{}",
         generated
     );
     assert!(
@@ -506,6 +518,217 @@ impl Inventory {
         generated.contains("compile_error!") && generated.contains("function pointer `predicate`") && generated.contains("is not Clone"),
         "A non-Clone Item behind a borrowed element needs a Windjammer diagnostic naming the fn pointer. Generated:\n{}",
         generated
+    );
+}
+
+/// The element must be handed over as the receiver method declares it, and the result must not be a diagnostic.
+fn assert_fn_pointer_arg(source: &str, expected: &str, why: &str) {
+    let (generated, _) = test_utils::compile_via_cli_with_stderr(source);
+    assert!(
+        generated.contains(expected),
+        "{} Expected `{}`. Generated:\n{}",
+        why,
+        expected,
+        generated
+    );
+    assert!(
+        !generated.contains("compile_error!"),
+        "{} No diagnostic expected. Generated:\n{}",
+        why,
+        generated
+    );
+}
+
+/// The source must be rejected with a Windjammer diagnostic that contains `needle`.
+fn assert_fn_pointer_diagnostic(source: &str, needle: &str, why: &str) {
+    let (generated, _) = test_utils::compile_via_cli_with_stderr(source);
+    assert!(
+        generated.contains("compile_error!") && generated.contains(needle),
+        "{} Expected a diagnostic with `{}`. Generated:\n{}",
+        why,
+        needle,
+        generated
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_option_map_moves_owned_value() {
+    let source = r#"
+pub struct Item {
+    pub name: string,
+}
+
+pub fn name_len(opt: Option<Item>, f: fn(Item) -> i32) -> Option<i32> {
+    opt.map(f)
+}
+"#;
+    assert_fn_pointer_arg(
+        source,
+        "|__e| f(__e)",
+        "Option<Item>::map hands its closure an owned Item.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_result_map_moves_owned_value() {
+    let source = r#"
+pub struct Item {
+    pub name: string,
+}
+
+pub fn name_len(res: Result<Item, string>, f: fn(Item) -> i32) -> Result<i32, string> {
+    res.map(f)
+}
+"#;
+    assert_fn_pointer_arg(
+        source,
+        "|__e| f(__e)",
+        "Result<Item, E>::map hands its closure an owned Item.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_element_with_hand_written_clone_impl_is_cloned() {
+    let source = r#"
+pub struct Item {
+    pub on_done: fn(i32) -> i32,
+}
+
+impl Clone for Item {
+    fn clone(self) -> Item {
+        Item { on_done: self.on_done }
+    }
+}
+
+pub struct Inventory {
+    items: Vec<Item>,
+}
+
+impl Inventory {
+    pub fn any_match(self, predicate: fn(Item) -> bool) -> bool {
+        self.items.any(predicate)
+    }
+}
+"#;
+    assert_fn_pointer_arg(
+        source,
+        "|__e| predicate(Item::clone(__e))",
+        "A hand-written `impl Clone` makes Item Clone.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_element_with_listed_clone_derive_is_cloned() {
+    let source = r#"
+@derive(Clone)
+pub struct Item {
+    pub on_done: fn(i32) -> i32,
+}
+
+pub struct Inventory {
+    items: Vec<Item>,
+}
+
+impl Inventory {
+    pub fn any_match(self, predicate: fn(Item) -> bool) -> bool {
+        self.items.any(predicate)
+    }
+}
+"#;
+    assert_fn_pointer_arg(
+        source,
+        "|__e| predicate(Item::clone(__e))",
+        "A listed `@derive(Clone)` makes Item Clone.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_enum_element_is_cloned() {
+    let source = r#"
+pub enum Shape {
+    Circle(string),
+    Square(string),
+}
+
+pub fn any_shape(shapes: Vec<Shape>, predicate: fn(Shape) -> bool) -> bool {
+    shapes.any(predicate)
+}
+"#;
+    assert_fn_pointer_arg(
+        source,
+        "|__e| predicate(Shape::clone(__e))",
+        "Every enum derives Clone.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_alias_element_is_decided_by_its_target() {
+    let source = r#"
+pub struct Item {
+    pub on_done: fn(i32) -> i32,
+}
+
+type Thing = Item
+
+pub fn any_thing(things: Vec<Thing>, predicate: fn(Thing) -> bool) -> bool {
+    things.any(predicate)
+}
+"#;
+    assert_fn_pointer_diagnostic(
+        source,
+        "is not Clone",
+        "An alias is its target (ADR-0051 D3): Item is not Clone.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_clone_bounded_generic_element_is_cloned() {
+    let source = r#"
+pub fn any_of<T: Clone>(items: Vec<T>, predicate: fn(T) -> bool) -> bool {
+    items.any(predicate)
+}
+"#;
+    assert_fn_pointer_arg(
+        source,
+        "|__e| predicate(T::clone(__e))",
+        "A `T: Clone` bound makes T Clone.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_unbounded_generic_element_is_a_diagnostic() {
+    let source = r#"
+pub fn any_of<T>(items: Vec<T>, predicate: fn(T) -> bool) -> bool {
+    items.any(predicate)
+}
+"#;
+    assert_fn_pointer_diagnostic(
+        source,
+        "do not say whether",
+        "An unbounded T is not known to be Clone: a diagnostic, never a guess.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
+fn test_written_closure_over_unknown_iterator_element_is_a_diagnostic() {
+    let source = r#"
+pub fn any_of(items: Vec<Unknown>, predicate: fn(Unknown) -> bool) -> bool {
+    items.iter().map(|e| e.inner()).any(|x| predicate(x))
+}
+"#;
+    assert_fn_pointer_diagnostic(
+        source,
+        "function pointer `predicate`",
+        "A written closure over an iterator item of unknown type cannot hand it to an owned formal by guess.",
     );
 }
 

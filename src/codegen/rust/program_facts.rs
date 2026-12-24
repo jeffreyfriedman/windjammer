@@ -12,6 +12,8 @@ pub(crate) struct IdiomScratch {
     pub(crate) crate_user_type_names: HashSet<String>,
     /// `(type, trait)` pairs the user implements by hand; the auto-derive must not also derive them (E0119).
     pub(crate) user_trait_impls: HashSet<(String, String)>,
+    /// The declarations a type's `Clone` fact is read from (derive lists, `impl Clone`, enums, aliases), crate-wide.
+    pub(crate) clone_decls: super::trait_derivation::CloneDecls,
     /// Let-bound closures of the current function that are only called / passed to free functions.
     pub(crate) non_escaping_closure_names: HashSet<String>,
     /// Set by `let` generation for the closure it is about to emit (by-reference captures).
@@ -31,6 +33,9 @@ pub(crate) struct IdiomScratch {
     /// Parameters of an iterator adapter's closure, with the reference depth of their type from the adapter's
     /// declaration (`v.filter(|n| ..)`: `&&T`, `v.map(|x| ..)`: `&T`); operators dereference them to the value.
     pub(crate) adapter_closure_param_depth: std::collections::HashMap<String, usize>,
+    /// Parameters of a closure passed to an iterator adapter whose element type is not known, with the adapter's
+    /// name: an owned fn-pointer formal fed such a parameter cannot be realized without guessing (ADR-0051 D1.3).
+    pub(crate) unknown_adapter_element_params: std::collections::HashMap<String, String>,
     /// Names a type annotation in this file can refer to: items declared here and `use` imports.
     pub(crate) file_scope_type_names: HashSet<String>,
     /// True when the file has a glob import or nested `mod` (name scope is not tracked precisely).
