@@ -174,9 +174,31 @@ fn check_imports(c: &mut Collected<'_>) {
             if !import_is_bad(c, *module, u) {
                 continue;
             }
+            let mut message = format!("unresolved import `{}`", u.segments.join("::"));
+            // an import that names nothing because it resolves only through its own cycle says so, with the cycle
+            if let uses::Binding::Named(name) = &u.binding {
+                // the import's own key is answered (and its cycle filed) even when nothing else asked for the name
+                let _ = c.lookup(*module, name, lookup::Ns::Type);
+                let _ = c.lookup(*module, name, lookup::Ns::Value);
+                if let Some(cycle) = c.import_cycle(*module, name) {
+                    let label = |m: &DefId| match c.defs.get(*m).path.as_str() {
+                        "" => "crate".to_string(),
+                        path => path.to_string(),
+                    };
+                    let home = match c.defs.get(*module).path.as_str() {
+                        "" => "crate".to_string(),
+                        path => format!("crate::{path}"),
+                    };
+                    let steps: Vec<String> = cycle.iter().map(label).collect();
+                    message = format!(
+                        "{message}: import `{name}` in {home} resolves only through itself ({})",
+                        steps.join(" → ")
+                    );
+                }
+            }
             diags.push(Diagnostic {
                 kind: DiagnosticKind::BadImport,
-                message: format!("unresolved import `{}`", u.segments.join("::")),
+                message,
                 location: u.location.clone(),
             });
         }

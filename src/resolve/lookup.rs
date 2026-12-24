@@ -107,6 +107,10 @@ pub(crate) struct LookupMemo {
     done: RefCell<ByName<Vec<Found>>>,
     /// The stack position of each open key, by name, then (module, namespace).
     open: RefCell<HashMap<String, HashMap<(DefId, Ns), usize>>>,
+    /// The keys left unresolved because a named import or a path of theirs finds nothing only through the key's own
+    /// component, by name, then (module, namespace): the modules of a shortest cycle of reads through the key, from
+    /// its module back to it (`Collected::import_cycle`).
+    cyclic: RefCell<HashMap<String, HashMap<(DefId, Ns), Vec<DefId>>>>,
     /// Stack positions of the open keys with `grew` or `dirty` set, in the order they were set.
     work: RefCell<Vec<usize>>,
     /// The evaluation in progress.
@@ -119,6 +123,7 @@ pub(crate) struct LookupMemo {
 impl LookupMemo {
     pub(crate) fn clear(&self) {
         self.done.borrow_mut().clear();
+        self.cyclic.borrow_mut().clear();
         self.open.borrow_mut().clear();
         self.work.borrow_mut().clear();
     }
@@ -602,6 +607,18 @@ impl<'a> Collected<'a> {
         }
         let explicit_only = self.explicit_only.get();
         memo.work.borrow_mut().truncate(base);
+        for at in root..guard.len() {
+            if guard[at].wait != Wait::Held || !guard[at].value.is_empty() {
+                continue;
+            }
+            let cycle = self.cycle_through(at, root, guard);
+            let node = &guard[at];
+            memo.cyclic
+                .borrow_mut()
+                .entry(node.name.clone())
+                .or_default()
+                .insert((node.module, node.ns), cycle);
+        }
         for mut node in guard.split_off(root) {
             canonical(&mut node.value);
             memo.file(
@@ -610,6 +627,78 @@ impl<'a> Collected<'a> {
                 node.value,
             );
         }
+    }
+
+    /// The modules of a shortest cycle of reads from the open key at `at` back to it, within its component (the keys
+    /// from `root` up): its own module first and last. The reads of a key are followed in the order of (module,
+    /// name, namespace), so the cycle named does not depend on the order the component was walked in.
+    fn cycle_through(&self, at: usize, root: usize, guard: &Guard) -> Vec<DefId> {
+        let order = |n: usize| {
+            (
+                guard[n].module,
+                guard[n].name.as_str(),
+                guard[n].ns == Ns::Value,
+            )
+        };
+        // breadth first: `from[n - root]` is the key the search reached `n` from
+        let mut from: Vec<Option<usize>> = vec![None; guard.len() - root];
+        let mut queue = std::collections::VecDeque::from([at]);
+        let mut last = None;
+        'search: while let Some(x) = queue.pop_front() {
+            let mut next: Vec<usize> = guard[x]
+                .reads
+                .iter()
+                .map(|r| r.node)
+                .filter(|n| *n >= root)
+                .collect();
+            next.sort_by(|a, b| order(*a).cmp(&order(*b)));
+            next.dedup();
+            for n in next {
+                if n == at {
+                    last = Some(x);
+                    break 'search;
+                }
+                if from[n - root].is_none() {
+                    from[n - root] = Some(x);
+                    queue.push_back(n);
+                }
+            }
+        }
+        let mut modules = vec![guard[at].module];
+        let mut x = last;
+        while let Some(n) = x {
+            if n == at {
+                break;
+            }
+            modules.push(guard[n].module);
+            x = from[n - root];
+        }
+        modules.push(guard[at].module);
+        modules.reverse();
+        // a step between two names of one module is no step between modules
+        let (first, last) = (0, modules.len() - 1);
+        let mut out = Vec::with_capacity(modules.len());
+        for (i, m) in modules.into_iter().enumerate() {
+            if i == first || i == last || out.last() != Some(&m) {
+                out.push(m);
+            }
+        }
+        if out.len() > 2 && out[out.len() - 2] == out[out.len() - 1] {
+            out.remove(out.len() - 2);
+        }
+        out
+    }
+
+    /// The cycle a named import of `name` in `module` resolves only through: the modules from `module` back to it
+    /// (`c`, `h`, `c` when c imports the name from h and h has it only through its glob of c). None when the name
+    /// has an answer, or finds nothing for another reason. It reads what the lookups made so far have filed.
+    pub(crate) fn import_cycle(&self, module: DefId, name: &str) -> Option<Vec<DefId>> {
+        let cyclic = self.lookup_memo.cyclic.borrow();
+        let by_module = cyclic.get(name)?;
+        by_module
+            .get(&(module, Ns::Type))
+            .or_else(|| by_module.get(&(module, Ns::Value)))
+            .cloned()
     }
 
     /// What `module` answers when no glob finds the name in the program: the last external glob (`use std::*` binds
@@ -963,7 +1052,7 @@ mod memo_tests {
     use super::*;
     use crate::lexer::Lexer;
     use crate::parser::Parser;
-    use crate::resolve::{resolve_program, ParsedFile, Reason, Res};
+    use crate::resolve::{resolve_program, DiagnosticKind, ParsedFile, Reason, Res};
 
     fn parsed(path: &[&str], src: &str) -> ParsedFile<'static> {
         let mut lexer = Lexer::new(src);
@@ -1428,6 +1517,20 @@ mod memo_tests {
         }
     }
 
+    /// The unresolved-import diagnostics of `files`, sorted.
+    fn bad_imports(files: &[ParsedFile<'static>]) -> Vec<String> {
+        let rp = resolve_program(files);
+        let mut out: Vec<String> = rp
+            .report
+            .diagnostics
+            .iter()
+            .filter(|d| d.kind == DiagnosticKind::BadImport)
+            .map(|d| d.message.clone())
+            .collect();
+        out.sort();
+        out
+    }
+
     const BOTH_ORDERS: &[&[&str]] = &[&["m", "q"], &["q", "m"], &["m", "q", "m"], &["q", "m", "q"]];
 
     // Must-fail: let m's named import step aside while q is still empty (m takes its glob of e), and keep that
@@ -1468,21 +1571,29 @@ mod memo_tests {
         );
     }
 
+    fn two_named_imports_of_each_other() -> Vec<ParsedFile<'static>> {
+        program(&[
+            ("m", "use crate::q::g\nuse crate::e::*\n"),
+            ("q", "use crate::m::g\nuse crate::f::*\n"),
+            ("e", "pub fn g() { }\n"),
+            ("f", "pub fn g() { }\n"),
+        ])
+    }
+
     // Must-fail: cut the cycle where the walk meets it and m answers `[e::g]` when asked first and `[f::g]` after q;
     // let both imports step aside at once and both modules answer `[e::g, f::g]`.
     #[test]
     fn two_named_imports_of_each_other_are_unresolved_and_take_nothing_they_shadow() {
         // m imports `g` from q and q imports `g` from m: neither import names anything. Each shadows its module's
         // glob, so neither e's nor f's `g` is taken in its place.
-        assert_g_in_every_order(
-            &program(&[
-                ("m", "use crate::q::g\nuse crate::e::*\n"),
-                ("q", "use crate::m::g\nuse crate::f::*\n"),
-                ("e", "pub fn g() { }\n"),
-                ("f", "pub fn g() { }\n"),
-            ]),
-            BOTH_ORDERS,
-            &[],
+        assert_g_in_every_order(&two_named_imports_of_each_other(), BOTH_ORDERS, &[]);
+        // and each is reported, with its cycle
+        assert_eq!(
+            bad_imports(&two_named_imports_of_each_other()),
+            [
+                "unresolved import `crate::m::g`: import `g` in crate::q resolves only through itself (q → m → q)",
+                "unresolved import `crate::q::g`: import `g` in crate::m resolves only through itself (m → q → m)",
+            ]
         );
     }
 
@@ -1510,6 +1621,55 @@ mod memo_tests {
                 "`k` from {m}"
             );
         }
+        // the import is reported, with its cycle; nothing else in the program is
+        assert_eq!(
+            bad_imports(&files),
+            ["unresolved import `crate::h::g`: import `g` in crate::c resolves only through itself (c → h → c)"]
+        );
+    }
+
+    // Must-fail: file the answers of a component when a fallback has made it reach a key that is still open below
+    // it, or solve the larger component again from nothing, and `W` from w or `A` from m differs with the key asked
+    // first.
+    #[test]
+    fn a_component_that_grows_after_a_fallback_answers_the_same_from_the_key_below_and_the_key_above(
+    ) {
+        // m globs the alias `q::T`, and e, which defines the enum `W`; q globs m and has `T` only through its child
+        // module (ADR-0040): `type T = crate::w::W`; w globs m. `T` in q and in m is a component of its own until q's
+        // fallback answers the alias. Then m's glob of `q::T` reads `W` in w, which reads `W` in m, which reads `T`
+        // in q: the component grows. Asked for `T` in q first, the new keys join above it; asked for `W` in w first,
+        // the component reaches that key, open below it.
+        let rp = resolve_program(&program(&[
+            ("m", "use crate::q::T::*\nuse crate::e::*\n"),
+            (
+                "q",
+                "use crate::m::*\npub mod sub {\n    pub type T = crate::w::W\n}\n",
+            ),
+            ("w", "use crate::m::*\n"),
+            ("e", "pub enum W { A }\n"),
+        ]));
+        let c = &rp.collected;
+        let keys: [(&str, &str, Ns, &[&str]); 5] = [
+            ("m", "A", Ns::Value, &["e::W::A"]),
+            ("w", "W", Ns::Type, &["e::W"]),
+            ("q", "T", Ns::Type, &["q::sub::T"]),
+            ("m", "T", Ns::Type, &[]),
+            ("m", "W", Ns::Type, &["e::W"]),
+        ];
+        for first in 0..keys.len() {
+            for second in 0..keys.len() {
+                c.lookup_memo.clear();
+                for i in [first, second, 0, 1, 2, 3, 4] {
+                    let (m, name, ns, expected) = keys[i];
+                    let d = c.defs.find_one(m).expect("module");
+                    assert_eq!(
+                        paths(c, &c.lookup(d, name, ns)),
+                        expected,
+                        "`{name}` from {m}, asked after keys {first} and {second}"
+                    );
+                }
+            }
+        }
     }
 
     // Must-fail: let a key that is still open answer the front of a longer path with its outside paths too, and
@@ -1530,7 +1690,10 @@ mod memo_tests {
     /// A chain of `levels` diamonds under a top module t: level i has a and b, which both glob c; c globs h, which
     /// imports `g` by name from c (a cycle at every level), and c globs the a and b of the next level. The last c
     /// globs z, which defines `g`. There are 2^levels paths from t to z.
-    fn diamond_chain(levels: usize) -> Vec<ParsedFile<'static>> {
+    ///
+    /// With `import_in_c` the cycle is turned around: c imports `g` by name from h, which globs c. That import names
+    /// nothing (h has `g` only through c).
+    fn diamond_chain(levels: usize, import_in_c: bool) -> Vec<ParsedFile<'static>> {
         let mut mods: Vec<(String, String)> = vec![(
             "t".to_string(),
             "use crate::a1::*\nuse crate::b1::*\n".to_string(),
@@ -1543,8 +1706,13 @@ mod memo_tests {
             };
             mods.push((format!("a{i}"), format!("use crate::c{i}::*\n")));
             mods.push((format!("b{i}"), format!("use crate::c{i}::*\n")));
-            mods.push((format!("c{i}"), format!("use crate::h{i}::*\n{below}")));
-            mods.push((format!("h{i}"), format!("use crate::c{i}::g\n")));
+            if import_in_c {
+                mods.push((format!("c{i}"), format!("use crate::h{i}::g\n{below}")));
+                mods.push((format!("h{i}"), format!("use crate::c{i}::*\n")));
+            } else {
+                mods.push((format!("c{i}"), format!("use crate::h{i}::*\n{below}")));
+                mods.push((format!("h{i}"), format!("use crate::c{i}::g\n")));
+            }
         }
         mods.push(("z".to_string(), "pub fn g() { }\n".to_string()));
         let mut root = String::new();
@@ -1564,7 +1732,7 @@ mod memo_tests {
 
     /// The evaluations one lookup of `g` from t costs on a chain of `levels` diamonds, from an empty memo.
     fn diamond_chain_work(levels: usize) -> u64 {
-        let rp = resolve_program(&diamond_chain(levels));
+        let rp = resolve_program(&diamond_chain(levels, false));
         let c = &rp.collected;
         let t = c.defs.find_one("t").expect("t");
         c.lookup_memo.clear();
@@ -1619,6 +1787,31 @@ mod memo_tests {
             twenty <= 2 * ten + 16,
             "20 diamonds: {twenty} lookups, 10 diamonds: {ten}; the work grows faster than the chain"
         );
+    }
+
+    // Must-fail: cut each cycle where the walk meets it and every module answers `[z::g]` with no report: c's import
+    // then names what c's own glob found, an answer that rests on itself.
+    #[test]
+    fn a_chain_of_diamonds_whose_named_imports_resolve_only_through_themselves_reports_each() {
+        let files = diamond_chain(3, true);
+        assert_eq!(
+            bad_imports(&files),
+            [
+                "unresolved import `crate::h1::g`: import `g` in crate::c1 resolves only through itself (c1 → h1 → c1)",
+                "unresolved import `crate::h2::g`: import `g` in crate::c2 resolves only through itself (c2 → h2 → c2)",
+                "unresolved import `crate::h3::g`: import `g` in crate::c3 resolves only through itself (c3 → h3 → c3)",
+            ]
+        );
+        let rp = resolve_program(&files);
+        let c = &rp.collected;
+        for m in ["t", "a1", "c1", "h1", "c3", "h3"] {
+            let d = c.defs.find_one(m).expect("module");
+            assert_eq!(
+                paths(c, &c.lookup(d, "g", Ns::Value)),
+                [] as [&str; 0],
+                "`g` from {m}"
+            );
+        }
     }
 
     /// A small program from a seed: up to six modules with glob imports, named imports and paths through each
