@@ -1574,13 +1574,13 @@ impl<'ast> CodeGenerator<'ast> {
                     && crate::codegen::rust::string_utilities::return_type_expects_owned_string(
                         &self.current_function_return_type,
                     ));
+            // Chained receiver (`substring(..).trim()`): emit bare slice so precedence
+            // yields `(text[s..e]).trim()`, not `&(text[s..e].trim())`, and no copy that only the statement holds.
+            if self.in_field_access_object && (!needs_owned || !self.in_call_argument_generation) {
+                return slice_inner;
+            }
             if needs_owned {
                 return format!("({slice_inner}).to_string()");
-            }
-            // Chained receiver (`substring(..).trim()`): emit bare slice so precedence
-            // yields `(text[s..e]).trim()`, not `&(text[s..e].trim())`.
-            if self.in_field_access_object {
-                return slice_inner;
             }
             // Standalone / `let` binding: bare `[s..e]` is unsized — emit `&str`.
             return format!("&{slice_inner}");

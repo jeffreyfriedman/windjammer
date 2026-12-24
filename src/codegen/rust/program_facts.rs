@@ -8,6 +8,8 @@ use super::CodeGenerator;
 /// Facts and flags consumed while emitting one program.
 #[derive(Default)]
 pub(crate) struct IdiomScratch {
+    /// The receiver a `let` binds ahead of itself (`receiver_kept_alive`), by node address, and its Rust once generated.
+    pub kept_receiver: Option<(usize, String, Option<String>)>,
     /// Every struct and enum name the crate declares (all modules): a runtime type of the same name is not that type.
     pub(crate) crate_user_type_names: HashSet<String>,
     /// `(type, trait)` pairs the user implements by hand; the auto-derive must not also derive them (E0119).

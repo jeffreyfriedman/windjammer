@@ -834,6 +834,10 @@ impl<'ast> CodeGenerator<'ast> {
             crate::neprintln!("{}", e);
             return format!("/* {} */", e);
         }
+        if let Some(name) = self.take_kept_receiver(expr) {
+            self.exit_recursion();
+            return name;
+        }
 
         // PHASE 7: Try constant folding first
         let folded_expr = constant_folding::try_fold_constant(expr);
