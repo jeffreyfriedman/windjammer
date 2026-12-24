@@ -793,3 +793,9 @@ path = "tests/interpreter_std_sync_names_test.rs"
 [[test]]
 name = "std_http_names"
 path = "tests/interpreter_std_http_names_test.rs"
+
+# A library that globs a dependency's module names its types through the glob, and builds and runs: cargo test --test library_dependency_glob
+[[test]]
+name = "library_dependency_glob"
+path = "tests/library_dependency_glob_test.rs"
+required-features = ["cli"]

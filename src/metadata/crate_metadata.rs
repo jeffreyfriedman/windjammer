@@ -264,6 +264,11 @@ pub struct CrateMetadata {
     /// before this field existed: unknown). A dependent's derive inference reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub serde_types: Option<Vec<String>>,
+    /// Every type name the generated crate declares (`struct`, `enum`, `trait`, `type`): what a glob import of the crate
+    /// can name (`None` in metadata written before this field existed: unknown). A dependent drops its own
+    /// `use super::T` for a `T` only when the crate it globs declares `T`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_types: Option<Vec<String>>,
     /// Extension traits the crate declares (`module::Trait`): inherent impls on a dependency's type, lowered to a
     /// trait that a dependent crate must import (`use crate_name::module::Trait as _;`) to call the methods.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -288,6 +293,7 @@ impl CrateMetadata {
             variant_payloads: Default::default(),
             consts: Default::default(),
             serde_types: None,
+            declared_types: None,
             extension_traits: Vec::new(),
             version: env!("CARGO_PKG_VERSION").to_string(),
         }
@@ -584,6 +590,9 @@ pub(in crate::metadata) fn merge_crate_metadata_file_with_alias(
             let derives = serde.contains(&name);
             registry.record_dependency_type_serde(name, derives);
         }
+    }
+    if let (Some(alias), Some(types)) = (crate_alias, &crate_meta.declared_types) {
+        registry.record_dependency_declared_types(alias, types);
     }
     if let Some(alias) = crate_alias {
         for path in &crate_meta.extension_traits {

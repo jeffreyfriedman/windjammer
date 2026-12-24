@@ -330,3 +330,20 @@ fn stale_sidecar_registers_no_signatures() {
     merge_wj_meta_signatures_from_dir_only(dir.path(), &mut registry);
     assert!(registry.get_signature("stale_fn").is_none(), "a stale sidecar must not feed the registry");
 }
+
+#[test]
+fn a_dependency_declares_exactly_the_types_its_metadata_lists() {
+    let tmp = tempfile::TempDir::new().unwrap();
+    let meta = CrateMetadata { declared_types: Some(vec!["Node".into(), "Visitor".into()]), ..CrateMetadata::new() };
+    let path = tmp.path().join("metadata.json");
+    std::fs::write(&path, serde_json::to_string(&meta).unwrap()).unwrap();
+    let mut registry = crate::analyzer::SignatureRegistry::new();
+    let external = HashMap::from([("dep".to_string(), tmp.path().to_path_buf())]);
+    merge_external_crate_metadata_with_aliases(&external, &mut registry, None);
+    assert_eq!(registry.dependency_declares_type("dep", "Node"), Some(true));
+    assert_eq!(registry.dependency_declares_type("dep", "Visitor"), Some(true));
+    // a misspelled or missing type is not declared: the file keeps `use super::Nod` and rustc names it
+    assert_eq!(registry.dependency_declares_type("dep", "Nod"), Some(false));
+    // a crate whose metadata lists no types declares nothing we know of
+    assert_eq!(registry.dependency_declares_type("other", "Node"), None);
+}

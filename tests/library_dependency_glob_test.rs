@@ -59,5 +59,5 @@ fn a_library_that_globs_a_dependency_and_passes_literals_compiles_and_runs() {
     rustc(&["--crate-type", "rlib", "--crate-name", "dep", "dep/gen/lib.rs"]);
     rustc(&["--crate-type", "rlib", "--crate-name", "user", "--extern", "dep=libdep.rlib", "user/gen/lib.rs"]);
     rustc(&["--extern", "dep=libdep.rlib", "--extern", "user=libuser.rlib", "main.rs"]);
-    assert_eq!(run(&mut Command::new(tmp.path().join("main"))), "say \"no\" 7\n");
+    assert_eq!(run(&mut Command::new(tmp.path().join(format!("main{}", std::env::consts::EXE_SUFFIX)))), "say \"no\" 7\n");
 }

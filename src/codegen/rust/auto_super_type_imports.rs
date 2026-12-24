@@ -84,9 +84,10 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
 
-            // No module of this library declares the type, and the file globs a dependency (`use dep::ast::*`): the glob
-            // names it, and `use super::Type` would name nothing (E0432).
-            if resolved.is_none() && !path.contains('.') && self.globs_a_dependency(program) {
+            // No module of this library declares the type, and the file globs a dependency that declares it
+            // (`use dep::ast::*`): the glob names it, and `use super::Type` would name nothing (E0432). A type no
+            // globbed dependency declares keeps its `use super::Type`, so a misspelled name stays a clear E0432.
+            if resolved.is_none() && !path.contains('.') && self.glob_names_type(program, key) {
                 continue;
             }
 
@@ -110,11 +111,16 @@ impl<'ast> CodeGenerator<'ast> {
         format!("#[allow(unused_imports)]\n{uses}")
     }
 
-    /// Does the file write `use dep::..::*` for a crate this library depends on?
-    fn globs_a_dependency(&self, program: &Program<'ast>) -> bool {
+    /// Does the file write `use dep::..::*` for a crate this library depends on that declares the type `name`
+    /// (the dependency's published `declared_types`)?
+    fn glob_names_type(&self, program: &Program<'ast>, name: &str) -> bool {
         program.items.iter().any(|item| {
             let Item::Use { path, .. } = item else { return false };
-            path.last().is_some_and(|s| s == "*") && path.first().is_some_and(|krate| self.idiom.dependency_crates.contains(krate))
+            let Some(krate) = path.first().filter(|k| path.last().is_some_and(|s| s == "*") && self.idiom.dependency_crates.contains(*k)) else {
+                return false;
+            };
+            let declared = |reg: &SignatureRegistry| reg.dependency_declares_type(krate, name);
+            declared(&self.signature_registry) == Some(true) || self.global_signature_registry.as_ref().is_some_and(|g| declared(g.as_ref()) == Some(true))
         })
     }
 

@@ -550,10 +550,8 @@ pub fn normalize_owned_string_producer_for_str_ref_param(
     // A text literal (also `"lit".to_string()`) for a `&str` formal is the literal itself, whatever was wrapped around its
     // text on the way here (`&String::from("lit")`, `String::from("lit").clone()`).
     // The conversion at an `extern` boundary is not such a wrapping: the generated declaration takes an `FfiString`.
+    // Callers that can reach an `extern fn` decide that from the callee's declaration and do not call this.
     if let Some(lit) = crate::codegen::rust::call_site_borrow::string_literal_of(arg_expr) {
-        if arg_str.starts_with("windjammer_runtime::ffi::string_to_ffi(") {
-            return;
-        }
         *arg_str = crate::codegen::rust::literals::generate_literal(lit);
         return;
     }
@@ -1084,6 +1082,9 @@ pub fn finalize_string_literal_call_site_arg<'ast>(
         return;
     }
 
+    // An `extern fn` takes an `FfiString` (the call site converts the text): its argument is no `&str` to normalize.
+    let extern_callee = sig.is_some_and(|s| s.is_extern);
+
     if sig.is_some_and(|s| {
         let idx = s.arg_param_index(arg_index);
         crate::ir::emission_contract::callee_emits_shared_rust_ref_param(s, idx)
@@ -1094,7 +1095,9 @@ pub fn finalize_string_literal_call_site_arg<'ast>(
             || s.formal_param_type_for_arg(arg_index)
                 .is_some_and(param_is_rust_str_ref)
     }) {
-        normalize_owned_string_producer_for_str_ref_param(arg, arg_str);
+        if !extern_callee {
+            normalize_owned_string_producer_for_str_ref_param(arg, arg_str);
+        }
         return;
     }
 
@@ -1136,7 +1139,9 @@ pub fn finalize_string_literal_call_site_arg<'ast>(
 
     // Not an owned-string slot: peel IR ToOwnedString on literals (readonly WJ
     // `string` before emit flags, or demoted `&str` with Reference(String) write-back).
-    normalize_owned_string_producer_for_str_ref_param(arg, arg_str);
+    if !extern_callee {
+        normalize_owned_string_producer_for_str_ref_param(arg, arg_str);
+    }
 }
 
 /// When `expr_str` ends with `.clone()` and the cloned identifier is a
