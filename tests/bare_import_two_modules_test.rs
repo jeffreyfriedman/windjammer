@@ -25,6 +25,9 @@ const MAIN: &str = "mod one\nmod a\nfn main() { println(a::user::go()) }\n";
 const FOLDER: &str = "pub mod one\npub mod user\n";
 const GO: &str = "pub fn go() -> string { get() }\n";
 
+/// The files of a program: name and text.
+type Files<'t> = Vec<(&'t str, &'t str)>;
+
 fn program(tag: &str, files: &[(&str, &str)]) -> Scratch {
     let dir = Scratch::new(&format!("bare-import-{tag}"));
     for (name, text) in files {
@@ -103,7 +106,7 @@ fn wherever_the_two_modules_come_from_the_import_is_refused() {
     let as_one = format!("use crate::x as one\n{user}");
     let std_one = "use std::fs as one\nuse one::exists\npub fn go() -> string { \"${exists(\"none\")}\" }\n";
     let whole = "use a as inner\npub fn go() -> string { inner::get() }\n";
-    let cases: [(&str, &str, Vec<(&str, &str)>); 6] = [
+    let cases: [(&str, &str, Files); 6] = [
         ("same-as-folder", "`crate::a::a` and `crate::a`", vec![("main.wj", &no_one), ("a/mod.wj", "pub mod a\npub mod user\npub fn get() -> string { \"root\" }\n"), ("a/a.wj", NEAR_ONE), ("a/user.wj", whole)]),
         ("folders", "`crate::a::one` and `crate::one`", vec![("main.wj", main), ("one/mod.wj", ROOT_ONE), ("a/mod.wj", FOLDER), ("a/one/mod.wj", NEAR_ONE), ("a/user.wj", &user)]),
         ("in-main", "`crate::a::one` and `crate::one`", vec![("main.wj", &inline), ("a/mod.wj", FOLDER), ("a/one.wj", NEAR_ONE), ("a/user.wj", &user)]),
