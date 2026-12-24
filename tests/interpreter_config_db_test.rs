@@ -108,7 +108,7 @@ fn config_matches_the_runtime() {
 fn legacy_config_hooks_are_loud() {
     let (_, err, code) = run("use std::config\nfn main() {\n    println(config::get_or(\"k\", \"d\"))\n}\n");
     assert_ne!(code, 0);
-    assert!(err.contains("config::get_or") && err.contains("no implementation in any backend"), "{err}");
+    assert!(err.contains("no `std::config::get_or`") && err.contains("use `std::config::resolve_text`"), "{err}");
 }
 
 const DB: &str = r##"use std::db

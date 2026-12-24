@@ -72,3 +72,14 @@ pub static STD_ITEMS: &[(&str, &[&str])] = &[
     ("uuid", &[]),
     ("yaml", &[]),
 ];
+
+/// The functions the interpreter runs and the compiled runtime lacks (from `tests/std_runtime_gaps.txt`).
+pub static INTERPRETED_ONLY: &[(&str, &[&str])] = &[
+    ("cli", &["app"]),
+    ("config", &["get", "get_backend", "get_or", "has_backend"]),
+    ("crypto", &["hash_password_with_cost"]),
+    ("csv", &["parse_bytes", "reader_with_delimiter", "writer_with_delimiter"]),
+    ("encoding", &["json_decode", "json_encode", "json_encode_pretty"]),
+    ("random", &["random"]),
+    ("time", &["duration_days", "duration_hours", "duration_minutes", "duration_seconds"]),
+];

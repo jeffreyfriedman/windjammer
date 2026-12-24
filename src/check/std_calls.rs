@@ -15,6 +15,10 @@
 //! engine, before anything is generated or run (`build_gates`). What std declares is the function and item tables
 //! and the effect table's rows (each of which the grant checks); a Rust module that carries no authority at all
 //! (`stdlib_surface::std_modules::is_pure`, in the one std module table) stays reachable as it is.
+//!
+//! `WJ0002` also for a std function the interpreter runs and the compiled runtime lacks (`csv.parse_bytes`): rustc
+//! rejects the call (E0425). It is an error here, and a build that compiles through Rust stops on it before generating
+//! code (`build_gates::stop_compiled`); the help names a function that builds have (`std_functions::instead`).
 
 use super::front::Parsed;
 use super::locate::Locator;
@@ -32,10 +36,23 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// The one function that stops a build and passes this check: `cli::app` is all that `std/cli.wj` declares, and the
+/// builder that builds have (`cli::new`) is not known to the interpreter. This goes away with `cli::app`.
+const STOPS_ONLY_BUILDS: &str = "cli::app";
+
+/// Findings about a function that only the interpreter has, each with its `module::function`.
+type InterpretedOnly = Vec<(String, Diagnostic)>;
+
 /// `root` is the program the files belong to: it places each file in the module tree (`effects::resolver_inputs`), so a
 /// path is resolved through the scopes the program declares, across its files.
 pub fn run(root: &Path, parsed: &[&Parsed], out: &mut Vec<Diagnostic>) {
-    walk(root, parsed, false, out);
+    let interpreted_only = walk(root, parsed, false, out);
+    out.extend(interpreted_only.into_iter().filter(|(name, _)| name != STOPS_ONLY_BUILDS).map(|(_, d)| d));
+}
+
+/// The calls and imports of std functions that only the interpreter has: what stops a compiled build.
+pub fn not_compiled(root: &Path, parsed: &[&Parsed]) -> Vec<Diagnostic> {
+    walk(root, parsed, false, &mut Vec::new()).into_iter().map(|(_, d)| d).collect()
 }
 
 /// What the build gate stops on (`build_gates`, through `check::std_names`): every std path or call std does not
@@ -64,13 +81,15 @@ pub fn dependency_refusals(root: &Path, out: &mut Vec<Diagnostic>) {
     }
 }
 
-fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
+/// Reports what no engine has into `out`; returns what only the interpreter has.
+fn walk(root: &Path, parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) -> InterpretedOnly {
     let package = super::effects::manifest_path(root).and_then(|m| m.parent().map(Path::to_path_buf));
-    walk_inputs(package.as_deref().unwrap_or(root), &super::effects::resolver_inputs(root, parsed), parsed, gate, out);
+    walk_inputs(package.as_deref().unwrap_or(root), &super::effects::resolver_inputs(root, parsed), parsed, gate, out)
 }
 
 /// `package` is the folder of the `wj.toml` the files belong to.
-fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) {
+fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], gate: bool, out: &mut Vec<Diagnostic>) -> InterpretedOnly {
+    let mut interpreted_only = Vec::new();
     let mut crates = dependency_crate_names(package);
     crates.extend(own_lib_name(package));
     let scopes = resolve::collect_scopes(inputs);
@@ -97,10 +116,12 @@ fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], ga
             macro_locs: Vec::new(),
             import_edit_emitted: false,
             out: &mut *out,
+            interpreted_only: &mut interpreted_only,
         };
         v.imports(&p.program.items);
         walk_items(&mut v, &p.program.items);
     }
+    interpreted_only
 }
 
 /// Does std declare `path`? What another crate has is not known here.
@@ -142,6 +163,12 @@ pub fn std_path_refused(segs: &[&str]) -> bool {
     }
 }
 
+/// The module and the function when `target` (a path after `std`) is a function that only the interpreter has.
+fn interpreted_only(target: &[String]) -> Option<(&str, &str)> {
+    let [module, func] = target else { return None };
+    std_functions::interpreted_only(module, func).then_some((module, func))
+}
+
 /// The heads a std path can be written under: `std`, and the crate std lowers to, whose modules are the std modules they
 /// implement.
 fn is_std_root(head: &str) -> bool {
@@ -175,13 +202,21 @@ fn imported_names(last: &str) -> Vec<&str> {
     }
 }
 
-/// `use std::strings` -> `strings`, `use std::strings as s` -> `s`, mapped to the module.
+/// `use std::strings` -> `strings`, `use std::strings as s` -> `s`, `use std::{fs, strings}` -> `fs` and
+/// `strings`, each mapped to the module.
 pub(super) fn std_imports(items: &[Item<'_>]) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for item in items {
         let Item::Use { path, alias, .. } = item else { continue };
         if path.len() == 2 && path[0] == "std" && std_functions::module(&path[1]).is_some() {
             out.insert(alias.clone().unwrap_or_else(|| path[1].clone()), path[1].clone());
+        }
+        // the parser keeps a braced import as one segment: `["std::{fs, strings}"]`
+        let full = path.join("::");
+        for module in full.strip_prefix("std::").filter(|r| r.starts_with('{')).map(imported_names).unwrap_or_default() {
+            if std_functions::module(module).is_some() {
+                out.insert(module.to_string(), module.to_string());
+            }
         }
     }
     out
@@ -227,6 +262,7 @@ struct Calls<'a, 'o> {
     /// The `use std::encoding` edit rides on the first removed-decode fix of a file.
     import_edit_emitted: bool,
     out: &'o mut Vec<Diagnostic>,
+    interpreted_only: &'o mut InterpretedOnly,
 }
 
 impl Calls<'_, '_> {
@@ -390,6 +426,9 @@ impl Calls<'_, '_> {
         for decl in resolve::expand_use(path, alias, false, location) {
             let glob = decl.binding == Binding::Glob;
             for target in self.judged_targets(&decl.segments, location) {
+                if let Some((module, func)) = interpreted_only(&target) {
+                    self.not_compiled(module, func, location);
+                }
                 self.judge_import(&target, glob, location, in_block);
             }
         }
@@ -497,6 +536,9 @@ impl Calls<'_, '_> {
         }
         // a path's head is in the type namespace: a local of the same name (a value) does not hide it
         for full in self.judged_targets(written, loc) {
+            if let Some((module, func)) = interpreted_only(&full).filter(|_| !as_type) {
+                self.not_compiled(module, func, loc);
+            }
             let segs: Vec<&str> = full.iter().map(String::as_str).collect();
             if !std_path_refused(&segs) {
                 continue;
@@ -643,7 +685,30 @@ impl Calls<'_, '_> {
         self.out.push(d.with_help(help));
     }
 
+    /// `std::<module>::<func>` is a function that only the interpreter has.
+    fn not_compiled(&mut self, module: &str, func: &str, loc: &Option<Location>) {
+        let loc = match (loc, self.macro_locs.last()) {
+            (Some(l), Some(m)) if l.file.as_os_str().is_empty() => m.clone(),
+            _ => loc.clone(),
+        };
+        let mut d = Diagnostic::error("WJ0002", format!("the compiled runtime has no `std::{module}::{func}`"));
+        if let Some(sp) = self.loc.word(&loc, func).or_else(|| self.loc.first_use(func)) {
+            d = d.at(sp.with_label("not in the compiled runtime".to_string()));
+        }
+        let help = match std_functions::instead(module, func) {
+            Some(other) => format!("a program that calls it cannot be built; use `std::{other}`"),
+            None => format!("a program that calls it cannot be built; `wj docs {module}` lists the functions of std::{module}"),
+        };
+        let at = d.primary_span.as_ref().map(|s| (s.file.clone(), s.byte_start));
+        if self.reported.insert((d.message.clone(), at)) {
+            self.interpreted_only.push((format!("{module}::{func}"), d.with_help(help)));
+        }
+    }
+
     fn check(&mut self, module: &str, func: &str, loc: &Option<Location>) {
+        if std_functions::interpreted_only(module, func) {
+            self.not_compiled(module, func, loc);
+        }
         if std_functions::exists(module, func) != Some(false) {
             return;
         }

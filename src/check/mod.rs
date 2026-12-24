@@ -257,6 +257,20 @@ fn iterator_as_list(program: &Program) -> Checked {
     program.checked(silent(|| finish(project::iterator_as_list_only(&program.root, &parse_all(&program.sources)))))
 }
 
+/// The uses of std functions that only the interpreter has (`WJ0002`), which stop a build that compiles through Rust.
+fn not_compiled_std_calls(program: &Program) -> Checked {
+    // a program that nowhere names a module and one of its interpreter-only functions has no use to find; one file can
+    // reach the module through another's `pub use`, so the whole program is judged
+    let named = |word: &str| program.sources.iter().any(|(_, text)| text.contains(word));
+    let table = crate::stdlib_surface::std_functions::INTERPRETED_ONLY;
+    if !table.iter().any(|(module, functions)| named(module) && functions.iter().any(|f| named(f))) {
+        return program.checked(finish(Vec::new()));
+    }
+    let parsed = parse_all(&program.sources);
+    let code: Vec<&front::Parsed> = parsed.iter().filter(|p| !project::is_shader(p)).collect();
+    program.checked(finish(std_calls::not_compiled(&program.root, &code)))
+}
+
 /// The resolver-backed diagnostics a build stops on before generating code, exactly as `wj check` reports them:
 /// `WJ0013` (a call with the wrong number of arguments), `WJ0019` (a private item called, imported or
 /// re-exported outside its module) and `WJ0194` (a name the program reaches through an implicit module re-export).

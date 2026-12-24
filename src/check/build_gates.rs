@@ -34,6 +34,13 @@ pub fn stop(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
     gate(&super::taint_findings(program), true, emit, |n, _| format!("{n} flow(s) of untrusted data into a command, file path or query (WJ0173)"))
 }
 
+/// What stops a build that compiles through Rust, besides [`stop`]: std functions the compiled runtime lacks.
+pub fn stop_compiled(program: &Program, emit: &mut dyn FnMut(String)) -> Result<()> {
+    gate(&super::not_compiled_std_calls(program), true, emit, |n, _| {
+        format!("{n} use(s) of a std function that the compiled runtime lacks")
+    })
+}
+
 /// Stop a compiled run (`wj run --compiled`, which does not run [`stop`]) of the program at `path` that names a std module
 /// internal to the runtime (`std::caps`), in its own files or a dependency's, a std module that does not exist, or a
 /// `std::` path std does not declare.
