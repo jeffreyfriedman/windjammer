@@ -70,7 +70,7 @@ impl HttpMode {
     }
 }
 
-struct ResponseObj {
+pub(super) struct ResponseObj {
     status: u16,
     headers: Vec<(String, String)>,
     body: Vec<u8>,
