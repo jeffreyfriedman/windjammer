@@ -1,0 +1,60 @@
+// an f32 sum rounds to f32 after every addition, as compiled Rust does, in `sum()`, in `fold` and in a
+// `+=` loop. Each row is chosen so that adding the f64 carriers and narrowing once at the end gives other bits than
+// adding at f32 step by step. `sum()` starts from -0.0 (Rust's `impl Sum for f32`: `iter.fold(-0.0, |a, b| a + b)`),
+// so the signed-zero and empty rows pin the start value; the empty rows reach `sum` with its type given by a return
+// type, a typed `let` and a turbofish.
+
+fn sum_of(xs: Vec<f32>) -> f32 {
+    xs.sum()
+}
+
+fn fold_of(xs: Vec<f32>) -> f32 {
+    xs.fold(0.0, |a, x| a + x)
+}
+
+fn loop_of(xs: Vec<f32>) -> f32 {
+    let mut s: f32 = 0.0
+    for x in xs {
+        s += x
+    }
+    s
+}
+
+fn product_of(xs: Vec<f32>) -> f32 {
+    xs.product()
+}
+
+fn row(name: string, xs: Vec<f32>) {
+    let a = sum_of(xs.clone())
+    let b = fold_of(xs.clone())
+    let c = loop_of(xs)
+    println("${name} sum=${a.to_bits():08x} fold=${b.to_bits():08x} loop=${c.to_bits():08x}")
+}
+
+fn main() {
+    // 2^24 + 1 is not an f32: each `+ 1.0` rounds back to 2^24 (f64 accumulation gives 2^24 + 2)
+    row("big", [16777216.0, 1.0, 1.0])
+    // cancellation: the 1.0 is lost at f32 before the large terms cancel (f64 keeps it)
+    row("cancel", [100000000.0, 1.0, -100000000.0])
+    // many inexact terms: the f32 running sum drifts from the f64 one
+    let mut tenths: Vec<f32> = Vec::new()
+    let mut i = 0
+    while i < 1000 {
+        tenths.push(0.1)
+        i += 1
+    }
+    row("tenths", tenths)
+    // signed zeros: -0.0 + -0.0 is -0.0, -0.0 + 0.0 is +0.0
+    row("negzero", [-0.0, -0.0])
+    row("mixzero", [-0.0, 0.0])
+    row("one", [3.5])
+    // empty sums: the start value itself
+    let empty: Vec<f32> = Vec::new()
+    row("empty", empty.clone())
+    let typed: f32 = empty.clone().sum()
+    let fish = empty.sum::<f32>()
+    println("empty let=${typed.to_bits():08x} turbofish=${fish.to_bits():08x}")
+    // the product rounds per step too: (1 + 2^-12)^3 needs more than 24 bits
+    let p = product_of([1.000244140625, 1.000244140625, 1.000244140625])
+    println("product=${p.to_bits():08x}")
+}

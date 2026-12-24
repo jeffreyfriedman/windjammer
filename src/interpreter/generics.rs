@@ -142,6 +142,13 @@ impl Interpreter {
         }
     }
 
+    /// Is the result type of builtin method `method` picked by its destination when no turbofish names it? `x.into()`
+    /// (which `From` impl) and `xs.sum()` (Rust's `Sum<A> for S`: an empty `let s: f32 = xs.sum()` is the f32 start
+    /// value `-0.0`, not an untyped integer zero).
+    pub(crate) fn typed_by_destination(method: &str) -> bool {
+        matches!(method, "into" | "sum")
+    }
+
     pub(crate) fn take_expected(&mut self, e: &'static crate::parser::Expression<'static>) -> Option<Type> {
         match &self.expected {
             Some((p, _)) if *p == e as *const _ as usize => self.expected.take().map(|(_, t)| t),
