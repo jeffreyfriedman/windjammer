@@ -324,7 +324,7 @@ impl Interpreter {
                         if let Some(imp) = imp {
                             self.modules[m].imports.insert(local.clone(), imp);
                         } else if defs.is_empty() {
-                            return Err(semantic_at(format!("unresolved import `{}` (E0432)", segs.join("::")), u.location.as_ref()));
+                            return Err(semantic_at(format!("{} ({})", crate::resolve::unresolved_import_message(segs), crate::resolve::UNRESOLVED_IMPORT_CODE), u.location.as_ref()));
                         }
                     }
                     crate::resolve::Binding::Glob => {
