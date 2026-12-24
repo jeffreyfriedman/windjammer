@@ -238,6 +238,28 @@ fn path_refusals(files: &[(String, String)]) -> Vec<String> {
     diags.iter().filter(|d| d.code == "WJ0006" || d.code == "WJ0002").map(|d| d.message.clone()).collect()
 }
 
+/// The program of the report on the std path check: `c.wj` imports all of `std::fs`, and `main.wj` all of `c.wj`. It is
+/// correct, so every command takes it, and both engines print the same.
+#[test]
+fn a_program_that_imports_all_of_a_module_with_a_std_glob_runs() {
+    let d = project("mod b\nmod c\nuse crate::b::*\nuse crate::c::*\n\nfn main() {\n    let f = Foo::make()\n    println(\"got ${f.get()} ${two()}\")\n}\n");
+    std::fs::write(d.join("wj.toml"), "[package]\nname = \"globs\"\nversion = \"0.1.0\"\n").unwrap();
+    let foo = "pub struct Foo { n: int }\n\nimpl Foo {\n    pub fn make() -> Foo { Foo { n: 1 } }\n    pub fn get(self) -> int { self.n }\n}\n";
+    std::fs::write(d.join("b.wj"), foo).unwrap();
+    std::fs::write(d.join("c.wj"), "use std::fs::*\n\npub fn two() -> int { if exists(\"no-such-file\") { 1 } else { 2 } }\n").unwrap();
+    let run = |args: &[&str]| {
+        let o = wj(&d, args);
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", text(&o));
+        text(&o)
+    };
+    run(&["check", "main.wj"]);
+    run(&["build", "main.wj", "-o", "out", "--no-cargo"]);
+    for engine in ["--interpret", "--compiled"] {
+        let printed = run(&["run", engine, "--no-lint", "main.wj"]);
+        assert!(printed.contains("got 1 2"), "{engine}: {printed}");
+    }
+}
+
 /// A std glob in a module that is itself imported with a glob brings in what std declares and nothing else: the program's
 /// own names beside it are the program's. The same program with an undeclared std path is refused.
 #[test]
