@@ -1,7 +1,7 @@
-//! Where a Rust crate dependency's source is, and which version: the version `Cargo.lock` locks when there is
-//! one, otherwise the newest version in the local Cargo registry (or `vendor/`) that `wj.toml`'s requirement
-//! accepts. Only [`resolve_with_cargo`] downloads, and only the explicit command and `wj build` call it
-//! (`wj check` never downloads, ADR-0026).
+//! Where a Rust crate dependency's source is, and which version: the version `Cargo.lock` locks
+//! when there is one, otherwise the newest version in the local Cargo registry (or `vendor/`) that
+//! `wj.toml`'s requirement accepts. Only [`resolve_with_cargo`] downloads, and only the explicit
+//! command and `wj build` call it (`wj check` never downloads, ADR-0026).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -34,25 +34,59 @@ pub struct DepEntry {
 
 /// The entry for `crate_name` (path spelling) in the manifest at `manifest_dir`.
 pub fn dep_entry(manifest_dir: &Path, crate_name: &str) -> Option<DepEntry> {
-    let doc: toml::Value = std::fs::read_to_string(manifest_dir.join("wj.toml")).ok()?.parse().ok()?;
-    let (key, spec) = doc.get("dependencies")?.as_table()?.iter().find(|(k, _)| k.replace('-', "_") == crate_name)?;
-    let mut e = DepEntry { key: key.clone(), package: key.clone(), default_features: true, ..Default::default() };
+    let doc: toml::Value = std::fs::read_to_string(manifest_dir.join("wj.toml"))
+        .ok()?
+        .parse()
+        .ok()?;
+    let (key, spec) = doc
+        .get("dependencies")?
+        .as_table()?
+        .iter()
+        .find(|(k, _)| k.replace('-', "_") == crate_name)?;
+    let mut e = DepEntry {
+        key: key.clone(),
+        package: key.clone(),
+        default_features: true,
+        ..Default::default()
+    };
     match spec {
         toml::Value::String(v) => e.req = Some(v.clone()),
         toml::Value::Table(t) => {
-            e.req = t.get("version").and_then(|v| v.as_str()).map(str::to_string);
-            e.path = t.get("path").and_then(|v| v.as_str()).map(|p| crate::package::graph::dep_path(manifest_dir, p));
-            e.package = t.get("package").and_then(|v| v.as_str()).unwrap_or(key).to_string();
-            e.features = t.get("features").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
-            e.default_features = t.get("default-features").and_then(|v| v.as_bool()).unwrap_or(true);
+            e.req = t
+                .get("version")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            e.path = t
+                .get("path")
+                .and_then(|v| v.as_str())
+                .map(|p| crate::package::graph::dep_path(manifest_dir, p));
+            e.package = t
+                .get("package")
+                .and_then(|v| v.as_str())
+                .unwrap_or(key)
+                .to_string();
+            e.features = t
+                .get("features")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            e.default_features = t
+                .get("default-features")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
         }
         _ => return None,
     }
     Some(e)
 }
 
-/// The lock files that may record the project's crate versions, most specific first: the build output's
-/// (`extra`), then `build/Cargo.lock` (the default output) and `Cargo.lock` next to `wj.toml`.
+/// The lock files that may record the project's crate versions, most specific first: the build
+/// output's (`extra`), then `build/Cargo.lock` (the default output) and `Cargo.lock` next to
+/// `wj.toml`.
 pub fn lock_files(manifest_dir: &Path, extra: Option<&Path>) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = extra.map(|d| d.join("Cargo.lock")).into_iter().collect();
     v.push(manifest_dir.join("build").join("Cargo.lock"));
@@ -60,12 +94,20 @@ pub fn lock_files(manifest_dir: &Path, extra: Option<&Path>) -> Vec<PathBuf> {
     v.into_iter().filter(|p| p.is_file()).collect()
 }
 
-/// The version of `package` the first lock file that has it records (one that `req` accepts, when several).
+/// The version of `package` the first lock file that has it records (one that `req` accepts, when
+/// several).
 pub fn locked_version(locks: &[PathBuf], package: &str, req: Option<&str>) -> Option<String> {
     let req = req.and_then(|r| semver::VersionReq::parse(r).ok());
     for lock in locks {
-        let Ok(doc) = std::fs::read_to_string(lock).unwrap_or_default().parse::<toml::Value>() else { continue };
-        let Some(pkgs) = doc.get("package").and_then(|p| p.as_array()) else { continue };
+        let Ok(doc) = std::fs::read_to_string(lock)
+            .unwrap_or_default()
+            .parse::<toml::Value>()
+        else {
+            continue;
+        };
+        let Some(pkgs) = doc.get("package").and_then(|p| p.as_array()) else {
+            continue;
+        };
         let mut versions: Vec<semver::Version> = pkgs
             .iter()
             .filter(|p| p.get("name").and_then(|n| n.as_str()) == Some(package))
@@ -80,22 +122,42 @@ pub fn locked_version(locks: &[PathBuf], package: &str, req: Option<&str>) -> Op
     None
 }
 
-/// Unpacked registry sources (`<cargo home>/registry/src/*`), sorted. The driver passes Cargo's home in.
+/// Unpacked registry sources (`<cargo home>/registry/src/*`), sorted. The driver passes Cargo's
+/// home in.
 fn registry_roots(cargo_home: Option<&Path>) -> Vec<PathBuf> {
-    let Some(src) = cargo_home.map(|h| h.join("registry").join("src")) else { return Vec::new() };
-    let mut v: Vec<PathBuf> = std::fs::read_dir(src).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default();
+    let Some(src) = cargo_home.map(|h| h.join("registry").join("src")) else {
+        return Vec::new();
+    };
+    let mut v: Vec<PathBuf> = std::fs::read_dir(src)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
     v.sort();
     v
 }
 
-/// Find the source of `entry` locally: a `path` dependency, `vendor/<package>`, or the registry. `exact` pins
-/// the version (from a lock file); otherwise the newest version the requirement accepts.
-pub fn find_local(manifest_dir: &Path, entry: &DepEntry, exact: Option<&str>, cargo_home: Option<&Path>) -> Option<PathBuf> {
+/// Find the source of `entry` locally: a `path` dependency, `vendor/<package>`, or the registry.
+/// `exact` pins the version (from a lock file); otherwise the newest version the requirement
+/// accepts.
+pub fn find_local(
+    manifest_dir: &Path,
+    entry: &DepEntry,
+    exact: Option<&str>,
+    cargo_home: Option<&Path>,
+) -> Option<PathBuf> {
     if let Some(p) = &entry.path {
-        let rust = p.join("Cargo.toml").is_file() && !crate::package::graph::is_windjammer_path_dep(p);
+        let rust =
+            p.join("Cargo.toml").is_file() && !crate::package::graph::is_windjammer_path_dep(p);
         return rust.then(|| p.clone());
     }
-    let req = entry.req.as_deref().and_then(|r| semver::VersionReq::parse(r).ok());
+    let req = entry
+        .req
+        .as_deref()
+        .and_then(|r| semver::VersionReq::parse(r).ok());
     let accepts = |v: &semver::Version| match exact {
         Some(x) => v.to_string() == x,
         None => req.as_ref().is_none_or(|r| r.matches(v)),
@@ -109,11 +171,21 @@ pub fn find_local(manifest_dir: &Path, entry: &DepEntry, exact: Option<&str>, ca
     let prefix = format!("{}-", entry.package);
     let mut best: Option<(semver::Version, PathBuf)> = None;
     for root in registry_roots(cargo_home) {
-        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        let Ok(rd) = std::fs::read_dir(&root) else {
+            continue;
+        };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            let Some(v) = name.strip_prefix(&prefix).and_then(|v| semver::Version::parse(v).ok()) else { continue };
-            if accepts(&v) && e.path().join("Cargo.toml").is_file() && best.as_ref().is_none_or(|(b, _)| v > *b) {
+            let Some(v) = name
+                .strip_prefix(&prefix)
+                .and_then(|v| semver::Version::parse(v).ok())
+            else {
+                continue;
+            };
+            if accepts(&v)
+                && e.path().join("Cargo.toml").is_file()
+                && best.as_ref().is_none_or(|(b, _)| v > *b)
+            {
                 best = Some((v, e.path()));
             }
         }
@@ -121,7 +193,8 @@ pub fn find_local(manifest_dir: &Path, entry: &DepEntry, exact: Option<&str>, ca
     best.map(|(_, p)| p)
 }
 
-/// Ask Cargo (which may download) where `entry`'s source is. Used only when nothing is found locally.
+/// Ask Cargo (which may download) where `entry`'s source is. Used only when nothing is found
+/// locally.
 pub fn resolve_with_cargo(scratch: &Path, entry: &DepEntry) -> Result<PathBuf, String> {
     let spec = match (&entry.path, &entry.req) {
         (Some(p), _) => format!("{{ path = {:?} }}", p.display().to_string()),
@@ -138,7 +211,11 @@ pub fn resolve_with_cargo(scratch: &Path, entry: &DepEntry) -> Result<PathBuf, S
         .output()
         .map_err(|e| format!("cannot run cargo: {e}"))?;
     if !out.status.success() {
-        return Err(format!("cargo could not resolve `{}`: {}", entry.package, String::from_utf8_lossy(&out.stderr).trim()));
+        return Err(format!(
+            "cargo could not resolve `{}`: {}",
+            entry.package,
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
     }
     let meta: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
     meta["packages"]
@@ -146,17 +223,24 @@ pub fn resolve_with_cargo(scratch: &Path, entry: &DepEntry) -> Result<PathBuf, S
         .into_iter()
         .flatten()
         .find(|p| p["name"] == entry.package.as_str())
-        .and_then(|p| Path::new(p["manifest_path"].as_str()?).parent().map(Path::to_path_buf))
+        .and_then(|p| {
+            Path::new(p["manifest_path"].as_str()?)
+                .parent()
+                .map(Path::to_path_buf)
+        })
         .ok_or_else(|| format!("cargo did not report a package named `{}`", entry.package))
 }
 
 fn manifest_version(dir: &Path) -> Option<String> {
-    let doc: toml::Value = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?.parse().ok()?;
+    let doc: toml::Value = std::fs::read_to_string(dir.join("Cargo.toml"))
+        .ok()?
+        .parse()
+        .ok()?;
     Some(doc.get("package")?.get("version")?.as_str()?.to_string())
 }
 
-/// The features `start` enables, transitively: `members(f)` is what feature `f` lists. `dep:x` and `x/feat` enable
-/// dependencies, not features of this crate, so they are not followed.
+/// The features `start` enables, transitively: `members(f)` is what feature `f` lists. `dep:x` and
+/// `x/feat` enable dependencies, not features of this crate, so they are not followed.
 pub fn feature_closure(
     start: Vec<String>,
     members: impl Fn(&str) -> Vec<String>,
@@ -176,10 +260,10 @@ pub fn feature_closure(
     features
 }
 
-/// The features `start` enable over `table` (feature -> entries), as Cargo reads it: the closure of `feature_closure`, plus
-/// `x/f` on an optional dependency `x` (`optional(x)`) enabling `x`'s implicit feature, unless some feature names `dep:x`
-/// (then `x` is no feature) or the entry is the weak `x?/f`. The one place this rule lives; the crate host and `describe`
-/// both call it.
+/// The features `start` enable over `table` (feature -> entries), as Cargo reads it: the closure of
+/// `feature_closure`, plus `x/f` on an optional dependency `x` (`optional(x)`) enabling `x`'s
+/// implicit feature, unless some feature names `dep:x` (then `x` is no feature) or the entry is the
+/// weak `x?/f`. The one place this rule lives; the crate host and `describe` both call it.
 pub fn enabled_closure(
     start: Vec<String>,
     table: &std::collections::BTreeMap<String, Vec<String>>,
@@ -205,11 +289,27 @@ pub fn enabled_closure(
 
 /// Describe the crate at `dir` for `entry`: version, library root and enabled features.
 pub fn describe(dir: &Path, crate_name: &str, entry: &DepEntry) -> Result<CrateSource, String> {
-    let text = std::fs::read_to_string(dir.join("Cargo.toml")).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let doc: toml::Value = text.parse().map_err(|e| format!("{}/Cargo.toml: {e}", dir.display()))?;
-    let version = doc.get("package").and_then(|p| p.get("version")).and_then(|v| v.as_str()).ok_or("Cargo.toml has no package version")?;
-    let lib = doc.get("lib").and_then(|l| l.get("path")).and_then(|p| p.as_str()).unwrap_or("src/lib.rs").to_string();
-    let table = doc.get("features").and_then(|f| f.as_table()).cloned().unwrap_or_default();
+    let text = std::fs::read_to_string(dir.join("Cargo.toml"))
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    let doc: toml::Value = text
+        .parse()
+        .map_err(|e| format!("{}/Cargo.toml: {e}", dir.display()))?;
+    let version = doc
+        .get("package")
+        .and_then(|p| p.get("version"))
+        .and_then(|v| v.as_str())
+        .ok_or("Cargo.toml has no package version")?;
+    let lib = doc
+        .get("lib")
+        .and_then(|l| l.get("path"))
+        .and_then(|p| p.as_str())
+        .unwrap_or("src/lib.rs")
+        .to_string();
+    let table = doc
+        .get("features")
+        .and_then(|f| f.as_table())
+        .cloned()
+        .unwrap_or_default();
     let mut todo: Vec<String> = entry.features.clone();
     if entry.default_features {
         todo.push("default".into());
@@ -243,5 +343,12 @@ pub fn describe(dir: &Path, crate_name: &str, entry: &DepEntry) -> Result<CrateS
         .map(|(n, _)| n.as_str())
         .collect();
     let features = enabled_closure(todo, &table, |d| optional.contains(d));
-    Ok(CrateSource { name: crate_name.to_string(), package: entry.package.clone(), version: version.to_string(), dir: dir.to_path_buf(), lib, features })
+    Ok(CrateSource {
+        name: crate_name.to_string(),
+        package: entry.package.clone(),
+        version: version.to_string(),
+        dir: dir.to_path_buf(),
+        lib,
+        features,
+    })
 }

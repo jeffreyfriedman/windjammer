@@ -1,5 +1,5 @@
-//! The Rust modules of a hybrid package (a `wj.toml` next to a `Cargo.toml` whose `lib.rs` declares `mod x;`) that
-//! its `.wj` sources name as `crate::x`, found and turned into surfaces.
+//! The Rust modules of a hybrid package (a `wj.toml` next to a `Cargo.toml` whose `lib.rs` declares
+//! `mod x;`) that its `.wj` sources name as `crate::x`, found and turned into surfaces.
 
 use crate::package::rust_surface_gen::cfg::test_only;
 use std::collections::BTreeSet;
@@ -8,13 +8,24 @@ use std::path::{Path, PathBuf};
 /// Every `.wj` file of a package (not build output, caches or hidden directories).
 pub(crate) fn wj_files(root: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
-        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
         let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
         entries.sort();
         for p in entries {
-            let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
             if p.is_dir() {
-                if depth < 8 && !name.starts_with('.') && !matches!(name.as_str(), "build" | "target" | "node_modules" | "out" | "gen") {
+                if depth < 8
+                    && !name.starts_with('.')
+                    && !matches!(
+                        name.as_str(),
+                        "build" | "target" | "node_modules" | "out" | "gen"
+                    )
+                {
                     walk(&p, out, depth + 1);
                 }
             } else if name.ends_with(".wj") {
@@ -32,8 +43,8 @@ pub(crate) fn wj_files(root: &Path) -> Vec<PathBuf> {
 pub(crate) struct RustMod {
     pub name: String,
     pub file: PathBuf,
-    /// Its `#[cfg(..)]` attributes as written, `#[cfg(feature = "web")]`: the compiled build gates the module by them,
-    /// so a mount of it must be gated the same way.
+    /// Its `#[cfg(..)]` attributes as written, `#[cfg(feature = "web")]`: the compiled build gates
+    /// the module by them, so a mount of it must be gated the same way.
     pub cfg: Vec<String>,
 }
 
@@ -81,7 +92,14 @@ pub(crate) fn rust_mods(lib: &Path) -> Vec<RustMod> {
         }
         let name = m.ident.to_string();
         let attr_path = path_attr(&m.attrs, base);
-        let file = attr_path.or_else(|| [base.join(format!("{name}.rs")), base.join(&name).join("mod.rs")].into_iter().find(|p| p.is_file()));
+        let file = attr_path.or_else(|| {
+            [
+                base.join(format!("{name}.rs")),
+                base.join(&name).join("mod.rs"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file())
+        });
         if let Some(f) = file.filter(|f| f.is_file()) {
             out.push(RustMod {
                 name,
@@ -101,7 +119,8 @@ pub(crate) fn rust_modules(lib: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// A `pub use` (or `use`) of the library root that binds a name at the crate root: `pub use error::Error;`.
+/// A `pub use` (or `use`) of the library root that binds a name at the crate root: `pub use
+/// error::Error;`.
 #[derive(Clone, Debug)]
 pub(crate) struct RootUse {
     /// The name it binds (the rename, if any); `*` for a glob.
@@ -174,10 +193,11 @@ pub(crate) fn root_uses(lib: &Path) -> Vec<RootUse> {
     out
 }
 
-/// The files a mounted module file brings, `(file, module depth below the crate root)`, the file itself first (depth 1:
-/// a module declared at the crate root): the `mod x;` it declares (not the stray files next to it), and theirs in turn,
-/// by `#[path]` or the usual `x.rs` / `x/mod.rs`. Declarations under `#[cfg(test)]` are not followed. Also the notes
-/// for a layout the host cannot build: mounted through `#[path]`, rustc looks for the children of `foo.rs` next to it,
+/// The files a mounted module file brings, `(file, module depth below the crate root)`, the file
+/// itself first (depth 1: a module declared at the crate root): the `mod x;` it declares (not the
+/// stray files next to it), and theirs in turn, by `#[path]` or the usual `x.rs` / `x/mod.rs`.
+/// Declarations under `#[cfg(test)]` are not followed. Also the notes for a layout the host cannot
+/// build: mounted through `#[path]`, rustc looks for the children of `foo.rs` next to it,
 /// not in `foo/`.
 pub(crate) fn module_files(root: &Path) -> (Vec<(PathBuf, usize)>, Vec<String>) {
     struct Walk {
@@ -185,7 +205,8 @@ pub(crate) fn module_files(root: &Path) -> (Vec<(PathBuf, usize)>, Vec<String>) 
         notes: Vec<String>,
         seen: BTreeSet<PathBuf>,
     }
-    /// `host`: where rustc looks for the children of `file` as the host mounts it; `real`: where the compiled build does.
+    /// `host`: where rustc looks for the children of `file` as the host mounts it; `real`: where
+    /// the compiled build does.
     fn go(w: &mut Walk, file: &Path, depth: usize, host: PathBuf, real: PathBuf) {
         if !w.seen.insert(file.to_path_buf()) {
             return;
@@ -235,7 +256,15 @@ pub(crate) fn module_files(root: &Path) -> (Vec<(PathBuf, usize)>, Vec<String>) 
                 let child = host.join(&name);
                 go(w, &f, depth + 1, child.clone(), child);
             } else if let Some(f) = find(real) {
-                w.notes.push(format!("`{}` declares `mod {name};` and the compiled build finds `{}`, but the host mounts it through `#[path]`, where rustc looks next to the file, so the host build fails; put the module in `{}/mod.rs` or write `#[path = \"..\"]` on the declaration", file.display(), f.display(), file.with_extension("").display()));
+                w.notes.push(format!(
+                    "`{}` declares `mod {name};` and the compiled build finds `{}`, but the host \
+                     mounts it through `#[path]`, where rustc looks next to the file, so the host \
+                     build fails; put the module in `{}/mod.rs` or write `#[path = \"..\"]` on \
+                     the declaration",
+                    file.display(),
+                    f.display(),
+                    file.with_extension("").display()
+                ));
                 let child = real.join(&name);
                 go(w, &f, depth + 1, child.clone(), child);
             }
@@ -267,12 +296,14 @@ pub(crate) fn names_module(texts: &[String], module: &str) -> bool {
         t.match_indices(&needle).any(|(i, _)| {
             let before = t[..i].chars().next_back();
             let after = t[i + needle.len()..].chars().next();
-            before.is_none_or(|c| !(c.is_alphanumeric() || c == '_')) && after.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+            before.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+                && after.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
         })
     })
 }
 
-/// What a walk over the items of a Rust file collects: the `use` trees, the paths and the tokens of macros it meets.
+/// What a walk over the items of a Rust file collects: the `use` trees, the paths and the tokens of
+/// macros it meets.
 trait Collect {
     fn use_tree(&mut self, t: &syn::UseTree);
     fn path(&mut self, p: &syn::Path);
@@ -307,8 +338,9 @@ fn item_attrs(i: &syn::Item) -> &[syn::Attribute] {
     }
 }
 
-/// The one walk over a parsed Rust file that `crate_modules_used` and `rust_path_roots` share: it skips every item
-/// compiled only for tests (`#[cfg(test)]`) and follows the tokens of macros, and hands what it meets to a `Collect`.
+/// The one walk over a parsed Rust file that `crate_modules_used` and `rust_path_roots` share: it
+/// skips every item compiled only for tests (`#[cfg(test)]`) and follows the tokens of macros, and
+/// hands what it meets to a `Collect`.
 struct Walk<C>(C);
 
 impl<'ast, C: Collect> syn::visit::Visit<'ast> for Walk<C> {
@@ -364,11 +396,12 @@ impl<'ast, C: Collect> syn::visit::Visit<'ast> for Walk<C> {
     }
 }
 
-/// The names at the crate root that a Rust file reaches through `crate::<name>` paths (`use crate::a::{B, C}`,
-/// `use crate::{a, b::c}`, renames, `crate::a::f()` in expressions and types, and the tokens of macros), and through
-/// `super::<name>` where `super` is the crate root: `depth` is the module depth of the file (1 for a module declared at
-/// the crate root, so `super::x` there is `crate::x`). A name is a module or an item re-exported at the root. Decided
-/// from the parsed items, so comments and string literals do not count, and so do not items compiled only for tests
+/// The names at the crate root that a Rust file reaches through `crate::<name>` paths (`use
+/// crate::a::{B, C}`, `use crate::{a, b::c}`, renames, `crate::a::f()` in expressions and types,
+/// and the tokens of macros), and through `super::<name>` where `super` is the crate root: `depth`
+/// is the module depth of the file (1 for a module declared at the crate root, so `super::x` there
+/// is `crate::x`). A name is a module or an item re-exported at the root. Decided from the parsed
+/// items, so comments and string literals do not count, and so do not items compiled only for tests
 /// (`#[cfg(test)]`). A file that does not parse names nothing.
 pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> {
     use syn::visit::Visit;
@@ -432,7 +465,8 @@ pub(crate) fn crate_modules_used(file: &Path, depth: usize) -> BTreeSet<String> 
                 syn::UseTree::Name(n) => leaf(self, &n.ident),
                 syn::UseTree::Rename(r) => leaf(self, &r.ident),
                 syn::UseTree::Group(g) => g.items.iter().for_each(|i| self.tree(i, b)),
-                // `use crate::*;` / `use super::*;` at the root: every name of the root, so no module in particular
+                // `use crate::*;` / `use super::*;` at the root: every name of the root, so no
+                // module in particular
                 syn::UseTree::Glob(_) => {
                     if matches!(b, Base::Crate) || matches!(b, Base::Supers(k) if k == self.depth) {
                         self.names.insert("*".to_string());
@@ -516,9 +550,10 @@ fn use_tree_roots(t: &syn::UseTree, out: &mut BTreeSet<String>) {
     }
 }
 
-/// The first path segment of every path and `use` that starts with `::` (`::types::Key`, `use ::types::Key;`): in
-/// edition 2018 and later that names an extern crate, never a module of the file's own crate, so a local `mod types`
-/// does not hide it from `rust_path_roots`'s callers. Same walk as `rust_path_roots` (test-only items are skipped).
+/// The first path segment of every path and `use` that starts with `::` (`::types::Key`, `use
+/// ::types::Key;`): in edition 2018 and later that names an extern crate, never a module of the
+/// file's own crate, so a local `mod types` does not hide it from `rust_path_roots`'s callers. Same
+/// walk as `rust_path_roots` (test-only items are skipped).
 pub(crate) fn rust_absolute_roots(file: &Path) -> BTreeSet<String> {
     use syn::visit::Visit;
     struct Abs(BTreeSet<String>);
@@ -543,8 +578,9 @@ pub(crate) fn rust_absolute_roots(file: &Path) -> BTreeSet<String> {
     v.0 .0
 }
 
-/// The names of the modules a Rust file declares (`mod x;` and `mod x { .. }`, at any depth, test-only ones too): a path
-/// whose first segment is one of them names that module, not a crate. A file that does not parse declares none.
+/// The names of the modules a Rust file declares (`mod x;` and `mod x { .. }`, at any depth,
+/// test-only ones too): a path whose first segment is one of them names that module, not a crate. A
+/// file that does not parse declares none.
 pub(crate) fn rust_declared_mods(file: &Path) -> BTreeSet<String> {
     use syn::visit::Visit;
     struct Mods(BTreeSet<String>);
@@ -561,9 +597,10 @@ pub(crate) fn rust_declared_mods(file: &Path) -> BTreeSet<String> {
     v.0
 }
 
-/// The first path segment of every multi-segment path and `use` in a Rust file (`types` for `types::Key` and for
-/// `use types::{Key, Id}`): the crates and modules the file names. Decided from the parsed items, so comments and
-/// string literals do not count. A file that does not parse names nothing.
+/// The first path segment of every multi-segment path and `use` in a Rust file (`types` for
+/// `types::Key` and for `use types::{Key, Id}`): the crates and modules the file names. Decided
+/// from the parsed items, so comments and string literals do not count. A file that does not parse
+/// names nothing.
 pub(crate) fn rust_path_roots(file: &Path) -> BTreeSet<String> {
     use syn::visit::Visit;
     struct Roots(BTreeSet<String>);
@@ -606,7 +643,8 @@ pub(crate) fn rust_path_roots(file: &Path) -> BTreeSet<String> {
     v.0 .0
 }
 
-/// The modules a `.wj` use path names as `crate::<module>`: `["crate", "m", "f"]` or `["crate::m::{A, B}"]`.
+/// The modules a `.wj` use path names as `crate::<module>`: `["crate", "m", "f"]` or
+/// `["crate::m::{A, B}"]`.
 pub(crate) fn wj_use_module(path: &[String]) -> Vec<String> {
     let ident = |s: &str| -> Option<String> {
         let id: String = s
@@ -638,17 +676,40 @@ pub(crate) fn wj_use_module(path: &[String]) -> Vec<String> {
 }
 
 /// The Rust half of one package, if it has one the program reaches.
-/// The surfaces of the Rust modules (`crate::<module>`) of the package at `dir`, by module name: what the compiled
-/// build needs to type the `.wj` call sites. Modules that cannot be generated are left out.
-pub(crate) fn own_rust_surfaces(dir: &Path) -> Vec<(String, crate::package::rust_surface::Surface)> {
-    let Ok(cargo) = std::fs::read_to_string(dir.join("Cargo.toml")).map_err(|_| ()).and_then(|t| t.parse::<toml::Value>().map_err(|_| ())) else { return Vec::new() };
-    let lib_rel = cargo.get("lib").and_then(|l| l.get("path")).and_then(|p| p.as_str()).unwrap_or("src/lib.rs").to_string();
-    let src_root = if dir.join("src").is_dir() { dir.join("src") } else { dir.to_path_buf() };
-    let texts: Vec<String> = wj_files(dir).iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
+/// The surfaces of the Rust modules (`crate::<module>`) of the package at `dir`, by module name:
+/// what the compiled build needs to type the `.wj` call sites. Modules that cannot be generated are
+/// left out.
+pub(crate) fn own_rust_surfaces(
+    dir: &Path,
+) -> Vec<(String, crate::package::rust_surface::Surface)> {
+    let Ok(cargo) = std::fs::read_to_string(dir.join("Cargo.toml"))
+        .map_err(|_| ())
+        .and_then(|t| t.parse::<toml::Value>().map_err(|_| ()))
+    else {
+        return Vec::new();
+    };
+    let lib_rel = cargo
+        .get("lib")
+        .and_then(|l| l.get("path"))
+        .and_then(|p| p.as_str())
+        .unwrap_or("src/lib.rs")
+        .to_string();
+    let src_root = if dir.join("src").is_dir() {
+        dir.join("src")
+    } else {
+        dir.to_path_buf()
+    };
+    let texts: Vec<String> = wj_files(dir)
+        .iter()
+        .filter_map(|f| std::fs::read_to_string(f).ok())
+        .collect();
     let mut out = Vec::new();
     for (module, file) in rust_modules(&dir.join(lib_rel)) {
-        let wj_module = src_root.join(format!("{module}.wj")).is_file() || src_root.join(&module).join("mod.wj").is_file();
-        let Some(parent) = file.parent() else { continue };
+        let wj_module = src_root.join(format!("{module}.wj")).is_file()
+            || src_root.join(&module).join("mod.wj").is_file();
+        let Some(parent) = file.parent() else {
+            continue;
+        };
         if module == "ffi" || wj_module || !names_module(&texts, &module) {
             continue;
         }
@@ -657,12 +718,24 @@ pub(crate) fn own_rust_surfaces(dir: &Path) -> Vec<(String, crate::package::rust
             package: module.clone(),
             version: "0.0.0".into(),
             dir: parent.to_path_buf(),
-            lib: file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            lib: file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default(),
             features: BTreeSet::new(),
         };
-        let Ok(generated) = crate::package::rust_surface_gen::generate(&source) else { continue };
-        let text = crate::package::rust_surface_gen::render(&generated, crate::package::rust_surface_gen::Mode::Cache, None);
-        out.push((module, crate::package::rust_surface::parse_surface(&source.name, file.clone(), text)));
+        let Ok(generated) = crate::package::rust_surface_gen::generate(&source) else {
+            continue;
+        };
+        let text = crate::package::rust_surface_gen::render(
+            &generated,
+            crate::package::rust_surface_gen::Mode::Cache,
+            None,
+        );
+        out.push((
+            module,
+            crate::package::rust_surface::parse_surface(&source.name, file.clone(), text),
+        ));
     }
     out
 }
