@@ -1,0 +1,18 @@
+kir 2
+kernel split_acc
+profile mma_f16acc<128>
+group 32 1 1
+mem @0 device f16 256 read
+mem @1 device f16 256 read
+mem @2 device f16 256 read_write
+body {
+  %0 = const u32 0
+  %1 = const u32 16
+  %2 = frag_load frag<a,f16,16x16> @0 [%0] stride %1
+  %3 = frag_load frag<b,f16,16x16> @1 [%0] stride %1
+  %4 = const f16 0x8000
+  %5 = frag_fill frag<c,f16,16x16> %4
+  %6 = mma %2 %3 %5
+  frag_store @2 [%0] stride %1 %6
+  yield
+}

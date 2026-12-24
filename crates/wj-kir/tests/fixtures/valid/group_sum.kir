@@ -1,0 +1,46 @@
+kir 2
+kernel group_sum
+profile exact
+group 256 1 1
+mem @0 device f32 65536 read
+mem @1 device f32 256 read_write
+mem @2 group f32 256 read_write
+body {
+  %0 = builtin lane.x
+  %1 = builtin group.x
+  %2 = const u32 256
+  %3 = mul %1 %2
+  %4 = add %3 %0
+  %5 = load @0 [%4]
+  store @2 [%0] %5
+  barrier group
+  %6 = const u32 0
+  %7 = const u32 8
+  loop %8 from %6 to %7 step 1 {
+    %9 = const u32 128
+    %10 = shr %9 %8
+    %11 = cmp lt %0 %10
+    if %11 {
+      %12 = load @2 [%0]
+      %13 = add %0 %10
+      %14 = load @2 [%13]
+      %15 = add %12 %14
+      store @2 [%0] %15
+      yield
+    } else {
+      yield
+    }
+    barrier group
+    yield
+  }
+  %16 = const u32 0
+  %17 = cmp eq %0 %16
+  if %17 {
+    %18 = load @2 [%16]
+    store @1 [%1] %18
+    yield
+  } else {
+    yield
+  }
+  yield
+}

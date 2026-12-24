@@ -1,0 +1,9 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+param $0 f32
+body {
+  %0 = param $0
+  yield
+}

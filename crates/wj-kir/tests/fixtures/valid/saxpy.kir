@@ -1,0 +1,32 @@
+kir 2
+kernel saxpy
+profile exact
+group 64 1 1
+mem @0 device f32 1024 read
+mem @1 device f32 1024 read_write
+param $0 f32
+param $1 u32
+body {
+  %0 = builtin lane.x
+  %1 = builtin group.x
+  %2 = builtin group_size.x
+  %3 = mul %1 %2
+  %4 = add %3 %0
+  %5 = const u32 1024
+  %6 = cmp ge %4 %5
+  fault 1 %6
+  %7 = param $1
+  %8 = cmp lt %4 %7
+  if %8 {
+    %9 = param $0
+    %10 = load @0 [%4]
+    %11 = mul %9 %10
+    %12 = load @1 [%4]
+    %13 = add %11 %12
+    store @1 [%4] %13
+    yield
+  } else {
+    yield
+  }
+  yield
+}

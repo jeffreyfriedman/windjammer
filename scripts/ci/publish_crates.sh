@@ -18,7 +18,7 @@ set -euo pipefail
 
 PUBLISHED=(wj-gpu-worker windjammer windjammer-runtime windjammer-lsp windjammer-mcp)
 # Workspace members that are not published. A new member must be put in one of the two lists.
-NOT_PUBLISHED=(wj_gpu)
+NOT_PUBLISHED=(wj_gpu wj-kir)
 INDEX=https://index.crates.io
 
 die() { echo "publish_crates: $*" >&2; exit 1; }
@@ -121,7 +121,7 @@ EOS
 set -euo pipefail
 if [ "$1" = metadata ]; then
     printf '{"packages":['
-    for m in ${MEMBERS:-windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu wj-gpu-worker}; do
+    for m in ${MEMBERS:-windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu wj-gpu-worker wj-kir}; do
         printf '{"name":"%s","version":"0.50.0","id":"path+file:///w#%s@0.50.0","dependencies":[{"name":"serde","source":null}]},' "$m" "$m"
     done
     printf '{}]}\n'; exit 0
@@ -179,7 +179,7 @@ EOS
 
     fresh; have 0.49.0 windjammer windjammer-runtime; have 0.50.0-rc.1 windjammer; have 10.50.0 windjammer-lsp
     script -- publish || true
-    expect "a new version: every crate is uploaded, wj_gpu is not" "$(uploads)" "$all5"
+    expect "a new version: every crate is uploaded, wj_gpu and wj-kir are not" "$(uploads)" "$all5"
 
     fresh
     script UPLOADS=2 -- publish || true
@@ -194,9 +194,9 @@ EOS
     fresh; script UPLOADS=0 -- publish && got=0 || got=$?
     expect "a failing cargo fails the script" "$got" 101
     fresh; have 0.50.0 wj-gpu-worker; script -- dry-run || true
-    expect "a dry run leaves out what is there" "$(cat "$d/w/calls")" "publish --workspace --allow-dirty --dry-run --exclude wj-gpu-worker --exclude wj_gpu"
+    expect "a dry run leaves out what is there" "$(cat "$d/w/calls")" "publish --workspace --allow-dirty --dry-run --exclude wj-gpu-worker --exclude wj-kir --exclude wj_gpu"
     fresh; have 0.50.0 wj-gpu-worker; script CURL_FAILS=1 -- dry-run --all || true
-    expect "a dry run of all crates does not ask the index" "$(cat "$d/w/calls") $(uploads)" "publish --workspace --allow-dirty --dry-run --exclude wj_gpu "
+    expect "a dry run of all crates does not ask the index" "$(cat "$d/w/calls") $(uploads)" "publish --workspace --allow-dirty --dry-run --exclude wj-kir --exclude wj_gpu "
 
     fresh; refused "no network" "cannot read the index entry" CURL_FAILS=1 -- publish
     fresh; refused "the index answers 503" "the index answered 503" CURL_CODE=503 -- publish
@@ -204,9 +204,9 @@ EOS
     fresh; have 0.50.0 windjammer; sed -i.bak 's/"yanked":false/"yanked":true/' "$d/w/index/windjammer"
     refused "a yanked version" "yanked" -- publish
     fresh; refused "a workspace member in neither list" "must name each workspace member once" \
-        MEMBERS="windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj-new wj_gpu wj-gpu-worker" -- publish
+        MEMBERS="windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj-new wj_gpu wj-gpu-worker wj-kir" -- publish
     fresh; refused "a listed crate that is no member" "must name each workspace member once" \
-        MEMBERS="windjammer windjammer-lsp windjammer-mcp wj_gpu wj-gpu-worker" -- publish
+        MEMBERS="windjammer windjammer-lsp windjammer-mcp wj_gpu wj-gpu-worker wj-kir" -- publish
     fresh; refused "an unknown command" "usage" -- upload
 
     if [ "$failures" -ne 0 ]; then echo "publish_crates selftest: $failures case(s) wrong"; exit 1; fi

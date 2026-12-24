@@ -1,0 +1,25 @@
+kir 2
+kernel tile_mma
+profile fma_ok
+group 32 1 1
+subgroup 32
+mem @0 device f16 4096 read
+mem @1 device f16 4096 read
+mem @2 device f32 256 read_write
+body {
+  %0 = const f32 0x00000000
+  %1 = frag_fill frag<c,f32,16x16> %0
+  %2 = const u32 0
+  %3 = const u32 4
+  %4 = const u32 256
+  %5 = const u32 16
+  %6 = loop %7 from %2 to %3 step 1 carry %8 init %1 {
+    %9 = mul %7 %4
+    %10 = frag_load frag<a,f16,16x16> @0 [%9] stride %5
+    %11 = frag_load frag<b,f16,16x16> @1 [%9] stride %5
+    %12 = mma %10 %11 %8
+    yield %12
+  }
+  frag_store @2 [%2] stride %5 %6
+  yield
+}

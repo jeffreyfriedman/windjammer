@@ -1,0 +1,36 @@
+kir 2
+kernel subgroup_scan
+profile exact
+group 64 1 1
+subgroup 32
+mem @0 device i32 64 read
+mem @1 device i32 64 read_write
+mem @2 device u64 2 read_write
+body {
+  %0 = builtin lane.x
+  %1 = load @0 [%0]
+  %2 = subgroup prefix_sum %1
+  store @1 [%0] %2
+  %3 = subgroup sum %1
+  %4 = subgroup max %1
+  %5 = subgroup min %1
+  %6 = const i32 -7
+  %7 = cmp lt %1 %6
+  %8 = subgroup ballot %7
+  %9 = builtin subgroup_lane
+  %10 = const u32 1
+  %11 = subgroup shuffle_xor %1 %10
+  %12 = const u32 0
+  %13 = subgroup broadcast %3 %12
+  %14 = builtin subgroup_size
+  %15 = cmp eq %9 %12
+  if %15 {
+    %16 = const u32 32
+    %17 = div %0 %16
+    store @2 [%17] %8
+    yield
+  } else {
+    yield
+  }
+  yield
+}

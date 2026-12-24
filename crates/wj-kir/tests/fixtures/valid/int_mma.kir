@@ -1,0 +1,17 @@
+kir 2
+kernel int_mma
+profile int-exact
+group 32 1 1
+mem @0 device i8 512 read
+mem @1 device i32 256 read_write
+body {
+  %0 = const u32 0
+  %1 = const u32 16
+  %2 = frag_load frag<a,i8,16x16> @0 [%0] stride %1
+  %3 = frag_load frag<b,i8,16x16> @0 [%1] stride %1
+  %4 = const i32 0
+  %5 = frag_fill frag<c,i32,16x16> %4
+  %6 = mma %2 %3 %5
+  frag_store @1 [%0] stride %1 %6
+  yield
+}

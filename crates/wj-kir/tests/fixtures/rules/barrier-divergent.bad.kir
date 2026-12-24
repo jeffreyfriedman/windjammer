@@ -1,0 +1,16 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+body {
+  %0 = builtin lane.x
+  %1 = const u32 0
+  %2 = cmp eq %0 %1
+  if %2 {
+    barrier group
+    yield
+  } else {
+    yield
+  }
+  yield
+}

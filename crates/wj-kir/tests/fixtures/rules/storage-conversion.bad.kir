@@ -1,0 +1,11 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+mem @0 device f8e4m3 4 read
+body {
+  %0 = const u32 0
+  %1 = load @0 [%0]
+  %2 = convert f64 %1
+  yield
+}

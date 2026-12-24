@@ -1,0 +1,41 @@
+kir 2
+kernel carries
+profile fast
+group 1 1 1
+mem @0 device f32 1 read_write
+mem @1 lane f32 4 read_write
+param $0 i32
+body {
+  %0 = param $0
+  %1 = const i32 0
+  %2 = const f32 0x80000000
+  %3 = const f32 0x3f800000
+  %4 %5 = loop %6 from %1 to %0 step 2 carry %7 init %2 carry %8 init %3 {
+    %9 = add %7 %8
+    %10 = sqrt %9
+    %11 = neg %10
+    %12 = abs %11
+    %13 = floor %12
+    yield %13 %9
+  }
+  %14 = cmp gt %4 %5
+  %15 %16 = if %14 {
+    yield %4 %5
+  } else {
+    yield %5 %4
+  }
+  %17 = select %14 %15 %16
+  %18 = const u32 0
+  store @1 [%18] %17
+  %19 = load @1 [%18]
+  store @0 [%18] %19
+  %20 = const i64 -9223372036854775808
+  %21 = const u64 18446744073709551615
+  %22 = const bool false
+  %23 = not %22
+  %24 = builtin groups.z
+  %25 = builtin group_size.y
+  %26 = builtin group.z
+  %27 = builtin lane.y
+  yield
+}

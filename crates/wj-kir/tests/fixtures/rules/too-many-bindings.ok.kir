@@ -1,0 +1,23 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+mem @0 device u32 1 read_write
+mem @1 device u32 1 read_write
+mem @2 device u32 1 read_write
+mem @3 device u32 1 read_write
+mem @4 device u32 1 read_write
+mem @5 device u32 1 read_write
+mem @6 device u32 1 read_write
+mem @7 device u32 1 read_write
+mem @8 device u32 1 read_write
+mem @9 device u32 1 read_write
+mem @10 device u32 1 read_write
+mem @11 device u32 1 read_write
+mem @12 device u32 1 read_write
+mem @13 device u32 1 read_write
+mem @14 device u32 1 read_write
+mem @15 device u32 1 read_write
+body {
+  yield
+}

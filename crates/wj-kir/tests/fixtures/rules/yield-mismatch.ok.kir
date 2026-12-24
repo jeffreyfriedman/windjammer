@@ -1,0 +1,15 @@
+kir 2
+kernel k
+profile exact
+group 64 1 1
+body {
+  %0 = const bool true
+  %1 = if %0 {
+    %2 = const u32 1
+    yield %2
+  } else {
+    %3 = const u32 2
+    yield %3
+  }
+  yield
+}
