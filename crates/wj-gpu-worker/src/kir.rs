@@ -411,6 +411,11 @@ fn fop(w: Width, f: FOp, a: f64, b: f64) -> f64 {
     }
 }
 
+/// The reference float op at width (IEEE, Rust's `round`, `min`, `max`).
+pub fn fop_ref(w: Width, f: FOp, a: f64, b: f64) -> f64 {
+    fop(w, f, a, b)
+}
+
 fn cmp<T: PartialOrd>(c: CmpOp, a: T, b: T) -> bool {
     match c {
         CmpOp::Lt => a < b,
@@ -423,19 +428,225 @@ fn cmp<T: PartialOrd>(c: CmpOp, a: T, b: T) -> bool {
 }
 
 /// Evaluation options of the fake device (never set by a job).
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EvalMode {
     /// Flush subnormal float results to zero (a device without the precise contract).
     pub ftz: bool,
+    /// The exact lowering's lane guards (design `interp-gpu-offload-a1.md` §3.5). Off: every lane is answered and
+    /// stores land at once. On: a lane any guard fires on is flagged, writes nothing, and `eval_lane` returns true.
+    pub guards: Guards,
+    /// The device primitives the exact lowering's helpers are built on (fault injection; `Exact` is IEEE).
+    pub native: Native,
+}
+
+/// Which guard table an evaluation follows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Guards {
+    #[default]
+    Off,
+    /// The specification (`spec_guards`): the oracle every device's flag set must equal.
+    Spec,
+    /// The lowering's own table (`lower::plan`): what a lowered kernel checks, so a fake device is exactly as
+    /// strong as the WGSL it stands in for.
+    Lowered,
+}
+
+/// A device's primitive float operations, as the fake models them under the exact lowering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Native {
+    /// IEEE, correctly rounded: the reference.
+    #[default]
+    Exact,
+    /// Native division up to 2 ULP off; the lowering's residual step must repair it. A real device may do this: WGSL
+    /// allows 2.5 ULP for f32 division, and for f64 neither WGSL nor Vulkan requires a correctly rounded division
+    /// (Vulkan: "the precision of double-precision instructions is at least that of single precision"). The fake
+    /// device runs it through `lower::model`; `lower::wgsl::emit_over` runs the same model on a real adapter.
+    Div25Ulp,
+    /// Native square root 1 ULP off; the lowering's residual step must repair it.
+    Sqrt1Ulp,
+    /// Native division and square root anywhere the specs allow, picked by a seeded hash (`Bound`): the error model
+    /// the lowering is proven against. `lower::model` runs it on the fake device, and `lower::wgsl::emit_over` runs
+    /// the same model inside the shader on a real adapter.
+    Bounded(Bound),
+    /// Multiply-add contraction: a product feeding an add or subtract is fused unless the lowering barriers it.
+    Contract,
+    /// f64 results below the normal range flush to zero; the lowering's guards must flag every lane it touches.
+    FtzF64,
+}
+
+/// The error model of a device's native division and square root, at the bounds the specs give.
+///
+/// The specs (cited at `Bound::spec`) bound a native quotient or square root by a number of ULP of the exact result
+/// t, where ULP(t) is the gap between the two floats around t (WGSL §"Floating Point Accuracy", Vulkan
+/// `spirvenv-ulp`), measured at single precision for both widths. At an exact power of two that gap is the smaller
+/// one below t (`spirvenv-ulp` takes the minimum distance between floats around t). The model returns, for every
+/// call, one float within that bound of t, chosen by a hash of the seed and the operands' bits: 1 call in 4 returns
+/// the lowest float the bound allows, 1 in 4 the highest, and the rest any float in between, binade crossings
+/// included. Every choice is computed in integer arithmetic (the exact quotient or root to 3 extra bits plus a
+/// sticky bit), so the model itself never relies on a float operation.
+///
+/// Outside the range the specs bound (`|y|` in [2^-126, 2^126] for division, and single precision's normal range for
+/// every operand and result, the narrower limit used at both widths), WGSL leaves the accuracy undefined, and the
+/// model returns an arbitrary float: the numerator (or the square root's operand) with its top 23 fraction bits
+/// scrambled by the hash, and a negative square root operand is treated the same way. The lowering never calls the
+/// native ops there: f32 lanes stay inside the window `kir::window`, and f64 operands are moved into [1, 4) by exact
+/// exponent edits first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bound {
+    /// Picks each call's result.
+    pub seed: u32,
+    /// The division's bound, in half ULP.
+    pub div_half_ulps: u32,
+    /// The square root's bound, in half ULP.
+    pub sqrt_half_ulps: u32,
+    /// The significand bits, implicit bit included, that a ULP is measured at (24, single precision, at both widths).
+    pub precision: u32,
+}
+
+impl Bound {
+    /// The bounds the specs give a device, with `seed` picking each call's error.
+    ///
+    /// - Division, 2.5 ULP: WGSL §"Floating Point Accuracy" (`x / y`: "2.5 ULP for |y| in the range [2^-126, 2^126]")
+    ///   and Vulkan `spirvenv-precision-core-table` (OpFDiv, the same bound and range).
+    /// - Square root, 10 ULP: both specs give `sqrt` "Inherited from 1.0 / inverseSqrt(x)", with inverseSqrt 2 ULP.
+    ///   inverseSqrt's error is at most 2^-22 relative and the division's at most 2.5 * 2^-23, so the inherited
+    ///   error is at most 4.5 * 2^-23 * sqrt(x) / (1 - 2^-22) < 9.01 ULP(sqrt(x)); 10 ULP covers it.
+    /// - Precision 24 at f64 too: Vulkan `spirvenv-precision-operation` says only "The precision of double-precision
+    ///   instructions is at least that of single precision", and WGSL has no f64.
+    pub const fn spec(seed: u32) -> Bound {
+        Bound {
+            seed,
+            div_half_ulps: 5,
+            sqrt_half_ulps: 20,
+            precision: 24,
+        }
+    }
+}
+
+/// Guard bits (`spec_guards`, `lower::plan`).
+pub mod guard {
+    /// An input (load, float uniform, float constant) that is subnormal, infinite or NaN.
+    pub const LOAD: u16 = 1;
+    /// A result of `+ - * / sqrt` that is subnormal, infinite or NaN.
+    pub const RESULT: u16 = 2;
+    /// A product of two nonzeros whose exponents could reach the subnormal range (FTZ-proof underflow check).
+    pub const MUL_UNDERFLOW: u16 = 4;
+    /// A zero sum of operands that do not cancel (an FTZ'd subnormal sum).
+    pub const ADD_ZERO: u16 = 8;
+    /// A zero difference of unequal operands (an FTZ'd subnormal difference).
+    pub const SUB_ZERO: u16 = 16;
+    /// Division by zero, or exponents outside the residual algorithm's window.
+    pub const DIV_RANGE: u16 = 32;
+    /// Square root of a negative, or an exponent outside the residual algorithm's window.
+    pub const SQRT_RANGE: u16 = 64;
+    /// `min`/`max` of `+0` and `-0` (the interpreter's choice is not specified).
+    pub const SIGNED_ZERO_TIE: u16 = 128;
+    /// `(i + off) as F` that is not exact at the width (beyond 2^24 or 2^53).
+    pub const LANE_RANGE: u16 = 256;
+}
+
+/// The guards the specification requires on `op` (design `interp-gpu-offload-a1.md` §3.5).
+pub fn spec_guards(op: &Op) -> u16 {
+    use guard::*;
+    match op {
+        Op::Load(..) | Op::UniF(_) | Op::ConstF(_) => LOAD,
+        Op::Lane(_) => LANE_RANGE,
+        Op::F(FOp::Add, ..) => RESULT | ADD_ZERO,
+        Op::F(FOp::Sub, ..) => RESULT | SUB_ZERO,
+        Op::F(FOp::Mul, ..) => RESULT | MUL_UNDERFLOW,
+        Op::F(FOp::Div, ..) => RESULT | DIV_RANGE,
+        Op::F(FOp::Sqrt, ..) => RESULT | SQRT_RANGE,
+        Op::F(FOp::Min | FOp::Max, ..) => SIGNED_ZERO_TIE,
+        _ => 0,
+    }
+}
+
+/// A float's bits at width, widened.
+pub fn bits_at(w: Width, x: f64) -> u64 {
+    match w {
+        Width::F32 => (x as f32).to_bits() as u64,
+        Width::F64 => x.to_bits(),
+    }
+}
+
+/// (exponent field, fraction field, all-ones exponent, bias) of `x` at width.
+fn fields(w: Width, x: f64) -> (i32, u64, i32, i32) {
+    let b = bits_at(w, x);
+    match w {
+        Width::F32 => (((b >> 23) & 0xFF) as i32, b & 0x7F_FFFF, 0xFF, 127),
+        Width::F64 => (
+            ((b >> 52) & 0x7FF) as i32,
+            b & 0xF_FFFF_FFFF_FFFF,
+            0x7FF,
+            1023,
+        ),
+    }
+}
+
+/// Subnormal, infinite or NaN at width.
+pub fn special(w: Width, x: f64) -> bool {
+    let (e, f, all, _) = fields(w, x);
+    e == all || (e == 0 && f != 0)
+}
+
+/// The window of unbiased exponents the residual division and square root are exact in (`DIV_RANGE`, `SQRT_RANGE`).
+pub fn window(w: Width) -> (i32, i32) {
+    match w {
+        Width::F32 => (-74, 111),
+        Width::F64 => (-912, 992),
+    }
+}
+
+fn outside(w: Width, e: i32) -> bool {
+    let (lo, hi) = window(w);
+    e < lo || e > hi
+}
+
+/// Whether guard bit `g` fires on an op with operands `a`, `b` and result `r` (one bit at a time).
+pub fn guard_fires(w: Width, g: u16, a: f64, b: f64, r: f64) -> bool {
+    let (ea, _, _, bias) = fields(w, a);
+    let (eb, _, _, _) = fields(w, b);
+    match g {
+        guard::LOAD => special(w, r),
+        guard::RESULT => special(w, r),
+        guard::MUL_UNDERFLOW => a != 0.0 && b != 0.0 && ea + eb <= bias + 2,
+        guard::ADD_ZERO => r == 0.0 && a != -b,
+        guard::SUB_ZERO => r == 0.0 && a != b,
+        guard::DIV_RANGE => {
+            b == 0.0
+                || (a != 0.0
+                    && (outside(w, ea - bias) || outside(w, eb - bias) || outside(w, ea - eb)))
+        }
+        guard::SQRT_RANGE => a != 0.0 && (a < 0.0 || outside(w, ea - bias)),
+        guard::SIGNED_ZERO_TIE => a == b && bits_at(w, a) != bits_at(w, b),
+        _ => false,
+    }
+}
+
+/// The largest `|i + off|` that converts to the width exactly (`LANE_RANGE`).
+pub fn lane_limit(w: Width) -> i64 {
+    match w {
+        Width::F32 => 1 << 24,
+        Width::F64 => 1 << 53,
+    }
 }
 
 /// Run lane `lane` (0-based) of a validated kernel, storing into `out` (one array per buffer; written buffers only).
-pub fn eval_lane(k: &Kernel, lane: u32, out: &mut [Vec<f64>], mode: EvalMode, scratch: &mut Vec<V>) {
+/// Returns whether the lane is flagged (only with `mode.guards` on; a flagged lane stores nothing).
+pub fn eval_lane(
+    k: &Kernel,
+    lane: u32,
+    out: &mut [Vec<f64>],
+    mode: EvalMode,
+    scratch: &mut Vec<V>,
+) -> bool {
+    if mode.guards != Guards::Off {
+        return eval_guarded(k, lane, out, mode, scratch);
+    }
     scratch.clear();
     let i = k.lo + lane as i64;
     let w = k.width;
     for op in &k.ops {
-        let g = |r: R| scratch[r as usize];
         let fl = |r: R| match scratch[r as usize] {
             V::F(x) => x,
             _ => unreachable!("validated"),
@@ -452,51 +663,187 @@ pub fn eval_lane(k: &Kernel, lane: u32, out: &mut [Vec<f64>], mode: EvalMode, sc
                     }
                 })
             }
-            Op::LoadInt(b, off) => match &k.bufs[b as usize].data {
-                Data::Int(v) => V::I(v[(i + off) as usize]),
-                Data::Float(_) => unreachable!("validated"),
-            },
-            Op::UniF(u) | Op::UniI(u) | Op::UniB(u) => match k.unis[u as usize] {
-                Uni::F(x) => V::F(x),
-                Uni::I(x) => V::I(x),
-                Uni::B(x) => V::B(x),
-            },
-            Op::Len(b) => V::I(k.bufs[b as usize].data.len() as i64),
-            Op::ConstF(x) => V::F(at_width(w, x)),
-            Op::ConstI(x) => V::I(x),
-            Op::ConstB(x) => V::B(x),
-            Op::Counter(off) => V::I(i + off),
-            Op::Lane(off) => V::F(match w {
-                Width::F32 => (i + off) as f32 as f64,
-                Width::F64 => (i + off) as f64,
-            }),
             Op::F(f, a, b) => {
                 let r = fop(w, f, fl(a), b.map_or(0.0, fl));
-                V::F(if mode.ftz && r != 0.0 && r.abs() < min_normal(w) { 0.0f64.copysign(r) } else { r })
-            }
-            Op::Cmp(c, a, b) => V::B(match (g(a), g(b)) {
-                (V::F(x), V::F(y)) => cmp(c, x, y),
-                (V::I(x), V::I(y)) => cmp(c, x, y),
-                (V::B(x), V::B(y)) => cmp(c, x, y),
-                _ => unreachable!("validated"),
-            }),
-            Op::Not(a) => V::B(!matches!(g(a), V::B(true))),
-            Op::And(a, b) => V::B(matches!(g(a), V::B(true)) && matches!(g(b), V::B(true))),
-            Op::Or(a, b) => V::B(matches!(g(a), V::B(true)) || matches!(g(b), V::B(true))),
-            Op::Select(p, a, b) => {
-                if matches!(g(p), V::B(true)) {
-                    g(a)
+                V::F(if mode.ftz && r != 0.0 && r.abs() < min_normal(w) {
+                    0.0f64.copysign(r)
                 } else {
-                    g(b)
-                }
+                    r
+                })
             }
             Op::Store(b, v) => {
                 out[b as usize][i as usize] = fl(v);
                 V::None
             }
+            _ => common(k, i, op, scratch),
         };
         scratch.push(v);
     }
+    false
+}
+
+/// The ops whose value does not depend on the evaluation mode.
+fn common(k: &Kernel, i: i64, op: &Op, scratch: &[V]) -> V {
+    let g = |r: R| scratch[r as usize];
+    match *op {
+        Op::LoadInt(b, off) => match &k.bufs[b as usize].data {
+            Data::Int(v) => V::I(v[(i + off) as usize]),
+            Data::Float(_) => unreachable!("validated"),
+        },
+        Op::UniF(u) | Op::UniI(u) | Op::UniB(u) => match k.unis[u as usize] {
+            Uni::F(x) => V::F(x),
+            Uni::I(x) => V::I(x),
+            Uni::B(x) => V::B(x),
+        },
+        Op::Len(b) => V::I(k.bufs[b as usize].data.len() as i64),
+        Op::ConstF(x) => V::F(at_width(k.width, x)),
+        Op::ConstI(x) => V::I(x),
+        Op::ConstB(x) => V::B(x),
+        Op::Counter(off) => V::I(i + off),
+        Op::Lane(off) => V::F(match k.width {
+            Width::F32 => (i + off) as f32 as f64,
+            Width::F64 => (i + off) as f64,
+        }),
+        Op::Cmp(c, a, b) => V::B(match (g(a), g(b)) {
+            (V::F(x), V::F(y)) => cmp(c, x, y),
+            (V::I(x), V::I(y)) => cmp(c, x, y),
+            (V::B(x), V::B(y)) => cmp(c, x, y),
+            _ => unreachable!("validated"),
+        }),
+        Op::Not(a) => V::B(!matches!(g(a), V::B(true))),
+        Op::And(a, b) => V::B(matches!(g(a), V::B(true)) && matches!(g(b), V::B(true))),
+        Op::Or(a, b) => V::B(matches!(g(a), V::B(true)) || matches!(g(b), V::B(true))),
+        Op::Select(p, a, b) => {
+            if matches!(g(p), V::B(true)) {
+                g(a)
+            } else {
+                g(b)
+            }
+        }
+        Op::Load(..) | Op::F(..) | Op::Store(..) => {
+            unreachable!("mode-dependent ops are evaluated by the caller")
+        }
+    }
+}
+
+/// `eval_lane` with guards: stores are deferred to a lane-local shadow and committed only if no guard fired.
+fn eval_guarded(
+    k: &Kernel,
+    lane: u32,
+    out: &mut [Vec<f64>],
+    mode: EvalMode,
+    scratch: &mut Vec<V>,
+) -> bool {
+    scratch.clear();
+    let i = k.lo + lane as i64;
+    let w = k.width;
+    let mut shadow: Vec<Option<f64>> = vec![None; k.bufs.len()];
+    let mut bad = false;
+    for op in &k.ops {
+        let gs = match mode.guards {
+            Guards::Lowered => crate::lower::plan(op),
+            _ => spec_guards(op),
+        };
+        let fl = |r: R| match scratch[r as usize] {
+            V::F(x) => x,
+            _ => unreachable!("validated"),
+        };
+        let v = match *op {
+            Op::Load(b, off) => {
+                let at = (i + off) as usize;
+                let x = if k.bufs[b as usize].written {
+                    shadow[b as usize].unwrap_or(out[b as usize][at])
+                } else {
+                    match &k.bufs[b as usize].data {
+                        Data::Float(v) => v[at],
+                        Data::Int(_) => unreachable!("validated"),
+                    }
+                };
+                bad |= gs & guard::LOAD != 0 && special(w, x);
+                V::F(x)
+            }
+            Op::UniF(_) | Op::ConstF(_) => {
+                let v = common(k, i, op, scratch);
+                if let V::F(x) = v {
+                    bad |= gs & guard::LOAD != 0 && special(w, x);
+                }
+                v
+            }
+            Op::Lane(off) => {
+                bad |=
+                    gs & guard::LANE_RANGE != 0 && (i + off).unsigned_abs() > lane_limit(w) as u64;
+                common(k, i, op, scratch)
+            }
+            Op::F(f, a, b) => {
+                let (x, y) = (fl(a), b.map_or(0.0, fl));
+                let mut r = if mode.native == Native::Exact {
+                    fop(w, f, x, y)
+                } else {
+                    crate::lower::model::fop(w, mode.native, f, x, y)
+                };
+                if mode.native == Native::Contract && !crate::lower::BARRIER_MUL {
+                    if let Some(fused) = contract(k, scratch, w, f, a, b) {
+                        r = fused;
+                    }
+                }
+                if mode.native == Native::FtzF64
+                    && w == Width::F64
+                    && r != 0.0
+                    && r.abs() < f64::MIN_POSITIVE
+                {
+                    r = 0.0f64.copysign(r);
+                }
+                let mut bit = 1u16;
+                while bit != 0 && bit <= gs {
+                    if gs & bit != 0 && bit != guard::LOAD && bit != guard::LANE_RANGE {
+                        bad |= guard_fires(w, bit, x, y, r);
+                    }
+                    bit <<= 1;
+                }
+                V::F(r)
+            }
+            Op::Store(b, v) => {
+                shadow[b as usize] = Some(fl(v));
+                V::None
+            }
+            _ => common(k, i, op, scratch),
+        };
+        scratch.push(v);
+    }
+    if !bad {
+        for (b, s) in shadow.into_iter().enumerate() {
+            if let Some(x) = s {
+                out[b][i as usize] = x;
+            }
+        }
+    }
+    bad
+}
+
+/// A fused multiply-add for `x + y` / `x - y` when one operand is a product (the `Contract` fault).
+fn contract(k: &Kernel, scratch: &[V], w: Width, f: FOp, a: R, b: Option<R>) -> Option<f64> {
+    let b = b?;
+    if !matches!(f, FOp::Add | FOp::Sub) {
+        return None;
+    }
+    let val = |r: R| match scratch[r as usize] {
+        V::F(x) => x,
+        _ => unreachable!("validated"),
+    };
+    let product = |r: R| match k.ops[r as usize] {
+        Op::F(FOp::Mul, p, Some(q)) => Some((val(p), val(q))),
+        _ => None,
+    };
+    let fma = |p: f64, q: f64, c: f64| match w {
+        Width::F32 => (p as f32).mul_add(q as f32, c as f32) as f64,
+        Width::F64 => p.mul_add(q, c),
+    };
+    let sub = f == FOp::Sub;
+    if let Some((p, q)) = product(a) {
+        return Some(fma(p, q, if sub { -val(b) } else { val(b) }));
+    }
+    let (p, q) = product(b)?;
+    Some(fma(if sub { -p } else { p }, q, val(a)))
 }
 
 fn min_normal(w: Width) -> f64 {

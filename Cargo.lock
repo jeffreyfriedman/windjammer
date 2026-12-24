@@ -5796,6 +5796,7 @@ dependencies = [
  "libc",
  "pollster",
  "wgpu",
+ "wj_gpu",
 ]
 
 [[package]]

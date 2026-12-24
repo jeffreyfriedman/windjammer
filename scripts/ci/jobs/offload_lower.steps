@@ -1,0 +1,6 @@
+# one step per line: [windows:|linux:|macos:]LABEL|COMMAND   (run from the repo root with bash; a step passes when the command exits 0)
+# The GPU offload's exact lowering (design interp-gpu-offload-a1.md §5 S1) on lavapipe, plus its must-fail mutants.
+linux:lavapipe|dpkg -s mesa-vulkan-drivers >/dev/null 2>&1 || { sudo -n apt-get update -qq && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mesa-vulkan-drivers; }
+linux:lower-exact-lavapipe|WJ_REQUIRE_GPU=1 cargo test -p wj-gpu-worker --locked --features software-adapter-for-tests --test lower_exact -- --nocapture
+linux:worker-lib|cargo test -p wj-gpu-worker --locked --lib --test worker -- --test-threads=4
+linux:lower-mutants|sh scripts/verify-gpu-real-mutations.sh lower

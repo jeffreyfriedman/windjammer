@@ -13,9 +13,11 @@
 //! - `fake`: a CPU-backed device with fault modes (tests, and every machine without a GPU route).
 //! - `client`: connect, submit, wait.
 //! - `caps`: the limits.
+//! - `lower`: the exact kernel-IR → WGSL lowering and its lane guards (a real device, feature `device`).
 
 pub mod caps;
 pub mod kir;
+pub mod lower;
 pub mod proto;
 
 #[cfg(unix)]

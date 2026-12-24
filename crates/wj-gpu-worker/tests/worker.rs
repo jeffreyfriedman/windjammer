@@ -358,8 +358,23 @@ fn n1_the_worker_source_has_no_network_process_or_env_reads() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let forbidden = ["std::net", "TcpStream", "UdpSocket", "UnixStream", "UnixListener", "process::Command", "Command::new", "env::var(", "env::var_os(", "dlopen", "libloading"];
     let mut hits = Vec::new();
-    for e in std::fs::read_dir(&src).unwrap() {
-        let p = e.unwrap().path();
+    let mut files = Vec::new();
+    let mut dirs = vec![src.clone()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else {
+                files.push(p);
+            }
+        }
+    }
+    assert!(
+        files.iter().any(|p| p.parent() != Some(src.as_path())),
+        "the scan reads the directories below src too"
+    );
+    for p in files {
         let text = std::fs::read_to_string(&p).unwrap();
         for f in forbidden {
             if text.contains(f) {
@@ -367,7 +382,7 @@ fn n1_the_worker_source_has_no_network_process_or_env_reads() {
             }
         }
         let vars = text.matches("env::vars_os()").count();
-        let allowed = usize::from(p.ends_with("main.rs"));
+        let allowed = usize::from(p == src.join("main.rs"));
         if vars > allowed {
             hits.push(format!("{}: env::vars_os() outside the DYLD refusal", p.display()));
         }

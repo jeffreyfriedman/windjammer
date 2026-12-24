@@ -43,6 +43,9 @@ pub struct AdapterCaps {
     pub shader_f16: bool,
     /// Native 64-bit floats in shaders.
     pub shader_f64: bool,
+    /// 64-bit integers in shaders (`u64`/`i64`). The exact f64 lowering needs it: WGSL can only bitcast an f64
+    /// to and from a 64-bit integer, never a `vec2<u32>`.
+    pub shader_int64: bool,
     /// GPU timestamp queries.
     pub timestamp_query: bool,
     pub max_storage_buffer_binding_size: u64,
@@ -57,6 +60,7 @@ impl AdapterCaps {
     pub const BASELINE: AdapterCaps = AdapterCaps {
         shader_f16: false,
         shader_f64: false,
+        shader_int64: false,
         timestamp_query: false,
         max_storage_buffer_binding_size: 128 * 1024 * 1024,
         max_compute_invocations_per_workgroup: 256,
