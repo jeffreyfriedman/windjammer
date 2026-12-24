@@ -28,8 +28,6 @@ on:
         type: choice
         options: [ubuntu-latest, windows-latest, macos-latest]
 
-  pull_request:   # PLANTED temporary trigger (CI proof)
-
 permissions:
   contents: read
 
@@ -40,14 +38,8 @@ env:
 jobs:
   tests:
     name: ${{ inputs.names }} x${{ inputs.repeat }} on ${{ inputs.os }}
-    runs-on: ${{ inputs.os || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.os }}
     timeout-minutes: 120
-    strategy:   # PLANTED: proof legs; a filter that matches nothing must be red, a passing module green
-      fail-fast: false
-      matrix:
-        leg:
-          - { names: planted_no_such_module_for_ci_proof, repeat: '1' }
-          - { names: platform_cfg_gate_test, repeat: '2' }
     defaults:
       run:
         shell: bash
@@ -65,10 +57,10 @@ jobs:
           cargo test --release --test all --no-run
       - name: Run the named tests
         env:
-          NAMES: ${{ inputs.names || matrix.leg.names }}
-          REPEAT: ${{ inputs.repeat || matrix.leg.repeat }}
+          NAMES: ${{ inputs.names }}
+          REPEAT: ${{ inputs.repeat }}
           NOCAPTURE: ${{ inputs.nocapture && '1' || '0' }}
-          OS_LABEL: ${{ inputs.os || 'ubuntu-latest' }}
+          OS_LABEL: ${{ inputs.os }}
         run: |
           ./target/release/wj run --interpret --allow process --allow fs.read --allow fs.write --allow env.read \
             scripts/ci/shard.wj --kind tests --shard 0 --of 1 --os "$OS_LABEL" \
@@ -81,7 +73,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
-          name: tests-on-demand-${{ strategy.job-index }}
+          name: tests-on-demand
           path: |
             shard.json
             target/shard-logs/

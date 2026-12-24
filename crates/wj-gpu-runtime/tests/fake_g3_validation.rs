@@ -255,9 +255,3 @@ fn the_device_reports_native_f64_from_its_backend() {
     assert!(!device().supports_native_f64());
     assert!(Device::new(Box::new(fake().with_native_f64(true))).unwrap().supports_native_f64());
 }
-
-// PLANTED FAILURE (CI proof, reverted in the next commit)
-#[test]
-fn planted_failure_for_ci_proof() {
-    assert!(std::env::var("PLANTED_NEVER_SET").is_ok(), "planted failure: wj-gpu-tests must go red");
-}
