@@ -260,7 +260,7 @@ pub(super) fn declared_module_output(
     Ok(out)
 }
 
-/// The generator of `file` learns its source, and the extension traits (methods added to a dependency's type) the files
+/// The generator of `file` learns its source, the field types of the structs its sibling modules declare, and the extension traits (methods added to a dependency's type) the files
 /// of this build declare with the module each is in, so they answer in every module as in a project build.
 pub(super) fn set_file(
     codegen: &mut crate::codegen::rust::CodeGenerator<'_>,
@@ -274,6 +274,10 @@ pub(super) fn set_file(
         file_extension_traits, has_inherent_impl,
     };
     codegen.set_source_file(file);
+    let peer_field_types = peer_struct_field_types(path, wj_files, library, config)?;
+    if !peer_field_types.is_empty() {
+        codegen.set_global_struct_field_types(peer_field_types);
+    }
     let deps = crate::module_system::project::find_manifest_dir(path)
         .map(|dir| crate::module_system::project::dependency_crate_names(&dir))
         .unwrap_or_default();
