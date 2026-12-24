@@ -12,6 +12,10 @@
 
 //! `wj test --use-project-cargo` preserves dependency features from project Cargo.toml.
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::fs;
 use std::process::Command;
 use tempfile::TempDir;
@@ -58,7 +62,7 @@ fn wj_test_use_project_cargo_preserves_dep_features() {
     )
     .unwrap();
 
-    let stub_rel = "stub-ui";
+    let stub_toml = toml_path(std::path::Path::new("stub-ui"));
     fs::write(
         root.join("Cargo.toml"),
         format!(
@@ -72,7 +76,7 @@ name = "feature_lib"
 path = "build/lib.rs"
 
 [dependencies]
-stub-ui = {{ path = "{stub_rel}", features = ["web"] }}
+stub-ui = {{ path = {stub_toml}, features = ["web"] }}
 "#
         ),
     )

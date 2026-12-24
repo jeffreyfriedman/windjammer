@@ -17,8 +17,9 @@
 //! Ecosystem `apps/a downstream package`: `glob_filter(pattern, paths)` and `walk_files(root)` emit E0308
 //! (`expected &str, found String`) when callee metadata lives in `.a downstream package/lib.wj.meta`.
 
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -55,8 +56,8 @@ fn patch_dep(
     }
     let cargo_toml = fs::read_to_string(cargo_toml_path).expect("read Cargo.toml");
     let dep_line = format!(
-        "{dep_key} = {{ path = \"{}\", package = \"{package}\" }}",
-        plain_paths::path_to_toml_string(&pkg_gen)
+        "{dep_key} = {{ path = {}, package = \"{package}\" }}",
+        toml_path(&pkg_gen)
     );
     let mut lines: Vec<String> = cargo_toml
         .lines()
@@ -131,9 +132,9 @@ pub fn walk_files(root: string) -> Result<Vec<string>, string> {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"app_src\"\n\n[dependencies.glob_pkg]\npath = \"{}\"\npackage = \"glob_src\"\n\n[dependencies.walk_pkg]\npath = \"{}\"\npackage = \"walk_src\"\n",
-            plain_paths::path_to_toml_string(&glob_gen),
-            plain_paths::path_to_toml_string(&walk_gen)
+            "[package]\nname = \"app_src\"\n\n[dependencies.glob_pkg]\npath = {}\npackage = \"glob_src\"\n\n[dependencies.walk_pkg]\npath = {}\npackage = \"walk_src\"\n",
+            toml_path(&glob_gen),
+            toml_path(&walk_gen)
         ),
     )
     .unwrap();

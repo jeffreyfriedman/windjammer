@@ -10,6 +10,10 @@
 //! The Rust program itself is compiled and run only with `WJ_EFFECTS_COMPILED=1` (it builds the runtime crate:
 //! about 40 s warm, much longer cold).
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 #[path = "common/scratch.rs"]
 mod scratch;
 #[path = "common/plain_paths.rs"]
@@ -113,7 +117,7 @@ fn compiled_programs_cannot_hold_a_dependency_to_a_narrower_grant_so_the_build_s
     std::fs::create_dir_all(lib.join("src")).unwrap();
     std::fs::write(lib.join("wj.toml"), "[package]\nname = \"json5\"\nversion = \"0.1.0\"\n").unwrap();
     std::fs::write(lib.join("src/lib.wj"), "use std::fs\npub fn load(name: string) -> string {\n    fs::read_to_string(\"data/\" + name).unwrap_or(\"\")\n}\n").unwrap();
-    let caps = format!("[dependencies]\njson5 = {{ path = \"{}\" }}\n\n[capabilities]\nfs.read = [\"./**\"]\n\n[capabilities.dependencies.json5]\nfs.read = [\"./data/**\"]\n", plain_paths::path_to_toml_string(&lib));
+    let caps = format!("[dependencies]\njson5 = {{ path = {} }}\n\n[capabilities]\nfs.read = [\"./**\"]\n\n[capabilities.dependencies.json5]\nfs.read = [\"./data/**\"]\n", toml_path(&lib));
     std::fs::write(p.join("wj.toml"), format!("[package]\nname = \"p\"\nversion = \"0.1.0\"\n\n{caps}")).unwrap();
     let out = wj(&["build", "--no-cargo", "-o", "out", "."], &p);
     let t = text(&out);

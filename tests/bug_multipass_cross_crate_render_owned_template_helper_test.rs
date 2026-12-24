@@ -16,8 +16,9 @@
 //!
 //! Bug: codegen passes owned `String` from helper where crate metadata demotes template to `&str`.
 
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -68,8 +69,8 @@ pub fn render(template: string, vars: HashMap<string, string>) -> string {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"app_src\"\n\n[dependencies.tpl_pkg]\npath = \"{}\"\npackage = \"tpl_src\"\n",
-            plain_paths::path_to_toml_string(&tpl_gen)
+            "[package]\nname = \"app_src\"\n\n[dependencies.tpl_pkg]\npath = {}\npackage = \"tpl_src\"\n",
+            toml_path(&tpl_gen)
         ),
     )
     .unwrap();
@@ -116,8 +117,8 @@ pub fn render_document(title: string, body: string) -> string {
     if cargo_toml_path.exists() {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let dep_line = format!(
-            "tpl_pkg = {{ path = \"{}\", package = \"tpl_src\" }}",
-            plain_paths::path_to_toml_string(&tpl_gen)
+            "tpl_pkg = {{ path = {}, package = \"tpl_src\" }}",
+            toml_path(&tpl_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

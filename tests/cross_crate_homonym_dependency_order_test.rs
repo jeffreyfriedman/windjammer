@@ -17,8 +17,9 @@
 //! dependency's homonym is reachable only as `dep::name`. Before the fix the external roots
 //! were merged in hash order, so the winner (and the emitted call) changed from run to run.
 
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -65,8 +66,8 @@ fn library_bare_key_beats_dependency_homonym_on_every_run() {
     fs::write(
         app.join("wj.toml"),
         format!(
-            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = {{ path = \"{}\" }}\n",
-            plain_paths::path_to_toml_string(&dep)
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = {{ path = {} }}\n",
+            toml_path(&dep)
         ),
     )
     .unwrap();

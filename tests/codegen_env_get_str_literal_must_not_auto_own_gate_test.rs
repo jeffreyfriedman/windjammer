@@ -18,6 +18,10 @@
 //!
 //! Language-only; no product/repo names.
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 #[path = "common/test_utils.rs"]
 mod test_utils;
 
@@ -104,12 +108,12 @@ name = "env_get_str_literal_gate"
 version = "0.0.0"
 edition = "2021"
 [dependencies]
-windjammer-runtime = {{ path = "{}" }}
+windjammer-runtime = {{ path = {} }}
 [[bin]]
 name = "env_get_str_literal_gate"
 path = "src/main.rs"
 "#,
-            plain_paths::path_to_toml_string(&runtime)
+            toml_path(&runtime)
         ),
     )
     .unwrap();

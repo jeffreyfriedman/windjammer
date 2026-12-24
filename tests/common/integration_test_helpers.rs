@@ -25,6 +25,9 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[path = "toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 use tempfile::TempDir;
 use windjammer::{build_project_ext, CompilationTarget};
 
@@ -294,7 +297,7 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-windjammer-runtime = {{ path = "{}", default-features = false{} }}
+windjammer-runtime = {{ path = {}, default-features = false{} }}
 smallvec = "1.13"
 serde = {{ version = "1.0", features = ["derive"] }}
 
@@ -302,7 +305,7 @@ serde = {{ version = "1.0", features = ["derive"] }}
 path = "lib.rs"
 name = "wj_multi_file_integration_verify"
 "#,
-        runtime_display, features_toml
+        toml_path(Path::new(&runtime_display)), features_toml
     );
     fs::write(build_dir.join("Cargo.toml"), cargo)
 }

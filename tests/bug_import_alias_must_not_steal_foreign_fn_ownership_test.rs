@@ -14,8 +14,9 @@
 //! cargo-bin / cross-crate: `use owned_pkg::get as query_get` must keep Owned call-site
 //! ownership even when another dependency exports a free fn named `query_get` with
 //! Borrowed formals.
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -107,9 +108,9 @@ pub fn query_get(query: string, key: string) -> Option<string> {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"app_src\"\n\n[dependencies.owned_pkg]\npath = \"{}\"\npackage = \"owned_src\"\n\n[dependencies.borrowed_pkg]\npath = \"{}\"\npackage = \"borrowed_src\"\n",
-            plain_paths::path_to_toml_string(&owned_gen),
-            plain_paths::path_to_toml_string(&borrowed_gen)
+            "[package]\nname = \"app_src\"\n\n[dependencies.owned_pkg]\npath = {}\npackage = \"owned_src\"\n\n[dependencies.borrowed_pkg]\npath = {}\npackage = \"borrowed_src\"\n",
+            toml_path(&owned_gen),
+            toml_path(&borrowed_gen)
         ),
     )
     .unwrap();
@@ -167,12 +168,12 @@ pub fn wrap(query: string) -> Option<string> {
     if cargo_toml_path.exists() {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let owned_line = format!(
-            "owned_pkg = {{ path = \"{}\", package = \"owned_src\" }}",
-            plain_paths::path_to_toml_string(&owned_gen)
+            "owned_pkg = {{ path = {}, package = \"owned_src\" }}",
+            toml_path(&owned_gen)
         );
         let borrowed_line = format!(
-            "borrowed_pkg = {{ path = \"{}\", package = \"borrowed_src\" }}",
-            plain_paths::path_to_toml_string(&borrowed_gen)
+            "borrowed_pkg = {{ path = {}, package = \"borrowed_src\" }}",
+            toml_path(&borrowed_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

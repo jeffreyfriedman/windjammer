@@ -15,8 +15,9 @@
 //!
 //! Ecosystem `wj-todo-cli` → `wj-validate`: E0308 `expected &str, found String` on `field`.
 
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -81,8 +82,8 @@ pub fn require_max_len(field: string, value: string, max: int) -> Result<string,
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"todo_app\"\n\n[dependencies.validate_pkg]\npath = \"{}\"\npackage = \"validate_src\"\n",
-            plain_paths::path_to_toml_string(&val_gen)
+            "[package]\nname = \"todo_app\"\n\n[dependencies.validate_pkg]\npath = {}\npackage = \"validate_src\"\n",
+            toml_path(&val_gen)
         ),
     )
     .unwrap();
@@ -155,8 +156,8 @@ pub fn add_title(title: string) -> Result<string, string> {
     if cargo_toml_path.exists() {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).unwrap();
         let dep_line = format!(
-            "validate_pkg = {{ path = \"{}\", package = \"validate_src\" }}",
-            plain_paths::path_to_toml_string(&val_gen)
+            "validate_pkg = {{ path = {}, package = \"validate_src\" }}",
+            toml_path(&val_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

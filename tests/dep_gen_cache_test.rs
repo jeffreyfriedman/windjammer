@@ -15,8 +15,9 @@
 //! cached as success, the dependency `gen/` freshness check sees every input, paths compare as the files they name,
 //! and concurrent runs sharing a dependency do not corrupt each other.
 
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::path::Path;
@@ -47,7 +48,7 @@ fn project(t: &Path, core_path: &str, core_src: &str) {
     write(t, "core/wj.toml", &toml("core", true, ""));
     write(t, "core/src/mod.wj", "pub mod answer\npub use answer::answer\n");
     write(t, "core/src/answer.wj", core_src);
-    write(t, "app/wj.toml", &toml("app", false, &format!("core = {{ path = \"{core_path}\" }}\n")));
+    write(t, "app/wj.toml", &toml("app", false, &format!("core = {{ path = {} }}\n", toml_path(Path::new(core_path)))));
     write(t, "app/src/main.wj", "use core::answer\n\nfn main() {\n    println(\"${answer()}\")\n}\n");
 }
 
@@ -160,7 +161,7 @@ fn an_absolute_or_symlinked_dependency_path_still_hits_the_cache() {
     // then holds a spelling of the path that is not the canonical one
     write(&real, "leaf/wj.toml", &toml("leaf", true, ""));
     write(&real, "leaf/src/mod.wj", "pub fn one() -> int {\n    1\n}\n");
-    write(&real, "core/wj.toml", &toml("core", true, &format!("leaf = {{ path = \"{}\" }}\n", plain_paths::path_to_toml_string(&link.join("leaf")))));
+    write(&real, "core/wj.toml", &toml("core", true, &format!("leaf = {{ path = {} }}\n", toml_path(&link.join("leaf")))));
     write(&real, "core/src/mod.wj", "pub mod answer\npub use answer::answer\n");
     write(&real, "core/src/answer.wj", "use leaf::one\n\npub fn answer() -> int {\n    one() + 41\n}\n");
     write(&real, "app/wj.toml", &toml("app", false, "core = { path = \"../core\" }\n"));

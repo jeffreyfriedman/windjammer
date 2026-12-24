@@ -15,8 +15,9 @@
 //! formal still emits `encode(&arg)` → E0308 expected `String`, found `&String`.
 //!
 //! Same metadata shape as `hex` / `encode_text` (Owned, emitted_rust_ref_params=false)
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -69,8 +70,8 @@ pub fn encode_text(text: string) -> string {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"app_src\"\n\n[dependencies.b64_pkg]\npath = \"{}\"\npackage = \"b64_src\"\n",
-            plain_paths::path_to_toml_string(&pkg_gen)
+            "[package]\nname = \"app_src\"\n\n[dependencies.b64_pkg]\npath = {}\npackage = \"b64_src\"\n",
+            toml_path(&pkg_gen)
         ),
     )
     .unwrap();
@@ -119,8 +120,8 @@ pub fn wrap(text: string) -> string {
     if cargo_toml_path.exists() {
         let cargo_toml = fs::read_to_string(&cargo_toml_path).expect("read app Cargo.toml");
         let dep_line = format!(
-            "b64_pkg = {{ path = \"{}\", package = \"b64_src\" }}",
-            plain_paths::path_to_toml_string(&pkg_gen)
+            "b64_pkg = {{ path = {}, package = \"b64_src\" }}",
+            toml_path(&pkg_gen)
         );
         let mut lines: Vec<String> = cargo_toml
             .lines()

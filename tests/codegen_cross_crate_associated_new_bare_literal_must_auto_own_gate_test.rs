@@ -25,8 +25,9 @@
 //!
 //! Language-only; no product/repo names.
 
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -118,7 +119,7 @@ pub fn make() -> Column {
     // cargo-check against the external Rust crate (no WJ analysis of formals).
     let crate_dir = tmp.path().join("crate");
     fs::create_dir_all(crate_dir.join("src")).unwrap();
-    let ext_path = plain_paths::path_to_toml_string(&ext);
+    let ext_path = toml_path(&ext);
     fs::write(
         crate_dir.join("Cargo.toml"),
         format!(
@@ -129,7 +130,7 @@ edition = "2021"
 [lib]
 path = "src/lib.rs"
 [dependencies]
-extcol = {{ path = "{ext_path}" }}
+extcol = {{ path = {ext_path} }}
 "#
         ),
     )
@@ -273,7 +274,7 @@ pub fn make() -> Table {
 
     let crate_dir = tmp.path().join("crate");
     fs::create_dir_all(crate_dir.join("src")).unwrap();
-    let ext_path = plain_paths::path_to_toml_string(&ext);
+    let ext_path = toml_path(&ext);
     fs::write(
         crate_dir.join("Cargo.toml"),
         format!(
@@ -284,7 +285,7 @@ edition = "2021"
 [lib]
 path = "src/lib.rs"
 [dependencies]
-exttable = {{ path = "{ext_path}" }}
+exttable = {{ path = {ext_path} }}
 "#
         ),
     )

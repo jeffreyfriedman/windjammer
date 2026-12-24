@@ -12,8 +12,9 @@
 ))]
 
 //! Path-dep `is_match(pattern: String, text: String)` must receive owned args.
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -76,8 +77,8 @@ pub fn is_match(pattern: string, text: string) -> Result<bool, string> {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"notes_rx\"\n\n[dependencies]\nrx_pkg = {{ path = \"{}\" }}\n",
-            plain_paths::path_to_toml_string(&rx_gen)
+            "[package]\nname = \"notes_rx\"\n\n[dependencies]\nrx_pkg = {{ path = {} }}\n",
+            toml_path(&rx_gen)
         ),
     )
     .unwrap();
@@ -157,8 +158,8 @@ pub fn title_matches(pattern: string, title: string) -> Result<bool, string> {
             .map(str::to_string)
             .collect();
         let dep = format!(
-            "rx_pkg = {{ path = \"{}\", package = \"rx_src\" }}",
-            plain_paths::path_to_toml_string(&rx_gen)
+            "rx_pkg = {{ path = {}, package = \"rx_src\" }}",
+            toml_path(&rx_gen)
         );
         if let Some(idx) = lines.iter().position(|l| l.trim() == "[dependencies]") {
             lines.insert(idx + 1, dep);

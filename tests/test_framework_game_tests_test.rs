@@ -10,6 +10,10 @@
     feature = "integration_tests",
 ))]
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -41,7 +45,7 @@ name = "test-game"
 version = "0.1.0"
 
 [dependencies]
-windjammer-runtime = { path = "__RUNTIME_PATH__" }
+windjammer-runtime = { path = __RUNTIME_PATH__ }
 wgpu = "0.19"
 
 [build]
@@ -49,8 +53,7 @@ ffi_dir = "ffi"
 "#;
 
     let runtime_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime");
-    let runtime_path_str = runtime_path.to_string_lossy().replace('\\', "/");
-    let wj_toml = wj_toml.replace("__RUNTIME_PATH__", &runtime_path_str);
+    let wj_toml = wj_toml.replace("__RUNTIME_PATH__", &toml_path(&runtime_path));
 
     fs::write(test_dir.join("wj.toml"), wj_toml).unwrap();
 
@@ -115,17 +118,14 @@ name = "test-ffi-game"
 version = "0.1.0"
 
 [dependencies]
-windjammer-runtime = {{ path = "{}" }}
+windjammer-runtime = {{ path = {} }}
 wgpu = "0.19"
 rolt = "0.3.1"
 
 [build]
 ffi_dir = "ffi"
 "#,
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("crates/windjammer-runtime")
-            .to_string_lossy()
-            .replace('\\', "/")
+        toml_path(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("crates/windjammer-runtime"))
     );
 
     fs::write(test_dir.join("wj.toml"), wj_toml).unwrap();

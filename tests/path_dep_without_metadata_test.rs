@@ -21,6 +21,10 @@
 //! the consumer prints what the sources compute. The consumer's generated code must be the same whether the
 //! dependency was built beforehand (its `metadata.json`) or not.
 
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -106,7 +110,7 @@ fn workspace(root: &Path, dep_path: &str) {
     write(
         root,
         "app/wj.toml",
-        &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\nname = \"app\"\n\n[dependencies]\nsizing = {{ path = \"{dep_path}\" }}\n"),
+        &format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[lib]\nname = \"app\"\n\n[dependencies]\nsizing = {{ path = {} }}\n", toml_path(Path::new(dep_path))),
     );
     write(root, "app/src/lib.wj", "pub mod page\n");
     write(root, "app/src/page.wj", PAGE);

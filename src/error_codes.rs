@@ -594,6 +594,16 @@ process::run_with_args("echo", [name])"#.to_string()),
             maturity: GuaranteeMaturity::HighConfidence,
         });
         self.register(WjErrorCode {
+            code: "WJ0221".to_string(),
+            title: "Windjammer package linked by Cargo.toml but not declared in wj.toml".to_string(),
+            explanation: "A package's `Cargo.toml` links another Windjammer package by `path`, but its `wj.toml` does not list it under `[dependencies]`. `wj.toml` is the one source of a package's Windjammer dependencies: the interpreter loads dependency source from it and the compiled build orders packages by it, so an edge only Cargo knows is a failure at run time (and a silent difference between the two loops). Declare the edge in `wj.toml`; the message names the line to add.".to_string(),
+            causes: vec!["`Cargo.toml` has `sib = { path = \"../sib\" }` where `../sib` is a Windjammer package, and `wj.toml` has no `sib` dependency.".to_string()],
+            solutions: vec!["Add `sib = { path = \"../sib\" }` under `[dependencies]` in `wj.toml` (the message gives the exact line).".to_string()],
+            example: None,
+            rust_codes: vec![],
+            maturity: GuaranteeMaturity::HighConfidence,
+        });
+        self.register(WjErrorCode {
             code: "WJ0223".to_string(),
             title: "Method two imported packages both add to a type".to_string(),
             explanation: "A method call `x.m()` on a type that two packages the calling module imports both extend with an `m` (an inherent `impl` a package adds to another package's type; compiled builds lower it to an extension trait), while the type's own package declares no `m`. Neither engine picks one: `wj check`, `wj build` and the interpreter's loader stop on the call. The type's own inherent method always wins over every extension, and only the packages a module imports (`use pkg::..`) or belongs to take part; there is no qualified-call syntax that names a package's method, so import only the package whose method you mean in that module.".to_string(),

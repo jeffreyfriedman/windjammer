@@ -23,8 +23,9 @@
 //! Tip emits `send_int(&mut tx, i)` → E0308 expected `IntSender`, found `&mut IntSender`.
 //! Same-crate reassignment of the identical pattern does **not** prefix `&mut`.
 
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -77,8 +78,8 @@ pub fn bump(h: Handle, delta: int) -> Handle {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"app_src\"\n\n[dependencies.handle_pkg]\npath = \"{}\"\npackage = \"sync_src\"\n",
-            plain_paths::path_to_toml_string(&pkg_gen)
+            "[package]\nname = \"app_src\"\n\n[dependencies.handle_pkg]\npath = {}\npackage = \"sync_src\"\n",
+            toml_path(&pkg_gen)
         ),
     )
     .unwrap();

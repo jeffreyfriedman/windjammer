@@ -19,6 +19,12 @@ pub(crate) fn sanitize_path_for_toml(path: &Path) -> String {
     s.replace('\\', "/")
 }
 
+/// A string as TOML text (quoted and escaped): the one writer for every string value that lands in a generated or
+/// suggested manifest line.
+pub(crate) fn toml_str(s: &str) -> String {
+    toml::Value::String(s.to_string()).to_string()
+}
+
 /// Find windjammer-runtime path for Cargo.toml dependency
 pub(crate) fn find_windjammer_runtime_path() -> PathBuf {
     find_windjammer_runtime_path_with(None)

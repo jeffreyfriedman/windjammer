@@ -14,8 +14,9 @@
 //! Cross-crate `get(query: String, key: &str)` must keep `"pretty"` as `&str`,
 //! not `String::from("pretty")`.
 
-#[path = "common/plain_paths.rs"]
-mod plain_paths;
+#[path = "common/toml_path.rs"]
+mod toml_path;
+use toml_path::toml_path;
 
 use std::fs;
 use std::process::Command;
@@ -78,8 +79,8 @@ pub fn get(query: string, key: string) -> Option<string> {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"notes_qs\"\n\n[dependencies]\nqs_pkg = {{ path = \"{}\" }}\n",
-            plain_paths::path_to_toml_string(&qs_gen)
+            "[package]\nname = \"notes_qs\"\n\n[dependencies]\nqs_pkg = {{ path = {} }}\n",
+            toml_path(&qs_gen)
         ),
     )
     .unwrap();
@@ -146,8 +147,8 @@ pub fn query_wants_pretty(query: string) -> bool {
             .map(str::to_string)
             .collect();
         let dep = format!(
-            "qs_pkg = {{ path = \"{}\", package = \"qs_src\" }}",
-            plain_paths::path_to_toml_string(&qs_gen)
+            "qs_pkg = {{ path = {}, package = \"qs_src\" }}",
+            toml_path(&qs_gen)
         );
         if let Some(idx) = lines.iter().position(|l| l.trim() == "[dependencies]") {
             lines.insert(idx + 1, dep);
@@ -209,9 +210,9 @@ pub fn get(query: String, key: &str) -> Option<String> {
     fs::write(
         app_src.join("wj.toml"),
         format!(
-            "[package]\nname = \"notes_qs_abi\"\n\n[dependencies]\nqs_pkg = {{ path = \"{}\" }}\nmuter_pkg = {{ path = \"{}\" }}\n",
-            plain_paths::path_to_toml_string(&qs_build),
-            plain_paths::path_to_toml_string(&muter_build)
+            "[package]\nname = \"notes_qs_abi\"\n\n[dependencies]\nqs_pkg = {{ path = {} }}\nmuter_pkg = {{ path = {} }}\n",
+            toml_path(&qs_build),
+            toml_path(&muter_build)
         ),
     )
     .unwrap();
