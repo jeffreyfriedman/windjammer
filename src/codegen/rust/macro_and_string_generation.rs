@@ -344,9 +344,10 @@ impl<'ast> CodeGenerator<'ast> {
         string_analysis::collect_concat_parts_static(left, &mut parts);
         string_analysis::collect_concat_parts_static(right, &mut parts);
 
-        let use_additive = parts
-            .iter()
-            .any(string_analysis::expression_produces_string);
+        // A sum with a literal and no call that makes a text (`s = s + "x"`) is a `format!`.
+        let use_additive = self.text_sum_consumes_first(left, &parts[1..])
+            && (parts.iter().any(string_analysis::expression_produces_string)
+                || !parts.iter().any(string_analysis::contains_string_literal));
 
         if use_additive {
             let mut acc = self.generate_expression(&parts[0]);

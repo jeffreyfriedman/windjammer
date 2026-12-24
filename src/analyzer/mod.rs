@@ -11,7 +11,7 @@ pub mod arena_escape;
 pub mod task_captures;
 pub mod task_structure;
 mod borrow_analysis;
-mod spawn_capture;
+pub(crate) mod spawn_capture;
 pub(crate) use spawn_capture::param_captured_by_spawned_closure;
 mod cache_locality;
 pub(crate) mod nested_mod_items;

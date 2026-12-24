@@ -11,6 +11,7 @@ use super::hard_owned_forwarding::{
     param_forwarded_bare_into_hard_owned_callee, param_forwards_fields_in_call_args_only,
 };
 use super::owned_callee_forwarding::param_used_only_as_match_scrutinee;
+use super::owned_formal_restore::registry_key_is_type_qualified_method;
 use super::param_usage::{param_moved_into_let_binding, param_stored_in_struct_literal};
 use super::HardOwnedCache;
 use crate::analyzer::{FunctionSignature, OwnershipMode, SignatureRegistry};
@@ -164,10 +165,7 @@ fn record_bare_pass_call_hints<'ast>(
     let Some(callee_name) = callee_name_from_expr(function) else {
         return;
     };
-    for key in callee_registry_keys(&callee_name, registry) {
-        let Some(sig) = registry.get_signature(&key) else {
-            continue;
-        };
+    for (key, sig) in Callee::Function(&callee_name).signatures(registry) {
         for (i, (_, arg)) in arguments.iter().enumerate() {
             if !is_bare_binding_pass(arg) {
                 continue;
@@ -202,6 +200,30 @@ pub(super) fn callee_name_from_expr(function: &Expression) -> Option<String> {
             Some(format!("{base}::{field}"))
         }
         _ => None,
+    }
+}
+
+/// What a call names: a function (`fail(k)`, `Runner::fail(r, k)`) or a method of its receiver (`list.push(k)`).
+#[derive(Clone, Copy)]
+pub(super) enum Callee<'n> {
+    Function(&'n str),
+    Method(&'n str),
+}
+
+impl<'n> Callee<'n> {
+    pub(super) fn name(self) -> &'n str {
+        let (Self::Function(name) | Self::Method(name)) = self;
+        name
+    }
+
+    /// The signatures the call may name. A function called by a bare name (`fail(k)`) is never a method that some type
+    /// declares under the same name (`Runner::fail`).
+    pub(super) fn signatures(self, registry: &SignatureRegistry) -> Vec<(String, &FunctionSignature)> {
+        let bare = matches!(self, Self::Function(name) if !name.contains("::"));
+        let keys = callee_registry_keys(self.name(), registry).into_iter();
+        keys.filter_map(|key| registry.get_signature(&key).map(|sig| (key, sig)))
+            .filter(|(key, sig)| !bare || !(sig.has_self_receiver || registry_key_is_type_qualified_method(key)))
+            .collect()
     }
 }
 

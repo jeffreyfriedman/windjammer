@@ -130,6 +130,7 @@ impl<'ast> CodeGenerator<'ast> {
                 }
             }
         }
+        crate::codegen::rust::expression_utilities::lend_the_copy_asked_for(arguments, &mut args);
         args
     }
 

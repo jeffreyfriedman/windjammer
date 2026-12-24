@@ -2,7 +2,7 @@
 
 use super::callee_binding_probe::param_whole_binding_returned;
 use super::field_moves::param_has_non_let_field_or_index_move;
-use super::hint_collection::callee_name_from_expr;
+use super::hint_collection::{callee_name_from_expr, Callee};
 use super::owned_callee_forwarding::{
     callee_arg_expects_shared_ref, expr_is_bare_param, expr_is_field_or_index_of_param,
     param_forwarded_bare_into_owned_callee,
@@ -202,7 +202,7 @@ fn expr_readonly_borrow_passthrough_usage(
             let mut u = expr_readonly_borrow_passthrough_usage(object, param_name, registry);
             for (arg_i, (_, arg)) in arguments.iter().enumerate() {
                 if expr_is_bare_param(arg, param_name) {
-                    if callee_arg_expects_shared_ref(registry, method, arg_i) {
+                    if callee_arg_expects_shared_ref(registry, Callee::Method(method), arg_i) {
                         u = u.merge(BorrowPassthroughUsage::Ok);
                     } else {
                         return BorrowPassthroughUsage::Disallowed;
@@ -225,7 +225,7 @@ fn expr_readonly_borrow_passthrough_usage(
             for (arg_i, (_, arg)) in arguments.iter().enumerate() {
                 if expr_is_bare_param(arg, param_name) {
                     if let Some(ref name) = callee {
-                        if callee_arg_expects_shared_ref(registry, name, arg_i) {
+                        if callee_arg_expects_shared_ref(registry, Callee::Function(name), arg_i) {
                             u = u.merge(BorrowPassthroughUsage::Ok);
                         } else {
                             return BorrowPassthroughUsage::Disallowed;

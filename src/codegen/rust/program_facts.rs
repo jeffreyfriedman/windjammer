@@ -19,6 +19,8 @@ pub(crate) struct IdiomScratch {
     /// Inside the value of a `let` or an assignment: a block tail there is the binding's value, never the function's
     /// return value, so the return-width tail casts do not apply.
     pub(crate) binding_value_depth: u32,
+    /// The first operand of `s = s + x` (its node) when it is the assigned text itself: see `text_sum`.
+    pub(crate) appended_text: Option<usize>,
     /// Locals bound to `lines()` / `split(..)` / `split_whitespace()` (their `next()` yields `&str`).
     pub(crate) text_iterator_locals: HashSet<String>,
     /// Locals bound to `text.split(..).next()` and the like: `Option<&str>` values.

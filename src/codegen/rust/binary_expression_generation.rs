@@ -10,7 +10,7 @@
 
 use crate::parser::{BinaryOp, Expression, Literal, Pattern, Statement, Type, UnaryOp};
 
-use super::{operators, string_analysis, CodeGenerator};
+use super::{operators, CodeGenerator};
 
 impl<'ast> CodeGenerator<'ast> {
     fn type_is_signed_int(ty: &Type) -> bool {
@@ -297,27 +297,8 @@ impl<'ast> CodeGenerator<'ast> {
         }
 
         // Special handling for string concatenation
-        if matches!(op, BinaryOp::Add) {
-            let has_string_operand = matches!(
-                left,
-                Expression::Literal {
-                    value: Literal::String(_),
-                    ..
-                }
-            ) || matches!(
-                right,
-                Expression::Literal {
-                    value: Literal::String(_),
-                    ..
-                }
-            ) || string_analysis::contains_string_literal(left)
-                || string_analysis::contains_string_literal(right)
-                || string_analysis::expression_produces_string(left)
-                || string_analysis::expression_produces_string(right);
-
-            if has_string_operand {
-                return self.generate_string_concat(left, right);
-            }
+        if matches!(op, BinaryOp::Add) && self.is_text_sum(left, right) {
+            return self.generate_string_concat(left, right);
         }
 
         // Check for usize/i32 comparison or arithmetic - cast if needed
@@ -995,48 +976,6 @@ impl<'ast> CodeGenerator<'ast> {
         }
         if right_needs_cast_parens {
             right_str = format!("({})", right_str);
-        }
-
-        // TDD FIX: String + String/&str concatenation needs borrowing
-        // In Rust, String + String doesn't work - needs String + &str
-        // If LEFT side is String and op is Add, RIGHT must be borrowed (unless string literal)
-        // Also: if RIGHT produces String (e.g., parts[j].clone()), add & for coercion
-        if matches!(op, BinaryOp::Add) {
-            let expr_is_windjammer_string =
-                |expr: &Expression| -> bool {
-                    if self
-                        .infer_expression_type(expr)
-                        .as_ref()
-                        .is_some_and(crate::codegen::rust::types::is_windjammer_text_type)
-                    {
-                        return true;
-                    }
-                    if let Expression::Identifier { name, .. } = expr {
-                        if self.local_var_types.get(name).is_some_and(|t| {
-                            crate::codegen::rust::types::is_windjammer_text_type(t)
-                        }) {
-                            return true;
-                        }
-                    }
-                    false
-                };
-            let left_is_string = expr_is_windjammer_string(left);
-            let right_is_string = expr_is_windjammer_string(right);
-
-            // Add & when either side is String (covers result + parts[j].clone())
-            if left_is_string || right_is_string {
-                // Don't add & for string literals (they're already &str)
-                let is_string_literal = matches!(
-                    right,
-                    Expression::Literal {
-                        value: Literal::String(_),
-                        ..
-                    }
-                );
-                if !is_string_literal && !right_str.starts_with('&') {
-                    right_str = format!("&{}", right_str);
-                }
-            }
         }
 
         // TDD FIX: Smart XOR deref logic for comparisons

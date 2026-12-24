@@ -20,6 +20,7 @@ pub mod assignment_statement_generation;
 pub mod ast_utilities;
 pub mod async_generation;
 pub mod solver_widths;
+mod text_sum;
 pub mod assignment_target_type;
 pub mod auto_super_type_imports;
 pub mod backend;
