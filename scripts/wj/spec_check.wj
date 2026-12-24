@@ -12,6 +12,7 @@
 use std::collections::HashSet
 use std::env
 use std::fs
+use std::path
 use std::process
 use std::regex
 use std::strings
@@ -266,7 +267,7 @@ fn main() {
         if ex.ends_with("<br>") {
             ex = ex[0..ex.len() - 4].to_string()
         }
-        let chapter = fs.file_name(r.file) ?? r.file
+        let chapter = path::file_name(r.file) ?? r.file
         matrix = matrix + "| ${r.id} | ${chapter} | ${ex} |\n"
     }
     let matrix_path = SPEC + "/CONFORMANCE_MATRIX.md"

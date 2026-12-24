@@ -1,4 +1,4 @@
-//! Path text functions of `std::fs` with one body for both engines: the interpreter compiles this file too (`#[path]`
+//! Path text functions of `std::path` and `std::fs` with one body for both engines: the interpreter compiles this file too (`#[path]`
 //! in src/interpreter/mod.rs). They only read the text of a path and never touch the file system.
 
 use std::path::Path;

@@ -6,6 +6,7 @@
 // Entries whose source hash is unchanged are reused. The test itself never runs cargo; it compares `wj check` against this recorded oracle.
 use std::env
 use std::fs
+use std::path
 use std::process
 use std::strings
 use wj_proc::capture
@@ -40,7 +41,7 @@ fn corpus_files() -> Vec<string> {
         let mut here: Vec<string> = Vec::new()
         for e in fs.read_dir(dir) ?? Vec::new() {
             let p = e.path()
-            let name = fs.file_name(p) ?? ""
+            let name = path::file_name(p) ?? ""
             if p.ends_with(".wj") && !name.starts_with(".") && e.is_file() {
                 here.push(p)
             }

@@ -8,6 +8,7 @@
 use std::env
 use std::process
 use std::fs
+use std::path
 use std::regex
 use std::strings
 use wj_cli_args::long_flag_value_or
@@ -492,7 +493,7 @@ fn main() {
         Ok(entries) => {
             for e in entries {
                 let p = e.path()
-                let base = fs.file_name(p) ?? ""
+                let base = path::file_name(p) ?? ""
                 if p.ends_with(".wj") && !base.starts_with(".") {
                     paths.push(p)
                 }
@@ -521,7 +522,7 @@ fn main() {
             let src = texts[i]
             let mutant = apply_op(op, src)
             if mutant.len() > 0 && mutant != src {
-                let base = fs.file_name(examples[i]) ?? ""
+                let base = path::file_name(examples[i]) ?? ""
                 let stem = cut(base, 0, base.len() - 3)
                 let name = stem + "__" + cut(op, 3, op.len())
                 let header = "// mutant: " + cut(op, 3, op.len()) + " of examples/verified/" + base + "\n"

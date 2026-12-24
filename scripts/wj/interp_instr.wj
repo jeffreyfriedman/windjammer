@@ -40,6 +40,7 @@
 // check and the solver's literal widths come from the store. Both tables have their own ratchet.
 use std::env
 use std::fs
+use std::path
 use std::process
 use std::strings
 use wj_proc::sh
@@ -305,7 +306,7 @@ fn kernels() -> Vec<string> {
     match fs.read_dir(BENCH) {
         Ok(entries) => {
             for e in entries {
-                let name = fs.file_name(e.path()) ?? ""
+                let name = path::file_name(e.path()) ?? ""
                 if name.ends_with(".wj") {
                     names.push(name.replace(".wj", ""))
                 }
