@@ -4,7 +4,9 @@
 //! * `wall`   seconds of real time, polled every 1024 steps
 //! * `output` bytes written to standard output and error
 //! * `calls`  gated effect calls (console output is not counted)
-//! * `mem`    resident memory of the process in MiB, polled every 8192 steps (a coarse bound meant for a one-shot sandbox process)
+//! * `mem`    resident memory of the process in MiB, polled every 8192 steps (a coarse bound meant for a one-shot sandbox process).
+//!   Under `wj test`, the growth of the process's peak resident memory during the test: it can undercount after a larger
+//!   earlier test (the test may reuse that headroom without moving the peak), and it never over-reports.
 //!
 //! Exceeding one stops the run with exit status 124 and a message naming the limit. The error is not catchable by the program.
 

@@ -12,7 +12,7 @@
 
 //! `wj test --interpret --limits`: each test runs under the resource limits of `wj run --limits`. A test that exceeds one
 //! fails with the limit's own message, the other tests still run, and the run exits 124 at the end. Every run here also
-//! passes `--timeout 60`, so a regression cannot hang CI.
+//! passes `--timeout` (60 s unless a test sets its own), so a regression cannot hang CI.
 
 use std::fs;
 use std::process::Command;
@@ -23,10 +23,24 @@ const WJ: &str = env!("CARGO_BIN_EXE_wj");
 const SPINS: &str = "@test\nfn test_finishes() {\n    assert_eq(1 + 1, 2)\n}\n\n@test\nfn test_spins_forever() {\n    let mut n = 0\n    loop {\n        n = n + 1\n    }\n}\n";
 
 fn run(src: &str, extra: &[&str]) -> (Option<i32>, String, String) {
+    run_with_timeout(src, extra, "60")
+}
+
+/// `--timeout` takes one value, so a test that wants its own passes it here rather than in `extra`.
+fn run_with_timeout(src: &str, extra: &[&str], timeout: &str) -> (Option<i32>, String, String) {
     let dir = TempDir::new().unwrap();
     fs::create_dir_all(dir.path().join("t")).unwrap();
     fs::write(dir.path().join("t/spin_test.wj"), src).unwrap();
-    let o = Command::new(WJ).arg("test").arg("--interpret").args(["--timeout", "60"]).args(extra).arg("t").current_dir(dir.path()).env_remove("WJ_AGENT").output().unwrap();
+    let o = Command::new(WJ)
+        .arg("test")
+        .arg("--interpret")
+        .args(["--timeout", timeout])
+        .args(extra)
+        .arg("t")
+        .current_dir(dir.path())
+        .env_remove("WJ_AGENT")
+        .output()
+        .unwrap();
     (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
@@ -67,8 +81,8 @@ fn the_other_tests_still_run_after_one_breaches() {
 
 #[test]
 fn limits_and_timeout_work_together() {
-    // the limit trips first (1 s) and the run ends with 124 well before the 60 s backstop
-    let (code, out, _) = run(SPINS, &["--limits", "wall=1", "--timeout", "30"]);
+    // the limit trips first (1 s) and the run ends with 124 well before the 30 s timeout
+    let (code, out, _) = run_with_timeout(SPINS, &["--limits", "wall=1"], "30");
     assert_eq!(code, Some(124), "{out}");
     assert!(out.contains("limit exceeded: wall time"), "{out}");
 }
