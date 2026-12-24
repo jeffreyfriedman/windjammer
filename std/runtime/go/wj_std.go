@@ -153,12 +153,28 @@ func wjCapComps(p string) []string {
 	return out
 }
 
-func wjCapCanonical(p, base string) string {
-	lex := p
-	if !filepath.IsAbs(p) {
-		lex = filepath.Join(base, p)
+// wjCapAbs makes p absolute against base the way the OS opens it. Windows has two forms that are neither absolute nor
+// relative to base: a rooted path with no drive (`/proj/x` is the current drive's `\proj\x`; filepath.Join glued it
+// under base, so no resource ever matched the root) and a drive-relative path (`C:x`, against that drive's
+// current directory, which filepath.Abs asks the OS for). On Unix every path is absolute or relative to base.
+func wjCapAbs(p, base string) string {
+	if filepath.IsAbs(p) {
+		return p
 	}
-	lex = filepath.Clean(lex)
+	if filepath.VolumeName(p) != "" {
+		if a, err := filepath.Abs(p); err == nil {
+			return a
+		}
+		return p
+	}
+	if len(p) > 0 && os.IsPathSeparator(p[0]) {
+		return filepath.VolumeName(base) + p
+	}
+	return filepath.Join(base, p)
+}
+
+func wjCapCanonical(p, base string) string {
+	lex := filepath.Clean(wjCapAbs(p, base))
 	existing := lex
 	var rest []string
 	for {
@@ -278,7 +294,7 @@ func wjCapDisplay(root, res string) string {
 	cwd, _ := os.Getwd()
 	abs := res
 	if !filepath.IsAbs(res) {
-		abs = filepath.Join(cwd, res)
+		abs = wjCapAbs(res, cwd)
 	}
 	abs = filepath.Clean(abs)
 	rel, err := filepath.Rel(root, abs)
