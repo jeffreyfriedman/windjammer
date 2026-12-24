@@ -169,16 +169,14 @@ fn workflow_problems(name: &str, text: &str, pin: &str) -> Vec<String> {
                 out.push(format!("{at}: RUSTUP_TOOLCHAIN={v} overrides rust-toolchain.toml (only the pin {pin} or a matrix leg's channel may be set)"));
             }
         }
-        for key in ["toolchain:"] {
-            if let Some(v) = l.trim_start().strip_prefix(key) {
-                let v = v.trim().trim_matches('"').trim_matches('\'');
-                let looks_versioned = v.split('.').count() == 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
-                if looks_versioned && v != pin {
-                    out.push(format!("{at}: hardcoded {key} {v} is not the pin {pin}"));
-                }
-                if key == "toolchain:" && v.contains("matrix.") && !has_rustup_env {
-                    out.push(format!("{at}: `toolchain: {v}` installs a channel but cargo keeps running the pin unless the file sets RUSTUP_TOOLCHAIN"));
-                }
+        if let Some(v) = l.trim_start().strip_prefix("toolchain:") {
+            let v = v.trim().trim_matches('"').trim_matches('\'');
+            let looks_versioned = v.split('.').count() == 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+            if looks_versioned && v != pin {
+                out.push(format!("{at}: hardcoded toolchain: {v} is not the pin {pin}"));
+            }
+            if v.contains("matrix.") && !has_rustup_env {
+                out.push(format!("{at}: `toolchain: {v}` installs a channel but cargo keeps running the pin unless the file sets RUSTUP_TOOLCHAIN"));
             }
         }
     }
