@@ -190,7 +190,7 @@ fn silent<T>(f: impl FnOnce() -> T) -> T {
 /// what a build stops on before generating code. Cheap when the project has no surface (no file is parsed).
 fn rust_crate_calls(program: &Program) -> Result<Checked> {
     let crates = effects::manifest_path(&program.root)
-        .and_then(|m| m.parent().map(crate::package::rust_surface::load))
+        .and_then(|m| m.parent().map(|d| crate::package::rust_surface::load(d, crate::package::Entry::Test)))
         .unwrap_or_default();
     let mut out = Vec::new();
     if !crates.surfaces.is_empty() {

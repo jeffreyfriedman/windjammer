@@ -506,3 +506,18 @@ files = { "xc_core/wj.toml" = "[package]\nname = \"xc_core\"\nversion = \"0.1.0\
 cwd = "app"
 args = ["check", "src/main.wj"]
 output_has = ["0 error(s)"]
+
+[[case]]
+name = "check rejects a call into a dev-dependency from a program file (WJ0224)"
+polarity = "negative"
+files = { "wj.toml" = "[package]\nname = \"devapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nprobe = \"1\"\n\n[dev-dependencies]\nprobe_testing = \"1\"\n", "rust/probe.wji" = "pub struct Device {}\n\nimpl Device {\n    pub fn label(&self) -> string\n}\n\npub fn open(label: string) -> Device\n", "rust/probe_testing.wji" = "use probe::{Device}\n\npub fn open_fake(label: string) -> Device\n", "src/main.wj" = "use probe_testing\n\nfn main() {\n    println(probe_testing::open_fake(\"main\").label())\n}\n", "tests/fake_test.wj" = "use probe_testing\n\n@test\nfn test_fake() {\n    assert_eq(probe_testing::open_fake(\"unit\").label(), \"fake:unit\")\n}\n" }
+args = ["check", "--json", "src/main.wj"]
+exit = 1
+stdout_has = ["\"code\": \"WJ0224\"", "probe_testing", "dev-dependency"]
+
+[[case]]
+name = "check accepts a call into a dev-dependency from a test source"
+polarity = "positive"
+files = { "wj.toml" = "[package]\nname = \"devapp\"\nversion = \"0.1.0\"\n\n[dependencies]\nprobe = \"1\"\n\n[dev-dependencies]\nprobe_testing = \"1\"\n", "rust/probe.wji" = "pub struct Device {}\n\nimpl Device {\n    pub fn label(&self) -> string\n}\n\npub fn open(label: string) -> Device\n", "rust/probe_testing.wji" = "use probe::{Device}\n\npub fn open_fake(label: string) -> Device\n", "src/main.wj" = "use probe_testing\n\nfn main() {\n    println(probe_testing::open_fake(\"main\").label())\n}\n", "tests/fake_test.wj" = "use probe_testing\n\n@test\nfn test_fake() {\n    assert_eq(probe_testing::open_fake(\"unit\").label(), \"fake:unit\")\n}\n" }
+args = ["check", "tests/fake_test.wj"]
+output_has = ["0 error(s)"]

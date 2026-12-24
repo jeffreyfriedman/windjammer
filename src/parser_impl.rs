@@ -808,6 +808,8 @@ impl Parser {
                 }
             }
             Token::Use => {
+                // the item starts at `use`: take its location before parsing past the path
+                let location = self.current_location();
                 self.advance(); // consume 'use'
                 let (path, alias) = self.parse_use()?;
                 // Consume optional semicolon (ASI - automatic semicolon insertion)
@@ -818,7 +820,7 @@ impl Parser {
                     path,
                     alias,
                     is_pub, // THE WINDJAMMER WAY: Track pub use for re-exports
-                    location: self.current_location(),
+                    location,
                 })
             }
             Token::Ident(name)

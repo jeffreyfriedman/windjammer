@@ -117,13 +117,14 @@ impl Parser {
                 Ok(stmt)
             }
             Token::Use => {
+                let location = self.current_location();
                 self.advance(); // consume 'use'
                 let (path, alias) = self.parse_use()?;
                 Ok(self.alloc_stmt(Statement::Use {
                     path,
                     alias,
                     is_pub: false, // Statements are never pub
-                    location: self.current_location(),
+                    location,
                 }))
             }
             _ => {

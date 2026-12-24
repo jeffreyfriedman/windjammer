@@ -89,7 +89,9 @@ fn own_half_metadata(root: &Path) -> Option<CrateMetadata> {
 pub(crate) fn surface_metadata_paths(build_path: &Path) -> HashMap<String, PathBuf> {
     let mut out = HashMap::new();
     let Some(root) = crate::module_system::project::find_manifest_dir(build_path) else { return out };
-    let crates = rust_surface::load(&root);
+    // the test view: a compiled `wj test` compiles calls into `[dev-dependencies]` crates; a program file that calls
+    // one is refused by the checker (WJ0224) before code is generated, and metadata alone links nothing
+    let crates = rust_surface::load(&root, crate::package::Entry::Test);
     let all = crates.surfaces.iter().map(|s| (s.crate_name.clone(), surface_metadata(s))).chain(own_half_metadata(&root).map(|m| (OWN_HALF.to_string(), m)));
     for (name, meta) in all {
         let dir = root.join(".wj-cache").join(CACHE_SUBDIR).join(&name);

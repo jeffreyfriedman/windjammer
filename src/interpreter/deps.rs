@@ -7,6 +7,7 @@ use super::error::{ErrorKind, RuntimeError, Span};
 use super::project::{parse_files, LoadedFile};
 use crate::module_system::sources::{program_sources, SourceFile};
 use crate::package::graph::{self, DepKind, DepNode};
+use crate::package::{entry, Entry};
 use crate::resolve::{Reason, Res, ResolvedProgram};
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,9 @@ pub struct Dependencies {
 #[derive(Default)]
 pub struct Packages {
     list: Vec<Package>,
+    /// Crates the project declares only under `[dev-dependencies]`, when the entry does not see them: a call into
+    /// one is refused as a dev-dependency (ADR-0031, "Test-only surfaces"), not as an undeclared module.
+    dev_only: Vec<String>,
 }
 
 struct Package {
@@ -46,19 +50,22 @@ fn canonical(dir: &Path) -> PathBuf {
     std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
-/// `with_dev`: the entry is a test, which also sees the project's `[dev-dependencies]` (not a dependency's).
+/// `view`: a test entry also sees the project's `[dev-dependencies]` (not a dependency's); a run never does.
 /// `program`: the program's own files; a dependency without a library entry contributes the modules they reach.
 pub fn dependency_sources(
     entry: &Path,
-    with_dev: bool,
+    view: Entry,
     program: &[LoadedFile],
     share: Option<&super::parse_share::ParseShare>,
 ) -> Result<Dependencies, RuntimeError> {
     let Some(root) = crate::module_system::project::find_manifest_dir(entry) else {
         return Ok(Dependencies::default());
     };
-    let g = graph::package_graph(&root, with_dev).map_err(semantic)?;
-    let packages = Packages::of(&root, &g);
+    let g = graph::package_graph(&root, view.sees_dev_dependencies()).map_err(semantic)?;
+    let mut packages = Packages::of(&root, &g);
+    if !view.sees_dev_dependencies() {
+        packages.dev_only = entry::dev_only_names(&root);
+    }
     let mut rust: Vec<String> = Vec::new();
     for n in g.declares.iter().chain(g.steps.iter().flat_map(|s| &s.declares)).filter(|n| n.kind == DepKind::Rust) {
         if !rust.contains(&n.crate_name()) {
@@ -130,7 +137,7 @@ impl Packages {
                 }
             }
         }
-        Packages { list }
+        Packages { list, dev_only: Vec::new() }
     }
 
     /// The package whose files sit under the crate module `head` (the project when no dependency is mounted as it).
@@ -194,6 +201,12 @@ impl Packages {
             if missing_dir.is_none() && self.provides(pkg, head, project_crates, std_module) {
                 continue;
             }
+            let span = call.location.as_ref().map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
+            if pkg == 0 && missing_dir.is_none() && self.dev_only.iter().any(|d| d == head) {
+                let mut e = semantic(format!("`{}` calls `{full}`: {}", p.name, entry::dev_dependency_message(head, &p.manifest)));
+                e.span = span;
+                return Err(e);
+            }
             let why = match missing_dir {
                 Some(n) => format!(
                     "{} declares `{}` with path `{}`, which resolves to {} (relative to that wj.toml) and does not exist",
@@ -205,7 +218,7 @@ impl Packages {
                 None => format!("{} does not declare it: add it under [dependencies]", p.manifest.display()),
             };
             let mut e = semantic(format!("module `{head}` not resolved: `{}` calls `{full}` (dependency chain: {}); {why}", p.name, self.chain(pkg)));
-            e.span = call.location.as_ref().map(|l| Span { file: l.file.to_string_lossy().to_string(), line: l.line, column: l.column });
+            e.span = span;
             return Err(e);
         }
         Ok(())
@@ -298,7 +311,7 @@ mod tests {
         write(r, "a/build/Cargo.toml", "[package]\nname = \"a\"\n");
         write(r, "b/wj.toml", "[package]\nname = \"b\"\n\n[lib]\n");
         write(r, "b/src/lib.wj", "pub fn g() -> int { 1 }\n");
-        let deps = dependency_sources(&r.join("app/src/main.wj"), false, &[], None).unwrap();
+        let deps = dependency_sources(&r.join("app/src/main.wj"), Entry::Run, &[], None).unwrap();
         let mut names: Vec<&str> = deps.windjammer.iter().map(|(n, _)| n.as_str()).collect();
         names.sort();
         assert_eq!(names, ["wj_a", "wj_b"]);

@@ -20,7 +20,7 @@ pub fn skip_reason(input: &Path, cache_root: &Path) -> Option<String> {
         return Some("the verdict for this content is already recorded".into());
     }
     if let Some(dir) = crate::check::effects::manifest_path(input).and_then(|m| m.parent().map(Path::to_path_buf)) {
-        if !crate::package::rust_surface::load(&dir).names.is_empty() {
+        if !crate::package::rust_surface::load(&dir, crate::package::Entry::Test).names.is_empty() {
             return Some("the project has Rust crate dependencies".into());
         }
     }
