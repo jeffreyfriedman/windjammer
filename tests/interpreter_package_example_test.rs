@@ -164,3 +164,48 @@ fn flat_layout_examples_are_not_library_modules() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// Every import form that names the package mounts it: a brace group (which the parser keeps as one path segment),
+/// a brace group below one of its modules, and a renamed import.
+#[test]
+fn grouped_and_renamed_imports_mount_the_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let d = tmp.path();
+    fixture(d, "examples", "world");
+    write(
+        &d.join("src/lib.wj"),
+        "pub mod shout\npub fn greet(name: string) -> string {\n    \"hi ${name}\"\n}\npub fn wave(s: string) -> string {\n    \"${s}~\"\n}\n",
+    );
+    let scripts = [
+        (
+            "braced.wj",
+            "use tiny_pkg::{greet, wave}\n\nfn main() {\n    println(wave(greet(\"braced\")))\n}\n",
+        ),
+        (
+            "nested_group.wj",
+            "use tiny_pkg::shout::{loud}\n\nfn main() {\n    println(loud(\"nested\"))\n}\n",
+        ),
+        (
+            "renamed.wj",
+            "use tiny_pkg::greet as hello\n\nfn main() {\n    println(hello(\"renamed\"))\n}\n",
+        ),
+    ];
+    for (file, body) in scripts {
+        write(&d.join("examples").join(file), body);
+    }
+    for (file, expected) in [
+        ("braced.wj", "hi braced~"),
+        ("nested_group.wj", "nested!"),
+        ("renamed.wj", "hi renamed"),
+    ] {
+        let out = run(d, &format!("examples/{file}"));
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains(expected),
+            "{file}: status {:?}\n{}\n{}",
+            out.status.code(),
+            stdout,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

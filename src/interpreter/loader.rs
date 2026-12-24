@@ -162,11 +162,20 @@ fn mount_own_library(
     Ok(())
 }
 
-/// Whether any `use` in `items` (nested modules included) starts at the crate named `name`.
+/// Whether any `use` in `items` (nested modules included) starts at the crate named `name`. Each `use` is expanded
+/// into one path per name it binds (`resolve::expand_use`, the resolver's own reading), because the parser keeps a
+/// brace group in one segment: `use pkg::{a, b}` is `["pkg::{a, b}"]`.
 fn imports_crate(items: &[crate::parser::Item<'_>], name: &str) -> bool {
     use crate::parser::Item;
     items.iter().any(|item| match item {
-        Item::Use { path, .. } => path.first().is_some_and(|p| p == name),
+        Item::Use {
+            path,
+            alias,
+            is_pub,
+            ..
+        } => crate::resolve::expand_use(path, alias, *is_pub, &None)
+            .iter()
+            .any(|decl| decl.segments.first().is_some_and(|s| s == name)),
         Item::Mod { items, .. } => imports_crate(items, name),
         _ => false,
     })
