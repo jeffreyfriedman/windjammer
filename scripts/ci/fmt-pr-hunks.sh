@@ -29,7 +29,7 @@ merge_base="$(git merge-base "$base_tip" "$head_sha")" || die "cannot compute me
 [ -n "$merge_base" ] || die "empty merge-base"
 echo "fmt-pr-hunks: base=$BASE_REF($base_tip) merge_base=$merge_base head=$head_sha"
 
-work="$(mktemp -d)" || die "mktemp failed"
+work="$(mktemp -d "${TMPDIR:-/tmp}/fmt-pr-hunks.XXXXXX")" || die "mktemp failed"
 trap 'rm -rf "$work"' EXIT
 work="$(cd "$work" && pwd -P)"
 mkdir "$work/base" "$work/head" || die "mkdir failed"
