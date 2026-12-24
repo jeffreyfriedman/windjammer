@@ -13,7 +13,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         // struct of this crate or of a dependency, not a type parameter of the function.
         let undeclared = match &param.type_ {
             Type::Custom(ty) => {
-                matches!(crate::ir::node::parser_type_to_base_type(&param.type_), BaseType::Custom(_))
+                matches!(self.declared_base(&param.type_), BaseType::Custom(_))
                     && !self.struct_field_types.is_some_and(|m| m.contains_key(ty))
                     && !self.analyzed.decl.type_params.iter().any(|tp| &tp.name == ty)
                     && !self.registry.is_some_and(|r| r.runtime_module_for_type(ty).is_some())

@@ -30,20 +30,16 @@ Design: the numeric solver must be the only width owner (ARCHITECTURE_IMPROVEMEN
 heuristics in `let_statement_generation.rs` / `int_promotion_type_inference.rs`, then add the soft index default to
 `ir/numeric_solver` as a `PreferIfUnconstrained(id, usize)` constraint.
 
-## 2. Callee `Vec<u8>` params stored into a struct: borrow vs own (`path_and_bytes_borrow_tests::path_bytes_segment_append_{put,delete}...`, `path_bytes_ffi_vec_return_borrowed_at_from_bytes`)
+## 2. Callee `Vec<u8>` params stored into a struct: decided (ADR-0051)
 
-The tests require `append_put(&self, key: Vec<u8>, value: Vec<u8>)` to *borrow* `key`/`value` at
-`WalRecord::put(lsn, key, value)` while `WalRecord::put` stores both into a struct field. Storing requires an owned
-`Vec<u8>` (or a clone at the store), so a borrowing formal at the call site cannot type-check unless `put`'s formals
-themselves are demoted to `&Vec<u8>` with a clone inside `put`. The current output (`append_put(&self, key: Vec<u8>, ..)`
-forwarding by move into the owned `put`) is correct Rust and avoids a clone. These three assertions encode a
-different, undocumented ownership model for non-`pub` byte-vector formals; an ADR must decide which model is the
-contract before the tests or the compiler change.
+ADR-0051 D1 decides the model: a stored formal is owned, a formal passed on to an owned formal is owned, and the
+argument moves at its last use. The three `path_and_bytes_borrow_tests` entries now assert that model and pass.
 
-## 3. Cross-crate dogfood ownership (`cross_crate_dogfooding_ownership_test::dogfood_lsm_store_apply_patch_asymmetric_coercion`, `dogfood_wal_ffi_snapshot_and_path_borrow_at_call_sites`)
+## 3. Cross-crate dogfood ownership (`cross_crate_dogfooding_ownership_test::dogfood_wal_ffi_snapshot_and_path_borrow_at_call_sites`, `dogfood_substrate_full_store_patch_part_enum_value_layout`)
 
-Same family as (2) (engine-crate layouts): asymmetric Key/Value formals and FFI `Vec` snapshot borrow at `from_bytes`.
-Needs the converged cross-file registry to be the single source for call sites (see 4).
+Both tests assert ADR-0051's model (D1, D2) and still fail on one liveness gap each: a read in an earlier exclusive
+`if` arm is copied instead of moved, and a binding whose initializer reads a value in a branch condition is treated
+as a possible borrower of it (`docs/spec/inference.md` MOVE-LAST-USE, "Open").
 
 ## 4. Root cause shared by most remaining entries: registries disagree at call sites
 

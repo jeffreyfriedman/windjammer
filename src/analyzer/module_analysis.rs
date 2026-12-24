@@ -173,9 +173,41 @@ impl<'ast> Analyzer<'ast> {
                     let params = type_params.iter().map(|p| p.name.clone()).collect();
                     std::sync::Arc::make_mut(&mut self.type_aliases).insert(name.clone(), (params, target.clone()));
                 }
+                Item::Mod {
+                    name: mod_name,
+                    items,
+                    ..
+                } => {
+                    // An inline module's aliases are keyed by their module path (`units::Meters`), the identity
+                    // `AnalyzedFunction::module_path` gives (C3): two modules may each declare a `Speed`.
+                    for (module_path, inner) in
+                        crate::analyzer::nested_mod_items::flatten_with_paths(mod_name, items)
+                    {
+                        if let Item::TypeAlias {
+                            name,
+                            type_params,
+                            target,
+                            ..
+                        } = inner
+                        {
+                            let params = type_params.iter().map(|p| p.name.clone()).collect();
+                            let key = format!("{}::{name}", module_path.join("::"));
+                            std::sync::Arc::make_mut(&mut self.type_aliases)
+                                .insert(key, (params, target.clone()));
+                        }
+                    }
+                }
                 _ => {}
             }
         }
+        // The aliases this file's `use` items bind, resolved like struct imports (glob imports included).
+        self.alias_imports = std::sync::Arc::new(
+            crate::type_inference::struct_field_registry::use_import_keys(
+                &program.items,
+                &[],
+                &self.type_aliases,
+            ),
+        );
 
         // PHASE 0b: Struct Copy registry — fixed-point to match codegen and main.rs PASS 0.
         // Single forward pass fails when struct A references Copy struct B but B is declared

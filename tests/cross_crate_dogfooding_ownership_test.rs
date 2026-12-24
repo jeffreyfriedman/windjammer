@@ -1831,7 +1831,7 @@ pub fn run() -> int {
     );
 }
 
-// ── regression: WAL FFI Vec return + path field — borrow at callee sites ────────────────────
+// ── ADR-0051: WAL FFI Vec return moves into a stored formal; path field borrows ────────────────────
 
 #[test]
 fn dogfood_wal_ffi_snapshot_and_path_borrow_at_call_sites() {
@@ -1948,36 +1948,33 @@ pub fn run() {
 
     let map = test.compile().expect("compile");
     let writer_rs = map.get("wal/writer.rs").expect("wal/writer.rs");
+    let segment_rs = map.get("wal/segment.rs").expect("wal/segment.rs");
+    // ADR-0051 D1/D2. `from_bytes` stores `bytes` (OWN-STORED): its formal is owned, and the FFI result, an owned
+    // local whose last use is this call on every path, moves into it (MOVE-LAST-USE). A read in the branch
+    // condition does not make the move a copy.
     assert!(
-        writer_rs.contains("WalSegment::from_bytes(&snapshot)")
-            || writer_rs.contains("WalSegment::from_bytes(& snapshot)")
-            || writer_rs.contains("from_bytes(&snapshot)"),
-        "FFI Vec snapshot must borrow at from_bytes call. Got:\n{writer_rs}"
+        segment_rs.contains("pub fn from_bytes(bytes: Vec<u8>)"),
+        "a stored formal is owned. Got:\n{segment_rs}"
     );
     assert!(
-        !writer_rs.contains("WalSegment::from_bytes(snapshot)") || writer_rs.contains("&snapshot"),
-        "must not move owned snapshot into &Vec formal. Got:\n{writer_rs}"
+        writer_rs.contains("WalSegment::from_bytes(snapshot)"),
+        "the FFI result moves into the owned formal at its last use. Got:\n{writer_rs}"
     );
     assert!(
-        writer_rs.contains("replay_all(&self.path)")
-            || writer_rs.contains("replay_all(self.path.as_str())")
-            || writer_rs.contains("replay_all(& self.path)"),
-        "path field must borrow as &str for replay_all(path: &str). Got:\n{writer_rs}"
+        !writer_rs.contains("&snapshot") && !writer_rs.contains("snapshot.clone()"),
+        "neither a borrow nor a copy of the snapshot. Got:\n{writer_rs}"
+    );
+    // `replay_all` and `replay_to_lsn` only read `path` (OWN-STR-REF): a field passes as `&self.path`, and the
+    // receivers only read (SELF-READ).
+    assert!(
+        writer_rs.contains("pub fn replay_all_records(&self)") && writer_rs.contains("replay_all(&self.path)"),
+        "a text field passes by shared reference to a read-only formal. Got:\n{writer_rs}"
     );
     assert!(
-        !writer_rs.contains("replay_all(self.path.clone())"),
-        "must not clone String path for &str formal. Got:\n{writer_rs}"
+        writer_rs.contains("pub fn replay_through(&self, through: u64)") && writer_rs.contains("replay_to_lsn(&self.path"),
+        "a text field passes by shared reference to a read-only formal. Got:\n{writer_rs}"
     );
-    assert!(
-        writer_rs.contains("replay_to_lsn(&self.path")
-            || writer_rs.contains("replay_to_lsn(self.path.as_str()")
-            || writer_rs.contains("replay_to_lsn(& self.path"),
-        "path field must borrow as &str for replay_to_lsn(path: &str). Got:\n{writer_rs}"
-    );
-    assert!(
-        !writer_rs.contains("replay_to_lsn(self.path.clone()"),
-        "must not clone String path for replay_to_lsn. Got:\n{writer_rs}"
-    );
+    assert!(!writer_rs.contains("self.path.clone()"), "no copy of the path field. Got:\n{writer_rs}");
 }
 
 // ── regression (full layout): engine-crate store.wj — enum Value + PatchPart + delete_key path ─
@@ -2321,7 +2318,7 @@ use crate::types::value::Value
 use crate::types::part_id::PartId
 
 pub fn run() {
-    let store = LsmStore::new()
+    let mut store = LsmStore::new()
     store.put_value(Key { bytes: vec![1u8] }, Value::Int64(42))
     store.delete_key(Key { bytes: vec![2u8] })
 }
@@ -2330,25 +2327,45 @@ pub fn run() {
 
     let map = test.compile().expect("compile");
     let rs = map.get("substrate/store.rs").expect("substrate/store.rs");
+    let body = |name: &str| -> String {
+        let start = rs.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("no fn {name} in:\n{rs}"));
+        let rest = &rs[start..];
+        let end = rest[1..].find("\npub fn ").or_else(|| rest[1..].find("\nfn ")).map_or(rest.len(), |e| e + 1);
+        rest[..end].to_string()
+    };
+    // ADR-0051 D1. `HotPart::put_value` and `PatchPart::apply_put` store the key and the value (OWN-STORED), so
+    // every formal that reaches them is owned (OWN-CALL-FORMAL). The two arms of an `if` are exclusive paths: a
+    // read in each arm is that path's last use and moves (MOVE-LAST-USE), with no copy in either arm.
+    let put = body("put_value");
     assert!(
-        rs.contains("pub fn put_value(") && rs.contains("key: Key") && rs.contains("value: Value"),
-        "put_value must keep owned Key and owned Value outer formals (engine-crate store.wj). Got:\n{rs}"
+        put.contains("fn put_value(&mut self, key: Key, value: Value)"),
+        "put_value: owned key and value. Got:\n{rs}"
     );
     assert!(
-        rs.contains("self.apply_patch_put(")
-            && (rs.contains("apply_patch_put(&key") || rs.contains("apply_patch_put(key, &value"))
-            && !rs.contains("apply_patch_put(key.clone(), value.clone())"),
-        "apply_patch_put must borrow after forward-ref guard, not clone both args. Got:\n{rs}"
+        put.contains("self.apply_patch_put(key, value)") && put.contains("self.hot.put_value(key, value)"),
+        "put_value: key and value move in both arms. Got:\n{put}"
+    );
+    let patch_put = body("apply_patch_put");
+    assert!(
+        patch_put.contains("fn apply_patch_put(&mut self, key: Key, value: Value)"),
+        "apply_patch_put: owned key and value. Got:\n{rs}"
     );
     assert!(
-        (rs.contains("self.apply_patch_delete(key)")
-            || rs.contains("self.apply_patch_delete(key.clone())"))
-            && !rs.contains("self.apply_patch_delete(&key)"),
-        "apply_patch_delete must pass owned Key, not &key. Got:\n{rs}"
+        !put.contains(".clone()") && !patch_put.contains("key.clone()") && !patch_put.contains("value.clone()"),
+        "no copy of key or value on any path. Got:\n{put}\n{patch_put}"
     );
+    // `delete_key` stores its key on one path (`apply_patch_delete`) and only reads it on the other
+    // (`HotPart::delete_key`): the formal is owned, it moves into the owned formal and lends to the read-only one.
+    let delete = body("delete_key");
+    assert!(delete.contains("fn delete_key(&mut self, key: Key)"), "delete_key: owned key. Got:\n{rs}");
     assert!(
-        rs.contains("pub fn apply_patch_delete(") && rs.contains("key: Key"),
-        "apply_patch_delete must emit owned Key formal. Got:\n{rs}"
+        delete.contains("self.apply_patch_delete(key)") && delete.contains("self.hot.delete_key(&key)"),
+        "delete_key: moves into the stored formal, lends to the read-only one. Got:\n{delete}"
+    );
+    assert!(!delete.contains(".clone()"), "delete_key: no copy. Got:\n{delete}");
+    assert!(
+        body("apply_patch_delete").contains("fn apply_patch_delete(&mut self, key: Key)"),
+        "apply_patch_delete: owned key. Got:\n{rs}"
     );
 }
 

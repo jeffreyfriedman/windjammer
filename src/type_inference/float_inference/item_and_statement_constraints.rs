@@ -71,48 +71,12 @@ impl FloatInference {
             Item::Const {
                 name, type_, value, ..
             } => {
-                self.collect_expression_constraints(value, None);
-                if let Some(float_ty) = self.extract_float_type(type_) {
-                    let expr_id = self.get_expr_id(value);
-                    match float_ty {
-                        FloatType::F32 => {
-                            self.constraints.push(Constraint::MustBeF32(
-                                expr_id,
-                                format!("const {} is f32", name),
-                            ));
-                        }
-                        FloatType::F64 => {
-                            self.constraints.push(Constraint::MustBeF64(
-                                expr_id,
-                                format!("const {} is f64", name),
-                            ));
-                        }
-                        FloatType::Unknown => {}
-                    }
-                }
+                self.constrain_declared_initializer(value, type_, "const", name);
             }
             Item::Static {
                 name, type_, value, ..
             } => {
-                self.collect_expression_constraints(value, None);
-                if let Some(float_ty) = self.extract_float_type(type_) {
-                    let expr_id = self.get_expr_id(value);
-                    match float_ty {
-                        FloatType::F32 => {
-                            self.constraints.push(Constraint::MustBeF32(
-                                expr_id,
-                                format!("static {} is f32", name),
-                            ));
-                        }
-                        FloatType::F64 => {
-                            self.constraints.push(Constraint::MustBeF64(
-                                expr_id,
-                                format!("static {} is f64", name),
-                            ));
-                        }
-                        FloatType::Unknown => {}
-                    }
-                }
+                self.constrain_declared_initializer(value, type_, "static", name);
             }
             Item::Mod { name, items, .. } => {
                 self.current_file_module_path.push(name.clone());
@@ -190,25 +154,15 @@ impl FloatInference {
                         self.var_types.insert(var_name.clone(), inferred_ty);
                     }
 
-                    // TDD FIX: Constrain value expression to match explicit type annotation
-                    if let Some(float_ty) = explicit_type {
-                        let expr_id = self.get_expr_id(value);
-                        match float_ty {
-                            FloatType::F32 => {
-                                self.constraints.push(Constraint::MustBeF32(
-                                    expr_id,
-                                    format!("let {} has explicit type f32", var_name),
-                                ));
-                            }
-                            FloatType::F64 => {
-                                self.constraints.push(Constraint::MustBeF64(
-                                    expr_id,
-                                    format!("let {} has explicit type f64", var_name),
-                                ));
-                            }
-                            FloatType::Unknown => {
-                                // No constraint needed
-                            }
+                    // TDD FIX: Constrain value expression to match explicit type annotation, element by
+                    // element for tuple, array and `vec!` literals (`let p: Pair<f32> = (0.5, 1.5)`).
+                    if explicit_type.is_some() {
+                        if let Some(ty) = type_ {
+                            self.constrain_value_to_declared(
+                                value,
+                                ty,
+                                &format!("let {}", var_name),
+                            );
                         }
                     }
                 }
@@ -408,7 +362,116 @@ impl FloatInference {
                     }
                 }
             }
+            Statement::Const {
+                name, type_, value, ..
+            } => {
+                self.constrain_declared_initializer(value, type_, "const", name);
+                self.var_types.insert(name.clone(), type_.clone());
+            }
+            Statement::Static {
+                name, type_, value, ..
+            } => {
+                self.constrain_declared_initializer(value, type_, "static", name);
+                self.var_types.insert(name.clone(), type_.clone());
+            }
             _other => {}
+        }
+    }
+
+    /// A `const` or `static` initializer takes the float width of its declared type. The declared type is read
+    /// through `extract_float_type`, the same alias-resolving helper every other declared position uses, so
+    /// `type Speed = f32; const RATE: Speed = 0.5` yields `0.5_f32` (item or statement position alike).
+    fn constrain_declared_initializer<'ast>(
+        &mut self,
+        value: &Expression<'ast>,
+        declared: &Type,
+        kind: &str,
+        name: &str,
+    ) {
+        self.collect_expression_constraints(value, None);
+        self.constrain_value_to_declared(value, declared, &format!("{} {}", kind, name));
+    }
+
+    /// Constrain `value` to the float widths of its declared type. The declared type is expanded through aliases once
+    /// (generic substitution included, so `Pair<f32>` with `type Pair<T> = (T, T)` is `(f32, f32)`), then walked
+    /// alongside the value: a tuple literal constrains each element against the matching element type and an array or
+    /// `vec!` literal constrains each element against the element type, recursively. Without the walk the width lands
+    /// only on the tuple as a whole, and no rule carries it from a tuple to its elements.
+    fn constrain_value_to_declared<'ast>(
+        &mut self,
+        value: &Expression<'ast>,
+        declared: &Type,
+        what: &str,
+    ) {
+        let scope = crate::ir::constraint_gen::AliasScope {
+            module: &self.current_file_module_path,
+            imports: &self.alias_imports,
+        };
+        let expanded =
+            crate::ir::constraint_gen::expand_aliases(declared, &self.type_aliases, scope);
+        self.constrain_to_expanded(value, &expanded, what);
+    }
+
+    fn constrain_to_expanded<'ast>(
+        &mut self,
+        value: &Expression<'ast>,
+        expanded: &Type,
+        what: &str,
+    ) {
+        if let Some(float_ty) = Self::float_type_of_expanded(expanded) {
+            let expr_id = self.get_expr_id(value);
+            match float_ty {
+                FloatType::F32 => self
+                    .constraints
+                    .push(Constraint::MustBeF32(expr_id, format!("{} is f32", what))),
+                FloatType::F64 => self
+                    .constraints
+                    .push(Constraint::MustBeF64(expr_id, format!("{} is f64", what))),
+                FloatType::Unknown => {}
+            }
+        }
+        let element_type = match expanded {
+            Type::Array(inner, _) | Type::Vec(inner) => Some(&**inner),
+            Type::Parameterized(n, args)
+                if crate::type_inference::generic_type_base_name(n) == "Vec" && args.len() == 1 =>
+            {
+                Some(&args[0])
+            }
+            _ => None,
+        };
+        match (value, expanded) {
+            (Expression::Tuple { elements, .. }, Type::Tuple(types))
+                if elements.len() == types.len() =>
+            {
+                for (i, (elem, elem_ty)) in elements.iter().zip(types.iter()).enumerate() {
+                    self.constrain_to_expanded(elem, elem_ty, &format!("{} element {}", what, i));
+                }
+            }
+            (Expression::Array { elements, .. }, _) => {
+                if let Some(elem_ty) = element_type {
+                    for elem in elements.iter() {
+                        self.constrain_to_expanded(elem, elem_ty, &format!("{} element", what));
+                    }
+                }
+            }
+            (
+                Expression::MacroInvocation {
+                    name,
+                    args,
+                    is_repeat,
+                    ..
+                },
+                _,
+            ) if name == "vec" => {
+                if let Some(elem_ty) = element_type {
+                    // `vec![x; n]`: only the first argument is an element; the second is the count.
+                    let count = if *is_repeat { 1 } else { args.len() };
+                    for arg in args.iter().take(count) {
+                        self.constrain_to_expanded(arg, elem_ty, &format!("{} element", what));
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }

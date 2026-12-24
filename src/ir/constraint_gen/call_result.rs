@@ -14,7 +14,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     ) {
         if let Some(sig) = sig {
             if let Some(ret) = sig.return_type.as_ref() {
-                let base = parser_type_to_base_type(ret);
+                let base = self.declared_base(ret);
                 if numeric::is_self_type(ret) {
                     // A signature that returns `Self` (`Vec::to_vec`, `Vec::clone`) returns the receiver's own type:
                     // the result is the receiver's variable, never a type literally named `Self` (which would

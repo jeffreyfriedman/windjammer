@@ -19,10 +19,10 @@ mod integration_test_helpers;
 
 use integration_test_helpers::MultiFileTest;
 
-// ── gate-a: FFI Vec return → &Vec formal at struct ctor ─────────────────────────────
+// ── gate-a: FFI Vec return moves into the stored formal of a constructor ──────────
 
 #[test]
-fn path_bytes_ffi_vec_return_borrowed_at_from_bytes() {
+fn path_bytes_ffi_vec_return_moved_into_stored_formal() {
     let mut test = MultiFileTest::new();
     test.add_file(
         "wal/ffi.wj",
@@ -80,14 +80,19 @@ pub fn run() {
     let seg = map.get("wal/segment.rs").expect("wal/segment.rs");
     eprintln!("SEGMENT:\n{seg}");
     let rs = map.get("wal/writer.rs").expect("wal/writer.rs");
+    // ADR-0051 D1/D2: `from_bytes` stores `bytes` (OWN-STORED), so its formal is owned; the FFI result is an owned
+    // local whose last use is this call, so it moves (MOVE-LAST-USE): no borrow, no copy.
     assert!(
-        rs.contains("from_bytes(&snapshot)")
-            || rs.contains("from_bytes(& snapshot)"),
-        "gate-a: FFI Vec snapshot must borrow at from_bytes(&Vec) call site. Got:\n{rs}"
+        seg.contains("pub fn from_bytes(bytes: Vec<u8>)"),
+        "gate-a: a stored formal is owned. Got:\n{seg}"
     );
     assert!(
-        !rs.contains("from_bytes(snapshot)") || rs.contains("&snapshot"),
-        "gate-a: must not move owned snapshot into &Vec formal. Got:\n{rs}"
+        rs.contains("WalSegment::from_bytes(snapshot)"),
+        "gate-a: the FFI result moves into the owned formal at its last use. Got:\n{rs}"
+    );
+    assert!(
+        !rs.contains("&snapshot") && !rs.contains("snapshot.clone()"),
+        "gate-a: neither a borrow nor a copy of the snapshot. Got:\n{rs}"
     );
 }
 
@@ -240,10 +245,10 @@ pub fn run() {
     );
 }
 
-// ── gate-d: append_put params → &Vec at WalRecord::put ───────────────────────────────
+// ── gate-d: append_put params move into the stored formals of WalRecord::put ───────────────────────────────
 
 #[test]
-fn path_bytes_segment_append_put_borrows_key_value_params() {
+fn path_bytes_segment_append_put_moves_stored_key_value() {
     let mut test = MultiFileTest::new();
     test.add_file(
         "wal/lsn.wj",
@@ -311,25 +316,26 @@ pub fn run() {
 
     let map = test.compile().expect("compile");
     let rs = map.get("wal/segment.rs").expect("wal/segment.rs");
-    let put_call = rs.contains("WalRecord::put(");
-    let borrows_key = rs.contains("&key") || rs.contains("& key");
-    let forwards_ref_key = rs.contains("key: &Vec") && rs.contains(", key,") || rs.contains(", key)");
+    // ADR-0051 D1: `WalRecord::put` stores both vectors, so its formals are owned (OWN-STORED); `append_put`
+    // passes its own parameters on to them, so they are owned too (OWN-CALL-FORMAL) and move at their last use.
     assert!(
-        put_call && (borrows_key || forwards_ref_key),
-        "gate-d: append_put must borrow key at WalRecord::put call. Got:\n{rs}"
+        rs.contains("pub fn append_put(&self, key: Vec<u8>, value: Vec<u8>) -> Lsn"),
+        "gate-d: formals forwarded to stored formals are owned; the receiver only reads. Got:\n{rs}"
     );
-    let borrows_value = rs.contains("&value") || rs.contains("& value");
-    let forwards_ref_value = rs.contains("value: &Vec") && (rs.contains(", value)") || rs.contains(", value,"));
     assert!(
-        put_call && (borrows_value || forwards_ref_value),
-        "gate-d: append_put must borrow value at WalRecord::put call. Got:\n{rs}"
+        rs.contains("WalRecord::put(lsn, key, value)"),
+        "gate-d: key and value move into WalRecord::put. Got:\n{rs}"
+    );
+    assert!(
+        !rs.contains("&key") && !rs.contains("&value") && !rs.contains(".clone()"),
+        "gate-d: neither a borrow nor a copy. Got:\n{rs}"
     );
 }
 
-// ── gate-e: append_delete param → &Vec at WalRecord::delete ─────────────────────────
+// ── gate-e: append_delete param moves into the stored formal of WalRecord::delete ─────────────────────────
 
 #[test]
-fn path_bytes_segment_append_delete_borrows_key_param() {
+fn path_bytes_segment_append_delete_moves_stored_key() {
     let mut test = MultiFileTest::new();
     test.add_file(
         "wal/lsn.wj",
@@ -396,12 +402,18 @@ pub fn run() {
 
     let map = test.compile().expect("compile");
     let rs = map.get("wal/segment.rs").expect("wal/segment.rs");
-    let delete_call = rs.contains("WalRecord::delete(");
-    let borrows_key = rs.contains("&key") || rs.contains("& key");
-    let forwards_ref_key = rs.contains("key: &Vec") && (rs.contains(", key)") || rs.contains(", key,"));
+    // ADR-0051 D1: as gate-d, for one stored formal.
     assert!(
-        delete_call && (borrows_key || forwards_ref_key),
-        "gate-e: append_delete must borrow key at WalRecord::delete call. Got:\n{rs}"
+        rs.contains("pub fn append_delete(&self, key: Vec<u8>) -> Lsn"),
+        "gate-e: a formal forwarded to a stored formal is owned. Got:\n{rs}"
+    );
+    assert!(
+        rs.contains("WalRecord::delete(lsn, key)"),
+        "gate-e: key moves into WalRecord::delete. Got:\n{rs}"
+    );
+    assert!(
+        !rs.contains("&key") && !rs.contains(".clone()"),
+        "gate-e: neither a borrow nor a copy. Got:\n{rs}"
     );
 }
 
