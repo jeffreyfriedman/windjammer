@@ -1,6 +1,6 @@
 ---
 status: proposed
-last_verified: 5809fb56e863
+last_verified: 43c7729091b8
 ---
 # ADR-0024: `wj run --watch` and hot reload of function bodies
 

@@ -1,6 +1,6 @@
 ---
 status: accepted
-last_verified: 203e43d114c9
+last_verified: d564ce7ccfa2
 ---
 # ADR-0004: Concurrency surface
 

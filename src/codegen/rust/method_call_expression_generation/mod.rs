@@ -32,10 +32,7 @@ impl<'ast> CodeGenerator<'ast> {
         // `h.run(x)` / `(h.run)(x)` where `run` is a callable field and the struct declares no method `run`
         if type_args.is_none()
             && self.calls_callable_field(object, method) {
-                let obj = self.generate_expression(object);
-                let mut args: Vec<String> = arguments.iter().map(|(_, a)| self.generate_expression(a)).collect();
-                self.evaluate_lent_reads_first(arguments, &mut args, |_, _| false);
-                return format!("({obj}.{method})({})", args.join(", "));
+                return self.callable_field_call(object, method, arguments);
             }
         // WJ-LANG-04: `.string()` is the idiomatic Windjammer alias for string conversion.
         let method = if method == "string" {

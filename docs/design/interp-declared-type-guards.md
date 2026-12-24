@@ -1,6 +1,6 @@
 ---
 status: proposal
-last_verified: 6d8565486439
+last_verified: b4909b4468da
 ---
 # Interpreter fast paths: guards decided by name, and what replaces them
 

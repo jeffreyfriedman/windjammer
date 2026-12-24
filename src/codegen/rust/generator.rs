@@ -114,6 +114,8 @@ pub struct CodeGenerator<'ast> {
     pub(crate) trivial_copy_field_accessors: std::collections::HashSet<String>,
     /// Generic type parameter names from the current impl block (for per-method where clauses).
     pub(crate) current_impl_generic_type_params: Vec<String>,
+    /// The bounds the current `impl` block declares itself (`impl<T: Eq> ..`, its `where` clause), `(param, traits)`.
+    pub(crate) current_impl_declared_bounds: Vec<(String, Vec<String>)>,
     pub(crate) in_impl_block: bool, // true if currently generating code for an impl block
     // USIZE DETECTION: Track which struct fields have type usize (for auto-casting)
     pub(crate) usize_struct_fields:
@@ -511,6 +513,7 @@ impl<'ast> CodeGenerator<'ast> {
             current_impl_consuming_self_methods: std::collections::HashSet::new(),
             trivial_copy_field_accessors: std::collections::HashSet::new(),
             current_impl_generic_type_params: Vec::new(),
+            current_impl_declared_bounds: Vec::new(),
             in_impl_block: false,
             usize_struct_fields: std::collections::HashMap::new(),
             method_return_types: std::collections::HashMap::new(),

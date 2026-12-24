@@ -1,6 +1,6 @@
 ---
 status: current
-last_verified: 3406ef05bb35
+last_verified: 42c4c32fcb9b
 ---
 # Surface syntax guide (ADR-0014 Phase 1)
 

@@ -129,6 +129,43 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// The call `(object.field)(args)` of a callable field. An argument that is an index expression is a value
+    /// moved out of the collection: the callable's declared formal takes it by value (`fn(Item)`), so it is
+    /// generated as an owned value (cloned unless `Copy`); a formal declared as a reference or text keeps the borrow.
+    pub(in crate::codegen::rust) fn callable_field_call(
+        &mut self,
+        object: &Expression<'ast>,
+        field: &str,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+    ) -> String {
+        let formals: Vec<Type> = match self.declared_field_type(object, field) {
+            Some(Type::FunctionPointer { params, .. }) | Some(Type::ClosureTrait { params, .. }) => params,
+            Some(Type::Parameterized(_, args)) => match args.as_slice() {
+                [Type::ClosureTrait { params, .. }] => params.clone(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
+        let obj = self.generate_expression(object);
+        let mut args: Vec<String> = Vec::new();
+        for (i, (_, a)) in arguments.iter().enumerate() {
+            // An element moved out of a collection into a by-value formal is generated in an owned value context,
+            // as every other owned slot is: `generate_index` clones it unless its type is `Copy`.
+            let by_value = matches!(a, Expression::Index { .. })
+                && formals.get(i).is_some_and(|f| {
+                    !matches!(f, Type::Reference(_) | Type::MutableReference(_))
+                        && !crate::codegen::rust::types::is_windjammer_text_type(f)
+                });
+            let prev_owned = self.in_owned_value_context;
+            self.in_owned_value_context |= by_value;
+            let text = self.generate_expression(a);
+            self.in_owned_value_context = prev_owned;
+            args.push(text);
+        }
+        self.evaluate_lent_reads_first(arguments, &mut args, |_, _| false);
+        format!("({obj}.{field})({})", args.join(", "))
+    }
+
     /// `(h.run)(x)`: `h`'s struct declares a callable field `run` and no method `run`.
     pub(in crate::codegen::rust) fn calls_callable_field(&self, object: &Expression<'ast>, field: &str) -> bool {
         if !self.declared_field_type(object, field).is_some_and(|t| is_callable_type(&t) || holds_boxed_callable(&t)) {

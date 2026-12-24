@@ -43,13 +43,7 @@ impl<'ast> CodeGenerator<'ast> {
             }
             // `(h.run)(x)`: the field holds a callable and the struct declares no method `run`
             if self.calls_callable_field(call_obj, call_method) {
-                let obj = self.generate_expression(call_obj);
-                let mut args: Vec<String> = arguments
-                    .iter()
-                    .map(|(_, a)| self.generate_expression(a))
-                    .collect();
-                self.evaluate_lent_reads_first(arguments, &mut args, |_, _| false);
-                return format!("({obj}.{call_method})({})", args.join(", "));
+                return self.callable_field_call(call_obj, call_method, arguments);
             }
             return trait_call_generation::generate_call_on_field_access(
                 self,
