@@ -18,7 +18,7 @@ set -euo pipefail
 
 PUBLISHED=(wj-gpu-worker windjammer windjammer-runtime windjammer-lsp windjammer-mcp)
 # Workspace members that are not published. A new member must be put in one of the two lists.
-NOT_PUBLISHED=(wj_gpu)
+NOT_PUBLISHED=(wj_gpu wj-lane-kernel)
 INDEX=https://index.crates.io
 
 die() { echo "publish_crates: $*" >&2; exit 1; }
@@ -121,7 +121,7 @@ EOS
 set -euo pipefail
 if [ "$1" = metadata ]; then
     printf '{"packages":['
-    for m in ${MEMBERS:-windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu wj-gpu-worker}; do
+    for m in ${MEMBERS:-windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu wj-gpu-worker wj-lane-kernel}; do
         printf '{"name":"%s","version":"0.50.0","id":"path+file:///w#%s@0.50.0","dependencies":[{"name":"serde","source":null}]},' "$m" "$m"
     done
     printf '{}]}\n'; exit 0
@@ -134,7 +134,7 @@ while [ $# -gt 0 ]; do
     case $1 in --dry-run) dry=1; shift ;; --exclude) excluded+="$2 "; shift 2 ;; *) echo "stand-in cargo: $1" >&2; exit 2 ;; esac
 done
 todo=()
-for c in wj-gpu-worker windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj_gpu; do
+for c in wj-gpu-worker windjammer windjammer-lsp windjammer-mcp windjammer-runtime wj-lane-kernel wj_gpu; do
     case $excluded in *" $c "*) ;; *) todo+=("$c") ;; esac
 done
 for c in "${todo[@]}"; do
@@ -194,9 +194,9 @@ EOS
     fresh; script UPLOADS=0 -- publish && got=0 || got=$?
     expect "a failing cargo fails the script" "$got" 101
     fresh; have 0.50.0 wj-gpu-worker; script -- dry-run || true
-    expect "a dry run leaves out what is there" "$(cat "$d/w/calls")" "publish --workspace --allow-dirty --dry-run --exclude wj-gpu-worker --exclude wj_gpu"
+    expect "a dry run leaves out what is there" "$(cat "$d/w/calls")" "publish --workspace --allow-dirty --dry-run --exclude wj-gpu-worker --exclude wj-lane-kernel --exclude wj_gpu"
     fresh; have 0.50.0 wj-gpu-worker; script CURL_FAILS=1 -- dry-run --all || true
-    expect "a dry run of all crates does not ask the index" "$(cat "$d/w/calls") $(uploads)" "publish --workspace --allow-dirty --dry-run --exclude wj_gpu "
+    expect "a dry run of all crates does not ask the index" "$(cat "$d/w/calls") $(uploads)" "publish --workspace --allow-dirty --dry-run --exclude wj-lane-kernel --exclude wj_gpu "
 
     fresh; refused "no network" "cannot read the index entry" CURL_FAILS=1 -- publish
     fresh; refused "the index answers 503" "the index answered 503" CURL_CODE=503 -- publish
