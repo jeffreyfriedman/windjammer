@@ -26,6 +26,36 @@ fn mtime(p: &PathBuf) -> Option<(SystemTime, u64)> {
     Some((m.modified().ok()?, m.len()))
 }
 
+/// What the watcher saw of a file: its modification time and length.
+type Stamp = Option<(SystemTime, u64)>;
+
+/// Reports a change of a file only once the file has stopped changing: a stamp that differs from the last reported
+/// one is reported when two polls in a row return it. An editor or `fs::write` truncates the file and then writes
+/// it, so a poll can land between the two steps (empty or partial text, and the next stamp follows within
+/// microseconds); reporting that stamp made the safe point read the half-written file (a Linux-only flake of
+/// `hot_reload_swaps_a_body_and_keeps_state`). The cost is one poll interval of latency.
+struct Settle {
+    reported: Stamp,
+    seen: Stamp,
+}
+
+impl Settle {
+    fn new(now: Stamp) -> Self {
+        Settle { reported: now, seen: now }
+    }
+
+    /// One poll: `true` when the file has a new stamp that held for two polls.
+    fn poll(&mut self, now: Stamp) -> bool {
+        let steady = now == self.seen;
+        self.seen = now;
+        if steady && now != self.reported {
+            self.reported = now;
+            return true;
+        }
+        false
+    }
+}
+
 /// Text that must stay equal for a body swap to be safe: parameters (names, types, ownership) and return type.
 fn sig(name: &str, params: &[crate::parser::Parameter<'_>], ret: Option<&crate::parser::Type>, is_async: bool) -> String {
     let ps: Vec<String> = params.iter().map(|p| format!("{}:{:?}:{:?}", p.name, p.type_, p.ownership)).collect();
@@ -69,8 +99,9 @@ impl Interpreter {
         // The baseline is taken here, not in the watcher thread: the thread may first run long after this returns,
         // and an edit made in between would become its baseline and never be seen. Taken before the sources are
         // read for `shapes`, so an edit during that read is reported too.
-        let mut last: Vec<Option<(SystemTime, u64)>> = files.iter().map(mtime).collect();
-        let shapes = files
+        let mut watch = Watch::new(files);
+        let shapes = watch
+            .files
             .iter()
             .filter_map(|f| {
                 let src = std::fs::read_to_string(f).ok()?;
@@ -84,13 +115,9 @@ impl Interpreter {
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_millis(20));
-                for (i, f) in files.iter().enumerate() {
-                    let now = mtime(f);
-                    if now != last[i] {
-                        last[i] = now;
-                        c.lock().unwrap().push(f.clone());
-                        p.store(true, Ordering::Release);
-                    }
+                for f in watch.poll() {
+                    c.lock().unwrap().push(f);
+                    p.store(true, Ordering::Release);
                 }
             }
         });
@@ -156,6 +183,89 @@ impl Interpreter {
             eprintln!("[wj hot] {}: signatures or types changed; bodies swapped where shapes match, restart (`wj run --watch`) to apply the rest", file.display());
         }
         eprintln!("[wj hot] reloaded {} function(s) from {}", swapped, file.display());
+    }
+}
+
+/// The watcher thread's state, one poll at a time (the thread calls `poll` every 20 ms; the tests call it by hand).
+struct Watch {
+    files: Vec<PathBuf>,
+    settle: Vec<Settle>,
+}
+
+impl Watch {
+    fn new(files: Vec<PathBuf>) -> Self {
+        let settle = files.iter().map(|f| Settle::new(mtime(f))).collect();
+        Watch { files, settle }
+    }
+
+    /// The files whose change has settled since the last poll.
+    fn poll(&mut self) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for (f, s) in self.files.iter().zip(self.settle.iter_mut()) {
+            if s.poll(mtime(f)) {
+                out.push(f.clone());
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod settle_tests {
+    use super::{Settle, Stamp};
+    use std::time::{Duration, SystemTime};
+
+    fn at(ms: u64, len: u64) -> Stamp {
+        Some((SystemTime::UNIX_EPOCH + Duration::from_millis(ms), len))
+    }
+
+    #[test]
+    fn an_untouched_file_is_never_reported() {
+        let mut s = Settle::new(at(1, 10));
+        assert!(!s.poll(at(1, 10)) && !s.poll(at(1, 10)));
+    }
+
+    #[test]
+    fn a_truncated_then_written_file_is_reported_once_with_its_final_stamp() {
+        let mut s = Settle::new(at(1, 10));
+        assert!(!s.poll(at(2, 0)), "the truncated file is a transient stamp, not yet reported");
+        assert!(!s.poll(at(3, 40)), "the written file is new again: wait for it to hold");
+        assert!(s.poll(at(3, 40)), "held for two polls: reported");
+        assert!(!s.poll(at(3, 40)), "and only once");
+    }
+
+    #[test]
+    fn a_change_that_holds_is_reported_after_one_more_poll() {
+        let mut s = Settle::new(at(1, 10));
+        assert!(!s.poll(at(2, 12)));
+        assert!(s.poll(at(2, 12)));
+    }
+
+    #[test]
+    fn a_file_restored_to_the_reported_stamp_is_not_a_change() {
+        let mut s = Settle::new(at(1, 10));
+        assert!(!s.poll(at(2, 0)));
+        assert!(!s.poll(at(1, 10)) && !s.poll(at(1, 10)));
+    }
+
+    /// The editor's way of saving, polled by hand: the file is truncated, a poll lands, then the text is written.
+    /// Nothing is reported for the empty file; the written file is reported exactly once, after it held for a poll.
+    #[test]
+    fn a_save_that_truncates_first_reports_one_change_and_never_the_empty_file() {
+        use super::Watch;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("step.wj");
+        std::fs::write(&f, "pub fn step(n: int) -> int {\n    n + 1\n}\n").unwrap();
+        let mut w = Watch::new(vec![f.clone()]);
+        assert!(w.poll().is_empty(), "nothing changed yet");
+        std::fs::write(&f, "").unwrap();
+        assert!(w.poll().is_empty(), "the truncated file is not reported");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "", "the poll saw the empty file");
+        std::fs::write(&f, "pub fn step(n: int) -> int {\n    n + 1000\n}\n").unwrap();
+        assert!(w.poll().is_empty(), "the new text is seen once: not yet reported");
+        assert_eq!(w.poll(), vec![f.clone()], "it held for a second poll: reported, with the text complete");
+        assert!(std::fs::read_to_string(&f).unwrap().contains("n + 1000"));
+        assert!(w.poll().is_empty(), "and only once");
     }
 }
 
