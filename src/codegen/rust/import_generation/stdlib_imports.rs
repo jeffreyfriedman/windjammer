@@ -3,6 +3,13 @@
 use crate::codegen::rust::CodeGenerator;
 
 impl CodeGenerator<'_> {
+    /// The lines of a `use std::..` item. A `pub use std::fs` re-exports the module; the runtime types imported along with
+    /// it stay private.
+    pub(super) fn generate_std_use(&self, full_path: &str, alias: Option<&str>, is_pub: bool) -> Option<String> {
+        let out = self.try_generate_std_import_use(full_path, alias)?;
+        Some(if is_pub && out.starts_with("use ") { format!("pub {out}") } else { out })
+    }
+
     /// If `full_path` is a Windjammer `std::` / `std.` import, returns the generated `use` line(s).
     /// Otherwise returns [`None`] so the caller can continue with other rules.
     pub(in crate::codegen::rust) fn try_generate_std_import_use(

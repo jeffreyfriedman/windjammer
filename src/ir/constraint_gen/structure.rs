@@ -666,8 +666,10 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         type_args: &[Type],
     ) {
         let Some(receiver) = self.surface_shape(object) else { return };
-        let Some(sig) = self.core_surface.and_then(|s| s.method_signature(&receiver, method, type_args)) else { return };
-        for (param, (_, arg)) in sig.params.iter().zip(arguments) {
+        let Some(surface) = self.core_surface else { return };
+        let declared = surface.method_signature(&receiver, method, type_args).map(|sig| sig.params);
+        let Some(params) = declared.or_else(|| surface.keyed_method_params(&receiver, method)) else { return };
+        for (param, (_, arg)) in params.iter().zip(arguments) {
             let (Type::FunctionPointer { params, .. }, Expression::Closure { .. }) = (param, arg) else { continue };
             let id = crate::ir::numeric_defaults::node_id(arg);
             for (i, t) in params.iter().enumerate() {

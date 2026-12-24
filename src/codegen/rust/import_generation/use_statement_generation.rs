@@ -86,7 +86,7 @@ impl CodeGenerator<'_> {
 
         // Handle stdlib imports FIRST (before glob handling)
         // This ensures std::ui::*, std::fs::*, etc. are properly skipped
-        if let Some(out) = self.try_generate_std_import_use(&full_path, alias) {
+        if let Some(out) = self.generate_std_use(&full_path, alias, is_pub) {
             return out;
         }
 
