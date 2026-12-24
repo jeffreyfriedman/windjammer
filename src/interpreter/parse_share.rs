@@ -15,6 +15,8 @@ pub struct ParseShare {
     hits: AtomicU64,
     misses: AtomicU64,
     mismatches: AtomicU64,
+    /// Test programs found with this share (`loader::TestProgram::find`): one per test file of a run.
+    programs: AtomicU64,
     /// Parse afresh on every hit and count a stored parse whose dump differs (the staleness gate).
     verify: bool,
 }
@@ -35,10 +37,18 @@ impl ParseShare {
     pub fn mismatches(&self) -> u64 {
         self.mismatches.load(Relaxed)
     }
+    /// How many times a test file's program was found (walked, read and parsed) with this share. A run finds it once
+    /// per test file, however many tests the file has (gate: tests/interpreter_test_load_count_test.rs).
+    pub fn programs_found(&self) -> u64 {
+        self.programs.load(Relaxed)
+    }
+    pub(super) fn note_program_found(&self) {
+        self.programs.fetch_add(1, Relaxed);
+    }
     /// The `[fast]` line of `WJ_JIT_DEBUG` for a test run.
     pub fn line(&self) -> String {
         let (h, m) = self.counts();
-        format!("[fast] parseshare hits {h} misses {m}")
+        format!("[fast] parseshare hits {h} misses {m} programs {}", self.programs_found())
     }
 
     /// The parse of `source` as `file` with `renames`: the shared one, or parsed and kept (a failure is not kept).

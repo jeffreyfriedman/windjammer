@@ -66,6 +66,9 @@ impl JitSwitches {
     }
 }
 
+/// Called with each test's result as soon as the test ends (`wj test --interpret` prints its line then).
+pub type Progress = Box<dyn FnMut(&TestResult) + Send>;
+
 /// What the tests of one run share (each `None`: every test does its own work, as before).
 #[derive(Clone, Default)]
 struct Shares {
@@ -77,6 +80,23 @@ struct Shares {
     fast: std::cell::RefCell<super::engine::FastHits>,
     /// `wj test --interpret --timeout`: the running test, watched by the timeout thread.
     watch: Option<Watch>,
+    /// The program of each test file, found once for the run (files do not change while it runs, as for `parse`).
+    /// `Arc`, not `Rc`, though one thread uses it: `Shares` is built by the caller and moved into the big-stack thread
+    /// (`with_big_stack` wants `Send`), and an `Rc` field would make it `!Send`.
+    programs: std::cell::RefCell<std::collections::HashMap<PathBuf, std::sync::Arc<super::loader::TestProgram>>>,
+}
+
+impl Shares {
+    /// The program `file`'s tests run in: found on the first of them, reused by the rest. A file whose program cannot
+    /// be found is asked again by each test (each reports the error).
+    fn test_program(&self, file: &Path) -> Result<std::sync::Arc<super::loader::TestProgram>, Box<RuntimeError>> {
+        if let Some(p) = self.programs.borrow().get(file) {
+            return Ok(p.clone());
+        }
+        let p = std::sync::Arc::new(super::loader::TestProgram::find(file, self.parse.as_deref())?);
+        self.programs.borrow_mut().insert(file.to_path_buf(), p.clone());
+        Ok(p)
+    }
 }
 use super::engine::Interpreter;
 
@@ -605,7 +625,7 @@ pub fn run_specs_simulated(specs: Vec<TestSpec>, sim: Option<SimRun>) -> Vec<Tes
 /// `run_specs_simulated` with the crate host for the project's Rust crate calls (ADR-0031): one host process
 /// serves every test of the run.
 pub fn run_specs_with(specs: Vec<TestSpec>, sim: Option<SimRun>, crates: Option<super::crate_host::CrateHost>, switches: JitSwitches) -> Vec<TestResult> {
-    run_specs_debugged(specs, sim, crates, switches, None)
+    run_specs_debugged(specs, sim, crates, switches, None, None)
 }
 
 /// `run_specs_with`, with `timeout`: a test still running after it stops the run, naming the test and its file
@@ -618,9 +638,10 @@ pub fn run_specs_watched(
     switches: JitSwitches,
     timeout: Option<std::time::Duration>,
     json: bool,
+    progress: Option<Progress>,
 ) -> (Vec<TestResult>, Option<super::test_watchdog::TimeoutReport>) {
     let watchdog = timeout.map(|t| super::test_watchdog::Watchdog::start(t, json));
-    let results = run_specs_debugged(specs, sim, crates, switches, watchdog.as_ref().map(|w| w.tracker()));
+    let results = run_specs_debugged(specs, sim, crates, switches, watchdog.as_ref().map(|w| w.tracker()), progress);
     let timed_out = watchdog.as_ref().and_then(|w| w.tracker().fired());
     (results, timed_out)
 }
@@ -632,11 +653,13 @@ fn run_specs_debugged(
     crates: Option<super::crate_host::CrateHost>,
     switches: JitSwitches,
     watch: Option<Watch>,
+    progress: Option<Progress>,
 ) -> Vec<TestResult> {
     let share = std::sync::Arc::new(WidthShare::new());
     let parse = std::sync::Arc::new(ParseShare::new());
     let debug = switches.jit_debug || crate::debug_env::enabled("WJ_JIT_DEBUG");
-    let (results, fast) = run_specs_core(specs, sim, crates, Some(share.clone()), Some(parse.clone()), switches, watch);
+    let shares = Shares { width: Some(share.clone()), parse: Some(parse.clone()), switches, watch, ..Default::default() };
+    let (results, fast) = run_specs_core(specs, sim, crates, shares, progress);
     if debug {
         eprintln!("{}", fast.line());
         eprintln!("{}", parse.line());
@@ -654,12 +677,9 @@ fn run_specs_core(
     specs: Vec<TestSpec>,
     sim: Option<SimRun>,
     crates: Option<super::crate_host::CrateHost>,
-    width: Option<std::sync::Arc<WidthShare>>,
-    parse: Option<std::sync::Arc<ParseShare>>,
-    switches: JitSwitches,
-    watch: Option<Watch>,
+    shares: Shares,
+    mut progress: Option<Progress>,
 ) -> (Vec<TestResult>, super::engine::FastHits) {
-    let shares = Shares { width, parse, switches, fast: Default::default(), watch };
     with_big_stack(move || {
         let crates = crates.map(std::rc::Rc::new);
         let share = &shares;
@@ -669,10 +689,17 @@ fn run_specs_core(
             if share.watch.as_ref().is_some_and(|w| w.fired().is_some()) {
                 break;
             }
-            results.push(match &sim {
+            let result = match &sim {
                 None => run_one_test(&spec, None, crates.as_ref(), share),
                 Some(s) => run_seeds(&spec, s, crates.as_ref(), share),
-            });
+            };
+            // a test the watchdog stopped is reported as the timeout, not as a result
+            if share.watch.as_ref().is_none_or(|w| w.fired().is_none()) {
+                if let Some(p) = progress.as_mut() {
+                    p(&result);
+                }
+            }
+            results.push(result);
         }
         let fast = *share.fast.borrow();
         (results, fast)
@@ -753,12 +780,12 @@ fn run_one_test(
     if let Some(h) = crates {
         it.attach_shared_crate_host(h.clone());
     }
-    let outcome = match it.load_test_program(&spec.file) {
+    let outcome = match share.test_program(&spec.file).and_then(|p| it.load_found_test_program(&p)) {
         Ok(mut path) => {
             path.extend(spec.mods.iter().cloned());
             it.run_test(&path, spec.assoc.as_deref(), &spec.name)
         }
-        Err(e) => Err(e),
+        Err(e) => Err(*e),
     };
     if let Some(w) = &share.watch {
         // the test ended: a watchdog that fired on it counts only if the test was stopped (`Tracker::end`)
@@ -820,9 +847,18 @@ pub fn report_tests(results: &[TestResult]) -> i32 {
 /// `report_tests`; `timed_out`: a test the `--timeout` watchdog stopped is not among `results` (the run printed its
 /// `TIMEOUT` line), and it counts as a failure: the summary never says `ok` for a run that did not finish.
 pub fn report_tests_timed_out(results: &[TestResult], timed_out: bool) -> i32 {
-    for r in results {
-        println!("test {}::{} ... {}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
-    }
+    results.iter().for_each(print_test_line);
+    summarize_tests(results, timed_out)
+}
+
+/// The line of one finished test.
+pub fn print_test_line(r: &TestResult) {
+    println!("test {}::{} ... {}", r.file.display(), r.name, if r.passed { "ok" } else { "FAILED" });
+}
+
+/// What `report_tests_timed_out` prints after the test lines: each failure's details and the summary; the exit code.
+/// A run that printed its test lines as the tests ended (`Progress`) prints only this.
+pub fn summarize_tests(results: &[TestResult], timed_out: bool) -> i32 {
     let failed: Vec<_> = results.iter().filter(|r| !r.passed).collect();
     for r in &failed {
         println!("\n---- {} ----\n{}", r.name, r.message);

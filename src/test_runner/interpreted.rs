@@ -15,7 +15,14 @@ use std::path::Path;
 /// The discovered tests as interpreter specs, filtered like the compiled run (a test is selected
 /// when its name or display path contains the filter).
 pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
-    let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<(std::path::PathBuf, usize, usize)>> = std::collections::HashMap::new();
+    // one cache for the run: each test file's program is walked once and each project analyzed once
+    specs_for_in(discovery, filter, &mut crate::check::durable_sites::SitesCache::new())
+}
+
+/// [`specs_for`] with the run's durable-sites cache passed in (the gate reads its counts afterwards:
+/// tests/durable_sites_cache_test.rs).
+pub(super) fn specs_for_in(discovery: &Discovery, filter: Option<&str>, cache: &mut crate::check::durable_sites::SitesCache) -> Vec<TestSpec> {
+    let mut sites: std::collections::HashMap<std::path::PathBuf, Vec<crate::check::durable_sites::Site>> = std::collections::HashMap::new();
     select_files(&discovery.files, filter)
         .into_iter()
         .flat_map(|f| f.tests.iter())
@@ -32,12 +39,12 @@ pub fn specs_for(discovery: &Discovery, filter: Option<&str>) -> Vec<TestSpec> {
                 TestScope::Assoc(ty) => Some(ty.clone()),
                 _ => None,
             },
-            durable_sites: sites.entry(t.file.clone()).or_insert_with(|| crate::check::durable_sites::discover(&t.file).unwrap_or_default()).clone(),
+            durable_sites: sites.entry(t.file.clone()).or_insert_with(|| cache.discover(&t.file).unwrap_or_default()).clone(),
         })
         .collect()
 }
 
-pub use super::test_api::discover_specs;
+pub use super::test_api::{discover_specs, discover_specs_counted};
 
 /// Entry point of `wj test --interpret`. Exits the process with the test status on failure. `crates`: the crate host
 /// for the project's Rust crate calls (ADR-0031), built by the caller (`cli::crate_host_build::host_for_path`). `switches`: the interpreter switches of `wj run`
@@ -88,8 +95,18 @@ pub fn run_interpreted(
         );
     }
     // what stops the compiled tests before code is generated stops the interpreted ones before any runs
+    if !json {
+        say(format!("checking {} test file(s) before running {} test(s)", distinct_files(&specs), specs.len()));
+    }
     crate::check::build_gates::stop_tests(specs.iter().map(|s| s.file.as_path()))?;
-    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json);
+    // text mode: each test's line is printed as the test ends, so a long run shows its progress
+    let progress: Option<crate::interpreter::runner::Progress> = (!json).then(|| {
+        Box::new(|r: &crate::interpreter::runner::TestResult| {
+            crate::interpreter::runner::print_test_line(r);
+            flush_stdout();
+        }) as crate::interpreter::runner::Progress
+    });
+    let (mut results, timed_out) = crate::interpreter::runner::run_specs_watched(specs, sim, crates, switches, timeout, json, progress);
     // the stopped test is reported as the timeout, not as an ordinary failure
     if let Some(t) = &timed_out {
         if results.last().is_some_and(|r| r.name == t.name && r.file == t.file && !r.passed) {
@@ -126,13 +143,29 @@ pub fn run_interpreted(
     if let Some(t) = &timed_out {
         println!("{}", t.line);
     }
-    let code = crate::interpreter::runner::report_tests_timed_out(&results, timed_out.is_some());
+    let code = crate::interpreter::runner::summarize_tests(&results, timed_out.is_some());
     if let Some(t) = &timed_out {
         eprintln!("{}", t.error);
         report_skipped(&skipped);
         std::process::exit(crate::interpreter::test_watchdog::TIMEOUT_EXIT);
     }
     finish(&skipped, code)
+}
+
+/// Print `line` on stdout now.
+fn say(line: String) {
+    println!("{line}");
+    flush_stdout();
+}
+
+fn flush_stdout() {
+    use std::io::Write;
+    // a closed stdout is the reader's choice; the run goes on
+    let _ = std::io::stdout().flush();
+}
+
+fn distinct_files(specs: &[TestSpec]) -> usize {
+    specs.iter().map(|s| &s.file).collect::<std::collections::HashSet<_>>().len()
 }
 
 /// Say that the run is incomplete when a file was skipped.

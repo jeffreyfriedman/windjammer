@@ -16,6 +16,8 @@ Every definition gets a `DefId`; every call expression resolves to a `Res`: `Def
 ## Pipeline (files)
 1. `collect.rs` - allocate defs, module scopes, impls, bodies.
 2. `lookup.rs`  - scope lookup (items, `use`, alias, glob, `pub use`, `crate/self/super`), impl linking. A glob of an external crate (`use std::*`) binds its members, never the extern prelude's roots (`std`, `core`, `alloc`); a type alias's members are its target's, an external target included (`type F = std::fs::File`: `F::open` is `std::fs::File::open`).
+   `lookup_walk.rs` - one walk of it: answers the lookups of an import cycle together and keeps the answers.
+   `lookup_alone.rs` - what a walk remembers of its own lookups when an answer depends on where it starts.
    `meanings.rs` - everything a path can mean, std included, for the std path check: a module's own names hide its globs, a glob brings in what every module it reaches has, and a std glob what std declares.
 3. `paths.rs`   - callee paths: `f`, `mod::f`, `Type::assoc`, `Self::assoc`, `Trait::m`, `Enum::V`.
 4. `walk.rs`    - walks bodies, tracks locals (shadowing), emits `CallResolution`s.

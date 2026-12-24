@@ -86,6 +86,28 @@ pub fn test_program_files(file: &Path, share: Option<&super::parse_share::ParseS
     Ok((super::project::parse_files(&sources, share)?, module_path, entry))
 }
 
+/// The files a test file runs in, its module path among them, and the project's dependencies: what
+/// [`Interpreter::load_found_test_program`] needs. Finding it walks, reads and parses the project, so a run over many
+/// tests finds it once per test file (`runner::Shares`), not once per test.
+#[derive(Clone)]
+pub struct TestProgram {
+    files: Vec<super::project::LoadedFile>,
+    module_path: Vec<String>,
+    deps: super::deps::Dependencies,
+    own_crate: Option<String>,
+}
+
+impl TestProgram {
+    pub fn find(file: &Path, share: Option<&super::parse_share::ParseShare>) -> Result<Self, Box<RuntimeError>> {
+        if let Some(s) = share {
+            s.note_program_found();
+        }
+        let (files, module_path, entry) = test_program_files(file, share).map_err(Box::new)?;
+        let deps = super::deps::dependency_sources(&entry, true, &files, share).map_err(Box::new)?;
+        Ok(Self { files, module_path, deps, own_crate: own_crate_of(&entry) })
+    }
+}
+
 /// The library name the package of `entry` is imported by (`module_system::project::own_lib_name`).
 fn own_crate_of(entry: &Path) -> Option<String> {
     crate::module_system::project::find_manifest_dir(entry).and_then(|root| crate::module_system::project::own_lib_name(&root))
@@ -106,13 +128,14 @@ impl Interpreter {
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)
     }
 
-    /// Load the program a test file runs in (see [`test_program_files`]); returns the file's module path.
-    pub fn load_test_program(&mut self, file: &Path) -> Result<Vec<String>, RuntimeError> {
-        let (files, module_path, entry) = test_program_files(file, self.parse_share.as_deref())?;
-        let deps = super::deps::dependency_sources(&entry, true, &files, self.parse_share.as_deref())?;
-        self.own_crate = own_crate_of(&entry);
-        self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)?;
-        Ok(module_path)
+    /// Load the program a test file runs in, found before (`TestProgram::find`, see [`test_program_files`]); returns
+    /// the test file's module path. A test run finds the program of each test file once and loads it into every
+    /// test's fresh interpreter.
+    pub fn load_found_test_program(&mut self, program: &TestProgram) -> Result<Vec<String>, Box<RuntimeError>> {
+        let deps = program.deps.clone();
+        self.own_crate = program.own_crate.clone();
+        self.load_sources_in(program.files.clone(), deps.windjammer, deps.rust, &deps.packages).map_err(Box::new)?;
+        Ok(program.module_path.clone())
     }
 
     fn module_search_dirs(&self, from: usize) -> Vec<PathBuf> {

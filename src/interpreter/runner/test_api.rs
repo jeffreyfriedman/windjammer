@@ -2,7 +2,7 @@
 //! docs/MODULE_MAP.toml `[library_api]`). A child of `runner`, so the one loop they wrap and the handle of its
 //! `--timeout` watchdog stay private to the runner: the handle is another type on wasm32, which has no clock.
 
-use super::{run_specs_core, JitSwitches, ParseShare, SimRun, TestResult, TestSpec, WidthShare};
+use super::{run_specs_core, ParseShare, SimRun, TestResult, TestSpec, WidthShare};
 
 /// `run_specs_with` with the literal widths shared through `share` (`None`: every test analyzes its own
 /// programs, as before). The share is the test runner's, passed to each test's interpreter (never a static).
@@ -23,14 +23,6 @@ pub fn run_specs_shared_with(
     width: Option<std::sync::Arc<WidthShare>>,
     parse: Option<std::sync::Arc<ParseShare>>,
 ) -> Vec<TestResult> {
-    run_specs_core(
-        specs,
-        sim,
-        crates,
-        width,
-        parse,
-        JitSwitches::default(),
-        None,
-    )
-    .0
+    let shares = super::Shares { width, parse, ..Default::default() };
+    run_specs_core(specs, sim, crates, shares, None).0
 }

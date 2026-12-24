@@ -10,6 +10,10 @@ whose private struct names are rewritten (`parse_files`, `src/interpreter/projec
 of the files is the same for every test of a run, so a package of N tests parsed each file about N times, and leaked
 each parse (`Box::leak`) for the life of the process.
 
+The tests of one file also share the program found for it (`runner::Shares::programs`,
+`loader::TestProgram`): the project is walked, read and parsed once per test file, so within a run this share is hit
+only when another test file asks for a file again (gate: tests/interpreter_test_load_count_test.rs).
+
 What a parse reads. `parse_source_renaming` is the lexer, the identifier renames, the parser and two gates
 (`arena_escape::gate`, `task_structure::gate`) applied to the result. Its inputs are the file's name, its text and the
 renames; the lexer, the parser and the gates hold no static, no thread-local and no counter (nothing in `src/parser`,

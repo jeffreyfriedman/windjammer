@@ -36,7 +36,7 @@ pub(super) fn module_paths(root: &Path, files: &[(&Path, &Program<'static>)]) ->
             out[i] = Some(Vec::new());
         }
     } else {
-        let walked: Result<_, std::convert::Infallible> = script_modules::walk(root, &start, script_modules::Reach::Build, |s| {
+        let walked: Result<_, std::convert::Infallible> = script_modules::walk(root, &start, script_modules::Reach::Build, &crate::module_system::fs_memo::FsMemo::new(), |s| {
             Ok(at(&s.file).map(|index| Placed { index, program: files[index].1 }))
         });
         let Ok(walked) = walked;

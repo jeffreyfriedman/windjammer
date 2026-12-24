@@ -7,6 +7,7 @@
 //! or a bare `use` naming a file beside the naming one), so the files checked contain every file that is compiled
 //! (gate: tests/script_module_checks_test.rs) as well as every file that is interpreted.
 
+use super::fs_memo::FsMemo;
 use super::project;
 use super::sources::SourceFile;
 use crate::parser::{Item, Program};
@@ -35,7 +36,7 @@ pub trait Walked {
 }
 
 /// The files reached from `entry` (first), each with its module path, loaded by `load` (`None`: not followed, left out).
-pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: impl FnMut(&SourceFile) -> Result<Option<T>, E>) -> Result<Vec<(SourceFile, T)>, E> {
+pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, memo: &FsMemo, mut load: impl FnMut(&SourceFile) -> Result<Option<T>, E>) -> Result<Vec<(SourceFile, T)>, E> {
     let first = SourceFile { module_path: start.module_path.clone(), file: entry.to_path_buf() };
     let mut out: Vec<(SourceFile, T)> = Vec::new();
     if let Some(t) = load(&first)? {
@@ -43,7 +44,7 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: i
     }
     let mut seen: HashSet<Vec<String>> = HashSet::from([start.module_path.clone()]);
     // canonical paths of the files placed so far: one `canonicalize` per file, not one per pair (O(n) not O(n²))
-    let mut placed: HashSet<PathBuf> = out.iter().map(|(s, _)| canon(&s.file)).collect();
+    let mut placed: HashSet<PathBuf> = out.iter().map(|(s, _)| memo.canon(&s.file)).collect();
     let (mut i, mut beside) = (0, 0);
     loop {
         while i < out.len() {
@@ -57,14 +58,14 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: i
                     if seen.contains(&prefix) {
                         continue;
                     }
-                    let Some(file) = start.roots.iter().find_map(|r| module_file(r, &prefix)) else {
+                    let Some(file) = start.roots.iter().find_map(|r| memo.module_file(r, &prefix)) else {
                         if start.roots.iter().any(|r| r.join(prefix.join("/")).is_dir()) {
                             continue; // a directory module without mod.wj: keep walking
                         }
                         break;
                     };
                     seen.insert(prefix.clone());
-                    let file_key = canon(&file);
+                    let file_key = memo.canon(&file);
                     let source = SourceFile { module_path: prefix, file };
                     if let Some(t) = load(&source)? {
                         placed.insert(file_key);
@@ -78,13 +79,13 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: i
             return Ok(out);
         }
         while beside < out.len() {
-            let found = files_beside(&out[beside].0.file, out[beside].1.items(), entry);
+            let found = files_beside(&out[beside].0.file, out[beside].1.items(), entry, memo);
             beside += 1;
             for file in found {
-                if !placed.insert(canon(&file)) {
+                if !placed.insert(memo.canon(&file)) {
                     continue;
                 }
-                let module_path = path_under(&start.roots, &file);
+                let module_path = path_under_in(&start.roots, &file, memo);
                 seen.insert(module_path.clone());
                 let source = SourceFile { module_path, file };
                 if let Some(t) = load(&source)? {
@@ -98,15 +99,21 @@ pub fn walk<T: Walked, E>(entry: &Path, start: &Start, reach: Reach, mut load: i
 /// Every file the program `entry` starts reaches, entry first.
 /// A file that does not parse is part of the program (its own parse error is reported); nothing is reached from it.
 pub fn reached_files(entry: &Path) -> Vec<SourceFile> {
+    reached_files_in(entry, &FsMemo::new())
+}
+
+/// [`reached_files`] with what `memo` already knows: a run over many entries of one source tree reads, parses and
+/// canonicalizes each file once.
+pub fn reached_files_in(entry: &Path, memo: &FsMemo) -> Vec<SourceFile> {
     let found: Result<_, std::convert::Infallible> = crate::quiet_panics::quietly(|| {
-        let start = start_of(entry, || std::fs::read_to_string(entry).is_ok_and(|t| declares_main(ParsedItems::parse(entry, t).items())));
-        walk(entry, &start, Reach::Build, |s| Ok(Some(ParsedItems::read(&s.file))))
+        let start = start_of_in(entry, memo, || declares_main(memo.whole(entry).items()));
+        walk(entry, &start, Reach::Build, memo, |s| Ok(Some(memo.items(&s.file))))
     });
     let Ok(found) = found;
     let mut out: Vec<SourceFile> = Vec::with_capacity(found.len());
     let mut kept: HashSet<PathBuf> = HashSet::with_capacity(found.len());
     for (s, _) in found {
-        if kept.insert(canon(&s.file)) {
+        if kept.insert(memo.canon(&s.file)) {
             out.push(s);
         }
     }
@@ -118,22 +125,27 @@ pub fn reached_files(entry: &Path) -> Vec<SourceFile> {
 /// A crate root and a script are the root of their module tree. A file of a package's source tree that starts no
 /// program is the module it is in the package, so the paths it names mean what they mean in a project build.
 pub fn start_of(entry: &Path, has_main: impl FnOnce() -> bool) -> Start {
+    start_of_in(entry, &FsMemo::new(), has_main)
+}
+
+/// [`start_of`] with what `memo` already knows.
+pub fn start_of_in(entry: &Path, memo: &FsMemo, has_main: impl FnOnce() -> bool) -> Start {
     let mut roots = project::entry_module_roots(entry);
     let mut add_first = |r: PathBuf| {
-        roots.retain(|x| !same_file(x, &r));
+        roots.retain(|x| !memo.same_file(x, &r));
         roots.insert(0, r);
     };
     let manifest = project::find_manifest_dir(entry);
     if project::is_crate_root_entry(entry) {
         let own = roots_first(entry);
         let source_root = project::source_root_for(entry, manifest.as_deref());
-        if !same_file(&own, &source_root) && !source_root.as_os_str().is_empty() {
+        if !memo.same_file(&own, &source_root) && !source_root.as_os_str().is_empty() {
             add_first(source_root);
         }
         return Start { module_path: Vec::new(), roots };
     }
     if let Some(source) = manifest.map(|p| package_source(&p)) {
-        let file = canon(entry);
+        let file = memo.canon(entry);
         if file.starts_with(&source) && !has_main() {
             let module_path = crate::resolve::module_path_from_file(&source, &file);
             add_first(source);
@@ -160,7 +172,12 @@ impl ParsedItems {
         }
     }
 
-    fn parse(file: &Path, text: String) -> Self {
+    /// A file with no items (one that cannot be read).
+    pub(super) fn empty() -> Self {
+        Self(None)
+    }
+
+    pub(super) fn parse(file: &Path, text: String) -> Self {
         let name = file.to_string_lossy().to_string();
         // the front end may panic on text it cannot read; the file's own check reports it
         let parsed = std::panic::catch_unwind(move || {
@@ -208,46 +225,32 @@ fn roots_first(entry: &Path) -> PathBuf {
     entry.parent().filter(|d| !d.as_os_str().is_empty()).map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
 }
 
-pub(crate) fn canon(p: &Path) -> PathBuf {
-    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
-}
-
-pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    a == b || canon(a) == canon(b)
-}
-
-/// The module path of `file` under the innermost of `roots` that holds it.
+/// The module path of `file` under the innermost of `roots` that holds it. The one-shot form: its memo lives for
+/// this call only (a run over many files passes its own to [`path_under_in`]); a memo kept in a static would answer
+/// from before a file changed.
 pub fn path_under(roots: &[PathBuf], file: &Path) -> Vec<String> {
-    let file = canon(file);
-    let base = roots.iter().map(|r| canon(r)).filter(|r| file.starts_with(r)).max_by_key(|r| r.components().count());
+    path_under_in(roots, file, &FsMemo::new())
+}
+
+/// [`path_under`] with what `memo` already knows.
+pub fn path_under_in(roots: &[PathBuf], file: &Path, memo: &FsMemo) -> Vec<String> {
+    let file = memo.canon(file);
+    let base = roots.iter().map(|r| memo.canon(r)).filter(|r| file.starts_with(r)).max_by_key(|r| r.components().count());
     match base {
         Some(b) => crate::resolve::module_path_from_file(&b, &file),
         None => file.file_stem().map(|s| vec![s.to_string_lossy().to_string()]).unwrap_or_default(),
     }
 }
 
+/// The file of module `path` under `root`. The one-shot form, like [`path_under`]: a throwaway memo per call, on
+/// purpose (callers that ask many times hold an `FsMemo` and call its `module_file`).
 pub(crate) fn module_file(root: &Path, path: &[String]) -> Option<PathBuf> {
-    let rel = path.join("/");
-    [root.join(format!("{}.wj", rel)), root.join(&rel).join("mod.wj")].into_iter().find(|p| p.is_file() && spelled_so(root, p))
-}
-
-/// Whether the directories hold `file` under exactly this spelling below `root`: on a file system that ignores case,
-/// `use domain::Hub` (an item) must not find the module `domain/hub.wj`.
-fn spelled_so(root: &Path, file: &Path) -> bool {
-    let mut dir = root.to_path_buf();
-    file.strip_prefix(root).is_ok_and(|rel| {
-        rel.components().all(|c| {
-            let listed = std::fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { &dir })
-                .is_ok_and(|names| names.flatten().any(|e| e.file_name() == c.as_os_str()));
-            dir.push(c);
-            listed
-        })
-    })
+    FsMemo::new().module_file(root, path)
 }
 
 /// The files beside `file` (and beside the entry) that a single-file build reads for its `mod name` and
 /// `use name::..` items (`compiler::lone_script_modules`, `sources::with_sibling_imports`).
-fn files_beside(file: &Path, items: &[Item<'_>], entry: &Path) -> Vec<PathBuf> {
+fn files_beside(file: &Path, items: &[Item<'_>], entry: &Path, memo: &FsMemo) -> Vec<PathBuf> {
     let dir = file.parent().unwrap_or(Path::new("."));
     let children = if file.file_stem().is_some_and(|s| s == "mod") { dir.to_path_buf() } else { dir.join(file.file_stem().unwrap_or_default()) };
     let mut out = Vec::new();
@@ -255,13 +258,13 @@ fn files_beside(file: &Path, items: &[Item<'_>], entry: &Path) -> Vec<PathBuf> {
     for item in items {
         match item {
             Item::Mod { name, items, .. } if items.is_empty() => {
-                add(project::module_file_in(dir, name).filter(|f| f.as_path() != file).or_else(|| project::module_file_in(&children, name)));
+                add(memo.module_file_in(dir, name).filter(|f| f.as_path() != file).or_else(|| memo.module_file_in(&children, name)));
             }
             Item::Use { path, .. } => {
                 let joined = path.join("::");
                 let head = joined.split("::").next().unwrap_or("");
                 if !head.is_empty() && !is_std(head) {
-                    add(project::module_file_in(&roots_first(entry), head));
+                    add(memo.module_file_in(&roots_first(entry), head));
                 }
             }
             _ => {}

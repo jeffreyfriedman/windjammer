@@ -71,7 +71,7 @@ impl Collected<'_> {
     /// `lookup_in_module` with the implicit rule off.
     fn lookup_explicit(&self, module: DefId, name: &str, ns: Ns) -> Vec<Found> {
         let prev = self.explicit_only.replace(true);
-        let found = self.lookup_in_module(module, name, ns, &mut Vec::new());
+        let found = self.lookup_in_module(module, name, ns, &mut super::lookup_walk::Walk::new());
         self.explicit_only.set(prev);
         found
     }
@@ -79,7 +79,7 @@ impl Collected<'_> {
     /// Look `name` up in `module` leniently; every item only the implicit rule found is a gap. The flag says the
     /// explicit rule finds the name too.
     fn lookup_noting(&self, module: DefId, name: &str, ns: Ns, gaps: &mut Vec<Gap>) -> (Vec<Found>, bool) {
-        let lenient = self.lookup_in_module(module, name, ns, &mut Vec::new());
+        let lenient = self.lookup_in_module(module, name, ns, &mut super::lookup_walk::Walk::new());
         if lenient.is_empty() {
             return (lenient, false);
         }
@@ -124,7 +124,7 @@ impl Collected<'_> {
                         explicit |= ex;
                         next.extend(found);
                     } else {
-                        next.extend(self.member(d, seg, seg_ns, &mut Vec::new(), 0));
+                        next.extend(self.member(d, seg, seg_ns, &mut super::lookup_walk::Walk::new(), 0));
                         explicit = true;
                     }
                 }

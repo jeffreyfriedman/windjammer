@@ -3,11 +3,14 @@
 mod collect;
 mod def;
 mod lookup;
+mod lookup_alone;
+mod lookup_walk;
 mod meanings;
 mod paths;
 mod prelude;
 mod reexports;
 mod res;
+mod test_api;
 mod uses;
 mod visibility;
 mod walk;

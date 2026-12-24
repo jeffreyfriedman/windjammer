@@ -3,6 +3,7 @@
 //! `wj run --interpret` run the whole checker, of which these are part.
 
 use super::Program;
+use crate::module_system::fs_memo::{FsMemo, WorkCounts};
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 
@@ -65,8 +66,15 @@ fn gate(checked: &super::Checked, warnings: bool, emit: &mut dyn FnMut(String), 
 /// program for all of them, the one `interpreter::loader::test_program_files` loads); any other test file is a
 /// program of its own.
 pub fn test_programs(files: &[PathBuf]) -> Result<Vec<Program>> {
-    use crate::module_system::{script_modules::canon, sources};
+    Ok(test_programs_counted(files)?.0)
+}
+
+/// [`test_programs`] with the work it did: every file of the packages is read, parsed and canonicalized once for the
+/// whole run, however many test files reach it (`tests/test_programs_scaling_test.rs`).
+pub fn test_programs_counted(files: &[PathBuf]) -> Result<(Vec<Program>, WorkCounts)> {
+    use crate::module_system::sources;
     use std::collections::HashSet;
+    let memo = FsMemo::new();
     // per package: its files and their canonical paths (membership in O(1), not a canonicalize per pair)
     let mut packages: Vec<(PathBuf, Vec<PathBuf>, HashSet<PathBuf>)> = Vec::new();
     let mut out = Vec::new();
@@ -75,12 +83,12 @@ pub fn test_programs(files: &[PathBuf]) -> Result<Vec<Program>> {
             Some((root, entry)) => {
                 if !packages.iter().any(|(r, _, _)| *r == root) {
                     let all: Vec<PathBuf> = sources::program_sources(&root, &entry)?.into_iter().map(|s| s.file).collect();
-                    let seen = all.iter().map(|f| canon(f)).collect();
+                    let seen = all.iter().map(|f| memo.canon(f)).collect();
                     packages.push((root.clone(), all, seen));
                 }
                 let Some((_, all, seen)) = packages.iter_mut().find(|(r, _, _)| *r == root) else { continue };
-                for f in super::files::collect(file)? {
-                    if seen.insert(canon(&f)) {
+                for f in super::files::collect_in(file, &memo)? {
+                    if seen.insert(memo.canon(&f)) {
                         all.push(f);
                     }
                 }
@@ -92,7 +100,7 @@ pub fn test_programs(files: &[PathBuf]) -> Result<Vec<Program>> {
         all.sort();
         out.push(Program::of(&root, &all)?);
     }
-    Ok(out)
+    Ok((out, memo.counts()))
 }
 
 /// Stop `wj test` on what stops a build of the selected test files.

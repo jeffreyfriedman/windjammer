@@ -13,6 +13,7 @@ mod generated_header;
 pub(crate) mod import_resolution;
 pub(crate) mod module_graph;
 pub(crate) mod module_resolution;
+pub mod fs_memo;
 pub mod project;
 pub mod script_modules;
 pub mod sources;
