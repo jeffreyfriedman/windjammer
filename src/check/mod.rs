@@ -401,7 +401,53 @@ fn finish(mut out: Vec<Diagnostic>) -> Vec<Diagnostic> {
             .map(|s| (s.file.clone(), s.byte_start, s.byte_end))
             .unwrap_or_default()
     };
-    out.sort_by(|a, b| key(a).cmp(&key(b)).then_with(|| a.code.cmp(&b.code)));
-    out.dedup_by(|a, b| a.code == b.code && key(a) == key(b) && a.message == b.message);
+    // Without a span the message is the only thing that tells two diagnostics of one code apart, so it orders them (equal
+    // ones become adjacent) and keeps them apart; with a span, one code at one place is one finding.
+    out.sort_by(|a, b| {
+        key(a).cmp(&key(b)).then_with(|| a.code.cmp(&b.code)).then_with(|| {
+            if a.primary_span.is_none() && b.primary_span.is_none() {
+                a.message.cmp(&b.message)
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+    });
+    out.dedup_by(|a, b| a.code == b.code && key(a) == key(b) && (a.primary_span.is_some() || a.message == b.message));
     out
+}
+
+#[cfg(test)]
+mod finish_tests {
+    use super::*;
+    use crate::diagnostics::Span;
+
+    fn span(file: &str, start: usize) -> Span {
+        Span { file: file.to_string(), byte_start: start, byte_end: start + 1, line_start: 1, col_start: 1 + start, line_end: 1, col_end: 2 + start, label: None }
+    }
+
+    #[test]
+    fn the_same_code_at_the_same_span_is_one_finding_whatever_the_wording() {
+        let out = finish(vec![
+            Diagnostic::error("WJ0006", "first wording").at(span("a.wj", 0)),
+            Diagnostic::error("WJ0006", "second wording").at(span("a.wj", 0)),
+        ]);
+        assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn spanless_diagnostics_of_one_code_with_different_messages_are_kept() {
+        let out = finish(vec![Diagnostic::error("WJ0006", "no module `a`"), Diagnostic::error("WJ0006", "no module `b`")]);
+        assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn exact_duplicates_that_are_not_adjacent_are_merged() {
+        let out = finish(vec![
+            Diagnostic::error("WJ0006", "no module `a`"),
+            Diagnostic::error("WJ0006", "no module `b`"),
+            Diagnostic::error("WJ0006", "no module `a`"),
+            Diagnostic::error("WJ0006", "no module `b`"),
+        ]);
+        assert_eq!(out.len(), 2);
+    }
 }
