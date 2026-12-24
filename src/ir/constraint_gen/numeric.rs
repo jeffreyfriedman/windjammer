@@ -269,6 +269,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         };
         let surface = module_function
             || self.emit_numeric_method_constraints(object, obj_var, method, arguments, &arg_vars, result)
+            || (sig.is_none() && self.emit_comparison_constraint(object, obj_var, method, arguments, &arg_vars))
             || self.emit_core_surface_constraints(expr, object, obj_var, method, arguments, &arg_vars, result);
         if sig.is_none() && !surface {
             self.emit_owned_receiver_of_unknown_method(object, method);
@@ -462,6 +463,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 self.static_type(operand).map(|t| Type::MutableReference(Box::new(t)))
             }
             Expression::StructLiteral { name, .. } => Some(Type::Custom(name.clone())),
+            // `[Ev { at: 1 }, Ev { at: 2 }]`: a list of `Ev`, so a closure over it reads declared fields.
+            Expression::Array { elements, .. } => {
+                let mut types = elements.iter().map(|e| self.static_type(e));
+                let element = types.next()??;
+                (types.all(|t| t.as_ref() == Some(&element)) && !contains_unfixed(&element)).then(|| Type::Vec(Box::new(element)))
+            }
             Expression::MethodCall { object, method, type_args, arguments, .. } => {
                 // `strings.split(text, "-")`: a module function's declared return type.
                 if let Expression::Identifier { name, .. } = &**object {
@@ -562,6 +569,23 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         loop_var
     }
 
+    /// The declared payload types of a variant named without its enum: `use shapes::Round::*` brings in the variants of
+    /// `Round`. Through a glob of a module (`use shapes::*`, where `shapes` has `pub use self::Round::*`) it is the variant
+    /// of that name when one enum of the program has it.
+    fn glob_variant_payload(&self, fields: &HashMap<String, HashMap<String, Type>>, variant: &str) -> Option<HashMap<String, Type>> {
+        let globs = &self.analyzed.glob_paths;
+        let is_type = |name: &str| name.starts_with(|c: char| c.is_ascii_uppercase());
+        if globs.is_empty() || !is_type(variant) || self.analyzed.imported_paths.contains_key(variant) {
+            return None;
+        }
+        let of_enum = |path: &String| {
+            let name = path.rsplit("::").next().filter(|name| is_type(name))?;
+            fields.get(&format!("{path}::{variant}")).or_else(|| fields.get(&format!("{name}::{variant}")))
+        };
+        let one_named = || crate::type_inference::struct_field_registry::only_variant_named(fields, variant);
+        globs.iter().find_map(of_enum).or_else(one_named).cloned()
+    }
+
     /// The declared payload types of a variant a pattern or constructor names, by its path: as written, without
     /// `crate::` (`crate::shapes::Shape::Ball` is registered as `shapes::Shape::Ball`), or `Enum::Variant` when that
     /// key is unique. A variant of an enum in a nested `mod shapes { .. }` block is registered as
@@ -573,7 +597,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let mut segs = stripped.rsplitn(3, "::");
         let variant = segs.next()?;
         let Some(enum_name) = segs.next() else {
-            return fields.get(stripped).cloned();
+            return fields.get(stripped).cloned().or_else(|| self.glob_variant_payload(fields, variant));
         };
         let enum_variant = format!("{enum_name}::{variant}");
         if segs.next().is_some() {
@@ -881,6 +905,36 @@ pub(super) fn contains_unfixed(t: &Type) -> bool {
 }
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
+    /// A value whose declared type is a number, or arithmetic with one (`e.at * k`).
+    fn is_declared_number(&self, e: &Expression<'ast>) -> bool {
+        match e {
+            Expression::Binary { left, op, right, .. } if is_arithmetic_op(op) => self.is_declared_number(left) || self.is_declared_number(right),
+            other => self.static_type(other).is_some_and(|t| numeric_base_of(strip_refs(&t)).is_some()),
+        }
+    }
+
+    /// `x.cmp(y)` and `x.partial_cmp(y)` compare two values of one type: where one of them is declared a number, the other
+    /// is that number (`let x = 5` compared with an `int` field). Returns whether the call was typed this way.
+    fn emit_comparison_constraint(
+        &mut self,
+        object: &'ast Expression<'ast>,
+        obj_var: ConstraintVar,
+        method: &str,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        arg_vars: &[ConstraintVar],
+    ) -> bool {
+        let ([(_, other)], [other_var], "cmp" | "partial_cmp") = (arguments, arg_vars, method) else { return false };
+        let other = match other {
+            Expression::Unary { op: crate::parser::ast::operators::UnaryOp::Ref, operand, .. } => operand,
+            other => other,
+        };
+        if !self.is_declared_number(object) && !self.is_declared_number(other) {
+            return false;
+        }
+        self.cs.add_because(Constraint::TypeEquals(*other_var, obj_var), origin("NUM-STD-SIG", format!("`.{method}()` compares two values of one type"), &object.location()));
+        true
+    }
+
     /// `receiver.method(..)` where the receiver's static type is unknown but numeric methods of both kinds declare the
     /// method with the same shape over `T` (`abs`, `min`, `max`, `clamp`, ...): every `T` argument and a `T` result are
     /// the receiver's class. A method that differs between the kinds (or takes a fixed numeric type) is not typed here.

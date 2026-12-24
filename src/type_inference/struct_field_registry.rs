@@ -97,6 +97,18 @@ fn merge_variant_payloads_from_items(
     }
 }
 
+/// The payload of the variant `name`, where one enum of the program has a tuple variant of that name and nothing else in a
+/// module is called so.
+pub fn only_variant_named<'f>(fields: &'f HashMap<String, HashMap<String, Type>>, name: &str) -> Option<&'f HashMap<String, Type>> {
+    let suffix = format!("::{name}");
+    let owners: std::collections::BTreeMap<&str, _> =
+        fields.iter().filter_map(|(key, payload)| Some((key.strip_suffix(&suffix)?, payload))).collect();
+    let leaf = |path: &'f str| path.rsplit("::").next().unwrap_or(path);
+    let (first, payload) = owners.first_key_value()?;
+    let is_enum = leaf(first).starts_with(|c: char| c.is_ascii_uppercase());
+    (is_enum && owners.iter().all(|(path, p)| leaf(path) == leaf(first) && p == payload)).then_some(*payload)
+}
+
 /// Build registry key: `a::b::StructName` from file/nested-mod prefix and struct name.
 pub fn qualify_struct_key(module_prefix: &[String], struct_name: &str) -> String {
     if module_prefix.is_empty() {

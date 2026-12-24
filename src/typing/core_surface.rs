@@ -507,6 +507,16 @@ impl CoreSurface {
     }
 }
 
+impl CoreSurface {
+    /// The parameters of a keyed method that a sequence takes from Rust's std and only the lowering rows declare
+    /// (`sort_by_key`, `min_by_key`, `max_by_key`), with the receiver's element: what a closure given to it is called with.
+    pub fn keyed_method_params(&self, receiver: &Type, method: &str) -> Option<Vec<Type>> {
+        let (name, element) = head(receiver)?;
+        let entry = is_element_container(name).then(|| self.get("Enumerable", method)).flatten()?;
+        Some(entry.params.iter().map(|p| substitute(p, &entry.type_generics, &element)).collect())
+    }
+}
+
 /// The surface type a receiver type names (`&Vec<int>` -> `Vec`), or `None` for a type the surface does not declare.
 pub fn surface_type_name(receiver: &Type) -> Option<&'static str> {
     head(receiver).map(|(n, _)| n)
