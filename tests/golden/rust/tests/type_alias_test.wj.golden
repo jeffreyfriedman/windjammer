@@ -17,7 +17,7 @@ pub fn get_user_id(user: User) -> UserId {
 }
 
 fn main() {
-    let user = User { id: 42, name: String::from("Alice") };
+    let user = User { id: 42_u32, name: String::from("Alice") };
     let id: UserId = get_user_id(user);
     println!("User ID: {}", id);
     let quest: QuestId = "rescue_silas";

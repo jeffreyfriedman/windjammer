@@ -103,9 +103,9 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             return var;
         }
         match p.split_once(':') {
-            Some((name, _written_type)) => {
+            Some((name, written_type)) => {
                 let v = self.bind_name(name.trim());
-                self.numeric_unmodelled.unknown_fields.push(v);
+                self.type_closure_parameter(v, written_type.trim());
                 v
             }
             None => self.bind_name(p.trim()),
@@ -121,8 +121,8 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         for arm in arms {
             self.scopes.push(HashMap::new());
             let pv = self.bind_pattern(&arm.pattern);
-            if let Some(t) = &scrutinee_ty {
-                self.record_pattern_static_types(&arm.pattern, t);
+            if let Some(t) = scrutinee_ty.clone().filter(|t| !matches!(numeric::strip_refs(t), Type::Infer) && !numeric::is_self_type(numeric::strip_refs(t))).or_else(|| value_types::enum_of_variant(&arm.pattern)) {
+                self.record_pattern_static_types(&arm.pattern, &t);
             }
             self.cs.add_because(Constraint::TypeEquals(pv, value), tagged("TY-UNIFY"));
             if let Some(guard) = arm.guard {
@@ -149,7 +149,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
     /// The static types of the names a pattern binds against a value of declared type `ty` (`Some(r)` against an
     /// `Option<Rect>` binds a `Rect`), so a field read on a binding has the field's declared type.
-    fn record_pattern_static_types(&mut self, pattern: &Pattern<'ast>, ty: &Type) {
+    pub(super) fn record_pattern_static_types(&mut self, pattern: &Pattern<'ast>, ty: &Type) {
         let ty = match ty {
             Type::Reference(t) | Type::MutableReference(t) => &**t,
             other => other,
@@ -159,6 +159,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 if let Some(v) = self.scopes.last().and_then(|s| s.get(n)).copied() {
                     if !super::numeric::contains_unfixed(ty) {
                         self.var_static_types.insert(v, ty.clone());
+                        self.settle_binding(v, ty);
                     }
                 }
             }
@@ -174,6 +175,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                     _ => {}
                 }
             }
+            (Pattern::EnumVariant(name, binding), Type::Parameterized(..) | Type::Custom(_)) => self.record_variant_static_types(name, binding, ty),
             (Pattern::Tuple(pats), Type::Tuple(ts)) if pats.len() == ts.len() => {
                 for (p, t) in pats.iter().zip(ts) {
                     self.record_pattern_static_types(p, t);
@@ -254,7 +256,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
             let base = declared
                 .as_ref()
                 .and_then(|d| d.get(&key))
-                .map(parser_type_to_base_type)
+                .map(|t| self.base_of(t))
                 .filter(|b| *b != BaseType::Inferred && !crate::ir::constraints::contains_named(b));
             match base {
                 Some(b) => {
@@ -553,7 +555,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
 
     /// `S { f: v }`: `v` has field `f`'s declared type; a field of a struct the walk cannot see is opaque.
     pub(super) fn type_struct_literal_field(&mut self, struct_name: &str, field: &str, v: ConstraintVar) {
-        let declared = self.struct_field_types.and_then(|f| f.get(struct_name)).and_then(|fs| fs.get(field)).map(parser_type_to_base_type);
+        let declared = self.struct_field_types.and_then(|f| f.get(struct_name)).and_then(|fs| fs.get(field)).map(|t| self.base_of(t));
         match declared {
             Some(base) if base != BaseType::Inferred => {
                 self.note_opaque_formal(&base, v);
@@ -589,7 +591,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         result: ConstraintVar,
     ) -> bool {
         let Some(method) = operator_method(op) else { return false };
-        let Some(Type::Custom(type_name)) = self.static_type(left) else { return false };
+        let Some(Type::Custom(type_name) | Type::Parameterized(type_name, _)) = self.static_type(left) else { return false };
         let Some(mut sig) = self.resolve_type_member(&type_name, method, 1).cloned() else { return false };
         // A type with several impls of one operator (`Mul<f32>` and `Mul<V>`): the right operand's declared type
         // (or, for a literal, its class) selects the impl whose parameter types it.
@@ -621,12 +623,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         let Some(rhs) = sig.formal_param_type(sig.arg_param_index(0)).or_else(|| sig.param_types.get(sig.arg_param_index(0))).cloned() else {
             return false;
         };
-        let rhs = parser_type_to_base_type(&rhs);
+        let rhs = self.base_of(&rhs);
         if rhs != BaseType::Inferred {
             self.cs.add_because(Constraint::TypeIs(r, rhs.clone()), tagged("NUM-OPERATOR-IMPL"));
             emit_numeric_class_constraint(&mut self.cs, r, &rhs);
         }
-        if let Some(ret) = sig.return_type.as_ref().map(parser_type_to_base_type).filter(|b| *b != BaseType::Inferred) {
+        if let Some(ret) = sig.return_type.as_ref().map(|t| self.base_of(t)).filter(|b| *b != BaseType::Inferred) {
             self.cs.add_because(Constraint::TypeIs(result, ret), tagged("NUM-OPERATOR-IMPL"));
         }
         true
@@ -637,7 +639,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
     pub(super) fn operator_impl_result(&self, op: &BinaryOp, left: &Expression<'ast>) -> Option<Type> {
         let method = operator_method(op)?;
         let receiver = self.static_type(left)?;
-        let Type::Custom(_) = &receiver else { return None };
+        let (Type::Custom(_) | Type::Parameterized(..)) = &receiver else { return None };
         self.user_method_return(&receiver, method, 1)
     }
 }
@@ -746,7 +748,7 @@ fn expand_aliases_depth(ty: &Type, aliases: &std::collections::HashMap<String, (
     }
 }
 
-fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {
+pub(super) fn substitute_params(t: &Type, params: &[String], args: &[Type]) -> Type {
     let sub = |x: &Type| substitute_params(x, params, args);
     match t {
         Type::Custom(n) | Type::Generic(n) => params.iter().position(|p| p == n).map_or_else(|| t.clone(), |i| args[i].clone()),

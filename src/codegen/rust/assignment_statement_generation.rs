@@ -185,13 +185,7 @@ impl<'ast> CodeGenerator<'ast> {
                             && !already_target_cast
                             && !Self::compound_rhs_is_untyped_int_literal(value, &value_str)
                         {
-                            if matches!(value, Expression::Binary { .. })
-                                || matches!(value, Expression::Call { .. })
-                            {
-                                value_str = format!("({value_str}) as {cast}");
-                            } else {
-                                value_str = format!("{value_str} as {cast}");
-                            }
+                            value_str = self.cast_to_counter(value, &value_str, cast, target);
                         }
                     }
                 }
@@ -430,13 +424,7 @@ impl<'ast> CodeGenerator<'ast> {
                             && !(cast == "i32" && rhs_explicit_i64)
                             && !Self::compound_rhs_is_untyped_int_literal(right, &right_str)
                         {
-                            if matches!(right, Expression::Binary { .. })
-                                || matches!(right, Expression::Call { .. })
-                            {
-                                right_str = format!("({right_str}) as {cast}");
-                            } else {
-                                right_str = format!("{right_str} as {cast}");
-                            }
+                            right_str = self.cast_to_counter(right, &right_str, cast, target);
                         }
                         if rhs_explicit_i64 {
                             if let Expression::Identifier { name, .. } = target {

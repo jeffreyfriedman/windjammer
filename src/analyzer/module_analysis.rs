@@ -144,6 +144,7 @@ impl<'ast> Analyzer<'ast> {
                     if is_copy {
                         self.copy_enums.insert(decl.name.clone());
                     }
+                    self.record_declared_type(&decl.name, &decl.type_params);
                     self.enum_variant_payloads.insert(decl.name.clone(), decl.variants.iter().map(|v| (v.name.clone(), v.data.clone())).collect());
                 }
                 Item::Trait { decl, .. } => {
@@ -151,11 +152,18 @@ impl<'ast> Analyzer<'ast> {
                     self.trait_definitions
                         .insert(decl.name.clone(), decl.clone());
                 }
+                Item::Struct { decl, .. } => self.record_declared_type(&decl.name, &decl.type_params),
                 Item::Const { name, type_, .. } | Item::Static { name, type_, .. } => {
                     // The map is usually the library-wide one shared by every file; copy it only when this
                     // file changes an entry (a copy per file is kept by every analyzed function, Q-MEM-1).
                     if self.module_const_types.get(name) != Some(type_) {
                         std::sync::Arc::make_mut(&mut self.module_const_types).insert(name.clone(), type_.clone());
+                    }
+                    // The files analyzed after this one name it `module::NAME` (`geo::LIMIT`).
+                    if let Some(qualified) = crate::type_inference::const_table::qualified_name(&item.location(), name) {
+                        if self.module_const_types.get(&qualified) != Some(type_) {
+                            std::sync::Arc::make_mut(&mut self.module_const_types).insert(qualified, type_.clone());
+                        }
                     }
                 }
                 Item::Use { path, alias: None, .. } if path.len() >= 2 && path[0] != "std" => {

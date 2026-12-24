@@ -247,6 +247,7 @@ pub(crate) fn generate_main_rust_code<'ast>(
 
     let auto_arena = generator.config.auto_arena;
     let result = crate::optimizer::run_with_auto_arena(auto_arena, &generator.generate_program(program, analyzed));
+    generator.refuse_unsettled_numbers(input_path)?;
     let result = rewrite_bin_crate_imports(result, source_root, is_crate_root_main);
 
     generator.apply_self_receiver_upgrades(&mut module_compiler.global_signatures);

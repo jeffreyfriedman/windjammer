@@ -831,7 +831,7 @@ impl<'ast> Analyzer<'ast> {
             cow_optimizations,
             cache_locality,
             str_ref_optimizable_params,
-            module_path: Vec::new(), module_const_types: self.module_const_types.clone(), type_aliases: self.type_aliases.clone(), imported_paths: self.imported_paths.clone(), param_traits: self.param_traits(func),
+            module_path: Vec::new(), module_const_types: self.module_const_types.clone(), type_aliases: self.type_aliases.clone(), generic_types: self.generic_types.clone(), imported_paths: self.imported_paths.clone(), param_traits: self.param_traits(func),
         })
     }
 

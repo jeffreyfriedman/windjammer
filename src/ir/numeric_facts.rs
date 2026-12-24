@@ -66,10 +66,12 @@ impl View<'_> {
     }
 }
 
-/// Classes whose widths stay with the legacy deciders for now (see module docs).
-fn held_classes(fc: &FunctionConstraints, result: &SolverResult) -> BTreeSet<u32> {
+/// Classes whose widths stay with the legacy deciders for now (see module docs), and those among them that are held because
+/// the walk met a value it has no type for.
+fn held_classes(fc: &FunctionConstraints, result: &SolverResult) -> (BTreeSet<u32>, BTreeSet<u32>) {
     let view = View { result, held: BTreeSet::new() };
     let mut held = BTreeSet::new();
+    let mut unknown = BTreeSet::new();
     // An index use in a class of another width is held, unless it is converted where it is used (an argument at a
     // `usize` formal: NUM-USIZE-TO-INT at the argument).
     let converted: BTreeSet<u32> = fc.index_use_keys.iter().map(|(_, v)| v.0).collect();
@@ -87,7 +89,7 @@ fn held_classes(fc: &FunctionConstraints, result: &SolverResult) -> BTreeSet<u32
     let sorted_locals: std::collections::BTreeMap<String, ConstraintVar> = fc.var_map.locals.clone().into_iter().collect();
     for (name, v) in &sorted_locals {
         if !bound.contains(name.as_str()) {
-            held.extend(view.class(*v));
+            unknown.extend(view.class(*v));
         }
     }
     // The solver could not decide a class (two exact integer widths met): legacy.
@@ -100,7 +102,7 @@ fn held_classes(fc: &FunctionConstraints, result: &SolverResult) -> BTreeSet<u32
     }
     let u = &fc.unmodelled;
     for &v in u.loop_bindings.iter().chain(&u.unknown_lengths).chain(&u.unknown_fields) {
-        held.extend(view.class(v));
+        unknown.extend(view.class(v));
     }
     // A value passed where the walk cannot see the expected type (a callee with no signature: a function of another
     // module the lone file does not load) is held only while nothing fixed its width. A class some use fixed
@@ -108,26 +110,24 @@ fn held_classes(fc: &FunctionConstraints, result: &SolverResult) -> BTreeSet<u32
     // of `*` at one type, so the literal beside `k` must not fall back to the legacy `i32`.
     for &v in &u.opaque {
         if result.defaulted.get(v.0 as usize).copied().unwrap_or(true) {
-            held.extend(view.class(v));
+            unknown.extend(view.class(v));
         }
     }
     // Bindings of one name with different widths are not named by one NUM-LOCAL-WIDTH fact (see `publish`); their
     // classes are still published, and each read carries its own binding's width (NUM-USE-WIDTH).
     // The parts of a held container are held too (an opaque `Vec` holds its elements).
-    loop {
-        let more: Vec<u32> = result
-            .parts
-            .iter()
-            .filter(|(c, _, _)| held.contains(c))
-            .filter_map(|(_, _, v)| view.class(*v))
-            .filter(|c| !held.contains(c))
-            .collect();
+    let with_parts = |classes: &mut BTreeSet<u32>| loop {
+        let whole = result.parts.iter().filter(|(c, _, _)| classes.contains(c));
+        let more: Vec<u32> = whole.filter_map(|(_, _, v)| view.class(*v)).filter(|c| !classes.contains(c)).collect();
         if more.is_empty() {
             break;
         }
-        held.extend(more);
-    }
-    held
+        classes.extend(more);
+    };
+    with_parts(&mut unknown);
+    held.extend(&unknown);
+    with_parts(&mut held);
+    (held, unknown)
 }
 
 /// Each binding's solved width (or `None` for a non-integer binding), grouped by name.
@@ -141,7 +141,7 @@ fn binding_widths(fc: &FunctionConstraints, view: &View<'_>) -> std::collections
 }
 
 pub fn publish(fc: &FunctionConstraints, result: &SolverResult, ir_fn: &mut IrFunction) {
-    let held = held_classes(fc, result);
+    let (held, unknown) = held_classes(fc, result);
     let view = View { result, held };
     // A literal receiver of a numeric method (`2.pow(10)`) needs a width even when its class is defaulted.
     let receiver_classes: BTreeSet<u32> =
@@ -190,6 +190,19 @@ pub fn publish(fc: &FunctionConstraints, result: &SolverResult, ir_fn: &mut IrFu
             ir_fn.use_widths.insert(*key, w);
         }
     }
+    // NUM-OPERAND-WIDTH: every other value, where it is read.
+    for (key, var) in &fc.operand_vars {
+        if let Some(w) = view.published(*var).filter(|_| !borrowed.contains(&var.0)) {
+            ir_fn.operand_widths.insert(*key, w);
+        }
+    }
+    ir_fn.mixed_widths.extend(fc.mixed_operands.iter().cloned());
+    // NUM-UNSETTLED: a value of a type the walk does not know, or that meets one. Two declared widths that meet are known.
+    let conflicts: BTreeSet<u32> = result.width_conflicts.iter().filter_map(|v| view.class(*v)).collect();
+    let untyped = |v: ConstraintVar| result.types.get(v.0 as usize).cloned().flatten().is_none();
+    let unsettled = |v: ConstraintVar| untyped(v) || view.class(v).is_some_and(|c| unknown.contains(&c) && !conflicts.contains(&c));
+    ir_fn.unsettled.extend(fc.operand_vars.iter().filter(|(_, v)| unsettled(*v)).map(|(key, _)| *key));
+    ir_fn.unsettled.extend(fc.ident_uses.iter().filter(|(_, v)| unsettled(*v)).map(|((line, column), _)| (*line, *column, 1)));
     // NUM-USIZE-TO-INT: an index source in a class of another width is converted where it is produced.
     for (key, var) in &fc.index_sources {
         if let Some(w) = view.published(*var) {

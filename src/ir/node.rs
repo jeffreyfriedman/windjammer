@@ -144,6 +144,18 @@ pub struct IrFunction {
     /// source position). `usize` needs nothing; another width is converted at the call (NUM-USIZE-TO-INT).
     pub index_source_widths: std::collections::BTreeMap<(usize, usize), crate::ir::safety_type::BaseType>,
 
+    /// Semantic fact NUM-OPERAND-WIDTH (ADR-0028): the integer width of a value that is no local (a constant, a field, an
+    /// element, a call's result), by `numeric_facts::conversion_key`.
+    pub operand_widths: std::collections::BTreeMap<crate::ir::numeric_facts::ConversionKey, crate::ir::safety_type::BaseType>,
+
+    /// Semantic fact NUM-MIXED-WIDTH (ADR-0028): the declared width of each operand of an operator that meets two of them,
+    /// by `numeric_facts::conversion_key`.
+    pub mixed_widths: std::collections::BTreeMap<crate::ir::numeric_facts::ConversionKey, crate::ir::safety_type::BaseType>,
+
+    /// Semantic fact NUM-UNSETTLED (ADR-0028): the values whose width no declaration and no use settled, by
+    /// `numeric_facts::conversion_key`. A backend may print one at the `int` default; it may not cut a value to fit a guess.
+    pub unsettled: std::collections::BTreeSet<crate::ir::numeric_facts::ConversionKey>,
+
     /// Semantic fact NUM-USIZE-TO-INT (ADR-0028): `usize` values stored where another integer width is
     /// required (`out.push(i + 1)` into `Vec<int>`), converted at the expression (by
     /// `numeric_facts::conversion_key`).
@@ -422,6 +434,9 @@ impl IrFunction {
             use_widths: std::collections::BTreeMap::new(),
             use_local_types: Default::default(),
             index_source_widths: std::collections::BTreeMap::new(),
+            operand_widths: std::collections::BTreeMap::new(),
+            mixed_widths: std::collections::BTreeMap::new(),
+            unsettled: std::collections::BTreeSet::new(),
             usize_conversions: std::collections::BTreeMap::new(),
             last_uses: crate::ir::liveness::last_uses(&params, &analyzed.decl.body),
             returned_fields: crate::ir::clone_facts::returned_param_fields(

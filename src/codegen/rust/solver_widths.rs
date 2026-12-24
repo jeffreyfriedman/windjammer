@@ -9,6 +9,35 @@ use crate::codegen::rust::CodeGenerator;
 use crate::ir::safety_type::BaseType;
 use crate::parser::{Expression, Literal, Type, UnaryOp};
 
+/// The type the whole of a printed expression is cast to: `i32` for `((xs.len() as i32))`, none for `f(n as i32)`.
+fn outer_cast(printed: &str) -> Option<&str> {
+    let mut text = printed.trim();
+    while let Some(inner) = text.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        let mut depth = 0i32;
+        if inner.chars().any(|c| { depth += i32::from(c == '(') - i32::from(c == ')'); depth < 0 }) {
+            break;
+        }
+        text = inner.trim();
+    }
+    text.rsplit_once(" as ").map(|(_, name)| name)
+}
+
+/// A number whose type no declaration and no use settles, where the build would have had to cut a value to a guess.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnsettledNumber {
+    line: usize,
+    column: usize,
+    /// The local that needs a written type, where there is one.
+    name: Option<String>,
+}
+
+impl UnsettledNumber {
+    fn message(&self) -> String {
+        let what = self.name.as_ref().map_or_else(|| "this number".to_string(), |name| format!("`{name}`"));
+        format!("the type of {what} is not known here, and a guess could cut a larger number")
+    }
+}
+
 /// Width each numeric literal was last printed at, keyed by AST node address: the literal printer's own decision,
 /// read back by the cast deciders instead of the generated text (`printed_*` below). `None`: printed bare.
 pub(crate) type PrintedWidths = std::cell::RefCell<std::collections::HashMap<usize, Option<BaseType>>>;
@@ -182,10 +211,13 @@ impl<'ast> CodeGenerator<'ast> {
     pub(in crate::codegen::rust) fn solver_operand_width(&self, expr: &Expression<'ast>) -> Option<BaseType> {
         match expr {
             Expression::Literal { value: Literal::Int(_), .. } => self.solver_literal_width(expr).cloned(),
-            Expression::Identifier { name, .. } => self.solver_use_width(expr).or_else(|| self.solver_local_width(name).cloned()),
+            Expression::Identifier { name, .. } => self
+                .solver_use_width(expr)
+                .or_else(|| self.solver_local_width(name).cloned())
+                .or_else(|| self.solver_value_width(expr)),
             Expression::MethodCall { .. } => {
                 let f = self.current_ir_function.as_ref()?;
-                f.index_source_widths.get(&crate::ir::numeric_defaults::literal_key(expr)?).cloned()
+                f.index_source_widths.get(&crate::ir::numeric_defaults::literal_key(expr)?).cloned().or_else(|| self.solver_value_width(expr))
             }
             Expression::Unary { op: UnaryOp::Neg, operand, .. } => self.solver_operand_width(operand),
             Expression::Binary { left, op, right, .. } => {
@@ -200,8 +232,126 @@ impl<'ast> CodeGenerator<'ast> {
                 let l = self.solver_operand_width(left)?;
                 (self.solver_operand_width(right)? == l).then_some(l)
             }
+            Expression::FieldAccess { .. } | Expression::Index { .. } | Expression::Call { .. } => self.solver_value_width(expr),
             _ => None,
         }
+    }
+
+    /// `an_int + an_i32` (NUM-MIXED-WIDTH): the narrower operand is widened to the other's declared width, so no value is
+    /// cut to fit. Returns whether it was: `false` where the widths are not both declared, or neither holds the other.
+    pub(in crate::codegen::rust) fn widen_mixed_operands(&self, left: (&Expression<'ast>, &mut String), right: (&Expression<'ast>, &mut String)) -> bool {
+        use crate::type_inference::int_conversion_table::{is_lossless, IntWidth};
+        let width = |e: &Expression<'ast>| {
+            let key = crate::ir::numeric_facts::conversion_key(e)?;
+            IntWidth::from_name(rust_int_name(self.current_ir_function.as_ref()?.mixed_widths.get(&key)?)?)
+        };
+        let (Some(l), Some(r)) = (width(left.0), width(right.0)) else { return false };
+        let (narrow, printed, wide) = match (is_lossless(l, r), is_lossless(r, l)) {
+            (true, false) => (left.0, left.1, r),
+            (false, true) => (right.0, right.1, l),
+            _ => return false,
+        };
+        let deref = if self.is_borrowed_copy_value(narrow) && !printed.starts_with('*') { "*" } else { "" };
+        *printed = format!("({deref}{printed} as {})", wide.rust_name());
+        true
+    }
+
+    /// `len() < n`: the length side takes the declared width of the side it is compared with, an unsigned counter goes to
+    /// `usize`. Returns whether a cast was printed.
+    pub(in crate::codegen::rust) fn cast_len_to_compared_width(
+        &self,
+        (left, left_str, left_is_usize): (&Expression<'ast>, &mut String, bool),
+        (right, right_str, right_is_usize): (&Expression<'ast>, &mut String, bool),
+    ) -> bool {
+        let narrow_unsigned = |expr: &Expression<'ast>| {
+            self.infer_expression_type(expr)
+                .is_some_and(|t| matches!(t, Type::Uint) || matches!(t, Type::Custom(n) if n == "u32" || n == "u64"))
+        };
+        let width = |e: &Expression<'ast>| self.expression_narrow_signed_width_for_len_compare(e).or_else(|| self.expression_unsigned_width_for_len_cast(e));
+        if narrow_unsigned(left) && right_is_usize {
+            *left_str = format!("{left_str} as usize");
+        } else if narrow_unsigned(right) && left_is_usize {
+            *right_str = format!("{right_str} as usize");
+        } else if right_is_usize && !left_is_usize {
+            let Some(width) = width(left) else { return false };
+            *right_str = format!("({right_str} as {width})");
+        } else if left_is_usize && !right_is_usize {
+            let Some(width) = width(right) else { return false };
+            *left_str = format!("({left_str} as {width})");
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Whether neither a declaration nor a use settled this value's width (NUM-UNSETTLED).
+    pub(in crate::codegen::rust) fn is_unsettled(&self, expr: &Expression<'ast>) -> bool {
+        let known = |f: &crate::ir::IrFunction| crate::ir::numeric_facts::conversion_key(expr).is_some_and(|key| f.unsettled.contains(&key));
+        self.current_ir_function.as_ref().is_some_and(known)
+    }
+
+    /// The printed text of an operand whose own code can end in a cast (`n as i32`, `a + (b as i32)`), which is not one the
+    /// generator adds to fit the other operand; nothing for any other operand.
+    pub(in crate::codegen::rust) fn written_cast(expr: &Expression<'ast>, printed: &str) -> String {
+        match expr {
+            Expression::Cast { .. } | Expression::Binary { .. } | Expression::Unary { .. } | Expression::Block { .. } => printed.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// `total += chunk.len()` printed as `total += chunk.len() as i32`, where only a guess says that `total` is an `i32`:
+    /// the build is refused, because the cast would cut a large number and nothing in the program asked for it.
+    pub(in crate::codegen::rust) fn refuse_cut_to_a_guess(&self, (value, before, after): (&Expression<'ast>, &str, &str), other: &Expression<'ast>) {
+        use crate::type_inference::int_conversion_table::IntWidth;
+        if before == after || !(self.is_unsettled(value) || self.is_unsettled(other)) || matches!(value, Expression::Literal { .. }) {
+            return;
+        }
+        let Some(to) = outer_cast(after).and_then(IntWidth::from_name) else { return };
+        let from = self.infer_expression_type(value).as_ref().and_then(Self::int_rust_type_name).and_then(IntWidth::from_name);
+        if to.bits() >= from.map_or(64, IntWidth::bits) {
+            return;
+        }
+        let (line, column) = value.location().as_ref().map_or((0, 0), |l| (l.line, l.column));
+        let name = [other, value].into_iter().find_map(|e| match e {
+            Expression::Identifier { name, .. } if self.is_unsettled(e) => Some(name.clone()),
+            _ => None,
+        });
+        let number = UnsettledNumber { line, column, name };
+        let mut numbers = self.unsettled_numbers.borrow_mut();
+        if !numbers.contains(&number) {
+            // Generated text used without `refuse_unsettled_numbers` does not compile either.
+            self.boundary_signature_errors.borrow_mut().push(format!("line {line}: {}", number.message()));
+            numbers.push(number);
+        }
+    }
+
+    /// The value of a compound assignment, printed at the width `cast` of the counter it is added to.
+    pub(in crate::codegen::rust) fn cast_to_counter(&self, value: &Expression<'ast>, printed: &str, cast: &str, counter: &Expression<'ast>) -> String {
+        let cast_value = match value {
+            Expression::Binary { .. } | Expression::Call { .. } => format!("({printed}) as {cast}"),
+            _ => format!("{printed} as {cast}"),
+        };
+        self.refuse_cut_to_a_guess((value, "", &cast_value), counter);
+        cast_value
+    }
+
+    /// The build error for the numbers `refuse_cut_to_a_guess` found in this file.
+    pub(crate) fn refuse_unsettled_numbers(&self, file: &std::path::Path) -> anyhow::Result<()> {
+        let numbers = self.unsettled_numbers.borrow();
+        if numbers.is_empty() {
+            return Ok(());
+        }
+        let shown = |n: &UnsettledNumber| {
+            let name = n.name.as_deref().unwrap_or("n");
+            format!("{}\n  --> {}:{}:{}\n  = help: write its type, for example `let {name}: int = ..`", n.message(), file.display(), n.line, n.column)
+        };
+        anyhow::bail!("{}", numbers.iter().map(shown).collect::<Vec<_>>().join("\n\n"))
+    }
+
+    /// Width the solver fixed for a value that is no local (NUM-OPERAND-WIDTH).
+    fn solver_value_width(&self, expr: &Expression<'ast>) -> Option<BaseType> {
+        let key = crate::ir::numeric_facts::conversion_key(expr)?;
+        self.current_ir_function.as_ref()?.operand_widths.get(&key).cloned()
     }
 }
 
@@ -419,5 +569,18 @@ impl<'ast> CodeGenerator<'ast> {
         tc::coerce_arg_str_for_i32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
         tc::coerce_arg_str_for_i64_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
         tc::coerce_arg_str_for_u32_formal(arg, arg_str, facts, formal, arg_ty.as_ref(), mixed_int);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::outer_cast;
+
+    #[test]
+    fn only_a_cast_of_the_whole_expression_is_read() {
+        assert_eq!(outer_cast("((xs.len() as i32))"), Some("i32"));
+        assert_eq!(outer_cast("(a + b) as i32"), Some("i32"));
+        assert_eq!(outer_cast("f(n as i32)"), None);
+        assert_eq!(outer_cast("(a as i32).max(b as i32)"), None);
     }
 }
