@@ -1,5 +1,5 @@
 // tags: vec, grid, nested
-// rust: gap error[E0277]: the trait bound 'Vec<i32>: Copy' is not satisfied
+// rust: ok
 // expect: 1 2 3
 // expect: 4 5 6
 // expect: diag=6 total=21

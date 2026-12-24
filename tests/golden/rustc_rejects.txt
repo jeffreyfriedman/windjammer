@@ -22,7 +22,6 @@ examples/verified/testing_naming_test.wj | error[E0433]: cannot find module or c
 examples/verified/testing_option_result_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 examples/verified/testing_panics_helper_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 examples/verified/testing_struct_methods_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
-examples/verified/vec_2d_grid.wj | error[E0277]: the trait bound `Vec<i32>: Copy` is not satisfied
 tests/asi_paren_expression_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/basic_test.wj | error[E0433]: cannot find module or crate `windjammer_runtime` in this scope
 tests/bug_newtype_wrapper_inference.wj | error[E0277]: can't compare `String` with `&String`

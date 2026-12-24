@@ -174,6 +174,37 @@ impl<'ast> CodeGenerator<'ast> {
         }
     }
 
+    /// The type of an item of a list literal. A list in a list has its own length, so it is a `Vec`.
+    pub(in crate::codegen::rust) fn list_item_type(&self, item: &Expression) -> Option<Type> {
+        match (self.infer_expression_type(item).or_else(|| self.struct_literal_type(item))?, item) {
+            (Type::Array(inner, _), Expression::Array { .. }) => Some(Type::Vec(inner)),
+            (ty, _) => Some(ty),
+        }
+    }
+
+    /// `for row in [[1], [2, 3]]`, `[("a", [1]), ("b", [2, 3])].len()`: the outer list is only read here and stays in
+    /// place, but each list in it is a value of its own, of its own length.
+    pub(in crate::codegen::rust) fn generate_walked_list(&mut self, value: &Expression<'ast>) -> String {
+        fn inside(e: &Expression<'_>, out: &mut std::collections::HashSet<usize>) {
+            match e {
+                Expression::Array { elements, .. } if !elements.is_empty() => {
+                    out.insert(elements.as_ptr() as usize);
+                }
+                Expression::Tuple { elements, .. } => elements.iter().for_each(|e| inside(e, out)),
+                Expression::Call { function: Expression::Identifier { name, .. }, arguments, .. }
+                    if crate::type_classification::is_language_level_payload_call_name(name) =>
+                {
+                    arguments.iter().for_each(|(_, a)| inside(a, out));
+                }
+                _ => {}
+            }
+        }
+        if let Expression::Array { elements, .. } = value {
+            elements.iter().for_each(|e| inside(e, &mut self.idiom.declared_let_list_literals));
+        }
+        self.generate_expression(value)
+    }
+
     /// Generate `value` assigned to a place of type `target`: list literals are `Vec`s unless the place is a fixed array.
     pub(in crate::codegen::rust) fn generate_with_list_context(&mut self, value: &Expression<'ast>, target: Option<&Type>) -> String {
         let prev = self.array_literal_as_list;
