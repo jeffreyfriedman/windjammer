@@ -458,10 +458,14 @@ pub fn missing_crate_modules_in<T: Walked>(entry: &Path, start: &Start, found: &
                 if start.roots.iter().any(|r| module_file(r, &module).is_some() || r.join(name).is_dir()) {
                     continue;
                 }
+                let at = match location {
+                    Some(l) => crate::error::SourceLocation { file: l.file.display().to_string(), line: l.line, column: l.column },
+                    None => crate::error::SourceLocation { file: source.file.display().to_string(), line: 1, column: 1 },
+                };
                 if out.iter().any(|m| m.file == source.file && m.written == written) {
                     continue;
                 }
-                out.push(MissingCrateModule { file: source.file.clone(), written: written.clone(), name: name.to_string(), dir: dir.clone(), location: location.clone() });
+                out.push(MissingCrateModule { file: source.file.clone(), written: written.clone(), name: name.to_string(), dir: dir.clone(), location: at.clone() });
             }
         }
     }
