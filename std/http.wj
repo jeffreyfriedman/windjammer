@@ -33,6 +33,12 @@ impl HttpMethod {
         }
     }
 
+    /// The text form (`GET`, `POST`, ...): what `Display` prints in the runtime crate, so `"call " + method` and
+    /// `method.to_string()` mean the same interpreted and compiled (ADR-0015).
+    pub fn to_string(self) -> string {
+        self.as_str()
+    }
+
     pub fn from_str(s: string) -> Option<HttpMethod> {
         match s {
             "GET" | "get" | "Get" => Some(HttpMethod::GET),
