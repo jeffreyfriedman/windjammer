@@ -1,7 +1,8 @@
 //! The program's own declarations as value types: what a field, a variant, a constant or a call of it has.
 
 use super::signature::Signature;
-use super::value_type::{Resolve, ValueType, Why};
+use super::type_parameters::{open, Bindings};
+use super::value_type::{opaque, Resolve, ValueType, Why};
 use crate::parser::ast::core::{EnumVariantData, FunctionDecl, Item, Parameter, TraitMethod};
 use crate::parser::ast::types::TypeParam;
 use crate::parser::{Program, Type};
@@ -12,6 +13,57 @@ use std::collections::BTreeMap;
 pub struct Fields {
     pub generics: Vec<String>,
     pub fields: Vec<(String, ValueType)>,
+}
+
+impl Fields {
+    /// The type `name` (or the enum of a variant) with its own parameters as arguments.
+    fn whole(&self, name: &str) -> ValueType {
+        let args = self.generics.iter().cloned().map(ValueType::Param);
+        ValueType::User(name.to_string(), args.collect())
+    }
+
+    /// The type of field `name` in a value of type `ty`.
+    pub(super) fn field(&self, ty: &ValueType, name: &str) -> Option<ValueType> {
+        let args = match ty {
+            ValueType::User(_, args) => args.clone(),
+            other => vec![opaque(other.opaque().unwrap_or(Why::Unfixed)); self.generics.len()],
+        };
+        let bound: Bindings = self.generics.iter().cloned().zip(args).collect();
+        self.slot(name).map(|t| t.substitute(&bound))
+    }
+
+    fn slot(&self, name: &str) -> Option<&ValueType> {
+        self.fields.iter().find(|(n, _)| n == name).map(|(_, t)| t)
+    }
+
+    /// The signature that makes a value of `whole` from the fields called `given`, in that order.
+    pub(super) fn literal<'n>(
+        &self,
+        whole: &str,
+        given: impl Iterator<Item = &'n str>,
+    ) -> Signature {
+        let slot = |n| self.slot(n).cloned().unwrap_or(opaque(Why::Undeclared));
+        Signature {
+            generics: self.generics.clone(),
+            receiver: None,
+            params: given.map(slot).collect(),
+            result: self.whole(whole),
+        }
+    }
+
+    /// What a variant's name is worth without a call: the value, or the function that makes it.
+    pub(super) fn variant(&self, enum_name: &str) -> ValueType {
+        let whole = self.whole(enum_name);
+        let bound = open(&self.generics);
+        if self.fields.is_empty() {
+            return whole.substitute(&bound);
+        }
+        let params = self.fields.iter().map(|(_, t)| t.substitute(&bound));
+        ValueType::Function {
+            params: params.collect(),
+            result: Box::new(whole.substitute(&bound)),
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -357,6 +409,17 @@ impl Declarations {
             });
             own_module.then(|| self.functions.get(leaf(path))).flatten()
         })
+    }
+
+    /// The result of the operator `method` that the user type `ty` implements.
+    pub(super) fn operator(&self, ty: &ValueType, method: &str) -> ValueType {
+        let ValueType::User(name, _) = ty else {
+            return opaque(Why::NoRule);
+        };
+        match self.function(&format!("{name}::{method}")) {
+            Some(sig) => sig.result.substitute(&open(&sig.generics)),
+            None => opaque(Why::Trait),
+        }
     }
 
     pub fn is_type(&self, name: &str) -> bool {

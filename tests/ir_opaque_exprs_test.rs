@@ -1,0 +1,275 @@
+//! The typed IR, part 1 (docs in src/typing/MODULE.md): how many expressions of the conformance corpus have no static
+//! type (`ValueType::Opaque`) may only fall. The recorded counts are in `tests/golden/ir_opaque_exprs.txt`; `UPDATE_GOLDEN=1` records lower ones and refuses higher ones.
+//! The typed IR is shadow only, so this gate and the examples below are what holds it to its types.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use windjammer::ir::typed::{type_module, TypedModule};
+use windjammer::lexer::Lexer;
+use windjammer::parser::Parser;
+use windjammer::typing::typed_body::{TypedExpr, Use};
+use windjammer::typing::value_type::{ValueType, Why, Width};
+
+const BASELINE: &str = "tests/golden/ir_opaque_exprs.txt";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn typed(source: &str) -> TypedModule {
+    // The conformance runner writes a seed here.
+    let source = source.replace("__SEED__", "1");
+    let mut parser = Parser::new(Lexer::new(&source).tokenize_with_locations());
+    let program = parser.parse().expect("the program parses");
+    type_module(&program).expect("the program is analyzed")
+}
+
+fn corpus() -> Vec<(String, TypedModule)> {
+    let dir = root().join("tests/conformance_programs");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "wj"))
+        .collect();
+    files.sort();
+    assert!(
+        files.len() > 100,
+        "the conformance corpus is there: {} programs",
+        files.len()
+    );
+    files
+        .iter()
+        .map(|p| {
+            (
+                p.file_name().unwrap().to_string_lossy().into_owned(),
+                typed(&std::fs::read_to_string(p).unwrap()),
+            )
+        })
+        .collect()
+}
+
+/// `ir_opaque_exprs` (the total), one line per reason, and `expressions` (how many were typed at all).
+fn counts(corpus: &[(String, TypedModule)]) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    for (_, m) in corpus {
+        *counts.entry("expressions".to_string()).or_insert(0) += m.expressions();
+        for (why, n) in m.opaque() {
+            *counts.entry(why.id().to_string()).or_insert(0) += n;
+            *counts.entry("ir_opaque_exprs".to_string()).or_insert(0) += n;
+        }
+    }
+    counts
+}
+
+fn baseline(root: &Path) -> BTreeMap<String, usize> {
+    let text = std::fs::read_to_string(root.join(BASELINE)).unwrap_or_default();
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .filter_map(|l| l.split_once(" | "))
+        .map(|(k, v)| (k.to_string(), v.trim().parse().expect("a count")))
+        .collect()
+}
+
+/// What is worse than the baseline: a reason that counts more, or expressions the pass no longer reaches.
+fn worse(now: &BTreeMap<String, usize>, was: &BTreeMap<String, usize>) -> Vec<String> {
+    let at = |m: &BTreeMap<String, usize>, k: &str| m.get(k).copied().unwrap_or(0);
+    let mut out: Vec<String> = now
+        .iter()
+        .filter(|(k, n)| *k != "expressions" && **n > at(was, k))
+        .map(|(k, n)| format!("{k}: {} -> {n}", at(was, k)))
+        .collect();
+    if at(now, "expressions") < at(was, "expressions") {
+        out.push(format!(
+            "expressions typed: {} -> {}",
+            at(was, "expressions"),
+            at(now, "expressions")
+        ));
+    }
+    out
+}
+
+fn places(corpus: &[(String, TypedModule)]) -> String {
+    let mut out = String::new();
+    for (file, m) in corpus {
+        for (function, body) in &m.bodies {
+            for e in body.values() {
+                if let Some(why) = e.ty.opaque() {
+                    let line = e.location.as_ref().map_or(0, |l| l.line);
+                    out.push_str(&format!(
+                        "  {} {file}:{line} {function}: {}\n",
+                        why.id(),
+                        e.form
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_opaque_count_of_the_conformance_corpus_does_not_rise() {
+    let corpus = corpus();
+    let (now, was) = (counts(&corpus), baseline(&root()));
+    let worse = worse(&now, &was);
+    if std::env::var_os("UPDATE_GOLDEN").is_some() && (was.is_empty() || worse.is_empty()) {
+        let mut text = String::from(
+            "# Expressions of tests/conformance_programs without a static type in the typed IR (tests/ir_opaque_exprs_test.rs).\n\
+             # May only fall: `UPDATE_GOLDEN=1` records lower counts. <reason> | <count>; the first line is the total.\n",
+        );
+        let first = (
+            "ir_opaque_exprs".to_string(),
+            now.get("ir_opaque_exprs").copied().unwrap_or(0),
+        );
+        for (k, n) in
+            std::iter::once((&first.0, &first.1)).chain(now.iter().filter(|(k, _)| **k != first.0))
+        {
+            text.push_str(&format!("{k} | {n}\n"));
+        }
+        std::fs::write(root().join(BASELINE), text).unwrap();
+        return;
+    }
+    assert!(!was.is_empty(), "{BASELINE} is missing");
+    assert!(
+        worse.is_empty(),
+        "the typed IR knows fewer types than its baseline ({BASELINE}):\n  {}\nuntyped now:\n{}",
+        worse.join("\n  "),
+        places(&corpus)
+    );
+}
+
+/// The gate itself: one expression form that loses its type, or that the pass no longer visits, turns it red.
+#[test]
+fn a_planted_untyped_arm_turns_the_gate_red() {
+    let mut corpus = corpus();
+    let was = counts(&corpus);
+    assert!(worse(&was, &was).is_empty());
+    let arm = |f: &mut dyn FnMut(&mut TypedExpr), c: &mut Vec<(String, TypedModule)>| {
+        c.iter_mut()
+            .flat_map(|(_, m)| m.bodies.iter_mut())
+            .flat_map(|(_, b)| b.values_mut())
+            .filter(|e| e.form == "index")
+            .for_each(f);
+    };
+    arm(&mut |e| e.ty = ValueType::Opaque(Why::NoRule), &mut corpus);
+    let red = worse(&counts(&corpus), &was);
+    assert!(
+        red.iter().any(|l| l.starts_with("no-rule: "))
+            && red.iter().any(|l| l.starts_with("ir_opaque_exprs: ")),
+        "{red:?}"
+    );
+    for (_, body) in corpus.iter_mut().flat_map(|(_, m)| m.bodies.iter_mut()) {
+        body.retain(|_, e| e.form != "index");
+    }
+    let red = worse(&counts(&corpus), &was);
+    assert!(
+        red.iter().any(|l| l.starts_with("expressions typed: ")),
+        "{red:?}"
+    );
+}
+
+// ---- what the types say
+
+/// Every typed expression at `line` (1-based) of the given form. The parser places a name at the token after it, so a
+/// line whose last expression counts ends in `;`.
+fn at<'m>(m: &'m TypedModule, line: usize, form: &str) -> Vec<&'m TypedExpr> {
+    let mut found: Vec<&TypedExpr> = m
+        .bodies
+        .iter()
+        .flat_map(|(_, b)| b.values())
+        .filter(|e| e.form == form && e.location.as_ref().is_some_and(|l| l.line == line))
+        .collect();
+    found.sort_by_key(|e| e.location.as_ref().map(|l| l.column));
+    found
+}
+
+const I32: ValueType = ValueType::Int {
+    signed: true,
+    width: Width::Bits(32),
+};
+const U8: ValueType = ValueType::Int {
+    signed: false,
+    width: Width::Bits(8),
+};
+
+// Statements, names, operators and values built in place.
+
+/// A number has the width its declaration, the other operand or the solver gives it, not the default.
+#[test]
+fn a_number_has_its_exact_width() {
+    let m = typed(
+        "struct Pixel { r: u8 }\n\
+         fn sum(xs: Vec<i32>) -> i32 {\n\
+             let mut total = 0;\n\
+             for x in xs { total = total + x }\n\
+             total\n\
+         }\n\
+         fn main() {\n\
+             let p = Pixel { r: 7 };\n\
+             let next = p.r + 1;\n\
+             let all: Vec<i32> = [1, 2];\n\
+             let part = 1.5 * 2;\n\
+         }\n",
+    );
+    assert_eq!(
+        at(&m, 3, "literal")[0].ty,
+        I32,
+        "`total` takes the width of what is added to it"
+    );
+    assert_eq!(at(&m, 8, "literal")[0].ty, U8);
+    assert_eq!(at(&m, 9, "literal")[0].ty, U8, "a literal beside a `u8`");
+    assert!(
+        at(&m, 10, "literal").iter().all(|e| e.ty == I32),
+        "a list literal declared `Vec<i32>`"
+    );
+    assert_eq!(at(&m, 11, "binary")[0].ty, ValueType::FLOAT);
+}
+
+/// A read shares, changes, moves or copies the value; no borrow, copy call or conversion of an output language.
+#[test]
+fn a_read_says_what_it_does_to_the_value() {
+    let m = typed(
+        "struct Tag { name: string, n: int }\n\
+         fn rename(t: Tag) -> Tag {\n\
+             let mut out = t;\n\
+             out.n = out.n + 1;\n\
+             return out;\n\
+         }\n\
+         fn main() {\n\
+             let all: Vec<string> = [\"a\"];\n\
+             let again = all;\n\
+             let first = all[0];\n\
+             for one in again { let kept = one; }\n\
+         }\n",
+    );
+    assert_eq!(uses(&m, 4, "name"), [Use::Changed, Use::Shared]);
+    assert_eq!(uses(&m, 5, "name"), [Use::Moved]);
+    assert_eq!(
+        uses(&m, 9, "name"),
+        [Use::Copied],
+        "`all` is read after `let again = all`, so `again` is a copy"
+    );
+    assert_eq!(
+        uses(&m, 10, "index"),
+        [Use::Copied],
+        "an element stays in its list"
+    );
+    // Whether `one` leaves its list is a fact of the loop, which the pass does not have: it says nothing.
+    assert!(at(&m, 11, "name")
+        .iter()
+        .any(|e| e.ty == ValueType::Text && e.usage.is_none()));
+}
+
+/// The value types have no name for what only an output language has: such a type is counted, not encoded.
+#[test]
+fn a_type_of_an_output_language_is_opaque() {
+    let m = typed("use std::rc::Rc\nfn hold(x: Rc<int>) {\n    let y = x\n}\nfn main() {}\n");
+    assert_eq!(m.opaque().get(&Why::BackendType), Some(&1));
+}
+
+fn uses(m: &TypedModule, line: usize, form: &str) -> Vec<Use> {
+    at(m, line, form)
+        .into_iter()
+        .filter_map(|e| e.usage)
+        .collect()
+}

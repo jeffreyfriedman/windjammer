@@ -3,9 +3,14 @@
 
 pub mod core_surface;
 pub mod declarations;
+pub mod expr_types;
+mod names;
+mod operand_types;
+mod scope;
 pub mod signature;
 mod test_api;
 pub mod type_parameters;
+pub mod typed_body;
 
 pub mod std_types;
 pub mod value_type;
