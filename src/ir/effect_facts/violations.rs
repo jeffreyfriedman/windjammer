@@ -14,8 +14,8 @@ pub enum Finding {
     NotGranted { package: String, function: String, effect: EffectRef, denial: Denial, entry: Vec<String>, sink: String, site: Option<Location> },
     /// WJ0042: the function performs an effect its `@uses` / `@pure` does not declare.
     Undeclared { function: String, effect: EffectKind, chain: Vec<(String, Option<Location>, String)>, site: Option<Location>, def_site: Option<Location> },
-    /// WJ0044: a call to an `extern` fn that declares no effects.
-    UndeclaredExtern { function: String, callee: String, site: Option<Location> },
+    /// WJ0044: a call to an `extern` fn that declares no effects, in code of `package` (`""` = the application).
+    UndeclaredExtern { package: String, function: String, callee: String, site: Option<Location> },
 }
 
 fn has_body(r: &ResolvedProgram<'_>, f: &FnEffects) -> bool {
@@ -47,7 +47,7 @@ pub fn check(r: &ResolvedProgram<'_>, facts: &EffectFacts, grants: &PackageGrant
                 };
                 if let Err(denial) = verdict {
                     if matches!(e.kind, EffectKind::Ffi) {
-                        out.push(Finding::UndeclaredExtern { function: f.path.clone(), callee: o.callee.clone(), site: o.site.clone() });
+                        out.push(Finding::UndeclaredExtern { package: package.clone(), function: f.path.clone(), callee: o.callee.clone(), site: o.site.clone() });
                     } else {
                         out.push(Finding::NotGranted { package: package.clone(), function: f.path.clone(), effect: e.clone(), denial, entry: facts.entry_path(f.def), sink: o.callee.clone(), site: o.site.clone() });
                     }

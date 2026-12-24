@@ -494,7 +494,7 @@ pub static ERRORS: &[CodeInfo] = &[
         rust_codes: &[],
         explanation: "A call reaches an `extern fn` that declares no effects. The compiler cannot see inside foreign code, so an undeclared extern performs the effect `ffi`, which must be granted by name.",
         cause: "The extern declaration lacks `@uses(..)`/`@pure`, and `ffi` is not granted.",
-        fix: "Declare the extern's effects (`@uses(fs.read)`, `@pure`), or grant `ffi = [\"name\"]` in `[capabilities]`.",
+        fix: "Declare the extern's effects (`@uses(fs.read)`, `@pure`), or grant `ffi = [\"name\"]` in `[capabilities]`. An extern of a dependency is granted to that dependency: `ffi = [\"name\"]` in `[capabilities.dependencies.NAME]`; the project's own grant does not reach it. A name may end in `*` (`key_*`).",
         example_bad: "// wj.toml: [capabilities]\nextern fn native_open(path: string) -> int\nfn main() {\n    println(\"${native_open(\"db\")}\")\n}",
         example_good: "// wj.toml: [capabilities]\n@uses(fs.read)\nextern fn native_open(path: string) -> int\nfn main() {\n    println(\"${native_open(\"db\")}\")\n}",
         front_end_checked: false,
