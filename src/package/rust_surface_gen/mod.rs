@@ -10,7 +10,7 @@
 //! (byte-identical across runs; nothing depends on time, threads or hash-map order).
 
 pub mod cache;
-mod cfg;
+pub(crate) mod cfg;
 pub mod locate;
 mod map;
 pub mod pure;

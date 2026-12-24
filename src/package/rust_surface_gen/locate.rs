@@ -155,6 +155,54 @@ fn manifest_version(dir: &Path) -> Option<String> {
     Some(doc.get("package")?.get("version")?.as_str()?.to_string())
 }
 
+/// The features `start` enables, transitively: `members(f)` is what feature `f` lists. `dep:x` and `x/feat` enable
+/// dependencies, not features of this crate, so they are not followed.
+pub fn feature_closure(
+    start: Vec<String>,
+    members: impl Fn(&str) -> Vec<String>,
+) -> BTreeSet<String> {
+    let mut features = BTreeSet::new();
+    let mut todo = start;
+    while let Some(f) = todo.pop() {
+        if !features.insert(f.clone()) {
+            continue;
+        }
+        todo.extend(
+            members(&f)
+                .into_iter()
+                .filter(|sub| !sub.contains(':') && !sub.contains('/')),
+        );
+    }
+    features
+}
+
+/// The features `start` enable over `table` (feature -> entries), as Cargo reads it: the closure of `feature_closure`, plus
+/// `x/f` on an optional dependency `x` (`optional(x)`) enabling `x`'s implicit feature, unless some feature names `dep:x`
+/// (then `x` is no feature) or the entry is the weak `x?/f`. The one place this rule lives; the crate host and `describe`
+/// both call it.
+pub fn enabled_closure(
+    start: Vec<String>,
+    table: &std::collections::BTreeMap<String, Vec<String>>,
+    optional: impl Fn(&str) -> bool,
+) -> BTreeSet<String> {
+    let explicit: BTreeSet<&str> = table
+        .values()
+        .flatten()
+        .filter_map(|e| e.strip_prefix("dep:"))
+        .collect();
+    feature_closure(start, |f| {
+        table
+            .get(f)
+            .into_iter()
+            .flatten()
+            .map(|e| match e.split_once('/') {
+                Some((dep, _)) if optional(dep) && !explicit.contains(dep) => dep.to_string(),
+                _ => e.clone(),
+            })
+            .collect()
+    })
+}
+
 /// Describe the crate at `dir` for `entry`: version, library root and enabled features.
 pub fn describe(dir: &Path, crate_name: &str, entry: &DepEntry) -> Result<CrateSource, String> {
     let text = std::fs::read_to_string(dir.join("Cargo.toml")).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -166,17 +214,34 @@ pub fn describe(dir: &Path, crate_name: &str, entry: &DepEntry) -> Result<CrateS
     if entry.default_features {
         todo.push("default".into());
     }
-    let mut features = BTreeSet::new();
-    while let Some(f) = todo.pop() {
-        if !features.insert(f.clone()) {
-            continue;
-        }
-        for sub in table.get(&f).and_then(|v| v.as_array()).into_iter().flatten().filter_map(|x| x.as_str()) {
-            // `dep:x` and `x/feat` enable dependencies, not features of this crate
-            if !sub.contains(':') && !sub.contains('/') {
-                todo.push(sub.to_string());
-            }
-        }
-    }
+    let table: std::collections::BTreeMap<String, Vec<String>> = table
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                v.as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect(),
+            )
+        })
+        .collect();
+    let dep_tables = doc
+        .get("dependencies")
+        .and_then(|d| d.as_table())
+        .into_iter()
+        .chain(
+            doc.get("target")
+                .and_then(|t| t.as_table())
+                .into_iter()
+                .flat_map(|t| t.values().filter_map(|t| t.get("dependencies")?.as_table())),
+        );
+    let optional: BTreeSet<&str> = dep_tables
+        .flatten()
+        .filter(|(_, spec)| spec.get("optional").and_then(|o| o.as_bool()) == Some(true))
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let features = enabled_closure(todo, &table, |d| optional.contains(d));
     Ok(CrateSource { name: crate_name.to_string(), package: entry.package.clone(), version: version.to_string(), dir: dir.to_path_buf(), lib, features })
 }
