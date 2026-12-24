@@ -219,6 +219,45 @@ fn a_std_module_re_exported_by_a_program_module_is_judged() {
     every_case(&cases, |(name, main, files, item)| refused_everywhere_with(name, main, files, item));
 }
 
+/// A module of the program named like a std module and imported beside it does not hide the std module from the check: the
+/// name has both meanings, and an undeclared path through it is refused whichever of the imports comes first.
+#[test]
+fn a_program_module_beside_a_std_import_of_the_same_name_does_not_hide_it() {
+    let helper: Files<'_> = &[("helper.wj", "pub mod fs {\n    pub fn one() -> int { 1 }\n}\n")];
+    let body = "\nfn main() {\n    let f = fs::File::open(\"outside.txt\")\n}\n";
+    let cases = [
+        ("program_first", format!("mod helper\nuse crate::helper::fs\nuse std::fs\n{body}")),
+        ("std_first", format!("mod helper\nuse std::fs\nuse crate::helper::fs\n{body}")),
+    ];
+    every_case(&cases, |(name, main)| refused_everywhere_with(name, main, helper, "File"));
+}
+
+/// The codes of the refusals `check_sources` gives a program of several files.
+fn path_refusals(files: &[(String, String)]) -> Vec<String> {
+    let diags = check_sources(Path::new("."), files);
+    diags.iter().filter(|d| d.code == "WJ0006" || d.code == "WJ0002").map(|d| d.message.clone()).collect()
+}
+
+/// A std glob in a module that is itself imported with a glob brings in what std declares and nothing else: the program's
+/// own names beside it are the program's. The same program with an undeclared std path is refused.
+#[test]
+fn a_std_glob_behind_a_program_glob_claims_no_name_of_the_program() {
+    let program = |std_use: &str, call: &str| {
+        [
+            ("b.wj", "pub struct Foo { n: int }\n\nimpl Foo {\n    pub fn make() -> Foo { Foo { n: 1 } }\n}\n\npub fn one() -> int { 1 }\n".to_string()),
+            ("c.wj", format!("{std_use}\n\npub fn two() -> int {{ 2 }}\n")),
+            ("main.wj", format!("mod b\nmod c\nuse crate::b::*\nuse crate::c::*\n\nfn main() {{\n    let f = Foo::make()\n    let n = one() + two()\n{call}}}\n")),
+        ]
+        .map(|(name, text)| (name.to_string(), text))
+    };
+    for std_use in ["use std::fs::*", "use std::*", "pub use std::http::*"] {
+        let refused = path_refusals(&program(std_use, ""));
+        assert!(refused.is_empty(), "`{std_use}` in c.wj: {refused:?}");
+    }
+    let refused = path_refusals(&program("use std::*", "    let g = fs::File::open(\"outside.txt\")\n"));
+    assert!(refused.iter().any(|m| m.contains("declares no `File`")), "{refused:?}");
+}
+
 /// A `mod fs` declared inside another module shadows the std glob only in the module that declares it: elsewhere `fs` is
 /// still `std::fs` and its paths are judged; inside, `fs::helper` is the program's own function.
 #[test]

@@ -25,7 +25,7 @@ use crate::ir::effect_facts::sinks;
 use crate::module_system::project::{dependency_crate_names, own_lib_name};
 use crate::parser::ast::core::{Expression, Item, Parameter, Pattern, Statement};
 use crate::parser::EnumPatternBinding;
-use crate::resolve::{self, Binding, DefId, Found, Ns, ParsedFile, UseDecl};
+use crate::resolve::{self, Binding, DefId, Found, Meanings, Ns, Outside, ParsedFile, UseDecl};
 use crate::source_map::Location;
 use crate::stdlib_surface::{std_functions, std_modules};
 use std::cell::Cell;
@@ -74,12 +74,14 @@ fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], ga
     let mut crates = dependency_crate_names(package);
     crates.extend(own_lib_name(package));
     let scopes = resolve::collect_scopes(inputs);
+    let meanings = Meanings::new(&scopes, &crates, outside_name);
     for (p, input) in parsed.iter().zip(inputs) {
         let aliases = std_imports(&p.program.items);
         let six = SourceIndex::new(p.file.clone(), &p.text);
         let mut v = Calls {
             aliases,
             scopes: &scopes,
+            meanings: &meanings,
             crates: &crates,
             module: scopes.module_at(&input.module_path).unwrap_or(scopes.root),
             modules: Vec::new(),
@@ -99,6 +101,17 @@ fn walk_inputs(package: &Path, inputs: &[ParsedFile<'_>], parsed: &[&Parsed], ga
         v.imports(&p.program.items);
         walk_items(&mut v, &p.program.items);
     }
+}
+
+/// Does std declare `path`? What another crate has is not known here.
+fn outside_name(path: &[String]) -> Outside {
+    let Some((_, rest)) = path.split_first().filter(|(root, _)| is_std_root(root)) else { return Outside::Unknown };
+    let declared = match rest {
+        [] => true,
+        [module] => std_modules::exists(module),
+        _ => !std_path_refused(&rest.iter().map(String::as_str).collect::<Vec<_>>()),
+    };
+    if declared { Outside::Declared } else { Outside::Undeclared }
 }
 
 /// Whether `std::<segs>` (a path of at least a module and one name) is refused: it reaches a module that carries
@@ -183,6 +196,8 @@ struct Calls<'a, 'o> {
     /// The program's module scopes (items, `use`, aliases, globs, `pub use` re-exports, across files): a path is judged by
     /// what it resolves to through them, never by how its first segment is spelled.
     scopes: &'a resolve::Collected<'a>,
+    /// Everything a path can mean through them: a std path is judged also where the program has a definition of its name.
+    meanings: &'a Meanings<'a, 'a>,
     /// The crates a path can start with besides std's: the package's dependencies, and its own library.
     crates: &'a HashSet<String>,
     /// The module the walk is in: the file's own module, or a `mod` declared in it.
@@ -272,7 +287,7 @@ impl Calls<'_, '_> {
         if std_modules::exists(head) {
             return Some(rest.to_vec());
         }
-        let mut globs = self.scopes.external_globs(self.module);
+        let mut globs = self.meanings.outside_globs(self.module);
         for u in self.blocks.iter().flatten().filter(|u| u.binding == Binding::Glob) {
             globs.extend(self.resolve(&u.segments, 0).into_iter().filter_map(|f| match f {
                 Found::External(p) => Some(p),
@@ -345,7 +360,7 @@ impl Calls<'_, '_> {
                     match target {
                         Found::Def(d) => {
                             if !self.scopes.lookup(d, head, Ns::Type).is_empty() || !self.scopes.lookup(d, head, Ns::Value).is_empty() {
-                                inside.extend(self.scopes.lookup_path_value(d, segs));
+                                inside.extend(self.every_meaning(d, segs));
                             }
                         }
                         Found::External(p) => external = Some(p),
@@ -359,7 +374,14 @@ impl Calls<'_, '_> {
                 return vec![Found::External([p.as_slice(), segs].concat())];
             }
         }
-        self.scopes.lookup_path_value(self.module, segs)
+        self.every_meaning(self.module, segs)
+    }
+
+    fn every_meaning(&self, module: DefId, segs: &[String]) -> Vec<Found> {
+        self.meanings.of_path(module, segs).unwrap_or_else(|| {
+            self.too_deep.set(true);
+            Vec::new()
+        })
     }
 
     /// A `use` declaration (at module level or in a block), judged by the std path each name it binds resolves to.
