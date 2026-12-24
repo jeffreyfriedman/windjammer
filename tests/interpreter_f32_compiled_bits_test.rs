@@ -70,7 +70,7 @@ fn f32_programs_print_the_same_bits_in_every_engine_and_compiled_rust() {
     }
 }
 
-/// `f32::mul_add` rounds once. Each f32 line of `f32_mul_add.wj` but the second differs from the f64 fused result
+/// `f32::mul_add` rounds once. Every f32 line of `f32_mul_add.wj` differs from the f64 fused result
 /// rounded again to f32; the expected bits are pinned so engines and compiled Rust cannot agree on a wrong answer.
 #[test]
 fn f32_mul_add_rounds_once_in_every_engine_and_compiled_rust() {
