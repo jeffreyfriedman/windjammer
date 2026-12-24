@@ -1,0 +1,3 @@
+# fixture
+ir_opaque_exprs | 51
+trait | 51

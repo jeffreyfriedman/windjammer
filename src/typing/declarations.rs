@@ -46,15 +46,19 @@ impl Fields {
         Signature {
             generics: self.generics.clone(),
             receiver: None,
+            receiver_params: Vec::new(),
             params: given.map(slot).collect(),
             result: self.whole(whole),
         }
     }
 
     /// What a variant's name is worth without a call: the value, or the function that makes it.
-    pub(super) fn variant(&self, enum_name: &str) -> ValueType {
+    pub(super) fn variant(&self, enum_name: &str, want: Option<&ValueType>) -> ValueType {
         let whole = self.whole(enum_name);
-        let bound = open(&self.generics);
+        let mut bound = open(&self.generics);
+        if let Some(w) = want {
+            whole.bind(w, &mut bound);
+        }
         if self.fields.is_empty() {
             return whole.substitute(&bound);
         }
@@ -341,6 +345,7 @@ impl Declarations {
     ) {
         let generics: Vec<String> = outer.iter().chain(own).cloned().collect();
         let sig = Signature {
+            receiver_params: Vec::new(),
             receiver: owner
                 .filter(|_| params.iter().any(|p| p.name == "self"))
                 .cloned(),
@@ -426,7 +431,13 @@ impl Declarations {
             return opaque(Why::NoRule);
         };
         match self.function(&format!("{name}::{method}")) {
-            Some(sig) => sig.result.substitute(&open(&sig.generics)),
+            Some(sig) => {
+                let mut bound = open(&sig.generics);
+                if let Some(r) = &sig.receiver {
+                    r.bind(ty, &mut bound);
+                }
+                sig.result.substitute(&bound)
+            }
             None => opaque(Why::Trait),
         }
     }

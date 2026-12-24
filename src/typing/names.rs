@@ -66,7 +66,7 @@ impl Names<'_> {
             return t.clone();
         }
         if let Some((e, f)) = self.declarations.variant(name) {
-            return f.variant(e);
+            return f.variant(e, want);
         }
         if let Some(sig) = self.declarations.function(name) {
             return ValueType::Function {

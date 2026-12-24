@@ -1,9 +1,7 @@
 # Expressions of tests/conformance_programs without a static type in the typed IR (tests/ir_opaque_exprs_test.rs).
 # May only fall: `UPDATE_GOLDEN=1` records lower counts. <reason> | <count>; the first line is the total.
-ir_opaque_exprs | 182
+ir_opaque_exprs | 36
 expressions | 10575
-mismatch | 4
 std-module | 27
 trait | 6
-undeclared | 5
-unfixed | 140
+undeclared | 3

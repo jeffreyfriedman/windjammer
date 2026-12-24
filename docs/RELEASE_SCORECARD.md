@@ -22,6 +22,7 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 | 1 | `friction_over_ratchet`: Agent-cost measures worse than their ratchet | green <= 0, amber <= 0 | measures | file bench/agent-dx/friction/ratchet.json |
 | 1 | `width_owners`: D-WIDTH-OWNERS findings (recorded baseline) | green <= 0, amber <= 20 | findings | file tests/golden/explain_counts.txt |
 | 1 | `width_owners_over_ratchet`: D-WIDTH-OWNERS live count above its ratchet | green <= 0, amber <= 0 | findings | results explain-counts.json |
+| 1 | `ir_opaque_exprs`: Conformance-corpus expressions without a static type in the typed IR (recorded baseline) | green <= 0, amber <= 50 | expressions | file tests/golden/ir_opaque_exprs.txt |
 | 1 | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | green <= 0, amber <= 0 | sites | file docs/heuristic-allowlist.toml |
 | 1 | `heuristic_published_gap`: Heuristic total published in the burn-down differs from the allow-list | green <= 0, amber <= 0 | sites | file docs/spec/convergence-burndown.md |
 | 1 | `ownership_conflicts`: Ownership design-conflict tests ledgered (open) | green <= 0, amber <= 10 | tests | file docs/spec/convergence-burndown.md |
@@ -94,7 +95,7 @@ a file older than the age limit shows STALE. Neither is green. The weekly routin
 <!-- scorecard:begin run -->
 Head `02bb23989331`, run at epoch 1797958921, results older than 8 days count as stale.
 
-**19 green, 10 amber, 11 red, 9 stale, 23 missing** of 72 criteria.
+**19 green, 11 amber, 11 red, 9 stale, 23 missing** of 73 criteria.
 
 ### 1. Language and compiler correctness
 
@@ -107,6 +108,7 @@ Head `02bb23989331`, run at epoch 1797958921, results older than 8 days count as
 | GREEN | `friction_over_ratchet`: Agent-cost measures worse than their ratchet | 0 measures | green <= 0, amber <= 0 | ratchet.json against measured.json |
 | AMBER | `width_owners`: D-WIDTH-OWNERS findings (recorded baseline) | 19 findings | green <= 0, amber <= 20 | tests/golden/explain_counts.txt |
 | GREEN | `width_owners_over_ratchet`: D-WIDTH-OWNERS live count above its ratchet | 0 findings | green <= 0, amber <= 0 | live 7 vs ratchet 19; results/explain-counts.json at 1fe01cadf432, 0.78 days old |
+| AMBER | `ir_opaque_exprs`: Conformance-corpus expressions without a static type in the typed IR (recorded baseline) | 36 expressions | green <= 0, amber <= 50 | tests/golden/ir_opaque_exprs.txt |
 | RED | `heuristic_surface`: Heuristic surface (name matches, arm names, fallback/legacy) | 654 sites | green <= 0, amber <= 0 | docs/heuristic-allowlist.toml |
 | GREEN | `heuristic_published_gap`: Heuristic total published in the burn-down differs from the allow-list | 0 sites | green <= 0, amber <= 0 | published 654 vs allow-list 654 |
 | AMBER | `ownership_conflicts`: Ownership design-conflict tests ledgered (open) | 7 tests | green <= 0, amber <= 10 | named in the burn-down C5 design-conflict section |

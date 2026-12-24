@@ -54,6 +54,7 @@ fn signature(
     Signature {
         generics: all,
         receiver: receiver.then_some(ValueType::Unit),
+        receiver_params: generics.iter().map(|n| core(n)).collect(),
         params,
         result,
     }
@@ -81,27 +82,44 @@ impl CoreSurface {
     /// The declared method of a core type; every list method is also a method of a map's or a set's entries.
     pub(super) fn method(&self, on: &ValueType, method: &str) -> Option<Signature> {
         let (surface, args) = on.surface()?;
-        let found = |s: &str, args: &[ValueType]| {
-            self.declared(s, method).map(|d| signature(d, args, true))
+        // `own`: the surface's arguments are the receiver's own parts, in the order the receiver keeps them. A
+        // fallback surface (`Any`, the items of a walked receiver) is about another type, so it names no receiver part.
+        let found = |s: &str, args: &[ValueType], own: bool| {
+            self.declared(s, method).map(|d| {
+                let mut sig = signature(d, args, true);
+                if !own {
+                    sig.receiver_params.clear();
+                }
+                sig
+            })
         };
+        let mut parts = 0;
+        on.map_parts(&mut |t| {
+            parts += 1;
+            t.clone()
+        });
         float_surface(args.first())
             .filter(|_| matches!(on, ValueType::Float { .. }))
-            .and_then(|w| found(w, &args))
-            .or_else(|| found(surface, &args))
+            .and_then(|w| found(w, &args, true))
+            .or_else(|| found(surface, &args, true))
             .or_else(|| match on {
-                ValueType::Core(Core::SortedMap, _) => found("HashMap", &args),
-                ValueType::Core(Core::SortedSet, _) => found("HashSet", &args),
+                ValueType::Core(Core::SortedMap, _) => found("HashMap", &args, true),
+                ValueType::Core(Core::SortedSet, _) => found("HashSet", &args, true),
                 _ => None,
             })
             .or_else(|| {
                 let walked = !matches!(on.element(), ValueType::Opaque(Why::NoRule))
                     && !matches!(on, ValueType::Optional(_));
                 let items = [on.element()];
+                // The items are the receiver's part only when it has just the one (`List<T>`, not `Map<K, V>`).
+                let own = parts == 1;
                 walked
-                    .then(|| found("Iterator", &items).or_else(|| found("Enumerable", &items)))
+                    .then(|| {
+                        found("Iterator", &items, own).or_else(|| found("Enumerable", &items, own))
+                    })
                     .flatten()
             })
-            .or_else(|| found(ANY, std::slice::from_ref(on)))
+            .or_else(|| found(ANY, std::slice::from_ref(on), false))
     }
 
     /// The result of a method any type can have from a trait of the core.

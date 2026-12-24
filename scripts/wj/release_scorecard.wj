@@ -133,6 +133,7 @@ fn specs() -> Vec<Metric> {
     s.push(m("friction_over_ratchet", 1, "Agent-cost measures worse than their ratchet", "measures", "max", 0.0, 0.0, "file bench/agent-dx/friction/ratchet.json"))
     s.push(m("width_owners", 1, "D-WIDTH-OWNERS findings (recorded baseline)", "findings", "max", 0.0, 20.0, "file tests/golden/explain_counts.txt"))
     s.push(m("width_owners_over_ratchet", 1, "D-WIDTH-OWNERS live count above its ratchet", "findings", "max", 0.0, 0.0, "results explain-counts.json"))
+    s.push(m("ir_opaque_exprs", 1, "Conformance-corpus expressions without a static type in the typed IR (recorded baseline)", "expressions", "max", 0.0, 50.0, "file tests/golden/ir_opaque_exprs.txt"))
     s.push(m("heuristic_surface", 1, "Heuristic surface (name matches, arm names, fallback/legacy)", "sites", "max", 0.0, 0.0, "file docs/heuristic-allowlist.toml"))
     s.push(m("heuristic_published_gap", 1, "Heuristic total published in the burn-down differs from the allow-list", "sites", "max", 0.0, 0.0, "file docs/spec/convergence-burndown.md"))
     s.push(m("ownership_conflicts", 1, "Ownership design-conflict tests ledgered (open)", "tests", "max", 0.0, 10.0, "file docs/spec/convergence-burndown.md"))
@@ -567,6 +568,20 @@ fn file_count(ms: Vec<Metric>, c: Ctx, id: string, path: string) -> Vec<Metric> 
     }
 }
 
+// The count a gate recorded as a line `key | N` of `path`.
+fn golden_count(ms: Vec<Metric>, c: Ctx, id: string, path: string, key: string) -> Vec<Metric> {
+    let text = match read(c.root + "/" + path) {
+        Some(t) => t,
+        None => return unavailable(ms, id, "missing", "${path} absent"),
+    }
+    for line in strings.split_lines(text) {
+        if strings.starts_with(line, key + " |") {
+            return set(ms, id, trailing_number(line), path)
+        }
+    }
+    unavailable(ms, id, "missing", "no ${key} line")
+}
+
 fn json_file(c: Ctx, path: string) -> Option<Json> {
     match read(c.root + "/" + path) {
         Some(t) => parse(t).ok(),
@@ -665,21 +680,8 @@ fn collect_files(ms: Vec<Metric>, c: Ctx) -> Vec<Metric> {
         _ => r = unavailable(r, "friction_over_ratchet", "missing", "ratchet.json or measured.json absent"),
     }
 
-    match read(c.root + "/tests/golden/explain_counts.txt") {
-        Some(t) => {
-            let mut found = false
-            for line in strings.split_lines(t) {
-                if strings.starts_with(line, "D-WIDTH-OWNERS") {
-                    r = set(r, "width_owners", trailing_number(line), "tests/golden/explain_counts.txt")
-                    found = true
-                }
-            }
-            if !found {
-                r = unavailable(r, "width_owners", "missing", "no D-WIDTH-OWNERS line")
-            }
-        }
-        None => r = unavailable(r, "width_owners", "missing", "tests/golden/explain_counts.txt absent"),
-    }
+    r = golden_count(r, c, "width_owners", "tests/golden/explain_counts.txt", "D-WIDTH-OWNERS")
+    r = golden_count(r, c, "ir_opaque_exprs", "tests/golden/ir_opaque_exprs.txt", "ir_opaque_exprs")
 
     let heur = match read(c.root + "/docs/heuristic-allowlist.toml") {
         Some(t) => heuristic_total(t),
