@@ -269,6 +269,7 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
         };
         let surface = module_function
             || self.emit_numeric_method_constraints(object, obj_var, method, arguments, &arg_vars, result)
+            || (sig.is_none() && self.emit_comparison_constraint(object, obj_var, method, arguments, &arg_vars))
             || self.emit_core_surface_constraints(expr, object, obj_var, method, arguments, &arg_vars, result);
         if sig.is_none() && !surface {
             self.emit_owned_receiver_of_unknown_method(object, method);
@@ -462,6 +463,12 @@ impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
                 self.static_type(operand).map(|t| Type::MutableReference(Box::new(t)))
             }
             Expression::StructLiteral { name, .. } => Some(Type::Custom(name.clone())),
+            // `[Ev { at: 1 }, Ev { at: 2 }]`: a list of `Ev`, so a closure over it reads declared fields.
+            Expression::Array { elements, .. } => {
+                let mut types = elements.iter().map(|e| self.static_type(e));
+                let element = types.next()??;
+                (types.all(|t| t.as_ref() == Some(&element)) && !contains_unfixed(&element)).then(|| Type::Vec(Box::new(element)))
+            }
             Expression::MethodCall { object, method, type_args, arguments, .. } => {
                 // `strings.split(text, "-")`: a module function's declared return type.
                 if let Expression::Identifier { name, .. } = &**object {
@@ -905,6 +912,36 @@ pub(super) fn contains_unfixed(t: &Type) -> bool {
 }
 
 impl<'a, 'ast> AstConstraintWalker<'a, 'ast> {
+    /// A value whose declared type is a number, or arithmetic with one (`e.at * k`).
+    fn is_declared_number(&self, e: &Expression<'ast>) -> bool {
+        match e {
+            Expression::Binary { left, op, right, .. } if is_arithmetic_op(op) => self.is_declared_number(left) || self.is_declared_number(right),
+            other => self.static_type(other).is_some_and(|t| numeric_base_of(strip_refs(&t)).is_some()),
+        }
+    }
+
+    /// `x.cmp(y)` and `x.partial_cmp(y)` compare two values of one type: where one of them is declared a number, the other
+    /// is that number (`let x = 5` compared with an `int` field). Returns whether the call was typed this way.
+    fn emit_comparison_constraint(
+        &mut self,
+        object: &'ast Expression<'ast>,
+        obj_var: ConstraintVar,
+        method: &str,
+        arguments: &[(Option<String>, &'ast Expression<'ast>)],
+        arg_vars: &[ConstraintVar],
+    ) -> bool {
+        let ([(_, other)], [other_var], "cmp" | "partial_cmp") = (arguments, arg_vars, method) else { return false };
+        let other = match other {
+            Expression::Unary { op: crate::parser::ast::operators::UnaryOp::Ref, operand, .. } => operand,
+            other => other,
+        };
+        if !self.is_declared_number(object) && !self.is_declared_number(other) {
+            return false;
+        }
+        self.cs.add_because(Constraint::TypeEquals(*other_var, obj_var), origin("NUM-STD-SIG", format!("`.{method}()` compares two values of one type"), &object.location()));
+        true
+    }
+
     /// `receiver.method(..)` where the receiver's static type is unknown but numeric methods of both kinds declare the
     /// method with the same shape over `T` (`abs`, `min`, `max`, `clamp`, ...): every `T` argument and a `T` result are
     /// the receiver's class. A method that differs between the kinds (or takes a fixed numeric type) is not typed here.
