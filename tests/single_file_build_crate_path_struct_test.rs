@@ -113,3 +113,38 @@ fn a_crate_path_naming_no_module_is_a_module_not_found_error() {
     assert!(!ok, "build of an unresolvable crate path succeeded:\n{text}");
     assert!(text.contains("unresolved import `crate::missing`"), "no unresolved-import error:\n{text}");
 }
+
+/// Runs `wj build src/main.wj` over the given files and returns the generated `main.rs`.
+fn main_rs_with(files: &[(&str, &str)], main: &str) -> String {
+    let tmp = TempDir::new().expect("tempdir");
+    let src = tmp.path().join("src");
+    fs::create_dir_all(&src).unwrap();
+    for (name, text) in files {
+        fs::write(src.join(name), text).unwrap();
+    }
+    fs::write(src.join("main.wj"), main).unwrap();
+    let out = tmp.path().join("out");
+    let build = Command::new(env!("CARGO_BIN_EXE_wj"))
+        .args(["build", src.join("main.wj").to_str().unwrap(), "--output", out.to_str().unwrap(), "--no-cargo"])
+        .output()
+        .expect("wj build");
+    assert!(
+        build.status.success(),
+        "build failed:\n{}\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    fs::read_to_string(out.join("main.rs")).expect("main.rs")
+}
+
+#[test]
+fn two_sibling_modules_declaring_a_struct_of_the_same_name_keep_their_own_field_types() {
+    let rs = main_rs_with(
+        &[
+            ("first.wj", "pub struct Item {\n    pub xs: Vec<int>,\n}\n"),
+            ("second.wj", "pub struct Item {\n    pub ys: Vec<int>,\n}\n"),
+        ],
+        "use crate::first::Item\nuse crate::second\n\nfn main() {\n    let a = Item { xs: [1] }\n    println(\"{}\", a.xs.len())\n}\n",
+    );
+    assert!(rs.contains("Item { xs: vec![1_i64] }"), "list literal was not a Vec:\n{rs}");
+}

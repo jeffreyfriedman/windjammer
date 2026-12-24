@@ -27,31 +27,30 @@ pub(super) fn lone_script_files(path: &Path, wj_files: &[PathBuf], library: bool
 }
 
 /// The struct field types of the modules a single-file build generates besides the entry (the modules it declares
-/// and those its `use crate::..` paths reach), by struct name. The entry reads them as a project build does, so a
-/// list literal for an imported struct's `Vec` field is a `vec!`, not an array.
+/// and those its `use crate::..` paths reach), keyed by module-qualified name (`bag::Bag`, inline `mod` included) as
+/// a project build keys them; the generator reads a struct's bare name only where every declaration agrees.
 pub(super) fn peer_struct_field_types(
     path: &Path,
     wj_files: &[PathBuf],
     library: bool,
     config: &crate::compiler_config::CompilerConfig,
 ) -> anyhow::Result<std::collections::HashMap<String, std::collections::HashMap<String, crate::parser::Type>>> {
-    let mut out = std::collections::HashMap::new();
+    let mut fields = std::collections::HashMap::new();
     if library || !path.is_file() {
-        return Ok(out);
+        return Ok(fields);
     }
+    let roots = module_roots(path);
+    let mut defining_paths = std::collections::HashMap::new();
     for module in lone_script_files(path, wj_files, library, config)? {
         if wj_files.contains(&module) {
             continue;
         }
         let Ok(source) = std::fs::read_to_string(&module) else { continue };
         let Ok((_parser, program)) = super::parse_wj_source(&module, &source) else { continue };
-        for item in &program.items {
-            if let crate::parser::Item::Struct { decl, .. } = item {
-                out.insert(decl.name.clone(), decl.fields.iter().map(|f| (f.name.clone(), f.field_type.clone())).collect());
-            }
-        }
+        let module_path = crate::analyzer::type_collector::wj_file_to_module_path(root_of_module(&roots, &module), &module).unwrap_or_default();
+        crate::type_inference::struct_field_registry::merge_struct_fields_from_items(&program.items, &module_path, &mut fields, &mut defining_paths);
     }
-    Ok(out)
+    Ok(fields)
 }
 
 /// `modules` reordered so a module comes after the modules it imports with `use crate::..` (a stable depth-first
