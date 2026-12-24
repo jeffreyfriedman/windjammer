@@ -221,10 +221,15 @@ pub(crate) fn undeclared_sibling_error(pkg_dir: &Path) -> Option<String> {
         .and_then(|l| l.get("path"))
         .and_then(|p| p.as_str())
         .unwrap_or("src/lib.rs");
-    let used: BTreeSet<String> = module_files(&pkg_dir.join(lib))
-        .0
+    let files: Vec<PathBuf> = std::iter::once(pkg_dir.join(lib))
+        .chain(module_files(&pkg_dir.join(lib)).0.into_iter().map(|(f, _)| f))
+        .collect();
+    // a first segment that names a module the package declares is that module, not a dependency
+    let local: BTreeSet<String> = files.iter().flat_map(|f| rust_declared_mods(f)).collect();
+    let used: BTreeSet<String> = files
         .iter()
-        .flat_map(|(f, _)| rust_path_roots(f))
+        .flat_map(|f| rust_path_roots(f))
+        .filter(|r| !local.contains(r))
         .collect();
     let mut deps: Vec<_> = cfg.dependencies.iter().collect();
     deps.sort_by(|a, b| a.0.cmp(b.0));
@@ -2714,6 +2719,28 @@ mod tests {
             "{:?}",
             halves.crates[0].siblings
         );
+    }
+
+    #[test]
+    fn a_local_module_named_like_a_dependency_is_not_reported_as_an_undeclared_sibling() {
+        let tmp = tempfile::tempdir().unwrap();
+        sibling(tmp.path(), "types");
+        // the control: the Rust half names the sibling, and the manifest does not list it
+        let named = app_with(
+            tmp.path(),
+            &["types"],
+            "#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = types::Key { id };\n    k.id + 1\n}\n",
+        );
+        let why = undeclared_sibling_error(&named).expect("the sibling is named and not declared");
+        assert!(why.contains("'types'"), "{why}");
+        // the same name is a module of the package itself
+        std::fs::remove_dir_all(&named).unwrap();
+        let local = app_with(
+            tmp.path(),
+            &["types"],
+            "pub mod types {\n    pub struct Key {\n        pub id: u32,\n    }\n}\n\n#[no_mangle]\npub extern \"C\" fn next_id(id: u32) -> u32 {\n    let k = types::Key { id };\n    k.id + 1\n}\n",
+        );
+        assert_eq!(undeclared_sibling_error(&local), None);
     }
 
     #[test]
