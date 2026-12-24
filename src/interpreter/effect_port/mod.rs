@@ -430,6 +430,10 @@ mod tests {
         ("runner.rs", "env::current_dir", "locating the entry file"),
         ("runner.rs", "env::temp_dir", "the simulated world's temp directory when no scratch directory could be made; the program sees the world's"),
         ("runner.rs", "OsRng", "choosing the seed that --record puts in the header"),
+        ("crate_host/wire/block_tests.rs", "env::temp_dir", "a test-only file (mounted under cfg(test), so it has no inner marker for the scanner): it writes the generated host source for scripts/verify-wire-blocks.sh, never reached by an interpreted program"),
+        ("test_watchdog.rs", "env::temp_dir", "the watchdog's last-resort cleanup lists the temp directory to remove this process's own wj-scratch-* directories (the ones caps.rs made); the listing never becomes a program value"),
+        ("test_watchdog.rs", "Instant::now()", "the start time and grace deadline of the `wj test --timeout` watchdog: a resource limit on the harness that the program cannot read"),
+        ("test_watchdog.rs", "process::id()", "builds the wj-scratch-<pid>- prefix that selects this process's own scratch directories for removal; the pid never becomes a program value"),
     ];
 
     fn scan(dir: &Path, root: &Path, out: &mut BTreeSet<(String, String)>) {
