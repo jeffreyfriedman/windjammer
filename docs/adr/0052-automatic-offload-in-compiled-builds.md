@@ -1,10 +1,10 @@
 ---
-status: proposed
+status: accepted
 last_verified: 59fecff0
 ---
 # ADR-0052: Automatic offload in compiled builds, bit-exact or not at all
 
-- **Status:** Proposed (awaiting owner decision)
+- **Status:** Accepted (2026-12-24)
 - **Date:** 2026-12-24
 - **Related:** [ADR-0007](0007-target-tiers-conformance.md) (identical output on every backend),
   [ADR-0017](0017-semantic-ir-for-all-backends.md) (backends read facts, never re-decide),
@@ -77,6 +77,6 @@ removed under every option.
   and must print identical bytes, and each guard has a mutant that turns its gate red.
 - Forbidden: any codegen or runtime path that changes the order of float operations without a source opt-in.
 
-## Decision needed from: project owner
+## Outcome
 
-Accept option A, accept option B, or keep compiled builds scalar (option C).
+The project owner accepted option A on 2026-12-24.
