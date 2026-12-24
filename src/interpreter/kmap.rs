@@ -225,7 +225,13 @@ pub struct KMap {
 
 impl Default for KMap {
     fn default() -> KMap {
-        KMap { store: Store::Tree(BTreeMap::new()), hashed: false, int_off: false, #[cfg(test)] table_peak: 0 }
+        KMap {
+            store: Store::Tree(BTreeMap::new()),
+            hashed: false,
+            int_off: false,
+            #[cfg(test)]
+            table_peak: 0,
+        }
     }
 }
 
@@ -330,13 +336,25 @@ fn seeded_hash(seed: u64, k: &Key) -> u64 {
 
 impl From<BTreeMap<Key, Value>> for KMap {
     fn from(m: BTreeMap<Key, Value>) -> KMap {
-        KMap { store: Store::Tree(m), hashed: false, int_off: false, #[cfg(test)] table_peak: 0 }
+        KMap {
+            store: Store::Tree(m),
+            hashed: false,
+            int_off: false,
+            #[cfg(test)]
+            table_peak: 0,
+        }
     }
 }
 
 impl KMap {
     pub fn hash_map(m: BTreeMap<Key, Value>) -> KMap {
-        let mut k = KMap { store: Store::Tree(m), hashed: true, int_off: false, #[cfg(test)] table_peak: 0 };
+        let mut k = KMap {
+            store: Store::Tree(m),
+            hashed: true,
+            int_off: false,
+            #[cfg(test)]
+            table_peak: 0,
+        };
         k.tabulate();
         k
     }
@@ -361,7 +379,12 @@ impl KMap {
             }
             if t.keys().all(|k| HKey::of(&k.0).is_some()) {
                 let Store::Tree(t) = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) else { unreachable!() };
-                self.store = Store::Table(t.into_iter().map(|(k, v)| (HKey::of(&k.0).expect("checked"), (k, v))).collect(), Least::default());
+                self.store = Store::Table(
+                    t.into_iter()
+                        .map(|(k, v)| (HKey::of(&k.0).expect("checked"), (k, v)))
+                        .collect(),
+                    Least::default(),
+                );
             }
         }
     }
@@ -402,7 +425,11 @@ impl KMap {
         }
         if let Store::Dense { slots, .. } = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) {
             self.store = Store::Table(
-                slots.into_iter().flatten().map(|(k, v)| (HKey::of(&k.0).expect("an integer key"), (k, v))).collect(),
+                slots
+                    .into_iter()
+                    .flatten()
+                    .map(|(k, v)| (HKey::of(&k.0).expect("an integer key"), (k, v)))
+                    .collect(),
                 Least::default(),
             );
         }
@@ -411,7 +438,9 @@ impl KMap {
     /// A table whose length just reached a power of two becomes an array when its keys fit one (checked once per
     /// doubling, so the check costs O(1) per insert).
     fn condense(&mut self) {
-        let Store::Table(t, _) = &self.store else { return };
+        let Store::Table(t, _) = &self.store else {
+            return;
+        };
         let n = t.len();
         if n < 8 || !n.is_power_of_two() {
             return;
@@ -434,7 +463,10 @@ impl KMap {
         if !dense_fits(max, n) {
             return;
         }
-        let Store::Table(t, _) = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new())) else { unreachable!() };
+        let Store::Table(t, _) = std::mem::replace(&mut self.store, Store::Tree(BTreeMap::new()))
+        else {
+            unreachable!()
+        };
         self.store = Self::dense(t.into_values());
     }
 
@@ -1064,9 +1096,14 @@ mod tests {
         assert_eq!(scans(&m) - base, 0);
         m.remove(&key("a"));
         for _ in 0..100 {
-            assert_eq!(val(&m), format!("{:?}", Some(Value::Int(2, IntTy::I64)))); // "c" again
+            assert_eq!(val(&m), format!("{:?}", Some(Value::Int(2, IntTy::I64))));
+            // "c" again
         }
-        assert_eq!(scans(&m) - base, 1, "the next least key is found once and kept");
+        assert_eq!(
+            scans(&m) - base,
+            1,
+            "the next least key is found once and kept"
+        );
         m.clear();
         assert_eq!(val(&m), "None");
         m.insert(key("z"), Value::Unit);

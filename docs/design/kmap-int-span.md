@@ -26,5 +26,5 @@ Because a typed array may now be sparse, `demote()` (typed array back to entries
 Table growth for such a map stops at the first power of two `>= max / 12`, i.e. at most 1/6 of the 2n the old rule needed.
 
 ## Test
-`scattered_int_keys_do_not_grow_the_table_to_half_their_count` counts the table's peak length (a test-only
-thread-local), not time. `a_sparse_typed_array_demotes_to_a_table` covers the demote rule.
+`scattered_int_keys_do_not_grow_the_table_to_half_their_count` counts the table's peak length in the `cfg(test)` field `table_peak`
+(and the least-key scan count in the `cfg(test)` counter on `Least`), not time. `a_sparse_typed_array_demotes_to_a_table` covers the demote rule.
