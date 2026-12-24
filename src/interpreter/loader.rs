@@ -91,6 +91,22 @@ fn own_crate_of(entry: &Path) -> Option<String> {
     crate::module_system::project::find_manifest_dir(entry).and_then(|root| crate::module_system::project::own_lib_name(&root))
 }
 
+/// A script of a package (an example, a tool: any entry that is not the package's own crate root) names the package
+/// by its library name (`use my_pkg::f`), exactly as the package's tests do. The package's library is mounted under
+/// that name, like a dependency. The package is the one whose `wj.toml` is nearest above the script, wherever the
+/// script lives; a package without a `lib.wj` has no library to name.
+fn mount_own_library(entry: &Path, externals: &mut Vec<(String, Vec<super::project::LoadedFile>)>, own: Option<&str>) -> Result<(), RuntimeError> {
+    use crate::module_system::{project, sources};
+    let Some(name) = own else { return Ok(()) };
+    if project::is_crate_root_entry(entry) || externals.iter().any(|(n, _)| n == name) {
+        return Ok(());
+    }
+    let Some((root, lib)) = sources::package_crate_root(entry).filter(|(_, lib)| lib.file_name().is_some_and(|n| n == "lib.wj")) else { return Ok(()) };
+    let files = sources::program_sources(&root, &lib).map_err(|e| RuntimeError::new(ErrorKind::Semantic, format!("cannot read {}: {}", root.display(), e)))?;
+    externals.push((name.to_string(), super::project::parse_files(&files, None)?));
+    Ok(())
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(x, y)| x == y)
 }
@@ -101,8 +117,9 @@ impl Interpreter {
     /// Names are bound by the compiler's resolver either way (`project.rs`).
     pub fn load_program_at(&mut self, entry: &Path) -> Result<(), RuntimeError> {
         let files = program_files(entry, None)?;
-        let deps = super::deps::dependency_sources(entry, false, &files, None)?;
+        let mut deps = super::deps::dependency_sources(entry, false, &files, None)?;
         self.own_crate = own_crate_of(entry);
+        mount_own_library(entry, &mut deps.windjammer, self.own_crate.as_deref())?;
         self.load_sources_in(files, deps.windjammer, deps.rust, &deps.packages)
     }
 
