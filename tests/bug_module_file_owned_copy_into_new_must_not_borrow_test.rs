@@ -11,7 +11,8 @@
     feature = "codegen_tests",
 ))]
 
-//! Regression: module file owned copy into new must not borrow.
+//! An undeclared-`self` `copy` is `&self`; `new` only reads its palette, so its formal is shared and the
+//! call site lends the temporary (SELF-GETTER).
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
@@ -115,19 +116,20 @@ fn module_file_associated_new_owned_palette_must_not_demote() {
     let material = map.get("material.rs").expect("material.rs");
     let editor = map.get("editor.rs").expect("editor.rs");
     eprintln!("material.rs:\n{material}\n--- editor.rs:\n{editor}");
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): `copy` is `&self` and copies `tags`; `new`
+    // only reads its palette, so the formal is shared and the call site lends the temporary.
     assert!(
-        material.contains("new(palette: MaterialPalette)")
-            || material.contains("new(palette: crate::material::MaterialPalette)"),
-        "RED: associated new demoted owned MaterialPalette:\n{material}"
+        material.contains("fn copy(&self") && material.contains("self.tags.clone()"),
+        "copy must be &self and copy tags (SELF-GETTER):\n{material}"
     );
     assert!(
-        !material.contains("new(palette: &MaterialPalette)")
-            && !material.contains("new(palette: &crate::material::MaterialPalette)"),
-        "RED: associated new formal is shared-ref:\n{material}"
+        material.contains("new(palette: &MaterialPalette)")
+            || material.contains("new(palette: &crate::material::MaterialPalette)"),
+        "associated new only reads its palette, so the formal is shared:\n{material}"
     );
     assert!(
-        !editor.contains("&palette.copy()"),
-        "RED: call site borrowed palette.copy():\n{editor}"
+        editor.contains("&palette.copy()") || editor.contains("& palette.copy()"),
+        "call site must lend palette.copy() to the shared formal:\n{editor}"
     );
     test.cargo_check().expect("cargo-check");
 }

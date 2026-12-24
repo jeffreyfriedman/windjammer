@@ -11,11 +11,11 @@
     feature = "codegen_tests",
 ))]
 
-//! `Type::new(self.scene)` must move the field, not `self.scene.clone()`.
+//! `Type::new(self.scene)` in a method that writes `self`: an undeclared `self` is `&mut self` and
+//! the field is copied (SELF-GETTER); an owned receiver would discard the write.
 //!
 //! Product:
 //!   `CsgVoxelizer::new(self.scene.clone())` in rifter_quarter / cathedral / humanoid_demo
-//! WJ is `CsgVoxelizer::new(self.scene)` — scene is not used after.
 //! Distinct from (`encode(self.grid.clone())`), (wither reconstruct),
 //! and (`Vec` `new` demote).
 
@@ -107,10 +107,16 @@ fn module_file_ctor_must_move_self_field() {
     let map = test.compile().expect("compile");
     let rs = map.get("lib.rs").expect("lib.rs");
     eprintln!("MultiFile lib.rs:\n{rs}");
-    let cloned = rs.contains("self.scene.clone()");
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): `initialize` writes `self.grid` after the
+    // move, so an undeclared `self` is `&mut self` and the field is copied; an owned
+    // receiver would discard the write for every caller.
     assert!(
-        !cloned,
-        "constructor cloned self.scene:\n{rs}"
+        rs.contains("pub fn initialize(&mut self)"),
+        "initialize must be &mut self (SELF-GETTER):\n{rs}"
+    );
+    assert!(
+        rs.contains("self.scene.clone()"),
+        "constructor must copy self.scene:\n{rs}"
     );
     test.cargo_check().expect("cargo-check");
 }
@@ -122,17 +128,19 @@ fn module_file_ctor_after_mut_helpers_must_move_self_field() {
     let map = test.compile().expect("helpers compile");
     let rs = map.get("lib.rs").expect("lib.rs");
     eprintln!("helpers MultiFile lib.rs:\n{rs}");
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): same flip as above; the method writes
+    // `self` after the move, so it is `&mut self` with a field copy.
     assert!(
-        rs.contains("pub fn initialize(mut self)") || rs.contains("pub fn initialize(self)"),
-        "initialize demoted away from owned self:\n{rs}"
+        rs.contains("pub fn initialize(&mut self)"),
+        "initialize must be &mut self (SELF-GETTER):\n{rs}"
     );
     assert!(
-        !rs.contains("self.scene.clone()"),
-        "helpers path cloned self.scene:\n{rs}"
+        rs.contains("self.scene.clone()"),
+        "helpers path must copy self.scene:\n{rs}"
     );
     assert!(
-        !rs.contains("pub fn initialize(&mut self)"),
-        "initialize forced to &mut self by MutBorrowed helpers:\n{rs}"
+        !rs.contains("pub fn initialize(mut self)") && !rs.contains("pub fn initialize(self)"),
+        "initialize must not infer owned self:\n{rs}"
     );
     test.cargo_check().expect("helpers cargo-check");
 }

@@ -10,7 +10,8 @@
     feature = "integration_tests",
 ))]
 
-//! Ownership regressions from downstream usage (E0308/E0507).
+//! Ownership regressions from downstream usage (E0308/E0507). Receivers without a declared mode stay
+//! borrowed (SELF-GETTER), so builder and snapshot tests assert `&self`/`&mut self` plus field copies.
 
 #[path = "common/integration_test_helpers.rs"]
 mod integration_test_helpers;
@@ -134,13 +135,16 @@ impl SceneBuilder {
     let map = test.compile().expect("compile");
     let rs = map.get("scene/builder.rs").expect("builder.rs");
 
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): an undeclared `self` that writes and
+    // moves fields is `&mut self` with field copies (the caller sees the push). A declared
+    // `mut self` (step 2) will regain the owned assertion.
     assert!(
-        rs.contains("fn add_voxel_grid(mut self") || rs.contains("fn add_voxel_grid(self"),
-        "mutating then moving self fields requires owned self. Got:\n{rs}"
+        rs.contains("fn add_voxel_grid(&mut self"),
+        "mutating then moving self fields without a declared mode is &mut self. Got:\n{rs}"
     );
     assert!(
-        !rs.contains("fn add_voxel_grid(&mut self"),
-        "must not use &mut self when returning struct that moves self fields. Got:\n{rs}"
+        !rs.contains("fn add_voxel_grid(mut self") && !rs.contains("fn add_voxel_grid(self"),
+        "must not infer owned self to move fields. Got:\n{rs}"
     );
 }
 
@@ -1610,10 +1614,17 @@ impl EditorState {
     let map = test.compile().expect("compile");
     let rs = map.get("editor/editor_core.rs").expect("editor_core.rs");
 
+    // SELF-GETTER (docs/design/ownership-receiver-and-unused-formal-assessment.md, Question A): `snapshot` is `&self` and copies inside
+    // the callee, so the call site no longer clones first; the copy count is unchanged. A
+    // declared `mut self` (step 2) will regain the clone-before-owned-call assertion.
     assert!(
-        rs.contains("self.scene_editor.scene.clone().snapshot()")
-            || rs.contains("self.scene_editor.scene.clone(). snapshot()"),
-        "nested field + owned snapshot must clone field first. Got:\n{rs}"
+        rs.contains("self.scene_editor.scene.snapshot()")
+            && !rs.contains("self.scene_editor.scene.clone().snapshot()"),
+        "nested field + &self snapshot must call without a call-site clone. Got:\n{rs}"
+    );
+    assert!(
+        rs.contains("pub fn snapshot(&self") && rs.contains("self.entities.clone()"),
+        "snapshot must be &self and copy the moved field. Got:\n{rs}"
     );
 }
 
