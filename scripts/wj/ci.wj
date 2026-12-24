@@ -124,14 +124,15 @@ fn git_in(dir: string, args: string) -> Out {
 // ---- the git the gates read -----------------------------------------------------------------------------------------------------
 // Every git command whose output a gate reads is built by gate_git (or gate_ls_remote), so no call can miss this hardening:
 // - the environment drops GIT_DIR and friends, GIT_EXTERNAL_DIFF and injected config, and ignores the global and system config
-//   (GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL=/dev/null): the submitter's ~/.gitconfig never reaches a gate;
+//   (GIT_CONFIG_NOSYSTEM, GIT_CONFIG_GLOBAL=/dev/null): the submitter's ~/.gitconfig never reaches a gate; GIT_NO_REPLACE_OBJECTS=1
+//   turns off refs/replace, so a replace ref cannot show a clean object in place of the one the push sends;
 // - -c pins every repo-local key that changes what a scan sees: color, pager, signatures, mailmap, merge diffs, root diffs, the
 //   big-file threshold, the attributes file, path quoting;
 // - --attr-source reads attributes from the empty tree, so a .gitattributes cannot pick a textconv or a binary driver (gate_scan
 //   refuses a non-empty info/attributes, which --attr-source does not cover);
 // - log, diff and show also get --no-color --no-ext-diff --no-textconv; grep gets --no-color --no-textconv.
 const EMPTY_TREE: string = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-const GATE_GIT_ENV: string = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_EXTERNAL_DIFF -u GIT_DIFF_OPTS -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_ATTR_SOURCE -u GIT_PAGER GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "
+const GATE_GIT_ENV: string = "env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_NAMESPACE -u GIT_EXTERNAL_DIFF -u GIT_DIFF_OPTS -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT -u GIT_ATTR_SOURCE -u GIT_PAGER GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 "
 const GATE_GIT_PINS: string = " -c color.ui=never -c color.diff=never -c color.grep=never -c core.pager=cat -c log.showSignature=false -c log.mailmap=false -c log.diffMerges=separate -c log.showRoot=true -c core.bigFileThreshold=512m -c core.attributesFile=/dev/null -c core.quotePath=true -c diff.relative=false -c grep.fallbackToNoIndex=false"
 
 // `git <sub> <rest>` in repo, hardened as above
@@ -455,7 +456,7 @@ fn diff_scan_key(head: string, shas: Vec<string>, re: string, binary: bool) -> s
         return ""
     }
     let pub_list = strings.join(shas, "\n")
-    out_of("{ printf '%s\\n' scan-v4 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
+    out_of("{ printf '%s\\n' scan-v5 " + quote(head) + " " + quote(if binary { "binary" } else { "text" }) + " " + quote(re) + "; printf '%b\\n' " + quote(pub_list) + " | sort; } | git hash-object --stdin")
 }
 
 // short shas of the commits in lane-minus-public whose diff has an added or removed line matching `re` (PCRE, case-insensitive).
@@ -840,7 +841,7 @@ fn matrix_for(job: string) -> Result<string, string> {
 // the matrix with `#PER_PR_STEPS` on its first Linux suite shard, when the tested tree carries scripts/ci/jobs/PER_PR_STEPS.steps
 // (an older tree has no gate to run); a matrix without a Linux suite shard is returned unchanged
 fn with_per_pr_steps(matrix: string, repo: string, sha: string) -> string {
-    if git_in(repo, "cat-file -e " + sha + ":scripts/ci/jobs/" + PER_PR_STEPS + ".steps").status != 0 {
+    if gate_git_in(repo, "cat-file", "-e " + sha + ":scripts/ci/jobs/" + PER_PR_STEPS + ".steps").status != 0 {
         return matrix
     }
     let first = "{\"os\":\"" + os_label("linux") + "\",\"kind\":\"suite\",\"shard\":0,"
@@ -890,7 +891,7 @@ fn job_trailers(b: JobBase) -> string {
 fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Result<JobBase, string> {
     let branch = if base_ref.starts_with("refs/heads/") { base_ref[11..base_ref.len()].to_string() } else { base_ref }
     let mut cands: Vec<string> = Vec::new()
-    let o = git_in(repo, "for-each-ref --format='%(refname)' " + quote("refs/heads/" + branch) + " " + quote("refs/remotes/*/" + branch))
+    let o = gate_git_in(repo, "for-each-ref", "--format='%(refname)' " + quote("refs/heads/" + branch) + " " + quote("refs/remotes/*/" + branch))
     if o.status != 0 {
         return Err("git for-each-ref failed in " + repo + ": " + strings.trim(o.err))
     }
@@ -902,7 +903,7 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
     let mut mbs: Vec<string> = Vec::new()
     let mut refs: Vec<string> = Vec::new()
     for c in cands {
-        let m = git_in(repo, "merge-base " + sha + " " + quote(c))
+        let m = gate_git_in(repo, "merge-base", sha + " " + quote(c))
         let mb = strings.trim(m.out)
         if m.status == 0 && is_sha40(mb) {
             mbs.push(mb)
@@ -918,7 +919,7 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
         let mut all = true
         let mut j = 0
         while j < mbs.len() {
-            if git_in(repo, "merge-base --is-ancestor " + mbs[j] + " " + mbs[i]).status != 0 {
+            if gate_git_in(repo, "merge-base", "--is-ancestor " + mbs[j] + " " + mbs[i]).status != 0 {
                 all = false
             }
             j += 1
@@ -934,7 +935,7 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
     let mut landed = false
     let mut k = 0
     while k < refs.len() {
-        if git_in(repo, "cat-file -e " + quote(refs[k] + ":" + PLATFORM_CFG_BASELINE)).status == 0 {
+        if gate_git_in(repo, "cat-file", "-e " + quote(refs[k] + ":" + PLATFORM_CFG_BASELINE)).status == 0 {
             landed = true
         }
         k += 1
@@ -942,15 +943,15 @@ fn job_base(repo: string, sha: string, base_ref: string, forced: string) -> Resu
     if forced == "" {
         return Ok(JobBase { mb: mbs[pick], allow_introduce: !landed, from: refs[pick] })
     }
-    let m = git_in(repo, "merge-base " + sha + " " + quote(forced))
+    let m = gate_git_in(repo, "merge-base", sha + " " + quote(forced))
     let fmb = strings.trim(m.out)
     if m.status != 0 || !is_sha40(fmb) {
         return Err("--base " + forced + " has no merge base with " + sha)
     }
-    if git_in(repo, "merge-base --is-ancestor " + mbs[pick] + " " + fmb).status != 0 {
+    if gate_git_in(repo, "merge-base", "--is-ancestor " + mbs[pick] + " " + fmb).status != 0 {
         return Err("--base " + forced + " has merge base " + fmb + ", older than the base branch's own " + mbs[pick] + " (" + refs[pick] + "): --base may only name a nearer base")
     }
-    if git_in(repo, "cat-file -e " + quote(forced + ":" + PLATFORM_CFG_BASELINE)).status == 0 {
+    if gate_git_in(repo, "cat-file", "-e " + quote(forced + ":" + PLATFORM_CFG_BASELINE)).status == 0 {
         landed = true
     }
     Ok(JobBase { mb: fmb, allow_introduce: !landed, from: forced })
@@ -985,7 +986,7 @@ fn gate_base(cfg: Cfg, repo: string, local_j: string) -> Gate {
         return refuse(10, "GB: the job commit " + local_j + " has no single " + BASE_TRAILER + " trailer")
     }
     let tested = strings.trim(gate_git_in(repo, "rev-parse", local_j + "^").out)
-    if git_in(repo, "merge-base --is-ancestor " + lm + " " + tested).status != 0 {
+    if gate_git_in(repo, "merge-base", "--is-ancestor " + lm + " " + tested).status != 0 {
         return refuse(10, "GB: the recorded base " + lm + " is not an ancestor of the tested commit " + tested)
     }
     // the recorded base may never be older than the integration head's own merge base, and the opt-in is only valid while no ref
@@ -994,7 +995,7 @@ fn gate_base(cfg: Cfg, repo: string, local_j: string) -> Gate {
         Ok(b) => b,
         Err(e) => { return refuse(10, "GB: cannot recompute the merge base of " + tested + ": " + e) },
     }
-    if git_in(repo, "merge-base --is-ancestor " + auto.mb + " " + lm).status != 0 {
+    if gate_git_in(repo, "merge-base", "--is-ancestor " + auto.mb + " " + lm).status != 0 {
         return refuse(10, "GB: the recorded base " + lm + " is older than the base branch's merge base " + auto.mb + " (a forced --base cannot go back)")
     }
     let li = trailer_of(lmsg, INTRODUCE_TRAILER)
@@ -1045,7 +1046,7 @@ fn eco_plumbing_refusal(repo: string, sha: string, eco: string) -> string {
         return ""
     }
     let wf = ".github/workflows/offload.yml"
-    if run("git -C " + quote(repo) + " cat-file -e " + sha + ":" + wf + " 2>/dev/null").status != 0 {
+    if gate_git_in(repo, "cat-file", "-e " + sha + ":" + wf + " 2>/dev/null").status != 0 {
         return ""
     }
     if run(gate_git(repo, "show", sha + ":" + wf) + " | grep -q 'steps.m.outputs.eco_ref'").status == 0 {
@@ -1073,7 +1074,7 @@ fn option_plumbing_refusal(repo: string, sha: string, matrix: string) -> string 
         let probes = [[".github/workflows/offload.yml", upper], ["scripts/ci/shard.wj", "--" + opt]]
         for pr in probes {
             let f = pr[0]
-            if run("git -C " + quote(repo) + " cat-file -e " + sha + ":" + f + " 2>/dev/null").status != 0 {
+            if gate_git_in(repo, "cat-file", "-e " + sha + ":" + f + " 2>/dev/null").status != 0 {
                 continue
             }
             if run(gate_git(repo, "show", sha + ":" + f) + " | grep -q -e " + quote(pr[1])).status != 0 {
@@ -2227,7 +2228,7 @@ fn gap_case(real: Cfg, name: string) -> bool {
 // hc1: a forbidden term added in one commit and removed in the next (only history holds it) still refuses when the submitter's git
 // config would hide it: color.ui=always, an external diff that prints nothing, a textconv that blanks every file (picked by a
 // .gitattributes in the batch and the worktree, and by core.attributesFile), a 1-byte big-file threshold and no root diffs. Once
-// from the global config (GIT_CONFIG_GLOBAL), once from the repository's own config; and a non-empty info/attributes refuses.
+// from the global config (GIT_CONFIG_GLOBAL), once from the repository's own config; a replace ref over the blob carrying the term refuses; and a non-empty info/attributes refuses.
 // hs1: the scan reads the gated sha, not the lane name: a gated commit with a forbidden blob refuses though the lane ref names a
 // clean commit.
 fn hostile_case(real: Cfg, name: string) -> bool {
@@ -2260,6 +2261,8 @@ fn hostile_case(real: Cfg, name: string) -> bool {
     let mut ok = show(name, "fixture: the hostile global config is in force, and a plain git log -p shows the term nowhere", 1, if seen == "always" && shown == "0" { 1 } else { 0 }, "color.ui=" + seen + " lines=" + shown)
     ok = gate_case(name, "a term added then removed in the batch refuses under a hostile global config", g1, 10, "a forbidden pattern in a blob changed by commit") && ok
     // the local row: the same keys in the repository's own config, which GIT_CONFIG_GLOBAL=/dev/null does not cover
+    // (the scan cache is cleared first, so this row scans afresh rather than replaying the global row's finding)
+    run("rm -rf " + quote(w.cfg.home + "/scan-cache"))
     for k in keys {
         run("git -C " + quote(w.cfg.repo) + " config --local " + k[0] + " " + quote(k[1]))
     }
@@ -2269,6 +2272,14 @@ fn hostile_case(real: Cfg, name: string) -> bool {
     for k in keys {
         run("git -C " + quote(w.cfg.repo) + " config --local --unset " + k[0])
     }
+    // the replace row: a refs/replace entry shows a clean blob in place of the one carrying the term, which the push still sends
+    // (the scan cache is cleared first: the rows above already cached this head's finding, and the row must scan afresh)
+    run("rm -rf " + quote(w.cfg.home + "/scan-cache"))
+    let rp = run("cd " + quote(w.cfg.repo) + " && bad=$(git rev-parse refs/heads/" + w.lane + "^:h.txt) && clean=$(printf 'clean\\n' | git hash-object -w --stdin) && git replace \"$bad\" \"$clean\" && git log -p refs/heads/" + w.lane + " -2 | grep -c zz-forbidden-zz")
+    let shown3 = strings.trim(rp.out)
+    ok = show(name, "fixture: with a replace ref over the blob a plain git log -p shows the term nowhere", 1, if shown3 == "0" { 1 } else { 0 }, "lines=" + shown3) && ok
+    ok = gate_case(name, "and refuses with a replace ref over the blob carrying the term", g8_gate(w), 10, "a forbidden pattern in a blob changed by commit") && ok
+    run("git -C " + quote(w.cfg.repo) + " replace -d $(git -C " + quote(w.cfg.repo) + " replace -l)")
     run("ia=$(git -C " + quote(w.cfg.repo) + " rev-parse --path-format=absolute --git-path info/attributes) && mkdir -p \"$(dirname \"$ia\")\" && printf '* -diff\\n' > \"$ia\"")
     ok = gate_case(name, "a non-empty info/attributes (which --attr-source does not replace) refuses", g8_gate(w), 10, "info/attributes") && ok
     drop_world(w)
