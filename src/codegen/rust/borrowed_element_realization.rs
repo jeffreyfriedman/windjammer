@@ -230,7 +230,8 @@ impl<'ast> CodeGenerator<'ast> {
     }
 
     /// Realize `elem` (the adapter's element binding, declared `elem_decl`) for parameter `index` of the fn-pointer
-    /// binding `callee`. Reports a diagnostic when the element has to be copied and cannot be.
+    /// binding `callee`. Reports a diagnostic when the element has to be copied and cannot be. `None` when the Clone fact
+    /// is undecided: the caller generates the argument exactly as it would without this realization.
     pub(in crate::codegen::rust) fn realize_borrowed_element_for_fn_pointer(
         &self,
         callee: &str,
@@ -238,7 +239,7 @@ impl<'ast> CodeGenerator<'ast> {
         formal: &Type,
         elem_decl: &Type,
         elem: &str,
-    ) -> String {
+    ) -> Option<String> {
         let (depth, base) = super::method_call_expression_generation::reference_depth(elem_decl);
         let adapt = owned_param_from_borrowed_arg(
             base,
@@ -247,7 +248,7 @@ impl<'ast> CodeGenerator<'ast> {
             self.is_type_copy(base),
             self.type_clone_fact(base),
         );
-        match adapt {
+        Some(match adapt {
             ArgAdapt::Move => elem.to_string(),
             ArgAdapt::Lend => format!("&{elem}"),
             ArgAdapt::Deref(n) => format!("{}{elem}", "*".repeat(n)),
@@ -270,8 +271,8 @@ impl<'ast> CodeGenerator<'ast> {
                 self.report_boundary_error(msg);
                 elem.to_string()
             }
-            ArgAdapt::Undecided => elem.to_string(),
-        }
+            ArgAdapt::Undecided => return None,
+        })
     }
 
     fn report_boundary_error(&self, msg: String) {

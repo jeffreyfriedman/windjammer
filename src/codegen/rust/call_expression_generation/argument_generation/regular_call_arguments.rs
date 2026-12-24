@@ -38,7 +38,9 @@ pub(in crate::codegen::rust) fn collect_regular_function_arguments<'ast>(
                         gen.local_var_types.get(name.as_str()),
                     ) {
                         if matches!(elem_decl, Type::Reference(_)) {
-                            return vec![gen.realize_borrowed_element_for_fn_pointer(func_name, i, formal, elem_decl, name)];
+                            if let Some(realized) = gen.realize_borrowed_element_for_fn_pointer(func_name, i, formal, elem_decl, name) {
+                                return vec![realized];
+                            }
                         }
                     }
                 }

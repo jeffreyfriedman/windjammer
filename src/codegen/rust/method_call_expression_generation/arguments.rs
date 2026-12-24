@@ -455,13 +455,14 @@ impl<'ast> CodeGenerator<'ast> {
                                 .fn_pointer_binding_formals(name)
                                 .and_then(|f| f.first())
                                 .cloned();
-                            // A closure nothing declares (an item type that is not decided) is passed as written.
+                            // A closure nothing declares (an item type or Clone fact that is not decided) is passed as
+                            // written.
                             let elem = match (formal, declared) {
-                                (Some(formal), Some(params)) if params.len() == 1 => {
-                                    self.realize_borrowed_element_for_fn_pointer(name, 0, &formal, &params[0], "__e")
-                                }
-                                _ => "__e".to_string(),
-                            };
+                                (Some(formal), Some(params)) if params.len() == 1 => self
+                                    .realize_borrowed_element_for_fn_pointer(name, 0, &formal, &params[0], "__e"),
+                                _ => None,
+                            }
+                            .unwrap_or_else(|| "__e".to_string());
                             arg_str = format!("|__e| {}({})", arg_str, elem);
                         }
                     }

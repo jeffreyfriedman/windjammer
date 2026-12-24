@@ -778,6 +778,29 @@ pub fn any_tag(xs: Vec<Item>, g: fn(&Item) -> Tag, f: fn(Tag) -> bool) -> bool {
 
 #[test]
 #[cfg_attr(tarpaulin, ignore)]
+fn test_fn_pointer_filter_after_map_clones_the_mapped_item() {
+    let source = r#"
+pub struct Item {
+    pub name: string,
+}
+
+pub struct Tag {
+    pub name: string,
+}
+
+pub fn tags(xs: Vec<Item>, g: fn(&Item) -> Tag, f: fn(Tag) -> bool) -> Vec<Tag> {
+    xs.iter().map(g).filter(f).collect()
+}
+"#;
+    assert_fn_pointer_arg(
+        source,
+        "|__e| f(Tag::clone(__e))",
+        "map(g) yields the Tag g declares; filter lends it, so an owned fn(Tag) gets a clone.",
+    );
+}
+
+#[test]
+#[cfg_attr(tarpaulin, ignore)]
 fn test_written_closure_after_map_passes_as_written() {
     let source = r#"
 pub struct Item {
