@@ -191,6 +191,7 @@ pub fn generate_single_file_cargo_toml_with_config(
 }
 
 pub(crate) mod runtime_alignment;
+pub(crate) use crate::project_paths::{generated_marker_section, GENERATED_HEADER_LINE};
 pub(crate) use toml_generation::find_wj_config;
 pub use toml_generation::{generate_wasm_cargo_toml, generate_wasm_cargo_toml_with_config};
 pub use toml_generation::infer_configured_package_name;
@@ -204,8 +205,28 @@ pub(crate) use dependency_management::{
 mod tests {
     use super::toml_generation::{infer_project_name, resolve_package_name_with_existing_cargo};
     use super::*;
+    use crate::project_paths::generated_by_wj;
     use crate::CompilationTarget;
     use std::fs;
+
+    #[test]
+    fn generated_by_wj_reads_the_structured_marker_not_a_comment() {
+        let d = tempfile::tempdir().unwrap();
+        let w = |name: &str, text: &str| {
+            fs::create_dir_all(d.path().join(name)).unwrap();
+            fs::write(d.path().join(name).join("Cargo.toml"), text).unwrap();
+        };
+        let pkg = "[package]\nname = \"p\"\nversion = \"0.1.0\"\n";
+        w("bare", &format!("{GENERATED_HEADER_LINE}\n{pkg}\n{}", generated_marker_section()));
+        w("comment_only", &format!("{GENERATED_HEADER_LINE}\n{pkg}"));
+        w("real", pkg);
+        w("broken", &format!("{GENERATED_HEADER_LINE}\n[package\n"));
+        w("not_a_string", &format!("{pkg}\n[package.metadata.windjammer]\ngenerated = true\n"));
+        assert!(generated_by_wj(&d.path().join("bare")));
+        for no in ["comment_only", "real", "broken", "not_a_string", "missing"] {
+            assert!(!generated_by_wj(&d.path().join(no)), "{no}");
+        }
+    }
 
     #[test]
     fn test_generate_cargo_toml_for_binary() {

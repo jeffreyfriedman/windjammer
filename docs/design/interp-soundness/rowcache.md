@@ -6,7 +6,7 @@ last_verified: 5457283f4156
 
 > **Rejected design: not implemented.** The invalidation argument for row views kept across OSR entries could not be completed, so no code was written.
 
-Base: [consumer]/wt-rc3-int 712b09471. Goal: keep `rows::fill` row views and `osr::unit_for` results across OSR
+Base: shared-transfer/wt-rc3-int 712b09471. Goal: keep `rows::fill` row views and `osr::unit_for` results across OSR
 entries behind a Vec mutation epoch. I could not make the argument for the row views, so nothing was implemented.
 
 ## What a cached row view refers to

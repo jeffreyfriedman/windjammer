@@ -137,6 +137,12 @@ pub fn extra_c_libraries() -> Vec<libloading::os::unix::Library> {
 
 // ---- files ------------------------------------------------------------------------------------------------------
 
+/// The file name of the executable `stem` on this platform: `wj` on Unix, `wj.exe` on Windows. Every installed or
+/// looked-up binary path is built from it, so an install lands where PATH lookup (and `wj doctor`) finds it.
+pub fn exe_name(stem: &str) -> String {
+    format!("{stem}{}", std::env::consts::EXE_SUFFIX)
+}
+
 /// Make a file executable (0o755 on Unix; Windows decides by extension, so nothing to do).
 #[cfg(unix)]
 pub fn make_executable(path: &Path) -> std::io::Result<()> {
@@ -205,6 +211,37 @@ pub fn plain_path(p: PathBuf) -> PathBuf {
         }
         _ => p,
     }
+}
+
+/// A path argument in the form git can read. Git for Windows reads neither verbatim form `canonicalize` returns: a
+/// drive path `\\?\C:\dir` becomes `C:\dir` and a share `\\?\UNC\host\share\dir` becomes `\\host\share\dir`; every
+/// other argument (a url, an option, a revision, a plain path) is returned as it is. Works on the UTF-16 units of the
+/// argument, so a name that is not valid Unicode survives. Used by the git module for every argument and working
+/// directory.
+#[cfg(windows)]
+pub fn git_arg(arg: &std::ffi::OsStr) -> std::ffi::OsString {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let units: Vec<u16> = arg.encode_wide().collect();
+    let ascii = |u: u16| u8::try_from(u).ok();
+    let Some(rest) = units.strip_prefix(&[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16][..]) else {
+        return arg.to_os_string();
+    };
+    if rest.len() >= 3 && ascii(rest[0]).is_some_and(|c| c.is_ascii_alphabetic()) && rest[1] == b':' as u16 && rest[2] == b'\\' as u16 {
+        return std::ffi::OsString::from_wide(rest);
+    }
+    let is_unc = rest.len() >= 4 && rest[..3].iter().zip(*b"UNC").all(|(u, c)| ascii(*u).is_some_and(|b| b.eq_ignore_ascii_case(&c))) && rest[3] == b'\\' as u16;
+    if is_unc {
+        let mut out = vec![b'\\' as u16, b'\\' as u16];
+        out.extend_from_slice(&rest[4..]);
+        return std::ffi::OsString::from_wide(&out);
+    }
+    arg.to_os_string()
+}
+
+/// A path argument for git: the identity off Windows (see the Windows arm).
+#[cfg(not(windows))]
+pub fn git_arg(arg: &std::ffi::OsStr) -> std::ffi::OsString {
+    arg.to_os_string()
 }
 
 // ---- directories ------------------------------------------------------------------------------------------------
