@@ -158,9 +158,8 @@ See [docs/CONTRIBUTING-docs.md](docs/CONTRIBUTING-docs.md) section 7 for the det
    Linux, macOS and Windows, the clippy ratchet, examples, docs truth, CodeQL and the rest) run when your PR joins a
    `ci/lane-*` batch (`batch-lane.yml`). A pull request into `main` runs every job, as do pushes.
 
-   To get every job on a single PR into the release-train branch, add the `full-ci` label, then push a commit
-   (or close and reopen the PR): the jobs read the labels the PR has when that event fires, so adding the label
-   alone starts nothing.
+   To get every job on a single PR into the release-train branch, add the `full-ci` label: adding it starts the
+   full set right away, and later pushes to the PR keep running it. Adding any other label starts nothing.
 
 6. **Respond to feedback**
    - Address review comments promptly
