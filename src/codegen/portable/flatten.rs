@@ -5,6 +5,7 @@
 //! statements. Evaluation order is preserved by spilling already-evaluated operands to temporaries
 //! whenever a later operand needs hoisted statements.
 
+use super::env::StdSurface;
 use super::ir::*;
 use super::ty::Ty;
 use super::visit::children_mut;
@@ -64,14 +65,16 @@ fn is_place_or_trivial(e: &PExpr) -> bool {
 fn calls(e: &mut PExpr) -> bool {
     let here = match &*e.kind {
         PK::Call { .. } | PK::StaticCall { .. } | PK::CallValue { .. } | PK::StdCall { .. } | PK::Print { .. } => true,
-        PK::Method { res: Resolution::Builtin, name, .. } => !matches!(name.as_str(), "len" | "clone" | "to_string" | "is_empty"),
+        // A std method is no call only when its declaration (`std/rust_core.wji`) says it reads its receiver and takes no function
+        // value. Any other method, a program's own included, and a std method without a declared fact, may change something.
+        PK::Method { recv, name, res: Resolution::Builtin, .. } => !StdSurface::shared().reads_without_calling(&recv.ty, name),
         PK::Method { .. } => true,
         _ => false,
     };
     here || children_mut(&mut e.kind).into_iter().any(calls)
 }
 
-/// Is `name` used in `e`, or can a function value called in `e` reach it?
+/// Is `name` used in `e`, or can a function value called in `e` reach it? (A called function value may capture it.)
 fn mentions(e: &mut PExpr, name: &str) -> bool {
     matches!(&*e.kind, PK::Local(n) if n == name) || matches!(&*e.kind, PK::CallValue { .. }) || children_mut(&mut e.kind).into_iter().any(|c| mentions(c, name))
 }
@@ -349,5 +352,46 @@ impl Flatten {
         let rest = PArm { pat: PPat::Wild, guard: None, body: PBlock::default() };
         pre.push(PStmt::Match { scrutinee: local(&t, &vty), arms: vec![early, rest] });
         PExpr::new(ty.clone(), PK::Method { recv: local(&t, &vty), name: "unwrap".into(), args: vec![], res: Resolution::Builtin })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn method(recv_ty: Ty, name: &str, res: Resolution) -> PExpr {
+        PExpr::new(Ty::usize(), PK::Method { recv: PExpr::new(recv_ty, PK::Local("c".into())), name: name.into(), args: vec![], res })
+    }
+
+    #[test]
+    fn a_std_method_declared_to_only_read_is_no_call() {
+        assert!(!calls(&mut method(Ty::Vec(Box::new(Ty::Str)), "len", Resolution::Builtin)));
+        assert!(!calls(&mut method(Ty::Vec(Box::new(Ty::Str)), "is_empty", Resolution::Builtin)));
+    }
+
+    #[test]
+    fn a_std_method_declared_to_change_its_receiver_is_a_call() {
+        assert!(calls(&mut method(Ty::Vec(Box::new(Ty::Str)), "pop", Resolution::Builtin)));
+    }
+
+    /// A program's own `len` that counts its calls is a call, whatever std methods are called `len`. The name list this
+    /// replaced took any `Builtin` method named `len` for a read: a `len` with no std declaration for its receiver (here a
+    /// program type) was spilled by neither place nor value. It is a call now, because no declaration says it reads.
+    #[test]
+    fn a_method_named_len_with_a_side_effect_is_a_call() {
+        let own = Ty::Adt("Counter".into(), vec![]);
+        assert!(calls(&mut method(own.clone(), "len", Resolution::User { owner: "Counter".into() })));
+        assert!(calls(&mut method(own, "len", Resolution::Builtin)));
+    }
+
+    #[test]
+    fn an_assignment_whose_key_runs_a_method_named_len_spills_the_value() {
+        let counter = || method(Ty::Adt("Counter".into(), vec![]), "len", Resolution::Builtin);
+        let target = PExpr::new(Ty::usize(), PK::Index(PExpr::new(Ty::Vec(Box::new(Ty::usize())), PK::Local("v".into())), counter()));
+        let mut f = Flatten { n: 0 };
+        let mut pre = Vec::new();
+        let stmt = f.assign(target, None, counter(), &mut pre);
+        assert!(matches!(&stmt, PStmt::Assign { value, .. } if matches!(&*value.kind, PK::Local(n) if n.starts_with("r__"))), "{stmt:?}");
+        assert!(pre.iter().any(|s| matches!(s, PStmt::Let { name, .. } if name.starts_with("r__"))), "{pre:?}");
     }
 }

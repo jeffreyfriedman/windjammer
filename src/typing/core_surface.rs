@@ -398,6 +398,12 @@ impl CoreSurface {
     /// The declared signature of `type_name::method`, uninstantiated: (type generics, method generics, params, ret).
     #[allow(clippy::type_complexity)]
     pub fn declared(&self, type_name: &str, method: &str) -> Option<(Vec<String>, Vec<String>, Vec<Type>, Option<Type>)> {
+        let e = self.method_entry(type_name, method)?;
+        Some((e.type_generics.clone(), e.method_generics.clone(), e.params.clone(), e.ret.clone()))
+    }
+
+    /// The entry of the method `type_name::method` (not an associated function), with the rows a type also has.
+    fn method_entry(&self, type_name: &str, method: &str) -> Option<&Entry> {
         // A sequence also has the enumerable methods (`unique`, `sum_by`, ...), declared on its element `T`.
         let e = self.get(type_name, method)
             .or_else(|| is_element_container(type_name).then(|| self.enumerable().get(method)).flatten())
@@ -408,10 +414,14 @@ impl CoreSurface {
                     .then(|| self.get(ITERATOR, method))
                     .flatten()
             })?;
-        if e.is_static {
-            return None;
-        }
-        Some((e.type_generics.clone(), e.method_generics.clone(), e.params.clone(), e.ret.clone()))
+        (!e.is_static).then_some(e)
+    }
+
+    /// Does the declaration of `type_name::method` say that calling it only reads the receiver and runs no code of the
+    /// caller's: declared without `&mut self` and with no function-valued parameter? `false` when the surface does not
+    /// declare the method, so an undeclared method is never taken for a read.
+    pub fn reads_without_calling(&self, type_name: &str, method: &str) -> bool {
+        self.method_entry(type_name, method).is_some_and(|e| !e.changes_receiver && !e.params.iter().any(|p| matches!(p, Type::FunctionPointer { .. })))
     }
 
     /// The declared signature of an associated function `type_name::function` (no `self`), uninstantiated.
